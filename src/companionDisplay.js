@@ -6,6 +6,7 @@ const kinds = {
   adoption: 'Adoption',
   marriage: 'Marriage',
   correction: 'Correction',
+  identity: 'Identity claim',
 }
 
 const states = {
@@ -16,6 +17,7 @@ const states = {
   rejected: 'Rejected',
   withdrawn: 'Withdrawn',
   reversed: 'Reversed',
+  claimed: 'Pending',
 }
 
 const errors = {

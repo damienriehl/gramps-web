@@ -12,6 +12,7 @@ import {
 } from '../companionDisplay.js'
 import '../components/GrampsjsCompanionItem.js'
 import '../components/GrampsjsCompanionRoles.js'
+import '../components/GrampsjsCompanionClaim.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
 const views = {
@@ -201,6 +202,37 @@ class GrampsjsViewReview extends GrampsjsView {
     returnTarget?.focus()
   }
 
+  _claimUpdated() {
+    this._back()
+    this._loadQueue()
+  }
+
+  _renderSelected() {
+    const item = this._items.find(entry => entry.id === this._selected)
+    if (item?.kind === 'identity') {
+      return html`<grampsjs-companion-claim
+        .appState=${this.appState}
+        .claim=${{
+          id: item.id,
+          person: item.person,
+          username: item.author?.username ?? item.username,
+          state:
+            this._view === 'relatives' &&
+            ['pending', 'tentative'].includes(item.state)
+              ? 'claimed'
+              : item.state,
+        }}
+        @companion:claim-updated=${this._claimUpdated}
+      ></grampsjs-companion-claim>`
+    }
+    return html`<grampsjs-companion-item
+      .appState=${this.appState}
+      .itemId=${this._selected}
+      @companion:item-updated=${this._loadQueue}
+      @companion:item-conflict=${this._loadQueue}
+    ></grampsjs-companion-item>`
+  }
+
   renderContent() {
     if (!this.appState.permissions?.canEdit) {
       return html`<p role="alert">
@@ -248,12 +280,7 @@ class GrampsjsViewReview extends GrampsjsView {
                 <md-text-button class="back" @click=${this._back}
                   >${this._('Back to queue')}</md-text-button
                 >
-                <grampsjs-companion-item
-                  .appState=${this.appState}
-                  .itemId=${this._selected}
-                  @companion:item-updated=${this._loadQueue}
-                  @companion:item-conflict=${this._loadQueue}
-                ></grampsjs-companion-item>
+                ${this._renderSelected()}
               `
             : html`<p>${this._('Select a change to review.')}</p>`}
         </section>
@@ -306,16 +333,18 @@ class GrampsjsViewReview extends GrampsjsView {
           ${renderCompanionState(item, this._.bind(this))}
           <span>${item.proposed}</span>
           <span class="row-meta"
-            >${item.author.username} ·
+            >${item.author?.username ?? item.username} ·
             <time datetime=${item.created_at}>${age}</time></span
           >
-          <span class="row-meta"
-            >${this._(
-              '%s of %s agreements',
-              item.agreements.count,
-              item.agreements.needed
-            )}</span
-          >
+          ${item.kind === 'identity'
+            ? ''
+            : html`<span class="row-meta"
+                >${this._(
+                  '%s of %s agreements',
+                  item.agreements.count,
+                  item.agreements.needed
+                )}</span
+              >`}
         </button>
       </li>
     `

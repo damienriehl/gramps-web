@@ -1,0 +1,292 @@
+import {afterEach, expect, it, vi} from 'vitest'
+import {GrampsJs} from '../../src/GrampsJs.js'
+import '../../src/views/GrampsjsViewIdentity.js'
+import '../../src/components/GrampsjsCompanionClaims.js'
+import '../../src/views/GrampsjsViewReview.js'
+import {appState, item, mount, reply} from './companionFixtures.js'
+
+const person = {handle: 'P1', name: 'Aster Finch', years: '1975–'}
+const searchResult = {
+  object_type: 'person',
+  object: {
+    handle: person.handle,
+    gramps_id: 'I0001',
+    profile: {name_given: 'Aster', name_surname: 'Finch'},
+  },
+}
+const identity = {verified_link: false, claim: null, candidates: [person]}
+const claim = {id: 'claim-1', username: 'reed', person, state: 'claimed'}
+const state = {
+  ...appState,
+  frontendConfig: {},
+  auth: {...appState.auth, claims: {tree: 'synthetic-tree', sub: 'reed'}},
+}
+
+afterEach(() => {
+  document.body.replaceChildren()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+})
+
+it('shows a candidate and posts their handle when picked', async () => {
+  const fetch = vi.fn(() => reply({claim}))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, identity},
+  })
+  await view.updateComplete
+  expect(view.renderRoot.textContent).toContain(person.name)
+  const posted = vi.fn()
+  view.addEventListener('identity:submitted', posted)
+  view.renderRoot.querySelector('.candidate md-filled-button').click()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain(
+      'It is waiting for confirmation'
+    )
+  )
+  expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/identity/claim')
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({person: 'P1'})
+  expect(posted.mock.calls[0][0].detail).toEqual({claim})
+})
+
+it('uses the signed-in person search and lets the user claim a result', async () => {
+  const apiGet = vi.fn(async () => ({data: [searchResult]}))
+  const fetch = vi.fn(() => reply({claim}))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, apiGet, identity: {...identity, candidates: []}},
+  })
+  await view.updateComplete
+  const picker = view.renderRoot.querySelector('grampsjs-form-select-object')
+  await picker.updateComplete
+  picker.renderRoot.querySelector('md-outlined-button').click()
+  const dialog = picker.renderRoot.querySelector(
+    'grampsjs-object-picker-dialog'
+  )
+  const field = dialog.renderRoot.querySelector('md-filled-text-field')
+  field.value = 'Aster'
+  field.dispatchEvent(new Event('input', {bubbles: true}))
+  await vi.waitFor(() => {
+    const url = new URL(
+      apiGet.mock.lastCall?.[0] || '/',
+      window.location.origin
+    )
+    expect(url.pathname).toBe('/api/search/')
+    expect(url.searchParams.get('type')).toBe('person')
+    expect(url.searchParams.get('query')).toContain('Aster')
+  })
+  const results = dialog.renderRoot.querySelector('grampsjs-search-result-list')
+  results.renderRoot.querySelector('md-list-item').click()
+  await view.updateComplete
+  expect(view.renderRoot.querySelector('#search-person').textContent).toBe(
+    person.name
+  )
+  view.renderRoot.querySelector('[aria-describedby="search-person"]').click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({person: 'P1'})
+})
+
+it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
+  const fetch = vi.fn(() => reply({item: item()}, 201))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, identity},
+  })
+  await view.updateComplete
+  const form = view.renderRoot.querySelector('form')
+  form.querySelector('grampsjs-form-select-object').dispatchEvent(
+    new CustomEvent('select-object:changed', {
+      detail: {objects: [searchResult]},
+    })
+  )
+  await view.updateComplete
+  form.elements.relation.value = 'widow'
+  form.elements.name.value = '  Reed Finch  '
+  form.elements.born.value = born
+  form.requestSubmit()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/identity/write-in')
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+    person: 'P1',
+    relation: 'widow',
+    name: 'Reed Finch',
+    ...(born ? {born: 1978} : {}),
+  })
+})
+
+it('offers identity once, lets the user skip, and keeps the account menu link', async () => {
+  const fetch = vi.fn(() => reply(identity))
+  vi.stubGlobal('fetch', fetch)
+  const app = {
+    appState: state,
+    _identityRequest: 0,
+    _identityKey: GrampsJs.prototype._identityKey,
+    _handleNav: vi.fn(),
+    _updateAppState(change) {
+      this.appState = {...this.appState, ...change}
+    },
+  }
+  await GrampsJs.prototype._loadIdentity.call(app, true)
+  expect(app._handleNav).toHaveBeenCalledWith({
+    detail: {path: 'identity', replace: true},
+  })
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: app.appState,
+  })
+  await view.updateComplete
+  view.addEventListener('identity:done', () => {
+    GrampsJs.prototype._leaveIdentity.call(app)
+    view.remove()
+  })
+  view.renderRoot.querySelector('#leave').click()
+  expect(app._handleNav).toHaveBeenLastCalledWith({
+    detail: {path: 'home', replace: true},
+  })
+  expect(document.querySelector('grampsjs-view-identity')).toBeNull()
+  app._handleNav.mockClear()
+  await GrampsJs.prototype._loadIdentity.call(app, true)
+  expect(app._handleNav).not.toHaveBeenCalled()
+  const settings = mount('grampsjs-settings-menu', {appState: app.appState})
+  await settings.updateComplete
+  expect(settings.renderRoot.querySelector('[href="/identity"]')).toBeTruthy()
+})
+
+it.each([{verified_link: true}, {claim}])(
+  'does not automatically prompt an account with identity status %j',
+  async status => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => reply({...identity, ...status}))
+    )
+    const app = {
+      appState: state,
+      _identityRequest: 0,
+      _identityKey: GrampsJs.prototype._identityKey,
+      _handleNav: vi.fn(),
+      _updateAppState: vi.fn(),
+    }
+    await GrampsJs.prototype._loadIdentity.call(app, true)
+    expect(app._handleNav).not.toHaveBeenCalled()
+  }
+)
+
+it('shows a saved write-in as pending only while its suggestion is open', async () => {
+  let proposalState = 'pending'
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(url =>
+      url.endsWith('/me/identity')
+        ? reply(identity)
+        : reply({item: item({state: proposalState})})
+    )
+  )
+  const app = {
+    appState: {...state, identity},
+    _identityRequest: 0,
+    _identityKey: GrampsJs.prototype._identityKey,
+    _updateAppState(change) {
+      this.appState = {...this.appState, ...change}
+    },
+  }
+  GrampsJs.prototype._identitySubmitted.call(app, {
+    detail: {writeInId: 'synthetic'},
+  })
+  await GrampsJs.prototype._loadIdentity.call(app)
+  expect(app.appState.identity.writeInPending).toBe(true)
+  proposalState = 'rejected'
+  await GrampsJs.prototype._loadIdentity.call(app)
+  expect(app.appState.identity.writeInPending).toBe(false)
+})
+
+it.each([200, 403])(
+  'shows person claim controls only when the API permits reads (%i)',
+  async status => {
+    const fetch = vi.fn(() => reply({claims: [claim]}, status))
+    vi.stubGlobal('fetch', fetch)
+    const list = mount('grampsjs-companion-claims', {handle: 'P1'})
+    await vi.waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        '/companion/api/people/P1/claims',
+        expect.objectContaining({
+          headers: {Authorization: 'Bearer synthetic-token'},
+        })
+      )
+    )
+    await vi.waitFor(() => {
+      expect(
+        Boolean(list.renderRoot.querySelector('grampsjs-companion-claim'))
+      ).toBe(status === 200)
+    })
+  }
+)
+
+it('requires a rejection note and sends confirm without a request body', async () => {
+  const fetch = vi.fn(url => {
+    if (url.includes('/people/'))
+      return reply({claims: [claim, {...claim, id: 'claim-2'}]})
+    return reply({
+      claim: {
+        ...claim,
+        state: url.endsWith('reject') ? 'rejected' : 'confirmed',
+      },
+    })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const list = mount('grampsjs-companion-claims', {handle: 'P1'})
+  await vi.waitFor(() =>
+    expect(
+      list.renderRoot.querySelectorAll('grampsjs-companion-claim')
+    ).toHaveLength(2)
+  )
+  const [reject, confirm] = list.renderRoot.querySelectorAll(
+    'grampsjs-companion-claim'
+  )
+  reject.renderRoot.querySelector('#reject').click()
+  await reject.updateComplete
+  const form = reject.renderRoot.querySelector('form')
+  form.elements.note.value = '  '
+  form.requestSubmit()
+  expect(fetch).toHaveBeenCalledOnce()
+  form.elements.note.value = '  Different branch  '
+  form.requestSubmit()
+  confirm.renderRoot.querySelector('#confirm').click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  expect(fetch.mock.calls[1][0]).toBe('/companion/api/claims/claim-1/reject')
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+    note: 'Different branch',
+  })
+  expect(fetch.mock.calls[2][0]).toBe('/companion/api/claims/claim-2/confirm')
+  expect(fetch.mock.calls[2][1].body).toBeUndefined()
+})
+
+it('renders the shared claim controls for an identity item in the review queue', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/me')
+      ? reply({role: 3})
+      : reply({
+          counts: {relatives: 1, candidates: 0, parked: 0, finished: 0},
+          items: [
+            item({kind: 'identity', id: claim.id, agreements: undefined}),
+          ],
+        })
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-review', {
+    active: true,
+    appState: {...state, permissions: {canEdit: true}},
+  })
+  await vi.waitFor(() =>
+    expect(view.renderRoot.querySelector('.queue-row')).toBeTruthy()
+  )
+  view.renderRoot.querySelector('.queue-row').click()
+  await view.updateComplete
+  const controls = view.renderRoot.querySelector('grampsjs-companion-claim')
+  expect(controls.claim.id).toBe(claim.id)
+  expect(controls.renderRoot.querySelector('#confirm')).toBeTruthy()
+  expect(controls.renderRoot.querySelector('#reject')).toBeTruthy()
+  expect(fetch.mock.calls.some(([url]) => url.includes('/items/'))).toBe(false)
+})

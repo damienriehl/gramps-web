@@ -114,6 +114,13 @@ class GrampsjsSettingsMenu extends GrampsjsAppStateMixin(LitElement) {
           menu-corner="end-end"
         >
           ${menuItems.map(menuItem => this._menuItem(...menuItem))}
+          ${this.appState.identity?.verified_link === false
+            ? this._menuItem(
+                'Find yourself in the tree',
+                '/identity',
+                mdiAccountCircleOutline
+              )
+            : ''}
           ${this._renderAccountItem()}
           <md-divider inset role="separator" tabindex="-1"></md-divider>
           <md-menu-item

@@ -23,6 +23,7 @@ import './GrampsjsEditGender.js'
 import './GrampsjsPersonRelationship.js'
 import './GrampsjsFormExternalSearch.js'
 import {companionFact} from './GrampsjsCompanionOverlays.js'
+import './GrampsjsCompanionClaims.js'
 import './GrampsjsCompanionSuggest.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
 import {personProfileName} from '../personName.js'
@@ -208,6 +209,12 @@ export class GrampsjsPerson extends GrampsjsObject {
         ></grampsjs-edit-gender>
         ${this._displayName()}
       </h2>
+      ${this.companionEnabled && !this.edit && !this.preview
+        ? html`<grampsjs-companion-claims
+            .appState=${this.appState}
+            .handle=${this.data.handle}
+          ></grampsjs-companion-claims>`
+        : ''}
       ${this._renderCompanionFact('name')} ${this._renderBirth()}
       ${this._renderCompanionFact('birth')} ${this._renderDeath()}
       ${this._renderCompanionFact('death')} ${this._renderRelation()}

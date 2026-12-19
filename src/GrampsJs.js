@@ -33,6 +33,7 @@ import {
 } from './util.js'
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
+import {companionItemPath, companionRequest} from './companionApi.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {
@@ -130,6 +131,7 @@ export class GrampsJs extends LitElement {
     this._shortcutPressed = ''
     this._firstRunToken = ''
     this._invitationToken = ''
+    this._identityRequest = 0
     this._loadingStrings = false
     this._stringsRequestedLang = null
     this._stringsFailed = false
@@ -600,6 +602,9 @@ export class GrampsJs extends LitElement {
               .page="${this.appState.path.page}"
               .pageId="${this.appState.path.pageId}"
               .pageId2="${this.appState.path.pageId2}"
+              @identity:submitted=${this._identitySubmitted}
+              @identity:done=${this._leaveIdentity}
+              @identity:retry=${() => this._loadIdentity()}
             >
             </grampsjs-pages>
           </main>
@@ -950,6 +955,7 @@ export class GrampsJs extends LitElement {
     this.loadingState = LOADING_STATE_READY
     this.progress = false
     this.setPermissions()
+    this._loadIdentity(true)
     this._loadTreeConfig()
     this.appState.loadActiveTasks()
     // The history endpoints require ViewPrivate.
@@ -1038,6 +1044,19 @@ export class GrampsJs extends LitElement {
       this._updateAppState({path: {page: 'home', pageId: '', pageId2: ''}})
     } else {
       const [page, pageId, pageId2] = path.slice(1).split('/')
+      if (page === 'identity' && this.appState.path.page !== 'identity') {
+        const previous = this.appState.path
+        this._identityReturnPath = [
+          previous.page,
+          previous.pageId,
+          previous.pageId2,
+        ]
+          .filter(Boolean)
+          .join('/')
+        if (this._metadataConfirmed && this.appState.identity !== undefined) {
+          this._loadIdentity()
+        }
+      }
       this._updateAppState({
         path: {page, pageId: pageId ?? '', pageId2: pageId2 ?? ''},
       })
@@ -1058,6 +1077,85 @@ export class GrampsJs extends LitElement {
         ? `/person/${encodeURIComponent(person.gramps_id)}`
         : '/'
     )
+  }
+
+  _identityKey() {
+    const {tree, sub} = this.appState.auth.claims
+    return sub ? `grampsjs:identity:${JSON.stringify([tree, sub])}` : null
+  }
+
+  async _loadIdentity(offer = false) {
+    const request = ++this._identityRequest
+    const key = this._identityKey()
+    this._identityAccount = key
+    if (!key) return
+    const isCurrent = () =>
+      request === this._identityRequest && key === this._identityKey()
+    let identity
+    try {
+      identity = await companionRequest(this.appState.auth, '/me/identity')
+    } catch {
+      identity = null
+    }
+    if (!isCurrent()) return
+    const remembered = localStorage.getItem(key)
+    const eligible = identity?.verified_link === false && !identity.claim
+    let writeInPending = eligible && !!remembered?.startsWith('write-in:')
+    if (writeInPending) {
+      // Write-ins live in the suggestion journal rather than /me/identity.
+      const id = remembered.slice('write-in:'.length)
+      try {
+        const {item} = await companionRequest(
+          this.appState.auth,
+          companionItemPath(id)
+        )
+        writeInPending = ['pending', 'tentative', 'validated'].includes(
+          item.state
+        )
+      } catch {
+        // Keep the saved pending state until the journal can be read again.
+      }
+    }
+    if (!isCurrent()) return
+    if (
+      offer &&
+      eligible &&
+      !remembered &&
+      !['identity', 'invite'].includes(this.appState.path?.page)
+    ) {
+      localStorage.setItem(key, 'seen')
+      this._handleNav({detail: {path: 'identity', replace: true}})
+    } else if (
+      eligible &&
+      this.appState.path?.page === 'identity' &&
+      !remembered
+    ) {
+      localStorage.setItem(key, 'seen')
+    }
+    this._updateAppState({
+      identity: identity && {
+        ...identity,
+        writeInPending,
+      },
+    })
+  }
+
+  _identitySubmitted({detail: {claim, writeInId}}) {
+    const key = this._identityKey()
+    if (!key) return
+    this._identityRequest += 1
+    if (writeInId) localStorage.setItem(key, `write-in:${writeInId}`)
+    this._updateAppState({
+      identity: {...this.appState.identity, claim, writeInPending: !!writeInId},
+    })
+  }
+
+  _leaveIdentity() {
+    const key = this._identityKey()
+    if (key && !localStorage.getItem(key)) localStorage.setItem(key, 'seen')
+    this._handleNav({
+      detail: {path: this._identityReturnPath || 'home', replace: true},
+    })
   }
 
   _updateTitle() {
@@ -1294,7 +1392,10 @@ export class GrampsJs extends LitElement {
   _handleLogout(e) {
     this._historyPoller.stop()
     this._linkedPersonGeneration += 1
-    this._updateAppState({linkedPerson: null})
+    this._identityRequest += 1
+    this._identityAccount = null
+    this._identityReturnPath = ''
+    this._updateAppState({linkedPerson: null, identity: undefined})
     this._metadataConfirmed = false
     // On an OIDC logout the browser is about to leave for the identity
     // provider; showing the login view here would re-enter the OIDC flow
@@ -1334,6 +1435,14 @@ export class GrampsJs extends LitElement {
     }
     if (e?.key === 'grampsjs_tree_config') {
       this._handleTreeConfig()
+    }
+    if (
+      e?.key === 'access_token' &&
+      this._metadataConfirmed &&
+      this._identityKey() !== this._identityAccount
+    ) {
+      this._updateAppState({identity: undefined})
+      this._loadIdentity(true)
     }
     this._handleSettings()
   }
