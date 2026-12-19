@@ -23,6 +23,8 @@ import {
   mdiBookmark,
   mdiBookmarkOutline,
   mdiFormatListChecks,
+  mdiClipboardCheckOutline,
+  mdiClipboardCheck,
   mdiDownload,
   mdiDownloadOutline,
   mdiFileExport,
@@ -47,6 +49,7 @@ import './GrampsjsTooltip.js'
 const GROUPS = [
   [
     {id: 'home', href: '/', pages: ['home'], label: 'Home'},
+    {id: 'review', href: '/review', pages: ['review'], label: 'Review queue'},
     {id: 'blog', href: '/blog', pages: ['blog'], label: 'Blog'},
     {id: 'tree', href: '/tree', pages: ['tree'], label: 'Family Tree'},
     {
@@ -94,6 +97,7 @@ const GROUPS = [
 // [outline, filled] icons; a single one where MDI has no outline variant
 const ICONS = {
   home: [mdiHomeOutline, mdiHome],
+  review: [mdiClipboardCheckOutline, mdiClipboardCheck],
   blog: [mdiRss],
   tree: [mdiFamilyTree],
   timeline: [mdiTimelineOutline, mdiTimeline],
@@ -159,6 +163,10 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
           --md-focus-ring-shape: 8px;
         }
 
+        #nav-review {
+          min-height: 44px;
+        }
+
         a grampsjs-icon {
           flex: 0 0 auto;
           color: var(--md-sys-color-on-surface-variant);
@@ -220,6 +228,7 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
   _isShown(id) {
     if (id === 'dna') return !this.appState.frontendConfig.hideDNALink
     if (id === 'chat') return this.canUseChat
+    if (id === 'review') return this.appState.permissions.canEdit
     if (id === 'revisions') return this.appState.permissions.canViewPrivate
     return true
   }

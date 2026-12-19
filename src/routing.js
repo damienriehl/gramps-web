@@ -92,6 +92,7 @@ export const OBJECT_PAGES = new Set([
 // Map from route name to translatable title string
 export const PAGE_TITLES = {
   home: 'Home',
+  review: 'Review queue',
   blog: 'Blog',
   people: 'People',
   families: 'Families',
