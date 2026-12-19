@@ -1,4 +1,5 @@
 import {html, css} from 'lit'
+import {keyed} from 'lit/directives/keyed.js'
 import '@material/web/button/filled-tonal-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/iconbutton/filled-tonal-icon-button.js'
@@ -21,6 +22,8 @@ import './GrampsjsImg.js'
 import './GrampsjsEditGender.js'
 import './GrampsjsPersonRelationship.js'
 import './GrampsjsFormExternalSearch.js'
+import {companionFact} from './GrampsjsCompanionOverlays.js'
+import './GrampsjsCompanionSuggest.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
 import {personProfileName} from '../personName.js'
 
@@ -110,6 +113,9 @@ export class GrampsjsPerson extends GrampsjsObject {
     return {
       homePersonDetails: {type: Object},
       timelineData: {type: Array},
+      companionItems: {attribute: false},
+      companionEnabled: {type: Boolean},
+      companionUnavailable: {type: Boolean},
       _showFamilyEvents: {type: Boolean},
       _showRelatedEvents: {type: Boolean},
     }
@@ -123,6 +129,9 @@ export class GrampsjsPerson extends GrampsjsObject {
     this._objectIcon = objectIconPath.person
     this._showReferences = false
     this.timelineData = []
+    this.companionItems = []
+    this.companionEnabled = false
+    this.companionUnavailable = false
     this._showFamilyEvents = false
     this._showRelatedEvents = false
   }
@@ -199,9 +208,58 @@ export class GrampsjsPerson extends GrampsjsObject {
         ></grampsjs-edit-gender>
         ${this._displayName()}
       </h2>
-      ${this._renderBirth()} ${this._renderDeath()} ${this._renderRelation()}
+      ${this._renderCompanionFact('name')} ${this._renderBirth()}
+      ${this._renderCompanionFact('birth')} ${this._renderDeath()}
+      ${this._renderCompanionFact('death')} ${this._renderRelation()}
+      ${!this._hasRelationshipSection
+        ? this._renderCompanionRelationships()
+        : ''}
+      ${this.companionUnavailable
+        ? html`<p role="status">
+            ${this._('Could not load open suggestions.')}
+          </p>`
+        : ''}
+      ${this.companionEnabled &&
+      !this.edit &&
+      !this.appState.permissions.canEdit
+        ? keyed(
+            this.data.handle,
+            html`<grampsjs-companion-suggest
+              .appState=${this.appState}
+              .person=${this.data}
+            ></grampsjs-companion-suggest>`
+          )
+        : ''}
       ${this.preview ? '' : this._renderButtons()}
     `
+  }
+
+  get _hasRelationshipSection() {
+    return (
+      (this.data.family_list?.length ?? 0) +
+        (this.data.parent_family_list?.length ?? 0) >
+      0
+    )
+  }
+
+  _renderCompanionFact(fact) {
+    if (!this.companionEnabled || this.edit) return ''
+    const items = this.companionItems.filter(
+      item => companionFact(item) === fact
+    )
+    return keyed(
+      this.data.handle,
+      html`<grampsjs-companion-overlays
+        data-fact=${fact}
+        .appState=${this.appState}
+        .items=${items}
+      ></grampsjs-companion-overlays>`
+    )
+  }
+
+  _renderCompanionRelationships() {
+    return html`${this._renderCompanionFact('marriage')}
+    ${this._renderCompanionFact('children')}`
   }
 
   _displayName() {
@@ -503,6 +561,10 @@ export class GrampsjsPerson extends GrampsjsObject {
   }
 
   renderSectionContent(sectionKey) {
+    if (sectionKey === 'relationships') {
+      return html`${super.renderSectionContent(sectionKey)}
+      ${this._renderCompanionRelationships()}`
+    }
     if (sectionKey !== 'events' || this.edit) {
       return super.renderSectionContent(sectionKey)
     }

@@ -40,6 +40,8 @@ import {
 import {fireEvent, isKeyEventInInput} from '../util.js'
 import {chartTransitionDuration, formatChartName} from '../charts/util.js'
 import {renderPersonAvatar} from '../components/personListUtils.js'
+import {CompanionPersonItems} from '../companionPersonItems.js'
+import '../components/GrampsjsCompanionOverlays.js'
 import {iconButtonColorStyles, listAvatarStyles} from '../SharedStyles.js'
 import {
   chartFanIconPath,
@@ -273,6 +275,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   constructor() {
     super()
     this.grampsId = ''
+    this._companionItems = new CompanionPersonItems(this)
     this._history = this.grampsId ? [this.grampsId] : []
     this._backTo = undefined
     this._currentTabId = getTreeViewTabIndex(DEFAULT_TREE_VIEW)
@@ -359,6 +362,11 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (selected) {
       this._selectedPerson = selected
     }
+    const handle =
+      this._selectedPerson?.gramps_id === this.grampsId
+        ? this._selectedPerson?.handle
+        : ''
+    this._companionItems.sync(handle, this.appState.auth, changed.has('active'))
     // People fetched for another chart are not passed to a new chart
     if (this.chart !== this._dataChart) {
       this._dataChart = this.chart
@@ -465,6 +473,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         </div>
         ${this.renderSelectedPerson()}
       </div>
+      ${this._renderCompanionItems()}
       ${editable && this.appState.permissions.canEdit && !this._editMode
         ? this.renderFab()
         : ''}
@@ -474,6 +483,23 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           ></grampsjs-tree-chart-add-person>`
         : ''}
     `
+  }
+
+  _renderCompanionItems() {
+    if (!this._selectedPerson?.handle) return ''
+    return keyed(
+      this._selectedPerson.handle,
+      html`<grampsjs-companion-overlays
+        .appState=${this.appState}
+        .items=${this._companionItems.items}
+        @companion:item-updated=${this._onCompanionItem}
+        @companion:item-conflict=${this._onCompanionItem}
+      ></grampsjs-companion-overlays>`
+    )
+  }
+
+  _onCompanionItem(event) {
+    this._companionItems.apply(event.detail.item)
   }
 
   _handleTabChange(e) {

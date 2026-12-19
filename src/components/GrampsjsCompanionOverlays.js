@@ -1,0 +1,190 @@
+import {css, html, LitElement} from 'lit'
+import {repeat} from 'lit/directives/repeat.js'
+import '@material/web/dialog/dialog.js'
+import '@material/web/button/text-button.js'
+
+import {
+  companionKind,
+  companionStyles,
+  renderCompanionState,
+} from '../companionDisplay.js'
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import './GrampsjsCompanionActions.js'
+import './GrampsjsCompanionItem.js'
+
+const voting = ['agree', 'take_back']
+
+export function companionFact(item) {
+  const [field] = item.field.toLowerCase().split('.')
+  if (field === 'name') return 'name'
+  if (['died', 'death'].includes(field) || item.kind === 'death') return 'death'
+  if (['spouse', 'marriage'].includes(field) || item.kind === 'marriage')
+    return 'marriage'
+  if (field === 'children' || ['birth', 'adoption'].includes(item.kind))
+    return 'children'
+  if (['born', 'birth'].includes(field)) return 'birth'
+  return 'name'
+}
+
+const factLabels = {
+  name: 'Name',
+  death: 'Death',
+  birth: 'Birth',
+  children: 'Children',
+  marriage: 'Marriage',
+}
+
+class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
+  static properties = {
+    items: {attribute: false},
+    _reviewId: {state: true},
+    _conflict: {state: true},
+  }
+
+  static styles = [
+    companionStyles,
+    css`
+      :host {
+        display: block;
+      }
+      ul {
+        list-style: none;
+        padding: 0;
+        margin: 4px 0 10px;
+      }
+      li {
+        padding: 8px 10px;
+        margin-bottom: 4px;
+        border-inline-start: 3px solid var(--companion-accent);
+        background: var(--companion-surface);
+        overflow-wrap: anywhere;
+      }
+      p {
+        margin: 4px 0;
+      }
+      .controls {
+        display: flex;
+        align-items: start;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      md-dialog {
+        --md-dialog-container-max-inline-size: min(960px, calc(100vw - 24px));
+        --md-dialog-container-min-inline-size: min(640px, calc(100vw - 24px));
+      }
+    `,
+  ]
+
+  constructor() {
+    super()
+    this.items = []
+    this._reviewId = ''
+    this._conflict = null
+  }
+
+  render() {
+    if (!this.items.length && !this._reviewId) return ''
+    return html`
+      ${this.items.length
+        ? html` <ul aria-label=${this._('Open suggestions')}>
+            ${repeat(
+              this.items,
+              item => item.id,
+              item => this._renderOverlay(item)
+            )}
+          </ul>`
+        : ''}
+      ${this._reviewId
+        ? html`
+            <md-dialog open @closed=${this._closeReview}>
+              <div slot="headline">${this._('Review change')}</div>
+              <div slot="content">
+                <grampsjs-companion-item
+                  .appState=${this.appState}
+                  .itemId=${this._reviewId}
+                ></grampsjs-companion-item>
+              </div>
+              <div slot="actions">
+                <md-text-button @click=${this._dismissReview}
+                  >${this._('Close')}</md-text-button
+                >
+              </div>
+            </md-dialog>
+          `
+        : ''}
+    `
+  }
+
+  _renderOverlay(item) {
+    const conflict = this._conflict?.id === item.id ? this._conflict : null
+    const canVote = item.actions.some(action => voting.includes(action))
+    return html`
+      <li>
+        <p>
+          <strong
+            >${this._(
+              factLabels[companionFact(item)] ?? companionKind(item.kind)
+            )}</strong
+          >
+          ${renderCompanionState(item, this._.bind(this))}
+        </p>
+        <p>
+          ${item.proposed} · ${this._('Suggested by %s', item.author.username)}
+        </p>
+        ${conflict
+          ? html`<p role="alert">
+              ${this._('Revision %s', conflict.revision)} · ${conflict.current}
+              · ${this._('Review the current value and decide again.')}
+            </p>`
+          : ''}
+        <div class="controls">
+          ${canVote
+            ? html`
+                <grampsjs-companion-actions
+                  .item=${item}
+                  .allowed=${voting}
+                  .appState=${this.appState}
+                  @companion:item-updated=${this._clearConflict}
+                  @companion:item-conflict=${this._showConflict}
+                ></grampsjs-companion-actions>
+              `
+            : ''}
+          ${this.appState.permissions.canEdit
+            ? html`
+                <md-text-button
+                  @click=${event =>
+                    this._openReview(item.id, event.currentTarget)}
+                >
+                  ${this._('Open review')}
+                </md-text-button>
+              `
+            : ''}
+        </div>
+      </li>
+    `
+  }
+
+  _openReview(id, trigger) {
+    this._trigger = trigger
+    this._reviewId = id
+  }
+
+  _dismissReview() {
+    this.renderRoot.querySelector('md-dialog')?.close()
+  }
+
+  _closeReview() {
+    this._reviewId = ''
+    this._trigger?.focus()
+  }
+
+  _showConflict(event) {
+    this._conflict = event.detail.item
+  }
+
+  _clearConflict() {
+    this._conflict = null
+  }
+}
+
+customElements.define('grampsjs-companion-overlays', GrampsjsCompanionOverlays)

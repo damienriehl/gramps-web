@@ -2,6 +2,7 @@ import {html} from 'lit'
 
 import {GrampsjsViewObject} from './GrampsjsViewObject.js'
 import {fireEvent} from '../util.js'
+import {CompanionPersonItems} from '../companionPersonItems.js'
 import '../components/GrampsjsPerson.js'
 
 export class GrampsjsViewPerson extends GrampsjsViewObject {
@@ -17,6 +18,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     super()
     this.homePersonDetails = {}
     this._className = 'person'
+    this._companionItems = new CompanionPersonItems(this)
     this._timelineData = []
     this._timelineLoading = false
     this._boundHandleTimelineNeeded = this._handleTimelineNeeded.bind(this)
@@ -73,6 +75,24 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     }&profile=all&backlinks=true&extend=all&precision=1`
   }
 
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    const handle =
+      this._data?.gramps_id === this.grampsId ? this._data.handle : ''
+    this._companionItems.sync(handle, this.appState.auth, changed.has('active'))
+  }
+
+  _onCompanionItem(event) {
+    const {item} = event.detail
+    this._companionItems.apply(item)
+    if (
+      event.type === 'companion:item-updated' &&
+      ['applied', 'validated', 'reversed'].includes(item.state)
+    ) {
+      this._updateData(false)
+    }
+  }
+
   renderElement() {
     return html`
       <grampsjs-person
@@ -81,6 +101,11 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         .actions="${this.renderActions()}"
         .homePersonDetails=${this.homePersonDetails}
         .timelineData=${this._timelineData}
+        .companionItems=${this._companionItems.items}
+        .companionUnavailable=${!!this._companionItems.error}
+        .companionEnabled=${!!this.appState.auth}
+        @companion:item-updated=${this._onCompanionItem}
+        @companion:item-conflict=${this._onCompanionItem}
         ?edit="${this.edit}"
         ?canEdit="${this.canEdit}"
       ></grampsjs-person>
