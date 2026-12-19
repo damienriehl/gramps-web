@@ -9,6 +9,22 @@ export class GrampsjsUpdateAvailable extends PwaUpdateAvailable {
     this.shadowRoot.innerHTML = ''
   }
 
+  // The first service worker claims the page with no update behind it. The
+  // parent reloads on every controllerchange, and that reload drops state the
+  // page took from its URL, such as the invitation token in the /invite
+  // fragment. Skip the reload for that first claim only.
+  connectedCallback() {
+    if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) {
+      this._refreshing = true
+      navigator.serviceWorker.addEventListener(
+        'controllerchange',
+        () => setTimeout(() => (this._refreshing = false)),
+        {once: true}
+      )
+    }
+    return super.connectedCallback()
+  }
+
   // Use a fresh registration instead of the stored _newWorker reference, which
   // can be stale if the component rendered before the waiting worker arrived.
   async applyUpdate() {
