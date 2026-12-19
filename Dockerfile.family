@@ -1,12 +1,43 @@
+# syntax=docker/dockerfile:1
+
 # Build the frontend first with npm ci && npm run build.
+# Overlay one API fork patch (emails.py and locales) on API v3.27.0.
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
+
+ARG API_PATCH_REV=c05174c
+
+FROM debian:trixie-slim AS api-patch
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gettext \
+    && rm -rf /var/lib/apt/lists/*
+
+# BuildKit needs the full SHA for the Git ref and accepts a short checksum.
+ARG API_PATCH_REF=c05174c211324d8b3653de3f2408aeaa7fe27e30
+ARG API_PATCH_REV
+ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
+
+WORKDIR /apisrc/gramps_webapi
+RUN set -eu; \
+    mkdir -p /api-overlay/api /api-overlay/locale; \
+    cp api/emails.py /api-overlay/api/; \
+    cp locale/gramps-webapi.pot /api-overlay/locale/; \
+    for lang in bg cs de es fr hr it ja nl pt_BR pt_PT ru sk sv; do \
+        messages="locale/$lang/LC_MESSAGES"; \
+        mkdir -p "/api-overlay/$messages"; \
+        cp "$messages/gramps-webapi.po" "/api-overlay/$messages/"; \
+        msgfmt --check -o "/api-overlay/$messages/gramps-webapi.mo" "$messages/gramps-webapi.po"; \
+    done
+
 FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62
 
 RUN find /app/static -mindepth 1 -delete
 COPY dist /app/static
+COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
 
 ARG GIT_REVISION
 ARG FAMILY_VERSION
+ARG API_PATCH_REV
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
+      org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \
       org.opencontainers.image.version="${FAMILY_VERSION}"
