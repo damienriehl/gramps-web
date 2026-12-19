@@ -24,113 +24,117 @@ const checkMarks = {
 const confidence = ['Very Low', 'Low', 'Normal', 'High', 'Very High']
 
 class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
-  static properties = {
-    itemId: {type: String, attribute: 'item-id'},
-    _detail: {state: true},
-    _error: {state: true},
-    _stale: {state: true},
+  static get properties() {
+    return {
+      itemId: {type: String, attribute: 'item-id'},
+      _detail: {state: true},
+      _error: {state: true},
+      _stale: {state: true},
+    }
   }
 
-  static styles = [
-    companionStyles,
-    css`
-      :host {
-        display: block;
-        min-width: 0;
-        overflow-wrap: anywhere;
-      }
-      .item-layout {
-        display: grid;
-        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-        grid-template-rows: auto 1fr;
-        grid-template-areas: 'change family' 'change checks';
-        gap: 16px 24px;
-        align-items: start;
-      }
-      .change {
-        grid-area: change;
-      }
-      .checks {
-        grid-area: checks;
-      }
-      grampsjs-companion-family {
-        grid-area: family;
-      }
-      h2,
-      h3 {
-        margin: 0 0 10px;
-      }
-      .meta {
-        color: var(--companion-muted);
-      }
-      .comparison,
-      .evidence {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-      .comparison div {
-        border: 1px solid var(--companion-border);
-        background: var(--companion-surface);
-        padding: 10px 12px;
-        border-radius: 6px;
-      }
-      .comparison .proposed {
-        background: var(--grampsjs-color-revision-added-background-green);
-      }
-      dt {
-        color: var(--companion-muted);
-        font-size: 0.875em;
-        margin-bottom: 4px;
-      }
-      dd {
-        margin: 0;
-        white-space: pre-wrap;
-      }
-      .conflict {
-        padding: 10px 12px;
-        border-inline-start: 4px solid var(--md-sys-color-error);
-        background: var(--md-sys-color-error-container);
-        color: var(--md-sys-color-on-error-container);
-      }
-      .dots {
-        color: var(--companion-accent);
-        letter-spacing: 4px;
-      }
-      .checks ul,
-      .notes ul {
-        list-style: none;
-        padding: 0;
-        margin: 0;
-      }
-      .notes {
-        margin-bottom: 16px;
-      }
-      li {
-        padding-block: 6px;
-        border-bottom: 1px solid var(--companion-border);
-      }
-      .checks li {
-        display: grid;
-        grid-template-columns: 1.4em minmax(0, 1fr);
-        gap: 4px;
-      }
-      .mark {
-        font-weight: bold;
-        color: var(--companion-accent);
-      }
-      .mark[data-status='warning'] {
-        color: var(--md-sys-color-error);
-      }
-      @media (max-width: 900px) {
-        .item-layout {
-          grid-template-columns: minmax(0, 1fr);
-          grid-template-rows: auto;
-          grid-template-areas: 'change' 'checks' 'family';
+  static get styles() {
+    return [
+      companionStyles,
+      css`
+        :host {
+          display: block;
+          min-width: 0;
+          overflow-wrap: anywhere;
         }
-      }
-    `,
-  ]
+        .item-layout {
+          display: grid;
+          grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+          grid-template-rows: auto 1fr;
+          grid-template-areas: 'change family' 'change checks';
+          gap: 16px 24px;
+          align-items: start;
+        }
+        .change {
+          grid-area: change;
+        }
+        .checks {
+          grid-area: checks;
+        }
+        grampsjs-companion-family {
+          grid-area: family;
+        }
+        h2,
+        h3 {
+          margin: 0 0 10px;
+        }
+        .meta {
+          color: var(--companion-muted);
+        }
+        .comparison,
+        .evidence {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px;
+        }
+        .comparison div {
+          border: 1px solid var(--companion-border);
+          background: var(--companion-surface);
+          padding: 10px 12px;
+          border-radius: 6px;
+        }
+        .comparison .proposed {
+          background: var(--grampsjs-color-revision-added-background-green);
+        }
+        dt {
+          color: var(--companion-muted);
+          font-size: 0.875em;
+          margin-bottom: 4px;
+        }
+        dd {
+          margin: 0;
+          white-space: pre-wrap;
+        }
+        .conflict {
+          padding: 10px 12px;
+          border-inline-start: 4px solid var(--md-sys-color-error);
+          background: var(--md-sys-color-error-container);
+          color: var(--md-sys-color-on-error-container);
+        }
+        .dots {
+          color: var(--companion-accent);
+          letter-spacing: 4px;
+        }
+        .checks ul,
+        .notes ul {
+          list-style: none;
+          padding: 0;
+          margin: 0;
+        }
+        .notes {
+          margin-bottom: 16px;
+        }
+        li {
+          padding-block: 6px;
+          border-bottom: 1px solid var(--companion-border);
+        }
+        .checks li {
+          display: grid;
+          grid-template-columns: 1.4em minmax(0, 1fr);
+          gap: 4px;
+        }
+        .mark {
+          font-weight: bold;
+          color: var(--companion-accent);
+        }
+        .mark[data-status='warning'] {
+          color: var(--md-sys-color-error);
+        }
+        @media (max-width: 900px) {
+          .item-layout {
+            grid-template-columns: minmax(0, 1fr);
+            grid-template-rows: auto;
+            grid-template-areas: 'change' 'checks' 'family';
+          }
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()

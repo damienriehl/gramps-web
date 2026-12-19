@@ -21,45 +21,49 @@ const relations = {
 }
 
 class GrampsjsViewIdentity extends GrampsjsView {
-  static styles = [
-    companionOnboardingStyles,
-    css`
-      .candidates {
-        display: grid;
-        gap: 8px;
-        margin-block: 0 20px;
-        padding: 0;
-        list-style: none;
-      }
+  static get styles() {
+    return [
+      companionOnboardingStyles,
+      css`
+        .candidates {
+          display: grid;
+          gap: 8px;
+          margin-block: 0 20px;
+          padding: 0;
+          list-style: none;
+        }
 
-      .candidate {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 8px 12px;
-        border: 1px solid var(--md-sys-color-outline-variant);
-        border-radius: 4px;
-      }
+        .candidate {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 8px 12px;
+          border: 1px solid var(--md-sys-color-outline-variant);
+          border-radius: 4px;
+        }
 
-      section {
-        margin-block: 20px;
-      }
+        section {
+          margin-block: 20px;
+        }
 
-      grampsjs-form-select-object {
-        --md-outlined-button-container-height: 44px;
-        --md-filled-text-field-input-text-size: 16px;
-      }
-    `,
-  ]
+        grampsjs-form-select-object {
+          --md-outlined-button-container-height: 44px;
+          --md-filled-text-field-input-text-size: 16px;
+        }
+      `,
+    ]
+  }
 
-  static properties = {
-    _matchedPerson: {state: true},
-    _relative: {state: true},
-    _busy: {state: true},
-    _submitted: {state: true},
-    _submitError: {state: true},
+  static get properties() {
+    return {
+      _matchedPerson: {state: true},
+      _relative: {state: true},
+      _busy: {state: true},
+      _submitted: {state: true},
+      _submitError: {state: true},
+    }
   }
 
   firstUpdated() {

@@ -28,65 +28,69 @@ const kindLabels = {
 const factLabels = {birth: 'Birth', death: 'Death', marriage: 'Marriage'}
 
 class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
-  static properties = {
-    person: {attribute: false},
-    _open: {state: true},
-    _kind: {state: true},
-    _target: {state: true},
-    _spouseMode: {state: true},
-    _spouse: {state: true},
-    _place: {state: true},
-    _busy: {state: true},
-    _error: {state: true},
-    _result: {state: true},
+  static get properties() {
+    return {
+      person: {attribute: false},
+      _open: {state: true},
+      _kind: {state: true},
+      _target: {state: true},
+      _spouseMode: {state: true},
+      _spouse: {state: true},
+      _place: {state: true},
+      _busy: {state: true},
+      _error: {state: true},
+      _result: {state: true},
+    }
   }
 
-  static styles = [
-    companionStyles,
-    css`
-      :host {
-        display: block;
-        margin-block: 8px;
-      }
-      form {
-        display: grid;
-        gap: 10px;
-        margin-block: 8px;
-        padding: 12px;
-        max-width: 42rem;
-        border: 1px solid var(--companion-border);
-        border-radius: 8px;
-        background: var(--companion-surface);
-      }
-      .controls {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        align-items: center;
-      }
-      .adopted {
-        display: flex;
-        align-items: center;
-        min-height: 44px;
-      }
-      md-checkbox {
-        width: 44px;
-        height: 44px;
-      }
-      md-outlined-select,
-      md-outlined-text-field {
-        width: 100%;
-        min-width: 0;
-      }
-      grampsjs-form-select-object {
-        --md-outlined-button-container-height: 44px;
-      }
-      [role='alert'] {
-        color: var(--md-sys-color-error);
-        margin: 0;
-      }
-    `,
-  ]
+  static get styles() {
+    return [
+      companionStyles,
+      css`
+        :host {
+          display: block;
+          margin-block: 8px;
+        }
+        form {
+          display: grid;
+          gap: 10px;
+          margin-block: 8px;
+          padding: 12px;
+          max-width: 42rem;
+          border: 1px solid var(--companion-border);
+          border-radius: 8px;
+          background: var(--companion-surface);
+        }
+        .controls {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          align-items: center;
+        }
+        .adopted {
+          display: flex;
+          align-items: center;
+          min-height: 44px;
+        }
+        md-checkbox {
+          width: 44px;
+          height: 44px;
+        }
+        md-outlined-select,
+        md-outlined-text-field {
+          width: 100%;
+          min-width: 0;
+        }
+        grampsjs-form-select-object {
+          --md-outlined-button-container-height: 44px;
+        }
+        [role='alert'] {
+          color: var(--md-sys-color-error);
+          margin: 0;
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()

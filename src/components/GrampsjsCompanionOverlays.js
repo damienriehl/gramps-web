@@ -35,45 +35,49 @@ const factLabels = {
 }
 
 class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
-  static properties = {
-    items: {attribute: false},
-    _reviewId: {state: true},
-    _conflict: {state: true},
+  static get properties() {
+    return {
+      items: {attribute: false},
+      _reviewId: {state: true},
+      _conflict: {state: true},
+    }
   }
 
-  static styles = [
-    companionStyles,
-    css`
-      :host {
-        display: block;
-      }
-      ul {
-        list-style: none;
-        padding: 0;
-        margin: 4px 0 10px;
-      }
-      li {
-        padding: 8px 10px;
-        margin-bottom: 4px;
-        border-inline-start: 3px solid var(--companion-accent);
-        background: var(--companion-surface);
-        overflow-wrap: anywhere;
-      }
-      p {
-        margin: 4px 0;
-      }
-      .controls {
-        display: flex;
-        align-items: start;
-        flex-wrap: wrap;
-        gap: 6px;
-      }
-      md-dialog {
-        --md-dialog-container-max-inline-size: min(960px, calc(100vw - 24px));
-        --md-dialog-container-min-inline-size: min(640px, calc(100vw - 24px));
-      }
-    `,
-  ]
+  static get styles() {
+    return [
+      companionStyles,
+      css`
+        :host {
+          display: block;
+        }
+        ul {
+          list-style: none;
+          padding: 0;
+          margin: 4px 0 10px;
+        }
+        li {
+          padding: 8px 10px;
+          margin-bottom: 4px;
+          border-inline-start: 3px solid var(--companion-accent);
+          background: var(--companion-surface);
+          overflow-wrap: anywhere;
+        }
+        p {
+          margin: 4px 0;
+        }
+        .controls {
+          display: flex;
+          align-items: start;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        md-dialog {
+          --md-dialog-container-max-inline-size: min(960px, calc(100vw - 24px));
+          --md-dialog-container-min-inline-size: min(640px, calc(100vw - 24px));
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()

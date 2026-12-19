@@ -39,39 +39,43 @@ function defaultReturnDate() {
 }
 
 class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
-  static properties = {
-    item: {attribute: false},
-    allowed: {attribute: false},
-    _prompt: {state: true},
-    _busy: {state: true},
-    _error: {state: true},
+  static get properties() {
+    return {
+      item: {attribute: false},
+      allowed: {attribute: false},
+      _prompt: {state: true},
+      _busy: {state: true},
+      _error: {state: true},
+    }
   }
 
-  static styles = [
-    companionStyles,
-    css`
-      :host {
-        display: block;
-      }
-      .actions,
-      .form-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-      form {
-        display: grid;
-        gap: 8px;
-        margin-top: 12px;
-      }
-      md-outlined-text-field {
-        width: 100%;
-      }
-      [role='alert'] {
-        color: var(--md-sys-color-error);
-      }
-    `,
-  ]
+  static get styles() {
+    return [
+      companionStyles,
+      css`
+        :host {
+          display: block;
+        }
+        .actions,
+        .form-actions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        form {
+          display: grid;
+          gap: 8px;
+          margin-top: 12px;
+        }
+        md-outlined-text-field {
+          width: 100%;
+        }
+        [role='alert'] {
+          color: var(--md-sys-color-error);
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()

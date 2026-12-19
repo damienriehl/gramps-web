@@ -9,14 +9,18 @@ import {fireEvent} from '../util.js'
 import {passwordsMismatch} from './GrampsjsFirstRun.js'
 
 class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
-  static styles = companionOnboardingStyles
+  static get styles() {
+    return companionOnboardingStyles
+  }
 
-  static properties = {
-    token: {attribute: false},
-    _step: {state: true},
-    _person: {state: true},
-    _busy: {state: true},
-    _error: {state: true},
+  static get properties() {
+    return {
+      token: {attribute: false},
+      _step: {state: true},
+      _person: {state: true},
+      _busy: {state: true},
+      _error: {state: true},
+    }
   }
 
   constructor() {

@@ -8,13 +8,17 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 
 class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
-  static styles = companionOnboardingStyles
+  static get styles() {
+    return companionOnboardingStyles
+  }
 
-  static properties = {
-    claim: {attribute: false},
-    _rejecting: {state: true},
-    _busy: {state: true},
-    _error: {state: true},
+  static get properties() {
+    return {
+      claim: {attribute: false},
+      _rejecting: {state: true},
+      _busy: {state: true},
+      _error: {state: true},
+    }
   }
 
   render() {

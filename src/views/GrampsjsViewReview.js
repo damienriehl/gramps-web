@@ -23,94 +23,98 @@ const views = {
 }
 
 class GrampsjsViewReview extends GrampsjsView {
-  static properties = {
-    _view: {state: true},
-    _items: {state: true},
-    _counts: {state: true},
-    _selected: {state: true},
-    _queueError: {state: true},
-    _owner: {state: true},
+  static get properties() {
+    return {
+      _view: {state: true},
+      _items: {state: true},
+      _counts: {state: true},
+      _selected: {state: true},
+      _queueError: {state: true},
+      _owner: {state: true},
+    }
   }
 
-  static styles = [
-    ...GrampsjsView.styles,
-    companionStyles,
-    css`
-      .review {
-        display: grid;
-        grid-template-columns: minmax(190px, 254px) minmax(0, 1fr);
-        align-items: start;
-        gap: 24px;
-      }
-      .inbox {
-        min-width: 0;
-        padding-inline-end: 12px;
-        border-inline-end: 1px solid var(--companion-border);
-      }
-      .filters {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 4px;
-        margin-block: 8px 12px;
-      }
-      .filters button,
-      .queue-row {
-        position: relative;
-        color: inherit;
-        font: inherit;
-        min-height: 44px;
-        background: transparent;
-        border: 1px solid var(--companion-border);
-        border-radius: 6px;
-        cursor: pointer;
-      }
-      .filters button[aria-pressed='true'],
-      .queue-row[aria-pressed='true'] {
-        border-color: var(--companion-accent);
-        background: var(--md-sys-color-primary-container);
-        color: var(--md-sys-color-on-primary-container);
-      }
-      .queue-list {
-        list-style: none;
-        margin: 0;
-        padding: 0;
-      }
-      .queue-row {
-        display: grid;
-        gap: 4px;
-        text-align: start;
-        width: 100%;
-        overflow-wrap: anywhere;
-        margin-bottom: 6px;
-        padding: 10px;
-      }
-      .row-meta {
-        font-size: 0.875em;
-      }
-      .back {
-        display: none;
-      }
-      grampsjs-companion-roles {
-        margin-block: 12px;
-      }
-      @media (max-width: 1080px) {
+  static get styles() {
+    return [
+      ...GrampsjsView.styles,
+      companionStyles,
+      css`
         .review {
-          grid-template-columns: minmax(0, 1fr);
+          display: grid;
+          grid-template-columns: minmax(190px, 254px) minmax(0, 1fr);
+          align-items: start;
+          gap: 24px;
         }
         .inbox {
-          border: 0;
+          min-width: 0;
+          padding-inline-end: 12px;
+          border-inline-end: 1px solid var(--companion-border);
+        }
+        .filters {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 4px;
+          margin-block: 8px 12px;
+        }
+        .filters button,
+        .queue-row {
+          position: relative;
+          color: inherit;
+          font: inherit;
+          min-height: 44px;
+          background: transparent;
+          border: 1px solid var(--companion-border);
+          border-radius: 6px;
+          cursor: pointer;
+        }
+        .filters button[aria-pressed='true'],
+        .queue-row[aria-pressed='true'] {
+          border-color: var(--companion-accent);
+          background: var(--md-sys-color-primary-container);
+          color: var(--md-sys-color-on-primary-container);
+        }
+        .queue-list {
+          list-style: none;
+          margin: 0;
           padding: 0;
         }
-        .review.has-selection .inbox,
-        .review:not(.has-selection) .selection {
-          display: none;
+        .queue-row {
+          display: grid;
+          gap: 4px;
+          text-align: start;
+          width: 100%;
+          overflow-wrap: anywhere;
+          margin-bottom: 6px;
+          padding: 10px;
+        }
+        .row-meta {
+          font-size: 0.875em;
         }
         .back {
-          display: inline-flex;
+          display: none;
         }
-      }
-    `,
-  ]
+        grampsjs-companion-roles {
+          margin-block: 12px;
+        }
+        @media (max-width: 1080px) {
+          .review {
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .inbox {
+            border: 0;
+            padding: 0;
+          }
+          .review.has-selection .inbox,
+          .review:not(.has-selection) .selection {
+            display: none;
+          }
+          .back {
+            display: inline-flex;
+          }
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()

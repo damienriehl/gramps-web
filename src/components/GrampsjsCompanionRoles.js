@@ -8,35 +8,39 @@ import {companionErrorMessage, companionStyles} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
 class GrampsjsCompanionRoles extends GrampsjsAppStateMixin(LitElement) {
-  static properties = {
-    _accounts: {state: true},
-    _busy: {state: true},
-    _error: {state: true},
+  static get properties() {
+    return {
+      _accounts: {state: true},
+      _busy: {state: true},
+      _error: {state: true},
+    }
   }
 
-  static styles = [
-    companionStyles,
-    css`
-      :host {
-        display: block;
-      }
-      summary {
-        display: list-item;
-        box-sizing: border-box;
-        min-height: 44px;
-        padding-block: 10px;
-        cursor: pointer;
-      }
-      form {
-        display: grid;
-        gap: 8px;
-      }
-      ul {
-        padding-inline-start: 20px;
-        overflow-wrap: anywhere;
-      }
-    `,
-  ]
+  static get styles() {
+    return [
+      companionStyles,
+      css`
+        :host {
+          display: block;
+        }
+        summary {
+          display: list-item;
+          box-sizing: border-box;
+          min-height: 44px;
+          padding-block: 10px;
+          cursor: pointer;
+        }
+        form {
+          display: grid;
+          gap: 8px;
+        }
+        ul {
+          padding-inline-start: 20px;
+          overflow-wrap: anywhere;
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()

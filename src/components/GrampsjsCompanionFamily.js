@@ -4,83 +4,87 @@ import {classMap} from 'lit/directives/class-map.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
 class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
-  static properties = {context: {attribute: false}}
+  static get properties() {
+    return {context: {attribute: false}}
+  }
 
-  static styles = css`
-    :host {
-      display: block;
-      min-width: 0;
-    }
-    h3 {
-      margin: 0 0 12px;
-    }
-    .generation {
-      text-align: center;
-    }
-    .generation + .generation {
-      margin-top: 12px;
-    }
-    .generation h4 {
-      margin: 0 0 4px;
-      font-size: 0.875em;
-      font-weight: 500;
-      color: var(--companion-muted);
-    }
-    .people {
-      list-style: none;
-      margin: 0;
-      padding: 0;
-      display: flex;
-      justify-content: center;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .branch {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      flex: 0 1 120px;
-      max-width: 100%;
-    }
-    .generation + .generation .branch::before {
-      content: '';
-      height: 10px;
-      border-left: 2px solid var(--companion-border);
-    }
-    .generation + .generation .branch.adopted::before {
-      border-left-style: dotted;
-    }
-    .generation + .generation .people {
-      border-top: 1px solid var(--companion-border);
-    }
-    .node {
-      box-sizing: border-box;
-      width: 100%;
-      padding: 6px 8px;
-      border: 1px solid var(--companion-border);
-      border-radius: 6px;
-      background: var(--companion-surface);
-      overflow-wrap: anywhere;
-    }
-    .subject {
-      border: 2px solid var(--companion-accent);
-      background: var(--md-sys-color-primary-container);
-      color: var(--md-sys-color-on-primary-container);
-    }
-    .proposed {
-      border-style: dashed;
-    }
-    small,
-    del,
-    ins {
-      display: block;
-    }
-    ins {
-      text-decoration: none;
-      font-weight: 600;
-      background: var(--grampsjs-color-revision-added-background-green);
-    }
-  `
+  static get styles() {
+    return css`
+      :host {
+        display: block;
+        min-width: 0;
+      }
+      h3 {
+        margin: 0 0 12px;
+      }
+      .generation {
+        text-align: center;
+      }
+      .generation + .generation {
+        margin-top: 12px;
+      }
+      .generation h4 {
+        margin: 0 0 4px;
+        font-size: 0.875em;
+        font-weight: 500;
+        color: var(--companion-muted);
+      }
+      .people {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        justify-content: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .branch {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        flex: 0 1 120px;
+        max-width: 100%;
+      }
+      .generation + .generation .branch::before {
+        content: '';
+        height: 10px;
+        border-left: 2px solid var(--companion-border);
+      }
+      .generation + .generation .branch.adopted::before {
+        border-left-style: dotted;
+      }
+      .generation + .generation .people {
+        border-top: 1px solid var(--companion-border);
+      }
+      .node {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 6px 8px;
+        border: 1px solid var(--companion-border);
+        border-radius: 6px;
+        background: var(--companion-surface);
+        overflow-wrap: anywhere;
+      }
+      .subject {
+        border: 2px solid var(--companion-accent);
+        background: var(--md-sys-color-primary-container);
+        color: var(--md-sys-color-on-primary-container);
+      }
+      .proposed {
+        border-style: dashed;
+      }
+      small,
+      del,
+      ins {
+        display: block;
+      }
+      ins {
+        text-decoration: none;
+        font-weight: 600;
+        background: var(--grampsjs-color-revision-added-background-green);
+      }
+    `
+  }
 
   render() {
     const rows = (this.context?.rows ?? []).filter(row => row.people.length)

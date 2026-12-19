@@ -5,22 +5,26 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import './GrampsjsCompanionClaim.js'
 
 class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
-  static styles = css`
-    section {
-      display: grid;
-      gap: 12px;
-      margin-block: 16px;
-      overflow-wrap: anywhere;
-    }
+  static get styles() {
+    return css`
+      section {
+        display: grid;
+        gap: 12px;
+        margin-block: 16px;
+        overflow-wrap: anywhere;
+      }
 
-    h3 {
-      margin: 0;
-    }
-  `
+      h3 {
+        margin: 0;
+      }
+    `
+  }
 
-  static properties = {
-    handle: {attribute: false},
-    _claims: {state: true},
+  static get properties() {
+    return {
+      handle: {attribute: false},
+      _claims: {state: true},
+    }
   }
 
   constructor() {

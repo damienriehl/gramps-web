@@ -16,39 +16,43 @@ import {GrampsjsView} from './GrampsjsView.js'
 const authorActions = ['withdraw', 'add_detail']
 
 class GrampsjsViewMySuggestions extends GrampsjsView {
-  static properties = {
-    _items: {state: true},
-    _fetchError: {state: true},
-    _conflict: {state: true},
+  static get properties() {
+    return {
+      _items: {state: true},
+      _fetchError: {state: true},
+      _conflict: {state: true},
+    }
   }
 
-  static styles = [
-    ...GrampsjsView.styles,
-    companionStyles,
-    css`
-      .suggestions {
-        max-width: 50rem;
-      }
-      article {
-        border-bottom: 1px solid var(--companion-border);
-        padding-block: 14px;
-        overflow-wrap: anywhere;
-      }
-      h2 {
-        margin: 0 0 6px;
-        font-size: 1.125rem;
-      }
-      .notes {
-        padding-inline-start: 20px;
-      }
-      .notes li {
-        white-space: pre-wrap;
-      }
-      [role='alert'] {
-        color: var(--md-sys-color-error);
-      }
-    `,
-  ]
+  static get styles() {
+    return [
+      ...GrampsjsView.styles,
+      companionStyles,
+      css`
+        .suggestions {
+          max-width: 50rem;
+        }
+        article {
+          border-bottom: 1px solid var(--companion-border);
+          padding-block: 14px;
+          overflow-wrap: anywhere;
+        }
+        h2 {
+          margin: 0 0 6px;
+          font-size: 1.125rem;
+        }
+        .notes {
+          padding-inline-start: 20px;
+        }
+        .notes li {
+          white-space: pre-wrap;
+        }
+        [role='alert'] {
+          color: var(--md-sys-color-error);
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()
