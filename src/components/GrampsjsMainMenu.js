@@ -25,6 +25,8 @@ import {
   mdiFormatListChecks,
   mdiClipboardCheckOutline,
   mdiClipboardCheck,
+  mdiClipboardTextOutline,
+  mdiClipboardText,
   mdiDownload,
   mdiDownloadOutline,
   mdiFileExport,
@@ -50,6 +52,12 @@ const GROUPS = [
   [
     {id: 'home', href: '/', pages: ['home'], label: 'Home'},
     {id: 'review', href: '/review', pages: ['review'], label: 'Review queue'},
+    {
+      id: 'my-suggestions',
+      href: '/my-suggestions',
+      pages: ['my-suggestions'],
+      label: 'My suggestions',
+    },
     {id: 'blog', href: '/blog', pages: ['blog'], label: 'Blog'},
     {id: 'tree', href: '/tree', pages: ['tree'], label: 'Family Tree'},
     {
@@ -98,6 +106,7 @@ const GROUPS = [
 const ICONS = {
   home: [mdiHomeOutline, mdiHome],
   review: [mdiClipboardCheckOutline, mdiClipboardCheck],
+  'my-suggestions': [mdiClipboardTextOutline, mdiClipboardText],
   blog: [mdiRss],
   tree: [mdiFamilyTree],
   timeline: [mdiTimelineOutline, mdiTimeline],
@@ -163,7 +172,8 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
           --md-focus-ring-shape: 8px;
         }
 
-        #nav-review {
+        #nav-review,
+        #nav-my-suggestions {
           min-height: 44px;
         }
 
@@ -229,6 +239,7 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
     if (id === 'dna') return !this.appState.frontendConfig.hideDNALink
     if (id === 'chat') return this.canUseChat
     if (id === 'review') return this.appState.permissions.canEdit
+    if (id === 'my-suggestions') return !!this.appState.auth
     if (id === 'revisions') return this.appState.permissions.canViewPrivate
     return true
   }

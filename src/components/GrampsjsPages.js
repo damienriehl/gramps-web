@@ -45,6 +45,7 @@ import '../views/GrampsjsViewAdminSettings.js'
 import '../views/GrampsjsViewUserManagement.js'
 import '../views/GrampsjsViewRecent.js'
 import '../views/GrampsjsViewReview.js'
+import '../views/GrampsjsViewMySuggestions.js'
 import '../views/GrampsjsViewRevisions.js'
 import '../views/GrampsjsViewRevision.js'
 import '../views/GrampsjsViewBookmarks.js'
@@ -242,6 +243,13 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
             active
             .appState=${this.appState}
           ></grampsjs-view-review>`
+        : ''}
+      ${this.appState.path.page === 'my-suggestions'
+        ? html`<grampsjs-view-my-suggestions
+            class="page"
+            active
+            .appState=${this.appState}
+          ></grampsjs-view-my-suggestions>`
         : ''}
       <grampsjs-view-person
         class="page"

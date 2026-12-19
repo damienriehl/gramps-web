@@ -93,6 +93,7 @@ export const OBJECT_PAGES = new Set([
 export const PAGE_TITLES = {
   home: 'Home',
   review: 'Review queue',
+  'my-suggestions': 'My suggestions',
   blog: 'Blog',
   people: 'People',
   families: 'Families',
