@@ -12,9 +12,12 @@ npm ci && npm run build
 docker build -f Dockerfile.family --build-arg GIT_REVISION="$(git rev-parse HEAD)" --build-arg FAMILY_VERSION="$FAMILY_VERSION" .
 ```
 
-The image overlays one patch from the API fork on API v3.27.0 in the pinned
-upstream image. It copies `emails.py`, the translation template, and 14 locale
-catalogs with freshly compiled `.mo` files into the installed API package.
+The image overlays two patches from the API fork on API v3.27.0 in the pinned
+upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
+the translation template, and 14 `.po` catalogs with freshly compiled `.mo` files.
+The access-token lifetime patch (`9f0b13d`) overlays `app.py` and `config.py` so
+operators can set `GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES` in seconds (minimum 120).
+
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `c05174c`), which is recorded in the OCI label
+`API_PATCH_REV` (default `9f0b13d`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.
