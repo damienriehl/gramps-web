@@ -55,6 +55,7 @@ import './components/GrampsjsCreateTree.js'
 import './components/GrampsjsFirstRun.js'
 import './components/GrampsjsIcon.js'
 import './components/GrampsjsFormRegister.js'
+import './components/GrampsjsInvite.js'
 import './components/GrampsjsLogin.js'
 import {
   DRAWER_EXPANDED,
@@ -128,6 +129,7 @@ export class GrampsJs extends LitElement {
     this._showShortcuts = false
     this._shortcutPressed = ''
     this._firstRunToken = ''
+    this._invitationToken = ''
     this._loadingStrings = false
     this._stringsRequestedLang = null
     this._stringsFailed = false
@@ -514,6 +516,12 @@ export class GrampsJs extends LitElement {
         return this._renderNoConn()
       case 'register':
         return this._renderRegister()
+      case 'invite':
+        return html`<grampsjs-invite
+          .appState=${this.appState}
+          .token=${this._invitationToken}
+          @invite:signed-in=${this._finishInvitationLogin}
+        ></grampsjs-invite>`
       case 'login':
         return this._renderLogin()
       case 'firstrun':
@@ -686,12 +694,13 @@ export class GrampsJs extends LitElement {
       return
     }
 
-    if (this.appState.auth.refreshToken) {
-      this.loadingState = LOADING_STATE_READY
-      this.progress = true
+    if (window.location.pathname !== '/invite') {
+      if (this.appState.auth.refreshToken) {
+        this.loadingState = LOADING_STATE_READY
+        this.progress = true
+      }
+      this._loadDbInfo()
     }
-
-    this._loadDbInfo()
 
     const browserLang = getBrowserLanguage()
     if (browserLang && !this.appState.settings.lang) {
@@ -1006,6 +1015,15 @@ export class GrampsJs extends LitElement {
   _loadPage(path) {
     this._disableEditMode()
 
+    // The mail link uses a fragment so the token is never sent in a URL.
+    // Keep it out of routing state and replace the current history entry.
+    if (path === '/invite' && window.location.hash) {
+      this._invitationToken = window.location.hash.slice(1)
+      window.history.replaceState(null, '', '/invite')
+    } else if (path !== '/invite') {
+      this._invitationToken = ''
+    }
+
     if (path.includes('/oidc/callback')) {
       handleOIDCCallback(msg => this._showError(msg))
       return
@@ -1026,6 +1044,20 @@ export class GrampsJs extends LitElement {
     }
 
     this._closeDrawer()
+  }
+
+  async _finishInvitationLogin() {
+    this._invitationToken = ''
+    // Resolve the new account's own person even if this device already has
+    // a different home person or the previous account used another tree.
+    const person = await fetchLinkedPerson(getInitialAppState()).catch(
+      () => null
+    )
+    window.location.replace(
+      person?.gramps_id
+        ? `/person/${encodeURIComponent(person.gramps_id)}`
+        : '/'
+    )
   }
 
   _updateTitle() {

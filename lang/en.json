@@ -622,5 +622,18 @@
   "Send welcome e-mail": "Send welcome e-mail",
   "Welcome e-mail sent": "Welcome e-mail sent",
   "All users": "All users",
-  "This note is also attached to other objects. Your changes will show there too.": "This note is also attached to other objects. Your changes will show there too."
+  "This note is also attached to other objects. Your changes will show there too.": "This note is also attached to other objects. Your changes will show there too.",
+  "Is this you?": "Is this you?",
+  "Welcome to the family tree": "Welcome to the family tree",
+  "Continue": "Continue",
+  "No": "No",
+  "Decline invitation": "Decline invitation",
+  "This invitation link can't be used": "This invitation link can't be used",
+  "Thank you.": "Thank you.",
+  "Could not load the invitation.": "Could not load the invitation.",
+  "Your password is set": "Your password is set",
+  "Automatic sign-in failed. Sign in using your new password.": "Automatic sign-in failed. Sign in using your new password.",
+  "Set your password": "Set your password",
+  "Set password and sign in": "Set password and sign in",
+  "Could not redeem the invitation. Try again.": "Could not redeem the invitation. Try again."
 }

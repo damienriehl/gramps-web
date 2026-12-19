@@ -23,7 +23,23 @@ export async function companionRequest(
   }
   if (!token) throw new CompanionError(401)
 
-  const headers = {Authorization: `Bearer ${token}`}
+  return request(path, method, body, {Authorization: `Bearer ${token}`})
+}
+
+export function inspectInvitation(token) {
+  return request('/invitations/inspect', 'POST', {token}, {})
+}
+
+export function redeemInvitation(token, isMe, password) {
+  return request(
+    '/invitations/redeem',
+    'POST',
+    {token, is_me: isMe, ...(isMe ? {password} : {})},
+    {}
+  )
+}
+
+async function request(path, method, body, headers) {
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   const response = await fetch(`/companion/api${path}`, {
     method,
@@ -31,6 +47,7 @@ export async function companionRequest(
     body: JSON.stringify(body),
     redirect: 'error',
     cache: 'no-store',
+    referrerPolicy: 'no-referrer',
   })
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {

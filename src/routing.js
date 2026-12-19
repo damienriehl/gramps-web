@@ -30,6 +30,8 @@ export function selectPreReadyView(
   loadingState,
   {page, permissions = {}, frontendConfig = {}} = {}
 ) {
+  // Invitation links also work when another account is already signed in.
+  if (page === 'invite') return {view: 'invite'}
   switch (loadingState) {
     case LOADING_STATE_INITIAL:
       return {view: 'initial'}
