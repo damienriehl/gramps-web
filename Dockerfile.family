@@ -1,0 +1,12 @@
+# Build the frontend first with npm ci && npm run build.
+# AGPL source for this exact build is in this fork at the revision in the OCI label.
+FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62
+
+RUN find /app/static -mindepth 1 -delete
+COPY dist /app/static
+
+ARG GIT_REVISION
+ARG FAMILY_VERSION
+LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
+      org.opencontainers.image.revision="${GIT_REVISION}" \
+      org.opencontainers.image.version="${FAMILY_VERSION}"
