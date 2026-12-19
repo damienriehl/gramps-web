@@ -1,0 +1,317 @@
+import {css, html, LitElement} from 'lit'
+import {keyed} from 'lit/directives/keyed.js'
+
+import {describeValue} from '../chatProposal.js'
+import {companionItemPath, companionRequest} from '../companionApi.js'
+import {
+  companionErrorMessage,
+  companionKind,
+  companionStyles,
+  renderCompanionState,
+  renderParkNotice,
+} from '../companionDisplay.js'
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import './GrampsjsCompanionActions.js'
+import './GrampsjsCompanionFamily.js'
+
+const checkMarks = {
+  ok: ['✓', 'OK'],
+  warning: ['!', 'Warning'],
+  information: ['i', 'Information'],
+  unknown: ['?', 'Unknown'],
+}
+
+const confidence = ['Very Low', 'Low', 'Normal', 'High', 'Very High']
+
+class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
+  static properties = {
+    itemId: {type: String, attribute: 'item-id'},
+    _detail: {state: true},
+    _error: {state: true},
+    _stale: {state: true},
+  }
+
+  static styles = [
+    companionStyles,
+    css`
+      :host {
+        display: block;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .item-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+        grid-template-rows: auto 1fr;
+        grid-template-areas: 'change family' 'change checks';
+        gap: 16px 24px;
+        align-items: start;
+      }
+      .change {
+        grid-area: change;
+      }
+      .checks {
+        grid-area: checks;
+      }
+      grampsjs-companion-family {
+        grid-area: family;
+      }
+      h2,
+      h3 {
+        margin: 0 0 10px;
+      }
+      .meta {
+        color: var(--companion-muted);
+      }
+      .comparison,
+      .evidence {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .comparison div {
+        border: 1px solid var(--companion-border);
+        background: var(--companion-surface);
+        padding: 10px 12px;
+        border-radius: 6px;
+      }
+      .comparison .proposed {
+        background: var(--grampsjs-color-revision-added-background-green);
+      }
+      dt {
+        color: var(--companion-muted);
+        font-size: 0.875em;
+        margin-bottom: 4px;
+      }
+      dd {
+        margin: 0;
+        white-space: pre-wrap;
+      }
+      .conflict {
+        padding: 10px 12px;
+        border-inline-start: 4px solid var(--md-sys-color-error);
+        background: var(--md-sys-color-error-container);
+        color: var(--md-sys-color-on-error-container);
+      }
+      .dots {
+        color: var(--companion-accent);
+        letter-spacing: 4px;
+      }
+      .checks ul,
+      .notes ul {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+      }
+      .notes {
+        margin-bottom: 16px;
+      }
+      li {
+        padding-block: 6px;
+        border-bottom: 1px solid var(--companion-border);
+      }
+      .checks li {
+        display: grid;
+        grid-template-columns: 1.4em minmax(0, 1fr);
+        gap: 4px;
+      }
+      .mark {
+        font-weight: bold;
+        color: var(--companion-accent);
+      }
+      .mark[data-status='warning'] {
+        color: var(--md-sys-color-error);
+      }
+      @media (max-width: 900px) {
+        .item-layout {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto;
+          grid-template-areas: 'change' 'checks' 'family';
+        }
+      }
+    `,
+  ]
+
+  constructor() {
+    super()
+    this.itemId = ''
+    this._detail = null
+    this._error = ''
+    this._stale = false
+    this._request = 0
+  }
+
+  willUpdate(changed) {
+    if (
+      changed.has('itemId') ||
+      (changed.has('appState') &&
+        changed.get('appState')?.auth !== this.appState.auth)
+    ) {
+      this._detail = null
+      this._stale = false
+      this._load()
+    }
+  }
+
+  async _load() {
+    const request = ++this._request
+    const {itemId} = this
+    this._error = ''
+    if (!itemId || !this.appState.auth) return
+    try {
+      const detail = await companionRequest(
+        this.appState.auth,
+        companionItemPath(itemId)
+      )
+      if (request !== this._request || itemId !== this.itemId) return
+      if (detail.item.revision >= (this._detail?.item.revision ?? 0)) {
+        this._detail = detail
+      }
+    } catch (error) {
+      if (request === this._request && itemId === this.itemId) {
+        this._error = companionErrorMessage(error, this._.bind(this))
+      }
+    }
+  }
+
+  _updatedItem(event) {
+    const {item} = event.detail
+    if (item.id !== this.itemId) return
+    this._stale = event.type === 'companion:item-conflict'
+    this._detail = this._stale ? {item} : {...this._detail, item}
+    this._load()
+  }
+
+  render() {
+    return html`
+      ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
+      ${this._detail
+        ? this._renderItem(this._detail)
+        : this.itemId && !this._error
+        ? html`<p role="status">${this._('Loading…')}</p>`
+        : ''}
+    `
+  }
+
+  _renderItem({item, context, checks}) {
+    const translate = this._.bind(this)
+    // The journal values are display-ready text. Use the same field-value
+    // descriptors as the transaction change rows.
+    const value = side =>
+      describeValue(item.field, item[side])?.text ?? this._('Nothing recorded')
+    const {agreements} = item
+    return html`
+      <div class="item-layout">
+        <section class="change">
+          <p class="meta">
+            ${this._(companionKind(item.kind))} ·
+            ${this._('Revision %s', item.revision)}
+          </p>
+          <h2>${item.person.name}</h2>
+          ${renderCompanionState(item, translate)}
+          <p>
+            ${this._('Suggested by %s', item.author.username)}
+            ${item.author.relation ? html` · ${item.author.relation}` : ''}
+          </p>
+          ${this._stale || item.conflict
+            ? html`
+                <p class="conflict" role="alert">
+                  ${this._('Revision %s', item.revision)} ·
+                  ${this._('The current value has changed.')}
+                  ${this._stale
+                    ? this._('Review the current value and decide again.')
+                    : ''}
+                </p>
+              `
+            : ''}
+          <dl class="comparison">
+            <div>
+              <dt>${this._('Current value')}</dt>
+              <dd>${value('current')}</dd>
+            </div>
+            <div class="proposed">
+              <dt>${this._('Proposed value')}</dt>
+              <dd>${value('proposed')}</dd>
+            </div>
+          </dl>
+          <dl class="evidence">
+            <div>
+              <dt>${this._('Source')}</dt>
+              <dd>${item.source || this._('Unknown')}</dd>
+            </div>
+            <div>
+              <dt>${this._('Confidence')}</dt>
+              <dd>${this._(confidence[item.confidence] ?? 'Unknown')}</dd>
+            </div>
+          </dl>
+          <p>
+            <span class="dots" aria-hidden="true"
+              >${Array.from({length: agreements.needed}, (_, i) =>
+                i < agreements.count ? '●' : '○'
+              ).join('')}</span
+            >
+            ${this._(
+              '%s of %s agreements',
+              agreements.count,
+              agreements.needed
+            )}
+            ${agreements.names?.length
+              ? html`<span class="meta">
+                  · ${agreements.names.join(', ')}</span
+                >`
+              : ''}
+          </p>
+          ${renderParkNotice(item.parked, translate)}
+          ${item.notes?.length
+            ? html`
+                <section class="notes">
+                  <h3>${this._('Notes')}</h3>
+                  <ul>
+                    ${item.notes.map(
+                      note =>
+                        html`<li>
+                          <strong>${note.by}</strong> · ${note.text}
+                        </li>`
+                    )}
+                  </ul>
+                </section>
+              `
+            : ''}
+          ${keyed(
+            item.id,
+            html`
+              <grampsjs-companion-actions
+                .appState=${this.appState}
+                .item=${item}
+                @companion:item-updated=${this._updatedItem}
+                @companion:item-conflict=${this._updatedItem}
+              ></grampsjs-companion-actions>
+            `
+          )}
+        </section>
+        <section class="checks">
+          <h3>${this._('Plausibility checks')}</h3>
+          ${checks?.length
+            ? html`<ul>
+                ${checks.map(check => this._renderCheck(check))}
+              </ul>`
+            : html`<p>${this._('No checks available.')}</p>`}
+        </section>
+        <grampsjs-companion-family
+          .appState=${this.appState}
+          .context=${context}
+        ></grampsjs-companion-family>
+      </div>
+    `
+  }
+
+  _renderCheck({status, text}) {
+    const [mark, label] = checkMarks[status] ?? checkMarks.unknown
+    return html`<li>
+      <span class="mark" data-status=${status} aria-hidden="true">${mark}</span>
+      <span><strong>${this._(label)}</strong> · ${text}</span>
+    </li>`
+  }
+}
+
+customElements.define('grampsjs-companion-item', GrampsjsCompanionItem)

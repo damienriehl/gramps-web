@@ -1,0 +1,207 @@
+import {afterEach, expect, test, vi} from 'vitest'
+
+import '../../src/components/GrampsjsCompanionItem.js'
+import {companionRequest} from '../../src/companionApi.js'
+import {appState, item, mount, reply} from './companionFixtures.js'
+
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+async function panelWith(
+  actions,
+  respond = () => reply({item: item({actions})})
+) {
+  const fetch = vi.fn((url, options) =>
+    options.method === 'GET'
+      ? reply({item: item({actions}), context: {rows: []}, checks: []})
+      : respond(url, options)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const panel = mount('grampsjs-companion-item', {itemId: 'synthetic'})
+  await vi.waitFor(() =>
+    expect(
+      panel.shadowRoot.querySelector('grampsjs-companion-actions')
+    ).toBeTruthy()
+  )
+  const actionRoot = panel.shadowRoot.querySelector(
+    'grampsjs-companion-actions'
+  ).shadowRoot
+  return {panel, actionRoot, fetch}
+}
+
+test('displays exactly the allowed actions and orders checks before the picture in the narrow layout', async () => {
+  const actions = [
+    'accept',
+    'reject',
+    'park',
+    'unpark',
+    'note',
+    'reverse',
+    'agree',
+    'take_back',
+    'withdraw',
+    'add_detail',
+    'undo',
+  ]
+  const {panel, actionRoot} = await panelWith(actions)
+  expect(
+    [...actionRoot.querySelectorAll('[data-action]')].map(
+      button => button.dataset.action
+    )
+  ).toEqual(actions)
+  const flow = panel.shadowRoot.querySelector('.item-layout')
+  expect(
+    [...flow.children].map(element => element.className || element.localName)
+  ).toEqual(['change', 'checks', 'grampsjs-companion-family'])
+  expect(panel.constructor.styles.at(-1).cssText).toMatch(
+    /@media[^}]+grid-template-areas:\s*'change'\s*'checks'\s*'family'/
+  )
+})
+
+test('renders no mutation controls when the item has no actions', async () => {
+  const {actionRoot} = await panelWith([])
+  expect(actionRoot.querySelector('[data-action]')).toBeNull()
+})
+
+test('requires a nonblank park reason and defaults to 30 days from today', async () => {
+  vi.setSystemTime(new Date(2026, 11, 19, 12))
+  const {actionRoot, fetch} = await panelWith(['park'])
+  actionRoot.querySelector('[data-action=park]').click()
+  await actionRoot.host.updateComplete
+  const date = actionRoot.querySelector('[name=until]')
+  const reason = actionRoot.querySelector('[name=reason]')
+  const form = actionRoot.querySelector('form')
+  expect(date.value).toBe('2027-01-18')
+  reason.value = '   '
+  form.dispatchEvent(new Event('submit', {cancelable: true}))
+  expect(fetch).toHaveBeenCalledTimes(1)
+  reason.value = 'Waiting for a record'
+  form.dispatchEvent(new Event('submit', {cancelable: true}))
+  await vi.waitFor(() =>
+    expect(
+      JSON.parse(
+        fetch.mock.calls.find(([, options]) => options.method === 'POST')?.[1]
+          .body ?? 'null'
+      )
+    ).toEqual({
+      reason: 'Waiting for a record',
+      until: '2027-01-18',
+    })
+  )
+})
+
+test('shows the new revision and current value after a 409 and requires another decision', async () => {
+  const {panel, actionRoot, fetch} = await panelWith(['accept'], () =>
+    reply(
+      {
+        error: 'conflict',
+        message: 'Current value changed',
+        item: item({
+          actions: ['accept'],
+          conflict: true,
+          revision: 4,
+          current: 'about 1910',
+        }),
+      },
+      409
+    )
+  )
+  actionRoot.querySelector('[data-action=accept]').click()
+  await vi.waitFor(() =>
+    expect(
+      panel.shadowRoot.querySelector('[role=alert]').textContent
+    ).toContain('Revision 4')
+  )
+  expect(panel.shadowRoot.textContent).toContain('about 1910')
+  expect(panel.shadowRoot.textContent).toContain(
+    'Review the current value and decide again.'
+  )
+  expect(
+    fetch.mock.calls.filter(([, options]) => options.method === 'POST')
+  ).toHaveLength(1)
+  actionRoot.querySelector('[data-action=accept]').click()
+  await vi.waitFor(() =>
+    expect(
+      fetch.mock.calls
+        .filter(([, options]) => options.method === 'POST')
+        .map(([, options]) => JSON.parse(options.body))
+    ).toEqual([{revision: 3}, {revision: 4}])
+  )
+})
+
+test('marks the subject, replacement, proposed node and adoptive connection', async () => {
+  const family = mount('grampsjs-companion-family', {
+    context: {
+      rows: [
+        {
+          label: '',
+          people: [
+            {
+              handle: 'P1',
+              name: 'Aster Finch',
+              subject: true,
+              old: '1909',
+              new: '1911',
+            },
+          ],
+        },
+        {
+          label: 'Children',
+          people: [
+            {handle: 'P2', name: 'Lake Finch', proposed: true, adopted: true},
+          ],
+        },
+      ],
+    },
+  })
+  await family.updateComplete
+  expect(family.shadowRoot.querySelector('.subject del').textContent).toBe(
+    '1909'
+  )
+  expect(family.shadowRoot.querySelector('.subject ins').textContent).toBe(
+    '1911'
+  )
+  expect(
+    family.shadowRoot.querySelector('.adopted .proposed').textContent
+  ).toContain('Lake Finch')
+  expect(family.shadowRoot.querySelector('.adopted').textContent).toContain(
+    'Adopted'
+  )
+  expect(family.constructor.styles.cssText).toMatch(
+    /\.proposed\s*{\s*border-style: dashed/
+  )
+  expect(family.constructor.styles.cssText).toMatch(
+    /\.adopted::before\s*{\s*border-left-style: dotted/
+  )
+})
+
+test.each([401, 403, 404, 409, 422])(
+  'maps companion error %s and sends the current token',
+  async status => {
+    const fetch = vi.fn(() =>
+      reply(
+        {
+          error: 'invalid',
+          message: 'Choose a value',
+          field: 'value',
+          item: item(),
+        },
+        status
+      )
+    )
+    vi.stubGlobal('fetch', fetch)
+    await expect(
+      companionRequest(appState.auth, '/items/synthetic')
+    ).rejects.toMatchObject({status, field: 'value', item: item()})
+    expect(fetch).toHaveBeenCalledWith(
+      '/companion/api/items/synthetic',
+      expect.objectContaining({
+        headers: {Authorization: 'Bearer synthetic-token'},
+        redirect: 'error',
+      })
+    )
+  }
+)
