@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.5` and can be
+repository root. The image version defaults to `26.12.0-family.6` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -13,14 +13,18 @@ npm ci && npm run build
 docker build -f Dockerfile.family --build-arg GIT_REVISION="$(git rev-parse HEAD)" .
 ```
 
-The image overlays three patches from the API fork on API v3.27.0 in the pinned
+The image overlays four patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
 the translation template, and 14 `.po` catalogs with freshly compiled `.mo` files.
 The access-token lifetime patch (`9f0b13d`) overlays `app.py` and `config.py` so
 operators can set `GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES` in seconds (minimum 120).
 The access-revocation patch (`7e90174`) overlays `api/auth.py`,
 `api/resources/token.py`, `app.py`, and `auth/__init__.py`.
+The write-guards patch (`f9ab908`) adds `guard_references` on transactions and
+`expected_id` on username-addressed user writes. It overlays
+`api/resources/transactions.py`, `api/resources/user.py`, `api/tasks.py`, and
+`auth/__init__.py`.
 
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `7e90174`), which is recorded in the OCI label
+`API_PATCH_REV` (default `f9ab908`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.
