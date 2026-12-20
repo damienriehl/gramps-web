@@ -1,4 +1,4 @@
-import {LitElement, html} from 'lit'
+import {LitElement, html, nothing} from 'lit'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
@@ -24,19 +24,24 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
   render() {
     const {claim} = this
     if (!claim) return ''
+    const {name, years} = claim.person ?? {}
     return html`
       <article aria-label=${this._('Identity claim')} aria-busy=${!!this._busy}>
         <p>
-          ${this._('%s claims to be %s.', claim.username, claim.person.name)}
-          ${claim.person.years ? html` · ${claim.person.years}` : ''}
+          ${this._(
+            '%s claims to be %s.',
+            claim.username,
+            name ?? this._('Unknown')
+          )}
+          ${years ? html` · ${years}` : ''}
         </p>
-        ${claim.state === 'claimed' ? this._renderActions() : ''}
+        ${claim.state === 'claimed' ? this._renderActions(claim) : ''}
         ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
       </article>
     `
   }
 
-  _renderActions() {
+  _renderActions(claim) {
     if (this._rejecting) {
       return html`
         <form @submit=${this._reject}>
@@ -60,12 +65,18 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
         </form>
       `
     }
+    const {user_id: userId, person: claimedPerson} = claim
+    const person = claimedPerson?.handle
+    const canConfirm = Boolean(userId && person)
     return html`
       <div class="actions">
         <md-filled-button
           id="confirm"
-          ?disabled=${this._busy}
-          @click=${() => this._decide('confirm')}
+          ?disabled=${this._busy || !canConfirm}
+          aria-describedby=${canConfirm ? nothing : 'confirm-unavailable'}
+          @click=${canConfirm
+            ? () => this._decide(claim, 'confirm', {user_id: userId, person})
+            : nothing}
           >${this._('Confirm')}</md-filled-button
         >
         <md-outlined-button
@@ -75,6 +86,13 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
           >${this._('Reject')}</md-outlined-button
         >
       </div>
+      ${canConfirm
+        ? nothing
+        : html`<p id="confirm-unavailable">
+            ${this._(
+              'This claim is missing an applicant ID or a person handle and cannot be confirmed.'
+            )}
+          </p>`}
     `
   }
 
@@ -99,21 +117,26 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
       this._error = this._('A rejection note is required.')
       return
     }
-    this._decide('reject', {note})
+    this._decide(this.claim, 'reject', {note})
   }
 
-  async _decide(action, body) {
-    if (this._busy || this.claim?.state !== 'claimed') return
+  async _decide(renderedClaim, action, body) {
+    if (
+      this._busy ||
+      this.claim !== renderedClaim ||
+      renderedClaim?.state !== 'claimed'
+    )
+      return
     this._busy = true
     this._error = ''
-    const id = this.claim.id
+    const {id} = renderedClaim
     try {
       const {claim} = await companionRequest(
         this.appState.auth,
         `/claims/${encodeURIComponent(id)}/${action}`,
         {method: 'POST', body}
       )
-      if (!this.isConnected || this.claim.id !== id) return
+      if (!this.isConnected || this.claim?.id !== id) return
       fireEvent(this, 'companion:claim-updated', {claim})
     } catch (error) {
       this._error =

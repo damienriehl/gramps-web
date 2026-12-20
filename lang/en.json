@@ -660,6 +660,7 @@
   "%s claims to be %s.": "%s claims to be %s.",
   "Rejection note (required)": "Rejection note (required)",
   "Confirm": "Confirm",
+  "This claim is missing an applicant ID or a person handle and cannot be confirmed.": "This claim is missing an applicant ID or a person handle and cannot be confirmed.",
   "A rejection note is required.": "A rejection note is required.",
   "You do not have access to decide this claim.": "You do not have access to decide this claim.",
   "Could not decide this claim. Try again.": "Could not decide this claim. Try again.",

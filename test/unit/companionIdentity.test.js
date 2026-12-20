@@ -15,7 +15,14 @@ const searchResult = {
   },
 }
 const identity = {verified_link: false, claim: null, candidates: [person]}
-const claim = {id: 'claim-1', username: 'reed', person, state: 'claimed'}
+const applicantId = '1e898132-9d68-4a30-956e-f4932e78b302'
+const claim = {
+  id: 'claim-1',
+  user_id: applicantId,
+  username: 'reed',
+  person,
+  state: 'claimed',
+}
 const report = {
   id: 'report-1',
   person: person.handle,
@@ -307,10 +314,15 @@ it.each([200, 403])(
   }
 )
 
-it('requires a rejection note and sends confirm without a request body', async () => {
+it('requires a rejection note and confirms the applicant and person shown on a person page', async () => {
   const fetch = vi.fn(url => {
     if (url.includes('/people/'))
-      return reply({claims: [claim, {...claim, id: 'claim-2'}]})
+      return reply({
+        claims: [
+          {...claim, user_id: null},
+          {...claim, id: 'claim-2'},
+        ],
+      })
     return reply({
       claim: {
         ...claim,
@@ -343,20 +355,59 @@ it('requires a rejection note and sends confirm without a request body', async (
     note: 'Different branch',
   })
   expect(fetch.mock.calls[2][0]).toBe('/companion/api/claims/claim-2/confirm')
-  expect(fetch.mock.calls[2][1].body).toBeUndefined()
+  expect(fetch.mock.calls[2][1]).toMatchObject({
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+  })
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+    user_id: applicantId,
+    person: 'P1',
+  })
 })
 
-it('renders the shared claim controls for an identity item in the review queue', async () => {
-  const fetch = vi.fn(url =>
-    url.endsWith('/me')
-      ? reply({role: 3})
-      : reply({
-          counts: {relatives: 1, candidates: 0, parked: 0, finished: 0},
-          items: [
-            item({kind: 'identity', id: claim.id, agreements: undefined}),
-          ],
-        })
+it.each([
+  ['applicant ID', {user_id: null}],
+  ['person handle', {person: {name: person.name}}],
+  ['person', {person: null}],
+])('disables confirmation when the claim has no %s', async (_, overrides) => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const controls = mount('grampsjs-companion-claim', {
+    claim: {...claim, ...overrides},
+  })
+  await controls.updateComplete
+  const confirm = controls.renderRoot.querySelector('#confirm')
+  expect(confirm.disabled).toBe(true)
+  const explanation = controls.renderRoot.getElementById(
+    confirm.getAttribute('aria-describedby')
   )
+  expect(explanation.textContent).toContain(
+    'This claim is missing an applicant ID or a person handle and cannot be confirmed.'
+  )
+  expect(controls.renderRoot.querySelector('#reject').disabled).toBe(false)
+  confirm.dispatchEvent(new MouseEvent('click'))
+  await controls.updateComplete
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('confirms the applicant and person shown in the review queue', async () => {
+  const fetch = vi.fn((url, options) => {
+    if (options.method === 'POST')
+      return reply({claim: {...claim, state: 'confirmed'}})
+    if (url.endsWith('/me')) return reply({role: 3})
+    return reply({
+      counts: {relatives: 1, candidates: 0, parked: 0, finished: 0},
+      items: [
+        item({
+          kind: 'identity',
+          id: claim.id,
+          user_id: applicantId,
+          person: {...person, handle: 'P2'},
+          agreements: undefined,
+        }),
+      ],
+    })
+  })
   vi.stubGlobal('fetch', fetch)
   const view = mount('grampsjs-view-review', {
     active: true,
@@ -369,7 +420,19 @@ it('renders the shared claim controls for an identity item in the review queue',
   await view.updateComplete
   const controls = view.renderRoot.querySelector('grampsjs-companion-claim')
   expect(controls.claim.id).toBe(claim.id)
-  expect(controls.renderRoot.querySelector('#confirm')).toBeTruthy()
+  const confirm = controls.renderRoot.querySelector('#confirm')
+  expect(confirm.disabled).toBe(false)
   expect(controls.renderRoot.querySelector('#reject')).toBeTruthy()
   expect(fetch.mock.calls.some(([url]) => url.includes('/items/'))).toBe(false)
+  confirm.click()
+  await vi.waitFor(() => {
+    const post = fetch.mock.calls.find(
+      ([, options]) => options.method === 'POST'
+    )
+    expect(post?.[0]).toBe('/companion/api/claims/claim-1/confirm')
+    expect(JSON.parse(post[1].body)).toEqual({
+      user_id: applicantId,
+      person: 'P2',
+    })
+  })
 })

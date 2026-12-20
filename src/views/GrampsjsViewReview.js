@@ -218,6 +218,7 @@ class GrampsjsViewReview extends GrampsjsView {
         .appState=${this.appState}
         .claim=${{
           id: item.id,
+          user_id: item.user_id,
           person: item.person,
           username: item.author?.username ?? item.username,
           state:
@@ -332,7 +333,8 @@ class GrampsjsViewReview extends GrampsjsView {
         >
           <md-focus-ring inward></md-focus-ring>
           <strong
-            >${item.person.name} · ${this._(companionKind(item.kind))}</strong
+            >${item.person?.name ?? this._('Unknown')} ·
+            ${this._(companionKind(item.kind))}</strong
           >
           ${renderCompanionState(item, this._.bind(this))}
           <span>${item.proposed}</span>
