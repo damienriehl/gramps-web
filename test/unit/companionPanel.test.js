@@ -103,6 +103,7 @@ test('asks before reversing a change and defaults to Cancel', async () => {
 test.each([
   [{display_name: 'Reed Finch', username: 'reed-login'}, 'Reed Finch'],
   [{display_name: ' ', username: 'reed-login'}, 'A relative'],
+  [{display_name: 5, username: 'reed-login'}, 'A relative'],
   [undefined, 'A relative'],
 ])('shows the author as %j with attribution %s', async (author, label) => {
   vi.stubGlobal(
@@ -225,6 +226,37 @@ test('marks the subject, replacement, proposed node and adoptive connection', as
   )
   expect(family.constructor.styles.cssText).toMatch(
     /\.adopted::before\s*{\s*border-left-style: dotted/
+  )
+})
+
+test('shows an existing child once when the proposal repeats their handle', async () => {
+  const child = {handle: 'P2', name: 'Lake Finch'}
+  const family = mount('grampsjs-companion-family', {
+    context: {
+      rows: [
+        {
+          label: 'Children',
+          people: [
+            {...child, proposed: true},
+            child,
+            {handle: 'P3', name: child.name},
+            {name: 'Ash Finch', proposed: true},
+            {name: 'Rye Finch', proposed: true},
+          ],
+        },
+      ],
+    },
+  })
+  await family.updateComplete
+  const children = [...family.renderRoot.querySelectorAll('.node strong')]
+  expect(children.map(node => node.textContent)).toEqual([
+    'Lake Finch',
+    'Lake Finch',
+    'Ash Finch',
+    'Rye Finch',
+  ])
+  expect(children[0].closest('.node').classList.contains('proposed')).toBe(
+    false
   )
 })
 

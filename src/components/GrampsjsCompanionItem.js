@@ -28,6 +28,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       itemId: {type: String, attribute: 'item-id'},
+      report: {type: Boolean},
       hideHeading: {type: Boolean},
       _detail: {state: true},
       _error: {state: true},
@@ -150,6 +151,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   willUpdate(changed) {
     if (
       changed.has('itemId') ||
+      changed.has('report') ||
       (changed.has('appState') &&
         changed.get('appState')?.auth !== this.appState.auth)
     ) {
@@ -161,20 +163,34 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
 
   async _load() {
     const request = ++this._request
-    const {itemId} = this
+    const {itemId, report} = this
     this._error = ''
     if (!itemId || !this.appState.auth) return
     try {
       const detail = await companionRequest(
         this.appState.auth,
-        companionItemPath(itemId)
+        report
+          ? `/reports/${encodeURIComponent(itemId.replace(/^report-/, ''))}`
+          : companionItemPath(itemId)
       )
-      if (request !== this._request || itemId !== this.itemId) return
-      if (detail.item.revision >= (this._detail?.item.revision ?? 0)) {
+      if (
+        request !== this._request ||
+        itemId !== this.itemId ||
+        report !== this.report
+      )
+        return
+      if (
+        report ||
+        detail.item.revision >= (this._detail?.item.revision ?? 0)
+      ) {
         this._detail = detail
       }
     } catch (error) {
-      if (request === this._request && itemId === this.itemId) {
+      if (
+        request === this._request &&
+        itemId === this.itemId &&
+        report === this.report
+      ) {
         this._error = companionErrorMessage(error, this._.bind(this))
       }
     }
@@ -192,10 +208,43 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     return html`
       ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
       ${this._detail
-        ? this._renderItem(this._detail)
+        ? this.report
+          ? this._renderReport(this._detail.item ?? this._detail.report)
+          : this._renderItem(this._detail)
         : this.itemId && !this._error
         ? html`<p role="status">${this._('Loading…')}</p>`
         : ''}
+    `
+  }
+
+  _renderReport(report) {
+    const {person, created_at: createdAt} = report
+    const date = Date.parse(createdAt)
+    return html`
+      <dl>
+        <dt>${this._('Applicant')}</dt>
+        <dd>
+          ${companionAuthorName(report.author ?? report, this._.bind(this))}
+        </dd>
+        <dt>${this._('Reported relationship')}</dt>
+        <dd>${report.proposed ?? report.note}</dd>
+        ${person?.name
+          ? html`<dt>${this._('Person')}</dt>
+              <dd>
+                ${person.name}${person.years ? html` · ${person.years}` : ''}
+              </dd>`
+          : ''}
+        ${Number.isFinite(date)
+          ? html`<dt>${this._('Created')}</dt>
+              <dd>
+                <time datetime=${createdAt}>
+                  ${new Intl.DateTimeFormat(this.appState.i18n.lang || 'en', {
+                    dateStyle: 'medium',
+                  }).format(date)}
+                </time>
+              </dd>`
+          : ''}
+      </dl>
     `
   }
 

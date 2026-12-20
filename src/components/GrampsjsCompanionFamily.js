@@ -3,6 +3,19 @@ import {classMap} from 'lit/directives/class-map.js'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
+function uniquePeople(people) {
+  const byHandle = new Map()
+  for (const person of people) {
+    const key = person.handle || person
+    const existing = byHandle.get(key)
+    // A record that already exists in the family is not a proposed person.
+    if (!existing || (existing.proposed && !person.proposed)) {
+      byHandle.set(key, person)
+    }
+  }
+  return [...byHandle.values()]
+}
+
 class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {context: {attribute: false}}
@@ -96,7 +109,9 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
               <section class="generation">
                 <h4>${this._(row.label || 'Person and family')}</h4>
                 <ul class="people">
-                  ${row.people.map(person => this._renderPerson(person))}
+                  ${uniquePeople(row.people).map(person =>
+                    this._renderPerson(person)
+                  )}
                 </ul>
               </section>
             `

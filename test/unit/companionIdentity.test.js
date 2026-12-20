@@ -20,7 +20,7 @@ const claim = {
   id: 'claim-1',
   user_id: applicantId,
   username: 'reed-login',
-  display_name: 'Reed Finch',
+  author: {display_name: 'Reed Finch'},
   person,
   state: 'claimed',
 }

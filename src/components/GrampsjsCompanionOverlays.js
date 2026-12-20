@@ -123,14 +123,13 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
   _renderOverlay(item) {
     const conflict = this._conflict?.id === item.id ? this._conflict : null
     const canVote = item.actions.some(action => voting.includes(action))
+    const label = ['parent', 'partner'].includes(item.kind)
+      ? companionKind(item.kind)
+      : factLabels[companionFact(item)]
     return html`
       <li>
         <p>
-          <strong
-            >${this._(
-              factLabels[companionFact(item)] ?? companionKind(item.kind)
-            )}</strong
-          >
+          <strong>${this._(label)}</strong>
           ${renderCompanionState(item, this._.bind(this))}
         </p>
         <p>

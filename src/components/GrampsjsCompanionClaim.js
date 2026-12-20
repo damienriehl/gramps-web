@@ -31,7 +31,7 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
         <p>
           ${this._(
             '%s claims to be %s.',
-            companionAuthorName(claim, this._.bind(this)),
+            companionAuthorName(claim.author ?? claim, this._.bind(this)),
             name ?? this._('Unknown')
           )}
           ${years ? html` · ${years}` : ''}

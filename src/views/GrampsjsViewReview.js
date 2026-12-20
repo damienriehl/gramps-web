@@ -23,6 +23,9 @@ const views = {
   finished: 'Finished',
 }
 
+const isReport = item =>
+  item.type === 'report' || item.kind === 'relationship_report'
+
 class GrampsjsViewReview extends GrampsjsView {
   static get properties() {
     return {
@@ -147,20 +150,21 @@ class GrampsjsViewReview extends GrampsjsView {
   }
 
   willUpdate(changed) {
-    const permissionsChanged =
+    const previous = changed.get('appState')
+    const accessChanged =
       changed.has('appState') &&
-      changed.get('appState')?.permissions?.canEdit !==
-        this.appState.permissions?.canEdit
-    if (this.active && (changed.has('active') || permissionsChanged)) {
+      (previous?.auth !== this.appState.auth ||
+        previous?.permissions?.canEdit !== this.appState.permissions?.canEdit)
+    if (this.active && (changed.has('active') || accessChanged)) {
       this._selected = null
       this._owner = false
+      this._items = []
+      this._counts = null
       if (this.appState.permissions?.canEdit) {
         this._loadQueue()
         this._loadRole(this.appState.auth)
       } else {
         this._request += 1
-        this._items = []
-        this._counts = null
       }
     }
   }
@@ -239,7 +243,8 @@ class GrampsjsViewReview extends GrampsjsView {
           id: item.id,
           user_id: item.user_id,
           person: item.person,
-          display_name: item.author?.display_name ?? item.display_name,
+          author: item.author,
+          display_name: item.display_name,
           state:
             this._view === 'relatives' &&
             ['pending', 'tentative'].includes(item.state)
@@ -252,6 +257,7 @@ class GrampsjsViewReview extends GrampsjsView {
     return html`<grampsjs-companion-item
       .appState=${this.appState}
       .itemId=${item.id}
+      .report=${isReport(item)}
       .hideHeading=${true}
       @companion:item-updated=${this._loadQueue}
       @companion:item-conflict=${this._loadQueue}
@@ -308,7 +314,9 @@ class GrampsjsViewReview extends GrampsjsView {
                   >${this._('Back to queue')}</md-text-button
                 >
                 <h2 tabindex="-1">
-                  ${selected.person?.name ?? this._('Unknown')}
+                  ${isReport(selected)
+                    ? this._('Relationship report')
+                    : selected.person?.name ?? this._('Unknown')}
                 </h2>
                 ${this._renderSelected(selected)}
               `
@@ -341,6 +349,7 @@ class GrampsjsViewReview extends GrampsjsView {
   }
 
   _renderRow(item) {
+    const report = isReport(item)
     const delta = (Date.parse(item.created_at) - Date.now()) / 86400000
     const age = Number.isFinite(delta)
       ? new Intl.RelativeTimeFormat(this.appState.i18n.lang || 'en', {
@@ -357,25 +366,27 @@ class GrampsjsViewReview extends GrampsjsView {
           @click=${() => this._openItem(item)}
         >
           <md-focus-ring inward></md-focus-ring>
-          <strong
-            >${item.person?.name ?? this._('Unknown')} ·
-            ${this._(companionKind(item.kind))}</strong
-          >
+          <strong>
+            ${report && !item.person?.name
+              ? ''
+              : html`${item.person?.name ?? this._('Unknown')} ·`}
+            ${this._(companionKind(report ? 'relationship_report' : item.kind))}
+          </strong>
           ${renderCompanionState(item, this._.bind(this))}
           <span>${item.proposed}</span>
           <span class="row-meta"
             >${companionAuthorName(item.author ?? item, this._.bind(this))} ·
             <time datetime=${item.created_at}>${age}</time></span
           >
-          ${item.kind === 'identity'
-            ? ''
-            : html`<span class="row-meta"
+          ${!report && item.kind !== 'identity' && item.agreements
+            ? html`<span class="row-meta"
                 >${this._(
                   '%s of %s agreements',
                   item.agreements.count,
                   item.agreements.needed
                 )}</span
-              >`}
+              >`
+            : ''}
         </button>
       </li>
     `

@@ -119,6 +119,176 @@ test('uses the display name or a relative in the queue', async () => {
   })
 })
 
+test('labels partner and parent suggestions in the queue', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(url =>
+      url.endsWith('/me')
+        ? reply({role: 3})
+        : reply({
+            items: ['partner', 'parent'].map(kind => item({id: kind, kind})),
+          })
+    )
+  )
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  await vi.waitFor(() =>
+    expect(
+      [...view.renderRoot.querySelectorAll('.queue-row strong')].map(node =>
+        node.textContent.replace(/\s+/g, ' ').trim()
+      )
+    ).toEqual(['Aster Finch · Partner', 'Aster Finch · Parent'])
+  )
+})
+
+test.each([{handle: 'P1', name: 'Aster Finch', years: '1975–'}, null])(
+  'opens the relationship report with anchor %j through the report route',
+  async person => {
+    const createdAt = '2026-12-03T15:00:00Z'
+    const fetch = vi.fn(url => {
+      if (url.endsWith('/me')) return reply({role: 3})
+      if (url.includes('/queue?view='))
+        return reply({
+          items: [
+            {
+              id: 'report-17',
+              type: 'report',
+              author: {display_name: 'Queue name'},
+              person,
+              state: 'pending',
+              created_at: createdAt,
+            },
+          ],
+        })
+      if (url.endsWith('/reports/17'))
+        return reply({
+          item: {
+            id: 'report-17',
+            author: {display_name: 'Reed Finch', username: 'reed-login'},
+            proposed: 'A local historian introduced me as her foster niece.',
+            person,
+            created_at: createdAt,
+            actions: [],
+          },
+        })
+      return reply({error: 'not_found'}, 404)
+    })
+    vi.stubGlobal('fetch', fetch)
+    const view = mount('grampsjs-view-review', {
+      active: true,
+      appState: reviewer,
+    })
+    const row = () => view.renderRoot.querySelector('.queue-row')
+    await vi.waitFor(() =>
+      expect(row()?.textContent).toContain('Relationship report')
+    )
+    row().click()
+    await vi.waitFor(() => {
+      const report = view.renderRoot.querySelector('grampsjs-companion-item')
+      const detail = report?.renderRoot
+      expect(detail?.textContent).toContain('Reed Finch')
+      expect(detail.textContent).toContain(
+        'A local historian introduced me as her foster niece.'
+      )
+      expect(detail.textContent).not.toContain('reed-login')
+      expect(detail.querySelector('time').dateTime).toBe(createdAt)
+      expect(detail.textContent.includes('Aster Finch')).toBe(Boolean(person))
+      expect(detail.textContent.includes('1975–')).toBe(Boolean(person))
+      expect(detail.querySelector('[data-action], [role=alert]')).toBeNull()
+    })
+    expect(fetch.mock.calls.map(([url]) => url)).toContain(
+      '/companion/api/reports/17'
+    )
+    expect(fetch.mock.calls.some(([url]) => url.includes('/items/'))).toBe(
+      false
+    )
+  }
+)
+
+test('searches eligible members by display name and grants the selected account ID', async () => {
+  const accounts = [
+    {
+      user_id: 'editor-1',
+      username: 'editor-login',
+      display_name: 'Lake Finch',
+      role: 3,
+    },
+    {user_id: 'owner-1', username: 'owner-login', role: 4},
+  ]
+  let candidates = [
+    {user_id: 'member-2', display_name: 'Reed Finch'},
+    {user_id: 'member-3', display_name: 'Aster Finch'},
+  ]
+  const fetch = vi.fn((url, options) => {
+    if (url.endsWith('/me')) return reply({role: 4})
+    if (url.includes('/queue?')) return reply({items: []})
+    if (url.endsWith('/admins/candidates')) return reply({accounts: candidates})
+    if (options.method === 'POST') {
+      const {user_id: id} = JSON.parse(options.body)
+      const candidate = candidates.find(entry => entry.user_id === id)
+      if (!candidate) return reply({error: 'invalid'}, 422)
+      const account = {...candidate, user_id: id, role: 3}
+      accounts.push(account)
+      candidates = candidates.filter(entry => entry.user_id !== id)
+      return reply({account})
+    }
+    if (options.method === 'DELETE') return reply({account: accounts.shift()})
+    return reply({accounts})
+  })
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  const roles = () => view.renderRoot.querySelector('grampsjs-companion-roles')
+  await vi.waitFor(() => expect(roles()).toBeTruthy())
+  const root = roles().renderRoot
+  const details = root.querySelector('details')
+  details.open = true
+  details.dispatchEvent(new Event('toggle'))
+  await vi.waitFor(() => expect(root.textContent).toContain('Lake Finch'))
+  expect(root.textContent).toContain('A relative')
+  expect(root.textContent).not.toContain('-login')
+  expect(root.querySelector('md-text-button').getAttribute('aria-label')).toBe(
+    'Remove editor role from Lake Finch'
+  )
+  const search = root.querySelector('md-outlined-text-field')
+  search.value = 'rEEd'
+  search.dispatchEvent(new Event('input'))
+  await roles().updateComplete
+  expect(
+    [...root.querySelectorAll('md-select-option')]
+      .map(option => option.value)
+      .filter(Boolean)
+  ).toEqual(['member-2'])
+
+  const submit = () =>
+    root
+      .querySelector('form')
+      .dispatchEvent(new Event('submit', {cancelable: true}))
+  submit()
+  expect(
+    fetch.mock.calls.some(([, options]) => options.method === 'POST')
+  ).toBe(false)
+  const select = root.querySelector('md-outlined-select')
+  const option = select.querySelector('md-select-option[value="member-2"]')
+  // Happy DOM does not resolve Material's nested menu slots.
+  Object.defineProperty(select, 'value', {value: option.value, writable: true})
+  select.dispatchEvent(new Event('change'))
+  await roles().updateComplete
+  submit()
+  await vi.waitFor(() =>
+    expect(root.querySelector('ul').textContent).toContain('Reed Finch')
+  )
+  const post = fetch.mock.calls.find(([, options]) => options.method === 'POST')
+  expect(post[0]).toBe('/companion/api/admins')
+  expect(JSON.parse(post[1].body)).toEqual({user_id: 'member-2'})
+  expect(root.querySelector('md-select-option[value="member-2"]')).toBeNull()
+
+  root.querySelector('md-text-button').click()
+  await vi.waitFor(() =>
+    expect(
+      fetch.mock.calls.find(([, options]) => options.method === 'DELETE')?.[0]
+    ).toBe('/companion/api/admins/editor-1')
+  )
+})
+
 test('hides review navigation and makes no direct queue request for a non-editor', async () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)

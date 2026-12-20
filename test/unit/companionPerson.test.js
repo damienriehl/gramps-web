@@ -229,6 +229,24 @@ function pick(root, name, value) {
   return root.host.updateComplete
 }
 
+test('labels parent and partner suggestions on the person page', async () => {
+  const items = [
+    item({id: 'parent', kind: 'parent', field: 'parent'}),
+    item({id: 'partner', kind: 'partner', field: 'spouse'}),
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({items}))
+  )
+  const {root} = await openPerson()
+  await vi.waitFor(() => {
+    const labels = [...root.querySelectorAll('grampsjs-companion-overlays')]
+      .flatMap(overlay => [...overlay.shadowRoot.querySelectorAll('li strong')])
+      .map(label => label.textContent)
+    expect(labels).toEqual(['Parent', 'Partner'])
+  })
+})
+
 test.each([
   [
     'birth',
