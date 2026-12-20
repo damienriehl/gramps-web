@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.8` and can be
+repository root. The image version defaults to `26.12.0-family.9` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -15,7 +15,9 @@ docker build -f Dockerfile.family --build-arg GIT_REVISION="$(git rev-parse HEAD
 
 `family.8` carries the rc3 rehearsal frontend fixes (display names, admin member picker, relationship report detail, partner/parent labels, and a de-duplicated family picture) on the same API patch set.
 
-The image overlays five patches from the API fork on API v3.27.0 in the pinned
+`family.9` also carries the 401 refresh-and-retry frontend fix.
+
+The image overlays six patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
 the translation template, and 14 `.po` catalogs with freshly compiled `.mo` files.
 The access-token lifetime patch (`9f0b13d`) overlays `app.py` and `config.py` so
@@ -28,7 +30,9 @@ The write-guards patch (`f9ab908`) adds `guard_references` on transactions and
 `auth/__init__.py`.
 `3792b51`: review fixes (snapshot token issuance, unversioned tokens refused,
 atomic token versions, expected account state, final-reference guard).
+e71c62d: rc3 review fixes (reference-guard completeness, artifact and task-result
+audiences bound to the requester, queued-job authorization rechecks; no schema change).
 
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `3792b51`), which is recorded in the OCI label
+`API_PATCH_REV` (default `e71c62d`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.

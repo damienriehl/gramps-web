@@ -9,10 +9,13 @@
 #          username-addressed user writes)
 # 3792b51: review fixes (snapshot token issuance, unversioned tokens refused,
 #          atomic token versions, expected account state, final-reference guard)
+# e71c62d: rc3 review fixes (reference-guard completeness, artifact and task-result
+#          audiences bound to the requester, queued-job authorization rechecks; no schema change)
+# family.9 also carries the 401 refresh-and-retry frontend fix.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=3792b51
+ARG API_PATCH_REV=e71c62d
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -20,17 +23,20 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=3792b51146d04a6ee0b0c9a6297ebd72ac38a640
+ARG API_PATCH_REF=e71c62d4ce9f6bab45bbdbb2b998c2d4a2a1ab1f
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
 WORKDIR /apisrc/gramps_webapi
 RUN set -eu; \
-    mkdir -p /api-overlay/api/resources /api-overlay/auth /api-overlay/locale; \
+    mkdir -p /api-overlay/api/resources /api-overlay/auth /api-overlay/locale /api-overlay/util; \
     cp app.py config.py /api-overlay/; \
-    cp api/auth.py api/emails.py api/tasks.py /api-overlay/api/; \
-    cp api/resources/token.py api/resources/transactions.py api/resources/user.py /api-overlay/api/resources/; \
+    cp api/artifacts.py api/auth.py api/emails.py api/media.py api/tasks.py /api-overlay/api/; \
+    cp api/resources/export_media.py api/resources/exporters.py api/resources/history.py \
+        api/resources/reports.py api/resources/tasks.py api/resources/token.py \
+        api/resources/transactions.py api/resources/user.py /api-overlay/api/resources/; \
     cp auth/__init__.py /api-overlay/auth/; \
+    cp util/task_state.py /api-overlay/util/; \
     cp locale/gramps-webapi.pot /api-overlay/locale/; \
     for lang in bg cs de es fr hr it ja nl pt_BR pt_PT ru sk sv; do \
         messages="locale/$lang/LC_MESSAGES"; \
@@ -46,8 +52,8 @@ COPY dist /app/static
 COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.8
-ARG API_PATCH_REV=3792b51
+ARG FAMILY_VERSION=26.12.0-family.9
+ARG API_PATCH_REV=e71c62d
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \
