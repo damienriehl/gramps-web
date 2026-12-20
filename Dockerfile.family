@@ -46,7 +46,7 @@ COPY dist /app/static
 COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.7
+ARG FAMILY_VERSION=26.12.0-family.8
 ARG API_PATCH_REV=3792b51
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \

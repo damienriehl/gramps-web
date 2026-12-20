@@ -5,13 +5,15 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.7` and can be
+repository root. The image version defaults to `26.12.0-family.8` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
 npm ci && npm run build
 docker build -f Dockerfile.family --build-arg GIT_REVISION="$(git rev-parse HEAD)" .
 ```
+
+`family.8` carries the rc3 rehearsal frontend fixes (display names, admin member picker, relationship report detail, partner/parent labels, and a de-duplicated family picture) on the same API patch set.
 
 The image overlays five patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
