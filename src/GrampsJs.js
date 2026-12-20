@@ -1142,13 +1142,18 @@ export class GrampsJs extends LitElement {
     })
   }
 
-  _identitySubmitted({detail: {claim, writeInId}}) {
+  _identitySubmitted({detail: {claim, report, writeInId}}) {
     const key = this._identityKey()
     if (!key) return
     this._identityRequest += 1
     if (writeInId) localStorage.setItem(key, `write-in:${writeInId}`)
     this._updateAppState({
-      identity: {...this.appState.identity, claim, writeInPending: !!writeInId},
+      identity: {
+        ...this.appState.identity,
+        claim,
+        report,
+        writeInPending: !!writeInId,
+      },
     })
   }
 

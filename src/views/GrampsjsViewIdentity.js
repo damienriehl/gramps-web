@@ -76,6 +76,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
     const pending =
       this._submitted ||
       identity?.writeInPending ||
+      identity?.report ||
       identity?.claim?.state === 'claimed'
     const verified =
       identity?.verified_link || identity?.claim?.state === 'confirmed'
@@ -116,7 +117,9 @@ class GrampsjsViewIdentity extends GrampsjsView {
     if (pending) {
       return html`<p role="status">
         ${this._(
-          'We received your match. It is waiting for confirmation. You can browse the tree while you wait.'
+          identity.report
+            ? 'We received your relationship report. A reviewer will place you in the tree. You can browse the tree while you wait.'
+            : 'We received your match. It is waiting for confirmation. You can browse the tree while you wait.'
         )}
       </p>`
     }
@@ -313,12 +316,16 @@ class GrampsjsViewIdentity extends GrampsjsView {
         account !== auth.claims?.sub
       )
         return
+      let detail
+      if (action === 'claim') {
+        detail = {claim: result.claim}
+      } else if (result.report) {
+        detail = {report: result.report}
+      } else {
+        detail = {writeInId: result.item.id}
+      }
       this._submitted = true
-      fireEvent(
-        this,
-        'identity:submitted',
-        action === 'claim' ? {claim: result.claim} : {writeInId: result.item.id}
-      )
+      fireEvent(this, 'identity:submitted', detail)
       await this.updateComplete
       this.renderRoot.querySelector('h1')?.focus()
     } catch (error) {

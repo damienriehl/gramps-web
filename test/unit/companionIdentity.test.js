@@ -16,6 +16,13 @@ const searchResult = {
 }
 const identity = {verified_link: false, claim: null, candidates: [person]}
 const claim = {id: 'claim-1', username: 'reed', person, state: 'claimed'}
+const report = {
+  id: 'report-1',
+  person: person.handle,
+  note: 'Reed Finch reported a relationship to Aster Finch.',
+  created_at: '2026-12-01T00:00:00Z',
+}
+const reportPendingMessage = 'A reviewer will place you in the tree.'
 const state = {
   ...appState,
   frontendConfig: {},
@@ -88,13 +95,7 @@ it('uses the signed-in person search and lets the user claim a result', async ()
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({person: 'P1'})
 })
 
-it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
-  const fetch = vi.fn(() => reply({item: item()}, 201))
-  vi.stubGlobal('fetch', fetch)
-  const view = mount('grampsjs-view-identity', {
-    active: true,
-    appState: {...state, identity},
-  })
+async function submitWriteIn(view, relation, born = '') {
   await view.updateComplete
   const form = view.renderRoot.querySelector('form')
   form.querySelector('grampsjs-form-select-object').dispatchEvent(
@@ -103,10 +104,20 @@ it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
     })
   )
   await view.updateComplete
-  form.elements.relation.value = 'widow'
+  form.elements.relation.value = relation
   form.elements.name.value = '  Reed Finch  '
   form.elements.born.value = born
   form.requestSubmit()
+}
+
+it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
+  const fetch = vi.fn(() => reply({item: item()}, 201))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, identity},
+  })
+  await submitWriteIn(view, 'widow', born)
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/identity/write-in')
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
@@ -115,6 +126,65 @@ it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
     name: 'Reed Finch',
     ...(born ? {born: 1978} : {}),
   })
+})
+
+it('shows an other relationship write-in as pending after submission', async () => {
+  const fetch = vi.fn(() => reply({report}, 201))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, identity},
+  })
+  const app = {
+    appState: view.appState,
+    _identityRequest: 0,
+    _identityKey: GrampsJs.prototype._identityKey,
+    _updateAppState(change) {
+      this.appState = {...this.appState, ...change}
+      view.appState = this.appState
+    },
+  }
+  view.addEventListener(
+    'identity:submitted',
+    GrampsJs.prototype._identitySubmitted.bind(app)
+  )
+  await submitWriteIn(view, 'other')
+  await vi.waitFor(() => {
+    expect(view.renderRoot.textContent).toContain(reportPendingMessage)
+    expect(view.renderRoot.querySelector('#leave').textContent).toContain(
+      'Browse the tree'
+    )
+    expect(view.renderRoot.querySelector('[role="alert"]')).toBeNull()
+  })
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
+    relation: 'other',
+  })
+})
+
+it('shows an open relationship report as pending after loading identity', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({...identity, report, required: false}))
+  )
+  const app = {
+    appState: {...state, path: {page: 'identity'}},
+    _identityRequest: 0,
+    _identityKey: GrampsJs.prototype._identityKey,
+    _updateAppState(change) {
+      this.appState = {...this.appState, ...change}
+    },
+  }
+  await GrampsJs.prototype._loadIdentity.call(app)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: app.appState,
+  })
+  await view.updateComplete
+  expect(view.renderRoot.textContent).toContain(reportPendingMessage)
+  expect(view.renderRoot.querySelector('form')).toBeNull()
+  expect(view.renderRoot.querySelector('#leave').textContent).toContain(
+    'Browse the tree'
+  )
 })
 
 it('offers identity once, lets the user skip, and keeps the account menu link', async () => {
@@ -158,6 +228,7 @@ it('offers identity once, lets the user skip, and keeps the account menu link', 
 it.each([
   ['an unlinked Owner', {required: false}, false],
   ['an unlinked Member', {required: true}, true],
+  ['a pending relationship report', {required: false, report}, false],
   ['a verified link', {required: false, verified_link: true}, false],
   ['a legacy verified link', {verified_link: true}, false],
   ['a legacy pending claim', {claim}, false],

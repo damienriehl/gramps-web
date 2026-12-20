@@ -641,6 +641,7 @@
   "Could not load identity matching.": "Could not load identity matching.",
   "Your identity has been confirmed.": "Your identity has been confirmed.",
   "We received your match. It is waiting for confirmation. You can browse the tree while you wait.": "We received your match. It is waiting for confirmation. You can browse the tree while you wait.",
+  "We received your relationship report. A reviewer will place you in the tree. You can browse the tree while you wait.": "We received your relationship report. A reviewer will place you in the tree. You can browse the tree while you wait.",
   "Your previous match was rejected. You can submit a different match.": "Your previous match was rejected. You can submit a different match.",
   "Search for yourself": "Search for yourself",
   "Search people": "Search people",
