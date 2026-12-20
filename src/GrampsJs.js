@@ -14,6 +14,7 @@ import {
   clearMediaCaches,
   cleanOldDrafts,
   getTreeName,
+  SessionExpiredError,
   TREE_CONFIG_PRIMARY_COLOR,
   TREE_CONFIG_SECONDARY_COLOR,
 } from './api.js'
@@ -85,6 +86,7 @@ import {
 import {CONSENT_STORAGE_KEY, getConsent} from './plugins/install.js'
 
 const MINIMUM_API_VERSION = '3.24.0'
+const SESSION_EXPIRED_KEY = 'grampsjs_session_expired'
 
 export class GrampsJs extends LitElement {
   static get properties() {
@@ -114,7 +116,12 @@ export class GrampsJs extends LitElement {
     this._saveCompleteTimer = null
     // {page, pageId, title} reported by a view whose title comes from its data
     this._pageTitle = null
-    this.loadingState = LOADING_STATE_INITIAL
+    this._sessionExpired =
+      sessionStorage.getItem(SESSION_EXPIRED_KEY) === 'true'
+    sessionStorage.removeItem(SESSION_EXPIRED_KEY)
+    this.loadingState = this._sessionExpired
+      ? LOADING_STATE_UNAUTHORIZED
+      : LOADING_STATE_INITIAL
     this._homePersonDetails = {}
     this._homePersonMissing = false
     this._homePersonFetchingId = null
@@ -453,6 +460,7 @@ export class GrampsJs extends LitElement {
     return html`
       <grampsjs-login
         .appState="${this.appState}"
+        .sessionExpired="${this._sessionExpired}"
         tree="${treeFromPath(this.appState.path)}"
       ></grampsjs-login>
     `
@@ -699,7 +707,7 @@ export class GrampsJs extends LitElement {
       return
     }
 
-    if (window.location.pathname !== '/invite') {
+    if (!this._sessionExpired && window.location.pathname !== '/invite') {
       if (this.appState.auth.refreshToken) {
         this.loadingState = LOADING_STATE_READY
         this.progress = true
@@ -778,7 +786,9 @@ export class GrampsJs extends LitElement {
   }
 
   _loadDbInfo(setReady = true) {
+    if (this._sessionExpired) return
     this.appState.apiGet('/api/metadata/').then(data => {
+      if (this._sessionExpired) return
       if ('error' in data) {
         if (data.error === 'Network error') {
           this.loadingState = LOADING_STATE_UNAUTHORIZED_NOCONNECTION
@@ -1294,7 +1304,13 @@ export class GrampsJs extends LitElement {
 
   // eslint-disable-next-line class-methods-use-this
   async _handleRefresh(force = false) {
-    await this.appState.refreshTokenIfNeeded(force)
+    if (this._sessionExpired) return
+    try {
+      await this.appState.refreshTokenIfNeeded(force)
+    } catch (error) {
+      if (error instanceof SessionExpiredError) return
+      throw error
+    }
     this.setPermissions()
   }
 
@@ -1407,6 +1423,7 @@ export class GrampsJs extends LitElement {
     // On an OIDC logout the browser is about to leave for the identity
     // provider; showing the login view here would re-enter the OIDC flow
     // before that happens (#1325).
+    this._sessionExpired = !!e?.detail?.sessionExpired
     if (!e?.detail?.redirecting) {
       this.loadingState = LOADING_STATE_UNAUTHORIZED
     }
@@ -1415,7 +1432,12 @@ export class GrampsJs extends LitElement {
     // A plugin's code keeps running until the page loads again, so the next
     // sign-in starts on a fresh page
     if (this._pluginCodeMayRun && !e?.detail?.redirecting) {
-      window.location.href = '/'
+      if (this._sessionExpired) {
+        sessionStorage.setItem(SESSION_EXPIRED_KEY, 'true')
+      }
+      window.location.href = this._sessionExpired ? '/login' : '/'
+    } else if (this._sessionExpired) {
+      this._handleNav({detail: {path: 'login', replace: true}})
     }
   }
 

@@ -1,3 +1,9 @@
+import {
+  sendWithAuthRetry,
+  SessionExpiredError,
+  TreeMismatchError,
+} from './api.js'
+
 // The companion is served on the frontend origin and uses the app's current
 // access token, including the Auth instance's refresh and tree checks.
 export class CompanionError extends Error {
@@ -15,39 +21,45 @@ export async function companionRequest(
   path,
   {method = 'GET', body} = {}
 ) {
-  let token
+  if (!auth) throw new CompanionError(401)
   try {
-    token = await auth.getValidAccessToken()
-  } catch {
-    throw new CompanionError(401)
+    return await request(path, method, body, auth)
+  } catch (error) {
+    if (error instanceof SessionExpiredError) {
+      throw new CompanionError(401, {message: error.message})
+    }
+    if (error instanceof TreeMismatchError) throw new CompanionError(401)
+    throw error
   }
-  if (!token) throw new CompanionError(401)
-
-  return request(path, method, body, {Authorization: `Bearer ${token}`})
 }
 
 export function inspectInvitation(token) {
-  return request('/invitations/inspect', 'POST', {token}, {})
+  return request('/invitations/inspect', 'POST', {token})
 }
 
 export function redeemInvitation(token, isMe, password) {
-  return request(
-    '/invitations/redeem',
-    'POST',
-    {token, is_me: isMe, ...(isMe ? {password} : {})},
-    {}
-  )
+  return request('/invitations/redeem', 'POST', {
+    token,
+    is_me: isMe,
+    ...(isMe ? {password} : {}),
+  })
 }
 
-async function request(path, method, body, headers) {
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const response = await fetch(`/companion/api${path}`, {
-    method,
-    headers,
-    body: JSON.stringify(body),
-    redirect: 'error',
-    cache: 'no-store',
-    referrerPolicy: 'no-referrer',
+async function request(path, method, body, auth) {
+  const json = JSON.stringify(body)
+  const response = await sendWithAuthRetry(auth, accessToken => {
+    if (auth && !accessToken) throw new CompanionError(401)
+    return fetch(`/companion/api${path}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
+        ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
+      },
+      body: json,
+      redirect: 'error',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+    })
   })
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {

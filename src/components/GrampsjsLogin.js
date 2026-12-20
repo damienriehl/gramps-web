@@ -196,6 +196,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       isFormValid: {type: Boolean},
       credentials: {type: Object},
       tree: {type: String},
+      sessionExpired: {type: Boolean},
       oidcConfig: {type: Object},
       _loggingIn: {type: Boolean},
       _oidcProvider: {type: String},
@@ -209,6 +210,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     this.isFormValid = false
     this.credentials = {}
     this.tree = ''
+    this.sessionExpired = false
     this.oidcConfig = {}
     this._loggingIn = false
     this._oidcProvider = ''
@@ -257,9 +259,11 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
         config.providers &&
         config.providers.length === 1
       ) {
-        requestAnimationFrame(() =>
-          this._submitOIDCLogin(config.providers[0].id)
-        )
+        requestAnimationFrame(() => {
+          if (!this.sessionExpired) {
+            this._submitOIDCLogin(config.providers[0].id)
+          }
+        })
       }
     }
   }
@@ -297,6 +301,9 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           @keydown="${this._handleFormKeydown}"
         >
           <h2>${this._('Log in to Gramps Web')}</h2>
+          ${this.sessionExpired
+            ? html`<p role="status">${this._('Please sign in again.')}</p>`
+            : ''}
           ${localAuthDisabled
             ? ''
             : html`

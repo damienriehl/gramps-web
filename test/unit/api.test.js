@@ -17,6 +17,7 @@ import {
   updateSettings,
   updateTaskStatus,
 } from '../../src/api.js'
+import {companionRequest} from '../../src/companionApi.js'
 
 // jwtDecode only base64-decodes the payload, so no signature is needed.
 function makeFakeJwt(claims) {
@@ -30,6 +31,183 @@ function makeFakeJwt(claims) {
 
 // Far-future expiry, so Auth treats the token as fresh and skips refreshing.
 const exp = 9999999999
+
+describe('recovering authenticated requests after a 401', () => {
+  const oldToken = makeFakeJwt({exp, tree: 'tree-1'})
+  const newToken = makeFakeJwt({exp, tree: 'tree-1', version: 1})
+  const refreshUrl = expect.stringMatching(/\/api\/token\/refresh\/$/)
+  const reply = (status, data, headers = {}) =>
+    new Response(JSON.stringify(data), {status, headers})
+  const revoked = () => reply(401, {message: 'Token has been revoked'})
+  const refreshed = () => reply(200, {access_token: newToken})
+  let auth
+  let fetchMock
+  let loggedOut
+
+  beforeEach(() => {
+    localStorage.setItem('access_token', oldToken)
+    localStorage.setItem('access_token_expires', '123')
+    localStorage.setItem('refresh_token', 'refresh')
+    localStorage.setItem('id_token', 'id')
+    auth = new Auth()
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    loggedOut = vi.fn()
+    window.addEventListener('user:loggedout', loggedOut)
+  })
+
+  afterEach(() => {
+    window.removeEventListener('user:loggedout', loggedOut)
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  })
+
+  it('refreshes after an early 401 and retries the conditional GET once', async () => {
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(refreshed())
+      .mockResolvedValueOnce(new Response(null, {status: 304}))
+
+    expect(
+      await apiGet(auth, '/api/people/', {etag: '"cached"'})
+    ).toMatchObject({
+      notModified: true,
+    })
+    const [[url, original], [refresh, refreshRequest], [retryUrl, retry]] =
+      fetchMock.mock.calls
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(refresh).toEqual(refreshUrl)
+    expect(refreshRequest.headers.Authorization).toBe('Bearer refresh')
+    expect(original.headers.Authorization).toBe(`Bearer ${oldToken}`)
+    expect(retryUrl).toBe(url)
+    expect(retry).toEqual({
+      ...original,
+      headers: {...original.headers, Authorization: `Bearer ${newToken}`},
+    })
+  })
+
+  it('shares one refresh across simultaneous API and companion 401s', async () => {
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(refreshed())
+      .mockImplementation(async (_, {headers}) =>
+        reply(200, {
+          usedNewToken: headers.Authorization === `Bearer ${newToken}`,
+        })
+      )
+
+    const [people, items] = await Promise.all([
+      apiGet(auth, '/api/people/'),
+      companionRequest(auth, '/items'),
+    ])
+    expect(people.data).toEqual({usedNewToken: true})
+    expect(items).toEqual({usedNewToken: true})
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+    expect(fetchMock.mock.calls[2][0]).toEqual(refreshUrl)
+  })
+
+  it('reuses the new token when an overlapping 401 arrives after refresh', async () => {
+    let rejectSecondRequest
+    const secondResponse = new Promise(resolve => {
+      rejectSecondRequest = () => resolve(revoked())
+    })
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockReturnValueOnce(secondResponse)
+      .mockResolvedValueOnce(refreshed())
+      .mockImplementation(async (_, {headers}) =>
+        reply(200, {
+          usedNewToken: headers.Authorization === `Bearer ${newToken}`,
+        })
+      )
+
+    const first = apiGet(auth, '/api/people/')
+    const second = apiGet(auth, '/api/families/')
+    expect((await first).data).toEqual({usedNewToken: true})
+    rejectSecondRequest()
+    expect((await second).data).toEqual({usedNewToken: true})
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+  })
+
+  it.each([401, 403])('logs out once when refresh returns %s', async status => {
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(reply(status, {message: 'Raw refresh error'}))
+
+    const [people, companion] = await Promise.allSettled([
+      apiGet(auth, '/api/people/'),
+      companionRequest(auth, '/items'),
+    ])
+    expect(people).toMatchObject({
+      status: 'fulfilled',
+      value: {error: 'Please sign in again.'},
+    })
+    expect(companion).toMatchObject({
+      status: 'rejected',
+      reason: {status: 401, message: 'Please sign in again.'},
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(loggedOut).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({detail: {sessionExpired: true}})
+    )
+    const tokens = [
+      'access_token',
+      'access_token_expires',
+      'refresh_token',
+      'id_token',
+    ]
+    expect(tokens.map(key => localStorage.getItem(key))).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ])
+  })
+
+  it('replays a mutation once and stops if its retry still returns 401', async () => {
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(refreshed())
+      .mockResolvedValueOnce(reply(401, {message: 'Fresh token required'}))
+
+    const result = await apiPutPostDelete(
+      auth,
+      'POST',
+      '/api/people/',
+      {name: 'Synthetic Person'},
+      {requireFresh: true}
+    )
+    expect(result.error).toBe('Fresh token required')
+    expect(result.errorDetail.status).toBe(401)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    const [url, first] = fetchMock.mock.calls[0]
+    expect(fetchMock.mock.calls[2]).toEqual([
+      url,
+      {
+        ...first,
+        headers: {...first.headers, Authorization: `Bearer ${newToken}`},
+      },
+    ])
+    expect(loggedOut).not.toHaveBeenCalled()
+  })
+
+  it('does not retry a request after a different session has signed in', async () => {
+    fetchMock.mockImplementationOnce(async () => {
+      localStorage.setItem('access_token', newToken)
+      localStorage.setItem('refresh_token', 'different-session')
+      return revoked()
+    })
+
+    expect(await apiGet(auth, '/api/people/')).toMatchObject({
+      error: 'Please sign in again.',
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem('access_token')).toBe(newToken)
+    expect(loggedOut).not.toHaveBeenCalled()
+  })
+})
 
 describe('apiGet authentication', () => {
   beforeEach(() => {
@@ -1097,6 +1275,55 @@ describe('apiPutPostDelete upload progress', () => {
     expect(fetch).not.toHaveBeenCalled()
     expect(onUploadProgress.mock.calls).toEqual([[0.5], [1]])
     expect(result).toEqual({task: {id: 't1'}})
+  })
+
+  it('retries the same upload over XHR with the refreshed token', async () => {
+    const oldToken = makeFakeJwt({exp, tree: 'tree-1'})
+    const newToken = makeFakeJwt({exp, tree: 'tree-1', version: 1})
+    localStorage.setItem('access_token', oldToken)
+    localStorage.setItem('refresh_token', 'refresh')
+    const first = fakeXhr(401, {message: 'Token has been revoked'})
+    const second = fakeXhr(202, {task: {id: 't1'}})
+    const upload = new Blob(['0 HEAD'])
+    const sent = vi.fn()
+    const xhr = vi.fn().mockImplementation(function () {
+      const implementation = xhr.mock.calls.length === 1 ? first : second
+      return new (class extends implementation {
+        send(body) {
+          sent(body, this.headers.Authorization)
+          super.send()
+        }
+      })()
+    })
+    vi.stubGlobal('XMLHttpRequest', xhr)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status: 200,
+        json: async () => ({access_token: newToken}),
+      })
+    )
+
+    try {
+      const result = await apiPutPostDelete(
+        new Auth(),
+        'POST',
+        '/api/importers/ged/file',
+        upload,
+        {isJson: false, dbChanged: false, onUploadProgress: vi.fn()}
+      )
+      expect(result).toEqual({task: {id: 't1'}})
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/\/api\/token\/refresh\/$/),
+        expect.anything()
+      )
+      expect(sent.mock.calls).toEqual([
+        [upload, `Bearer ${oldToken}`],
+        [upload, `Bearer ${newToken}`],
+      ])
+    } finally {
+      localStorage.clear()
+    }
   })
 
   it('reports errors like fetch', async () => {

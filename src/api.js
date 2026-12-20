@@ -7,14 +7,12 @@ export const __APIHOST__ = 'http://localhost:5555'
 // Access token expiration time (15 minutes in milliseconds)
 export const ACCESS_TOKEN_EXPIRY_MS = 15 * 60 * 1000
 
-export function doLogout() {
+export function doLogout(detail) {
   localStorage.removeItem('access_token')
   localStorage.removeItem('access_token_expires')
   localStorage.removeItem('refresh_token')
   localStorage.removeItem('id_token')
-  window.dispatchEvent(
-    new CustomEvent('user:loggedout', {bubbles: true, composed: true})
-  )
+  fireEvent(window, 'user:loggedout', detail)
 }
 
 export function storeAuthToken(authToken, expires) {
@@ -53,6 +51,13 @@ export class TreeMismatchError extends Error {
   constructor() {
     super('The family tree was changed in another tab')
     this.name = 'TreeMismatchError'
+  }
+}
+
+export class SessionExpiredError extends Error {
+  constructor() {
+    super('Please sign in again.')
+    this.name = 'SessionExpiredError'
   }
 }
 
@@ -1016,19 +1021,23 @@ export class Auth {
     return localStorage.getItem('refresh_token')
   }
 
-  async getValidAccessToken(force = false) {
-    if (force || this._shouldRefresh()) {
-      if (this._refreshingTokens) {
-        // If already refreshing, wait for that to finish
-        await this._refreshingTokens
-      } else {
-        // Start the refresh process and store the promise
-        this._refreshingTokens = this.refreshAuthTokens().finally(() => {
+  async getValidAccessToken(force = false, rejectedToken) {
+    // A late 401 can reuse a token that another request already refreshed.
+    const recovering = rejectedToken !== undefined
+    if (!this._refreshingTokens) {
+      const shouldRefresh = recovering
+        ? rejectedToken === this.accessToken
+        : force || this._shouldRefresh()
+      if (shouldRefresh) {
+        // Keep the proactive rate-limit backoff outside request recovery.
+        this._refreshingTokens = this.refreshAuthTokens(
+          recovering ? 0 : undefined
+        ).finally(() => {
           this._refreshingTokens = null
         })
-        await this._refreshingTokens
       }
     }
+    if (this._refreshingTokens) await this._refreshingTokens
     const token = this.accessToken
     this._checkTree(token)
     return token
@@ -1108,30 +1117,33 @@ export class Auth {
     }
   }
 
-  async refreshAuthTokens(attempts = 3) {
-    if (this.refreshToken === null) {
+  async refreshAuthTokens(attempts = 3, refreshToken = this.refreshToken) {
+    if (refreshToken === null) {
       throw new Error('No refresh token found')
     }
+    if (this.refreshToken !== refreshToken) throw new SessionExpiredError()
     const resp = await fetch(`${__APIHOST__}/api/token/refresh/`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${this.refreshToken}`,
+        Authorization: `Bearer ${refreshToken}`,
         Accept: 'application/json',
         'Content-Type': 'application/json',
       },
     })
-    if (resp.status === 403 || resp.status === 422) {
-      doLogout()
-      throw new Error('Failed refreshing token')
+    if (this.refreshToken !== refreshToken) throw new SessionExpiredError()
+    if ([401, 403, 422].includes(resp.status)) {
+      doLogout({sessionExpired: true})
+      throw new SessionExpiredError()
     }
     // handle 429 too-many-attempts
     if (resp.status === 429 && attempts > 0) {
       // retry after 1s
       const jitter = Math.floor(Math.random() * 1000)
       await new Promise(resolve => setTimeout(resolve, 1000 + jitter))
-      return this.refreshAuthTokens(attempts - 1)
+      return this.refreshAuthTokens(attempts - 1, refreshToken)
     }
     const data = await resp.json()
+    if (this.refreshToken !== refreshToken) throw new SessionExpiredError()
     if (data.access_token === undefined) {
       throw new Error('Access token missing in response')
     }
@@ -1141,27 +1153,54 @@ export class Auth {
   }
 }
 
+async function getOptionalAccessToken(auth) {
+  try {
+    return await auth.getValidAccessToken()
+  } catch (error) {
+    // Keep anonymous requests working when no session was established.
+    if (
+      error instanceof TreeMismatchError ||
+      error instanceof SessionExpiredError
+    ) {
+      throw error
+    }
+    return null
+  }
+}
+
+export async function sendWithAuthRetry(auth, send) {
+  if (!auth) return send(null)
+  const {refreshToken} = auth
+  const token = await getOptionalAccessToken(auth)
+  if (auth.refreshToken !== refreshToken) throw new SessionExpiredError()
+
+  const response = await send(token)
+  if (response.status !== 401 || !token) return response
+
+  // A request from a previous session must not be replayed with a new login.
+  if (auth.refreshToken !== refreshToken) throw new SessionExpiredError()
+  const retryToken = await auth.getValidAccessToken(true, token)
+  if (!retryToken || auth.refreshToken !== refreshToken) {
+    throw new SessionExpiredError()
+  }
+  return send(retryToken)
+}
+
 // With `etag`, the request is conditional: an unchanged resource returns
 // `{notModified: true}` with the response headers and no data.
 export async function apiGet(auth, endpoint, {etag} = {}) {
   let status
   let resJson
   try {
-    const headers = {}
-    if (etag) {
-      headers['If-None-Match'] = etag
-    }
-    try {
-      const accessToken = await auth.getValidAccessToken()
-      headers.Authorization = `Bearer ${accessToken}`
-    } catch (error) {
-      // Auth failures fall through to the backend; a tree mismatch must not.
-      if (error instanceof TreeMismatchError) throw error
-    }
-    const resp = await fetch(`${__APIHOST__}${endpoint}`, {
-      method: 'GET',
-      headers,
-    })
+    const resp = await sendWithAuthRetry(auth, accessToken =>
+      fetch(`${__APIHOST__}${endpoint}`, {
+        method: 'GET',
+        headers: {
+          ...(etag ? {'If-None-Match': etag} : {}),
+          ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
+        },
+      })
+    )
     status = resp.status
     if (etag && resp.status === 304) {
       return {
@@ -1195,7 +1234,12 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
       etag: resp.headers.get('ETag'),
     }
   } catch (error) {
-    const errorDetail = {method: 'GET', endpoint, status, response: resJson}
+    const errorDetail = {
+      method: 'GET',
+      endpoint,
+      status: error instanceof SessionExpiredError ? 401 : status,
+      response: resJson,
+    }
     if (error instanceof TypeError) {
       return {error: 'Network error', errorDetail}
     }
@@ -1259,32 +1303,31 @@ export async function apiPutPostDelete(
   let resJson
   let status
   try {
-    let headers = {...extraHeaders}
-    if (!skipAuth) {
-      try {
-        const accessToken = await auth.getValidAccessToken()
-        headers = {
-          ...headers,
-          Accept: 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        }
-      } catch (error) {
-        // Auth failures fall through to the backend; a tree mismatch must not.
-        if (error instanceof TreeMismatchError) throw error
-      }
-    }
+    const headers = {...extraHeaders}
     if (isJson) {
       headers['Content-Type'] = 'application/json'
     }
-    const request = {
-      method,
-      headers,
-      body: isJson ? JSON.stringify(payload) : payload,
-    }
+    const body = isJson ? JSON.stringify(payload) : payload
     const url = `${__APIHOST__}${endpoint}`
-    const resp = onUploadProgress
-      ? await sendWithUploadProgress(url, request, onUploadProgress)
-      : await fetch(url, request)
+    const resp = await sendWithAuthRetry(
+      skipAuth ? null : auth,
+      accessToken => {
+        const request = {
+          method,
+          headers: accessToken
+            ? {
+                ...headers,
+                Accept: 'application/json',
+                Authorization: `Bearer ${accessToken}`,
+              }
+            : headers,
+          body,
+        }
+        return onUploadProgress
+          ? sendWithUploadProgress(url, request, onUploadProgress)
+          : fetch(url, request)
+      }
+    )
     try {
       const readAsText =
         acceptTextResult &&
@@ -1328,7 +1371,12 @@ export async function apiPutPostDelete(
   } catch (error) {
     return {
       error: error.message,
-      errorDetail: {method, endpoint, status, response: resJson},
+      errorDetail: {
+        method,
+        endpoint,
+        status: error instanceof SessionExpiredError ? 401 : status,
+        response: resJson,
+      },
     }
   }
 }

@@ -1,5 +1,9 @@
 import {describe, it, expect, beforeEach, afterEach, vi} from 'vitest'
-import {apiGetRegistrationEnabled} from '../../src/api.js'
+import {
+  apiGetOIDCConfig,
+  apiGetRegistrationEnabled,
+  apiOIDCLogin,
+} from '../../src/api.js'
 import '../../src/components/GrampsjsLogin.js'
 import '../../src/components/GrampsjsFormRegister.js'
 
@@ -9,6 +13,7 @@ vi.mock('../../src/api.js', async importActual => {
     ...actual,
     apiGetOIDCConfig: vi.fn().mockResolvedValue({}),
     apiGetRegistrationEnabled: vi.fn(),
+    apiOIDCLogin: vi.fn().mockResolvedValue({}),
   }
 })
 
@@ -107,6 +112,22 @@ describe('register button on the login page', () => {
     await settle(el)
     expect(registerButton(el)).toBeNull()
   })
+})
+
+it('shows the session-expired notice and waits for manual OIDC sign-in', async () => {
+  apiGetOIDCConfig.mockResolvedValueOnce({
+    enabled: true,
+    disable_local_auth: true,
+    auto_redirect: true,
+    providers: [{id: 'test-oidc', name: 'Test OIDC'}],
+  })
+  const login = await mount('grampsjs-login', {sessionExpired: true})
+  await new Promise(resolve => requestAnimationFrame(resolve))
+
+  expect(login.shadowRoot.querySelector('[role="status"]').textContent).toBe(
+    'Please sign in again.'
+  )
+  expect(apiOIDCLogin).not.toHaveBeenCalled()
 })
 
 describe('register page', () => {
