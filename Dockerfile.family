@@ -7,10 +7,12 @@
 # 7e90174: Access revocation
 # f9ab908: Write guards (guard_references on transactions and expected_id on
 #          username-addressed user writes)
+# 3792b51: review fixes (snapshot token issuance, unversioned tokens refused,
+#          atomic token versions, expected account state, final-reference guard)
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=f9ab908
+ARG API_PATCH_REV=3792b51
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -18,7 +20,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=f9ab908a91219fef411c6bb72cfc18a89b370ac6
+ARG API_PATCH_REF=3792b51146d04a6ee0b0c9a6297ebd72ac38a640
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -44,8 +46,8 @@ COPY dist /app/static
 COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.6
-ARG API_PATCH_REV
+ARG FAMILY_VERSION=26.12.0-family.7
+ARG API_PATCH_REV=3792b51
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \
