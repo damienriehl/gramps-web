@@ -4,6 +4,7 @@ import '@material/web/dialog/dialog.js'
 import '@material/web/button/text-button.js'
 
 import {
+  companionAuthorName,
   companionKind,
   companionStyles,
   renderCompanionState,
@@ -133,7 +134,11 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
           ${renderCompanionState(item, this._.bind(this))}
         </p>
         <p>
-          ${item.proposed} · ${this._('Suggested by %s', item.author.username)}
+          ${item.proposed} ·
+          ${this._(
+            'Suggested by %s',
+            companionAuthorName(item.author, this._.bind(this))
+          )}
         </p>
         ${conflict
           ? html`<p role="alert">

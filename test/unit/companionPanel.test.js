@@ -66,6 +66,56 @@ test('renders no mutation controls when the item has no actions', async () => {
   expect(actionRoot.querySelector('[data-action]')).toBeNull()
 })
 
+test('asks before reversing a change and defaults to Cancel', async () => {
+  const {actionRoot, fetch} = await panelWith(['reverse'], () =>
+    reply({item: item({state: 'reversed'})})
+  )
+  const reverse = actionRoot.querySelector('[data-action=reverse]')
+  const posts = () =>
+    fetch.mock.calls.filter(([, options]) => options.method === 'POST')
+  reverse.click()
+  await actionRoot.host.updateComplete
+  const confirmation = () => actionRoot.querySelector('md-dialog')
+  expect(confirmation()?.textContent).toContain(
+    'Undo this change to Aster Finch?'
+  )
+  expect(confirmation().textContent).toContain(
+    'This restores the previous value.'
+  )
+  expect(posts()).toHaveLength(0)
+  const cancel = confirmation().querySelector('[autofocus]')
+  expect(cancel?.textContent.trim()).toBe('Cancel')
+  await vi.waitFor(() => expect(actionRoot.activeElement).toBe(cancel))
+  cancel.click()
+  await actionRoot.host.updateComplete
+  expect(confirmation()).toBeNull()
+  expect(posts()).toHaveLength(0)
+
+  reverse.click()
+  await actionRoot.host.updateComplete
+  confirmation().querySelector('[slot=actions] :last-child').click()
+  await vi.waitFor(() => {
+    expect(posts()).toHaveLength(1)
+    expect(posts()[0][0]).toBe('/companion/api/items/synthetic/reverse')
+  })
+})
+
+test.each([
+  [{display_name: 'Reed Finch', username: 'reed-login'}, 'Reed Finch'],
+  [{display_name: ' ', username: 'reed-login'}, 'A relative'],
+  [undefined, 'A relative'],
+])('shows the author as %j with attribution %s', async (author, label) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({item: item({author}), context: {rows: []}, checks: []}))
+  )
+  const panel = mount('grampsjs-companion-item', {itemId: 'synthetic'})
+  await vi.waitFor(() =>
+    expect(panel.renderRoot.textContent).toContain(`Suggested by ${label}`)
+  )
+  expect(panel.renderRoot.textContent).not.toContain('reed-login')
+})
+
 test('requires a nonblank park reason and defaults to 30 days from today', async () => {
   vi.setSystemTime(new Date(2026, 11, 19, 12))
   const {actionRoot, fetch} = await panelWith(['park'])

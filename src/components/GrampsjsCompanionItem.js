@@ -4,6 +4,7 @@ import {keyed} from 'lit/directives/keyed.js'
 import {describeValue} from '../chatProposal.js'
 import {companionItemPath, companionRequest} from '../companionApi.js'
 import {
+  companionAuthorName,
   companionErrorMessage,
   companionKind,
   companionStyles,
@@ -27,6 +28,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       itemId: {type: String, attribute: 'item-id'},
+      hideHeading: {type: Boolean},
       _detail: {state: true},
       _error: {state: true},
       _stale: {state: true},
@@ -211,11 +213,14 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
             ${this._(companionKind(item.kind))} ·
             ${this._('Revision %s', item.revision)}
           </p>
-          <h2>${item.person.name}</h2>
+          ${this.hideHeading ? '' : html`<h2>${item.person.name}</h2>`}
           ${renderCompanionState(item, translate)}
           <p>
-            ${this._('Suggested by %s', item.author.username)}
-            ${item.author.relation ? html` · ${item.author.relation}` : ''}
+            ${this._(
+              'Suggested by %s',
+              companionAuthorName(item.author, translate)
+            )}
+            ${item.author?.relation ? html` · ${item.author.relation}` : ''}
           </p>
           ${this._stale || item.conflict
             ? html`

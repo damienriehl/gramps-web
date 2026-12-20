@@ -65,6 +65,60 @@ test('loads each queue tab, shows counts, and opens the selected item', async ()
   )
 })
 
+test('focuses the heading for a change selected near the end of the queue', async () => {
+  const entries = Array.from({length: 20}, (_, index) =>
+    item({id: String(index), person: {handle: 'P1', name: `Finch ${index}`}})
+  )
+  const last = entries.at(-1)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(url => {
+      if (url.endsWith('/me')) return reply({role: 3})
+      if (url.includes('/queue?view='))
+        return reply({items: entries, counts: null})
+      return reply({item: last, context: {rows: []}, checks: []})
+    })
+  )
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  await view.updateComplete
+  const root = view.renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('.queue-row')).toHaveLength(entries.length)
+  )
+  root.querySelectorAll('.queue-row')[19].click()
+  await vi.waitFor(() => {
+    const heading = root.activeElement
+    expect(heading?.tagName).toBe('H2')
+    expect(heading.textContent.trim()).toBe(last.person.name)
+  })
+})
+
+test('uses the display name or a relative in the queue', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(url =>
+      url.endsWith('/me')
+        ? reply({role: 3})
+        : reply({
+            items: [
+              item({
+                author: {display_name: 'Reed Finch', username: 'reed-login'},
+              }),
+              item({id: 'other', author: {username: 'other-login'}}),
+            ],
+            counts: null,
+          })
+    )
+  )
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  await vi.waitFor(() => {
+    const [named, unnamed] = view.renderRoot.querySelectorAll('.queue-row')
+    expect(named?.textContent).toContain('Reed Finch')
+    expect(unnamed?.textContent).toContain('A relative')
+    expect(view.renderRoot.textContent).not.toContain('-login')
+  })
+})
+
 test('hides review navigation and makes no direct queue request for a non-editor', async () => {
   const fetch = vi.fn()
   vi.stubGlobal('fetch', fetch)

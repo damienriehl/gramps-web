@@ -30,6 +30,10 @@ const errors = {
 
 export const companionKind = kind => kinds[kind] ?? 'Change'
 
+export function companionAuthorName(author, translate) {
+  return author?.display_name?.trim() || translate('A relative')
+}
+
 export function companionErrorMessage(error, translate) {
   const fallback = translate(
     errors[error.status] ?? 'Could not reach the suggestion service. Try again.'

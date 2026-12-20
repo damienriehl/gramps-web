@@ -64,6 +64,35 @@ test.each([false, true])(
   }
 )
 
+test('renders a Member person page silently when the companion returns empty lists', async () => {
+  const endpoints = {
+    '/companion/api/people/P1/items': {items: []},
+    '/companion/api/people/P1/claims': {claims: []},
+  }
+  const fetch = vi.fn(url => reply(endpoints[url], endpoints[url] ? 200 : 404))
+  vi.stubGlobal('fetch', fetch)
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
+  try {
+    const {root} = await openPerson()
+    const claims = root.querySelector('grampsjs-companion-claims')
+    const overlays = [...root.querySelectorAll('grampsjs-companion-overlays')]
+    await vi.waitFor(() => {
+      expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(
+        Object.keys(endpoints).sort()
+      )
+      expect(claims.renderRoot.querySelector('section')).toBeNull()
+      expect(overlays.length).toBeGreaterThan(0)
+      expect(
+        overlays.every(overlay => !overlay.renderRoot.querySelector('ul'))
+      ).toBe(true)
+      expect(root.textContent).not.toContain('Could not load open suggestions.')
+    })
+    expect(errorLog).not.toHaveBeenCalled()
+  } finally {
+    errorLog.mockRestore()
+  }
+})
+
 async function openForm(root, kind) {
   const component = root.querySelector('grampsjs-companion-suggest')
   await component.updateComplete
@@ -137,6 +166,12 @@ test.each([false, true])(
     expect(!!undo).toBe(applied)
     if (applied) {
       undo.click()
+      const actionRoot = undo.getRootNode()
+      await actionRoot.host.updateComplete
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('/reverse'))).toBe(
+        false
+      )
+      actionRoot.querySelector('md-dialog [slot=actions] :last-child').click()
       await vi.waitFor(() =>
         expect(
           fetch.mock.calls.some(
@@ -149,9 +184,11 @@ test.each([false, true])(
 )
 
 test('allows one-tap agree and take back using the shown revision', async () => {
-  const first = item({actions: ['agree']})
+  const author = {display_name: 'Reed Finch', username: 'reed-login'}
+  const first = item({actions: ['agree'], author})
   const agreed = item({
     actions: ['take_back'],
+    author,
     agreements: {count: 2, needed: 2, names: ['lark', 'reed'], mine: true},
   })
   const fetch = vi.fn((url, options) => {
@@ -166,6 +203,9 @@ test('allows one-tap agree and take back using the shown revision', async () => 
       ?.shadowRoot.querySelector('grampsjs-companion-actions')
       ?.shadowRoot.querySelector(`[data-action=${name}]`)
   await vi.waitFor(() => expect(action('agree')).toBeTruthy())
+  expect(
+    root.querySelector('[data-fact=birth]').shadowRoot.textContent
+  ).toContain('Suggested by Reed Finch')
   action('agree').click()
   await vi.waitFor(() => expect(action('take_back')).toBeTruthy())
   action('take_back').click()

@@ -3,6 +3,7 @@ import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import {companionRequest} from '../companionApi.js'
+import {companionAuthorName} from '../companionDisplay.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
@@ -30,7 +31,7 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
         <p>
           ${this._(
             '%s claims to be %s.',
-            claim.username,
+            companionAuthorName(claim, this._.bind(this)),
             name ?? this._('Unknown')
           )}
           ${years ? html` · ${years}` : ''}

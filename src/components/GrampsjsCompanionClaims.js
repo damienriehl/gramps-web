@@ -48,9 +48,9 @@ class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
     const request = ++this._request
     if (!this.handle || !this.appState.auth) return
     try {
-      // Only the server can determine close kin from a verified account link
-      // and the committed tree. A 403 exposes neither claims nor controls.
-      const {claims} = await companionRequest(
+      // The server determines close kin and returns an empty list when there
+      // are no claims this caller can review.
+      const {claims = []} = await companionRequest(
         this.appState.auth,
         `/people/${encodeURIComponent(this.handle)}/claims`
       )

@@ -19,7 +19,8 @@ const applicantId = '1e898132-9d68-4a30-956e-f4932e78b302'
 const claim = {
   id: 'claim-1',
   user_id: applicantId,
-  username: 'reed',
+  username: 'reed-login',
+  display_name: 'Reed Finch',
   person,
   state: 'claimed',
 }
@@ -340,6 +341,10 @@ it('requires a rejection note and confirms the applicant and person shown on a p
   const [reject, confirm] = list.renderRoot.querySelectorAll(
     'grampsjs-companion-claim'
   )
+  expect(confirm.renderRoot.textContent).toContain(
+    'Reed Finch claims to be Aster Finch.'
+  )
+  expect(confirm.renderRoot.textContent).not.toContain('reed-login')
   reject.renderRoot.querySelector('#reject').click()
   await reject.updateComplete
   const form = reject.renderRoot.querySelector('form')
@@ -402,6 +407,7 @@ it('confirms the applicant and person shown in the review queue', async () => {
           kind: 'identity',
           id: claim.id,
           user_id: applicantId,
+          author: {display_name: 'Reed Finch', username: 'reed-login'},
           person: {...person, handle: 'P2'},
           agreements: undefined,
         }),
@@ -420,6 +426,9 @@ it('confirms the applicant and person shown in the review queue', async () => {
   await view.updateComplete
   const controls = view.renderRoot.querySelector('grampsjs-companion-claim')
   expect(controls.claim.id).toBe(claim.id)
+  expect(controls.renderRoot.textContent).toContain(
+    'Reed Finch claims to be Aster Finch.'
+  )
   const confirm = controls.renderRoot.querySelector('#confirm')
   expect(confirm.disabled).toBe(false)
   expect(controls.renderRoot.querySelector('#reject')).toBeTruthy()

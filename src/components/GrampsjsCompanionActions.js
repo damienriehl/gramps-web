@@ -2,6 +2,7 @@ import {css, html, LitElement} from 'lit'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
+import '@material/web/dialog/dialog.js'
 import '@material/web/textfield/outlined-text-field.js'
 
 import {companionAction} from '../companionApi.js'
@@ -44,6 +45,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       item: {attribute: false},
       allowed: {attribute: false},
       _prompt: {state: true},
+      _confirmation: {state: true},
       _busy: {state: true},
       _error: {state: true},
     }
@@ -80,6 +82,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this._prompt = ''
+    this._confirmation = ''
     this._busy = false
     this._error = ''
   }
@@ -87,6 +90,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
   willUpdate(changed) {
     if (changed.has('item') && changed.get('item')?.id !== this.item?.id) {
       this._prompt = ''
+      this._confirmation = ''
       this._error = ''
     }
   }
@@ -111,6 +115,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         )}
       </div>
       ${actions.includes(this._prompt) ? this._renderPrompt() : ''}
+      ${actions.includes(this._confirmation) ? this._renderConfirmation() : ''}
       ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
     `
   }
@@ -150,10 +155,47 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  /* eslint-disable lit-a11y/no-autofocus -- Material uses this to focus Cancel when the user opens the dialog. */
+  _renderConfirmation() {
+    return html`
+      <md-dialog open @cancel=${this._cancelConfirmation}>
+        <div slot="headline">
+          ${this._('Undo this change to %s?', this.item.person.name)}
+        </div>
+        <div slot="content">${this._('This restores the previous value.')}</div>
+        <div slot="actions">
+          <md-text-button autofocus @click=${this._cancelConfirmation}>
+            ${this._('Cancel')}
+          </md-text-button>
+          <md-text-button @click=${this._confirmReverse}>
+            ${this._(labels[this._confirmation])}
+          </md-text-button>
+        </div>
+      </md-dialog>
+    `
+  }
+  /* eslint-enable lit-a11y/no-autofocus */
+
+  async _cancelConfirmation() {
+    const action = this._confirmation
+    this._confirmation = ''
+    await this.updateComplete
+    this.renderRoot.querySelector(`[data-action="${action}"]`)?.focus()
+  }
+
+  _confirmReverse() {
+    const action = this._confirmation
+    if (!action || this._busy) return
+    this._confirmation = ''
+    this._act(action)
+  }
+
   async _choose(action) {
-    if (this._busy || this._prompt) return
+    if (this._busy || this._prompt || this._confirmation) return
     this._error = ''
-    if (prompts[action]) {
+    if (action === 'reverse' || action === 'undo') {
+      this._confirmation = action
+    } else if (prompts[action]) {
       this._prompt = action
       await this.updateComplete
       this.renderRoot.querySelector('form md-outlined-text-field')?.focus()

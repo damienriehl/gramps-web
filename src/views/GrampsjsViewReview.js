@@ -5,6 +5,7 @@ import '@material/web/focus/md-focus-ring.js'
 
 import {companionRequest} from '../companionApi.js'
 import {
+  companionAuthorName,
   companionErrorMessage,
   companionKind,
   companionStyles,
@@ -93,8 +94,26 @@ class GrampsjsViewReview extends GrampsjsView {
         .back {
           display: none;
         }
+        .selection h2 {
+          margin: 0 0 10px;
+        }
         grampsjs-companion-roles {
           margin-block: 12px;
+        }
+        @media (width > 1080px) {
+          .selection {
+            position: sticky;
+            inset-block-start: calc(
+              var(--grampsjs-app-bar-height, 64px) + 16px
+            );
+            max-block-size: calc(
+              100dvh - var(--grampsjs-app-bar-height, 64px) - 32px
+            );
+            overflow: auto;
+            box-sizing: border-box;
+            padding: 4px;
+            margin: -4px;
+          }
         }
         @media (max-width: 1080px) {
           .review {
@@ -121,7 +140,7 @@ class GrampsjsViewReview extends GrampsjsView {
     this._view = 'relatives'
     this._items = []
     this._counts = null
-    this._selected = ''
+    this._selected = null
     this._queueError = ''
     this._owner = false
     this._request = 0
@@ -133,7 +152,7 @@ class GrampsjsViewReview extends GrampsjsView {
       changed.get('appState')?.permissions?.canEdit !==
         this.appState.permissions?.canEdit
     if (this.active && (changed.has('active') || permissionsChanged)) {
-      this._selected = ''
+      this._selected = null
       this._owner = false
       if (this.appState.permissions?.canEdit) {
         this._loadQueue()
@@ -182,22 +201,23 @@ class GrampsjsViewReview extends GrampsjsView {
   _switchView(view) {
     if (this._view === view) return
     this._view = view
-    this._selected = ''
+    this._selected = null
     this._items = []
     this._loadQueue()
   }
 
-  async _openItem(id) {
-    this._selected = id
+  async _openItem(item) {
+    this._selected = item
     await this.updateComplete
-    if (window.matchMedia('(max-width: 1080px)').matches) {
-      this.renderRoot.querySelector('.back')?.focus()
-    }
+    if (!this.active || this._selected !== item) return
+    const panel = this.renderRoot.querySelector('.selection')
+    panel.scrollTop = 0
+    panel.querySelector('h2').focus()
   }
 
   async _back() {
-    const id = this._selected
-    this._selected = ''
+    const id = this._selected?.id
+    this._selected = null
     await this.updateComplete
     const rows = [...this.renderRoot.querySelectorAll('.queue-row')]
     const returnTarget =
@@ -211,16 +231,15 @@ class GrampsjsViewReview extends GrampsjsView {
     this._loadQueue()
   }
 
-  _renderSelected() {
-    const item = this._items.find(entry => entry.id === this._selected)
-    if (item?.kind === 'identity') {
+  _renderSelected(item) {
+    if (item.kind === 'identity') {
       return html`<grampsjs-companion-claim
         .appState=${this.appState}
         .claim=${{
           id: item.id,
           user_id: item.user_id,
           person: item.person,
-          username: item.author?.username ?? item.username,
+          display_name: item.author?.display_name ?? item.display_name,
           state:
             this._view === 'relatives' &&
             ['pending', 'tentative'].includes(item.state)
@@ -232,7 +251,8 @@ class GrampsjsViewReview extends GrampsjsView {
     }
     return html`<grampsjs-companion-item
       .appState=${this.appState}
-      .itemId=${this._selected}
+      .itemId=${item.id}
+      .hideHeading=${true}
       @companion:item-updated=${this._loadQueue}
       @companion:item-conflict=${this._loadQueue}
     ></grampsjs-companion-item>`
@@ -244,6 +264,8 @@ class GrampsjsViewReview extends GrampsjsView {
         ${this._('You do not have access to the review queue.')}
       </p>`
     }
+    const selected =
+      this._items.find(item => item.id === this._selected?.id) ?? this._selected
     return html`
       <div class="review ${this._selected ? 'has-selection' : ''}">
         <section class="inbox" aria-label=${this._('Review queue')}>
@@ -285,7 +307,10 @@ class GrampsjsViewReview extends GrampsjsView {
                 <md-text-button class="back" @click=${this._back}
                   >${this._('Back to queue')}</md-text-button
                 >
-                ${this._renderSelected()}
+                <h2 tabindex="-1">
+                  ${selected.person?.name ?? this._('Unknown')}
+                </h2>
+                ${this._renderSelected(selected)}
               `
             : html`<p>${this._('Select a change to review.')}</p>`}
         </section>
@@ -328,8 +353,8 @@ class GrampsjsViewReview extends GrampsjsView {
           class="queue-row"
           type="button"
           value=${item.id}
-          aria-pressed=${this._selected === item.id}
-          @click=${() => this._openItem(item.id)}
+          aria-pressed=${this._selected?.id === item.id}
+          @click=${() => this._openItem(item)}
         >
           <md-focus-ring inward></md-focus-ring>
           <strong
@@ -339,7 +364,7 @@ class GrampsjsViewReview extends GrampsjsView {
           ${renderCompanionState(item, this._.bind(this))}
           <span>${item.proposed}</span>
           <span class="row-meta"
-            >${item.author?.username ?? item.username} ·
+            >${companionAuthorName(item.author ?? item, this._.bind(this))} ·
             <time datetime=${item.created_at}>${age}</time></span
           >
           ${item.kind === 'identity'
