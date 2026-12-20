@@ -1,6 +1,7 @@
 import '@material/web/progress/linear-progress.js'
 import './dialogBackdrop.js'
 import '@material/web/button/filled-button.js'
+import '@material/web/button/text-button.js'
 import {mdiLogout} from '@mdi/js'
 import {LitElement, css, html} from 'lit'
 import {installMediaQueryWatcher} from 'pwa-helpers/media-query.js'
@@ -34,6 +35,7 @@ import {
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
+import {guestClaimStatus, isGuestIdentity} from './companionJoin.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {
@@ -45,6 +47,7 @@ import {
   LOADING_STATE_NO_TREE,
   LOADING_STATE_READY,
   selectPreReadyView,
+  joinMode,
   treeFromPath,
   OBJECT_PAGES,
   PAGE_TITLES,
@@ -57,6 +60,7 @@ import './components/GrampsjsFirstRun.js'
 import './components/GrampsjsIcon.js'
 import './components/GrampsjsFormRegister.js'
 import './components/GrampsjsInvite.js'
+import './components/GrampsjsJoin.js'
 import './components/GrampsjsLogin.js'
 import {
   DRAWER_EXPANDED,
@@ -211,6 +215,22 @@ export class GrampsJs extends LitElement {
           display: block;
           width: 20%;
           text-align: center;
+        }
+
+        .guest-offer {
+          box-sizing: border-box;
+          max-width: 36rem;
+          margin: 1rem auto;
+          padding: 1rem;
+          border-block-start: 2px solid var(--md-sys-color-outline-variant);
+        }
+
+        .guest-offer p {
+          margin-block: 0 0.5rem;
+        }
+
+        .guest-offer md-text-button {
+          --md-text-button-container-height: 44px;
         }
 
         .shortcut-content section {
@@ -524,6 +544,12 @@ export class GrampsJs extends LitElement {
           .token=${this._invitationToken}
           @invite:signed-in=${this._finishInvitationLogin}
         ></grampsjs-invite>`
+      case 'join':
+        return html`<grampsjs-join
+          .appState=${this.appState}
+          .link=${this._joinLink}
+          @join:signed-in=${this._finishJoinLogin}
+        ></grampsjs-join>`
       case 'login':
         return this._renderLogin()
       case 'firstrun':
@@ -589,6 +615,7 @@ export class GrampsJs extends LitElement {
           ></grampsjs-app-bar>
 
           <main>
+            ${this._renderGuestOffer()}
             <grampsjs-tab-bar .appState="${this.appState}"></grampsjs-tab-bar>
             <grampsjs-dna-tab-bar
               .appState="${this.appState}"
@@ -699,7 +726,7 @@ export class GrampsJs extends LitElement {
       return
     }
 
-    if (window.location.pathname !== '/invite') {
+    if (!['invite', 'join'].includes(window.location.pathname.split('/')[1])) {
       if (this.appState.auth.refreshToken) {
         this.loadingState = LOADING_STATE_READY
         this.progress = true
@@ -745,6 +772,10 @@ export class GrampsJs extends LitElement {
       if (event?.type === 'click') {
         window.scrollTo(0, 0)
       }
+    })
+    window.addEventListener('hashchange', () => {
+      const {pathname, hash} = window.location
+      if (hash && joinMode(pathname)) this._loadPage(pathname)
     })
     installMediaQueryWatcher('(max-width: 991px)', matches => {
       if (matches) this._setScreenSize('small')
@@ -1021,6 +1052,19 @@ export class GrampsJs extends LitElement {
   _loadPage(path) {
     this._disableEditMode()
 
+    if (this._joinLink) {
+      this._joinLink.token = ''
+      this._joinLink.active = false
+    }
+    const mode = joinMode(path)
+    const {pathname, hash, search} = window.location
+    this._joinLink = mode
+      ? {mode, token: pathname === path ? hash.slice(1) : ''}
+      : null
+    if (mode && pathname === path && (hash || search)) {
+      window.history.replaceState(null, '', path)
+    }
+
     // The mail link uses a fragment so the token is never sent in a URL.
     // Keep it out of routing state and replace the current history entry.
     if (path === '/invite' && window.location.hash) {
@@ -1079,9 +1123,43 @@ export class GrampsJs extends LitElement {
     )
   }
 
+  _finishJoinLogin() {
+    this._joinLink.token = ''
+    window.location.replace('/')
+  }
+
   _identityKey() {
     const {tree, sub} = this.appState.auth.claims
     return sub ? `grampsjs:identity:${JSON.stringify([tree, sub])}` : null
+  }
+
+  _renderGuestOffer() {
+    const {identity, path} = this.appState
+    if (
+      path.page !== 'home' ||
+      !isGuestIdentity(this.appState) ||
+      identity?.verified_link !== false ||
+      (identity.guest_claim && identity.guest_claim.state !== 'draft')
+    )
+      return ''
+    const key = this._identityKey()
+    if (!key || localStorage.getItem(key)) return ''
+    return html`<aside
+      class="guest-offer"
+      aria-label=${this._('Find yourself in the tree')}
+    >
+      <p>${this._('You can browse deceased relatives now.')}</p>
+      <md-text-button href="/identity"
+        >${this._('Find yourself in the tree')}</md-text-button
+      >
+      <md-text-button
+        @click=${() => {
+          localStorage.setItem(key, 'seen')
+          this.requestUpdate()
+        }}
+        >${this._('Browse now')}</md-text-button
+      >
+    </aside>`
   }
 
   async _loadIdentity(offer = false) {
@@ -1094,12 +1172,34 @@ export class GrampsJs extends LitElement {
     let identity
     try {
       identity = await companionRequest(this.appState.auth, '/me/identity')
-    } catch {
-      identity = null
+    } catch (error) {
+      identity =
+        isGuestIdentity(this.appState) &&
+        (error.status === 401 || error.code === 'scoped_token')
+          ? {signInRequired: true}
+          : null
     }
     if (!isCurrent()) return
     const remembered = localStorage.getItem(key)
     const eligible = identity?.verified_link === false && !identity.claim
+    if (isGuestIdentity(this.appState)) {
+      if (eligible && this.appState.path?.page === 'identity' && !remembered) {
+        localStorage.setItem(key, 'seen')
+      }
+      // Discard fields meant for legacy matching. A Guest only needs status.
+      this._updateAppState({
+        identity: identity?.signInRequired
+          ? identity
+          : identity && {
+              verified_link: identity.verified_link,
+              guest_claim:
+                identity.guest_claim == null
+                  ? null
+                  : guestClaimStatus(identity.guest_claim) ?? {},
+            },
+      })
+      return
+    }
     let writeInPending = eligible && !!remembered?.startsWith('write-in:')
     if (writeInPending) {
       // Write-ins live in the suggestion journal rather than /me/identity.
@@ -1123,7 +1223,7 @@ export class GrampsJs extends LitElement {
       offer &&
       requiresIdentity &&
       !remembered &&
-      !['identity', 'invite'].includes(this.appState.path?.page)
+      !['identity', 'invite', 'join'].includes(this.appState.path?.page)
     ) {
       localStorage.setItem(key, 'seen')
       this._handleNav({detail: {path: 'identity', replace: true}})

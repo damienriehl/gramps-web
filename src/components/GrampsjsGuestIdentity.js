@@ -1,0 +1,421 @@
+import {LitElement, css, html, nothing} from 'lit'
+import '@material/web/button/filled-button.js'
+import '@material/web/button/outlined-button.js'
+import '@material/web/button/text-button.js'
+import {CompanionError, companionRequest} from '../companionApi.js'
+import {
+  guestClaimStatus,
+  joinAccountKey,
+  joinErrorMessage,
+  joinTextLimit,
+  textLength,
+  validJoinName,
+  validJoinText,
+} from '../companionJoin.js'
+import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {fireEvent} from '../util.js'
+
+const editableStates = ['draft', 'withdrawn', 'rejected']
+const statusLabels = {
+  open: 'Waiting for review',
+  approving: 'Waiting for review',
+  withdrawn: 'Request withdrawn',
+  rejected: "We couldn't confirm your request. You can try again.",
+  confirmed: 'Identity confirmed. Sign in again for Member access.',
+}
+
+class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
+  static get styles() {
+    return [
+      companionOnboardingStyles,
+      css`
+        .intro-choice {
+          min-height: 44px;
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+
+        .intro-choice input {
+          width: 1.125rem;
+          height: 1.125rem;
+        }
+
+        .hint {
+          font-size: 0.875em;
+          margin: 0;
+        }
+
+        .field[hidden] {
+          display: none;
+        }
+
+        textarea {
+          resize: vertical;
+        }
+      `,
+    ]
+  }
+
+  static get properties() {
+    return {
+      _claim: {state: true},
+      _anchors: {state: true},
+      _anchorError: {state: true},
+      _error: {state: true},
+      _invalid: {state: true},
+      _stale: {state: true},
+      _busy: {state: true},
+      _count: {state: true},
+      _useIntro: {state: true},
+    }
+  }
+
+  constructor() {
+    super()
+    this._generation = 0
+    this._count = 0
+    this._invalid = {}
+  }
+
+  willUpdate() {
+    const {auth, identity} = this.appState
+    const account = joinAccountKey(auth)
+    if (
+      account !== this._account ||
+      auth !== this._auth ||
+      identity !== this._identity
+    ) {
+      this._auth = auth
+      this._account = account
+      this._identity = identity
+      this._claim = guestClaimStatus(identity?.guest_claim)
+      this._busy = false
+      this._count = 0
+      this._useIntro = false
+      this._invalid = {}
+      this._error = ''
+      this._stale = false
+      this._anchorError = ''
+      this._anchors = undefined
+      this._generation += 1
+      if (this._canSubmit()) this._loadAnchors()
+    }
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback()
+    this._generation += 1
+    this._auth = undefined
+  }
+
+  updated(changed) {
+    if (changed.has('_claim')) this.renderRoot.querySelector('h1')?.focus()
+  }
+
+  _canSubmit() {
+    const {identity} = this.appState
+    return (
+      identity?.verified_link === false &&
+      this._claim?.state !== 'confirmed' &&
+      (this._claim
+        ? editableStates.includes(this._claim.state)
+        : !identity.guest_claim)
+    )
+  }
+
+  async _loadAnchors() {
+    const current = this._capture()
+    this._anchorError = ''
+    this._anchors = undefined
+    try {
+      const data = await companionRequest(this._auth, '/me/identity/anchors', {
+        isCurrent: current,
+      })
+      if (!current()) return
+      if (!Array.isArray(data?.anchors)) throw new CompanionError(503)
+      const seen = new Set()
+      this._anchors = data.anchors.flatMap(anchor => {
+        const {choice_id: id, name} = anchor ?? {}
+        if (
+          typeof id !== 'string' ||
+          !id ||
+          seen.has(id) ||
+          typeof name !== 'string' ||
+          !name.trim()
+        ) {
+          return []
+        }
+        seen.add(id)
+        return [{id, name}]
+      })
+    } catch (error) {
+      if (current()) this._anchorError = this._(joinErrorMessage(error))
+    }
+  }
+
+  render() {
+    const {identity} = this.appState
+    const claim = this._claim
+    return html`
+      <section class="onboarding" aria-busy=${!!this._busy}>
+        <h1 tabindex="-1">${this._('Find yourself in the tree')}</h1>
+        <p>${this._('You can browse deceased relatives now.')}</p>
+        ${identity === undefined
+          ? html`<p role="status">${this._('Loading…')}</p>`
+          : nothing}
+        ${identity === null
+          ? html`
+              <p role="alert">${this._('Could not load identity matching.')}</p>
+              <md-outlined-button
+                @click=${() => fireEvent(this, 'identity:retry')}
+                >${this._('Try again')}</md-outlined-button
+              >
+            `
+          : nothing}
+        ${identity?.signInRequired
+          ? html`<p role="alert">${this._('Please sign in again.')}</p>`
+          : nothing}
+        ${claim && statusLabels[claim.state]
+          ? html`<p role="status">${this._(statusLabels[claim.state])}</p>`
+          : nothing}
+        ${this._canSubmit() ? this._renderForm() : nothing}
+        ${claim?.state === 'open'
+          ? html`<md-outlined-button
+              id="withdraw"
+              ?disabled=${this._busy || this._stale}
+              @click=${this._withdraw}
+              >${this._('Withdraw')}</md-outlined-button
+            >`
+          : nothing}
+        ${this._error ? html`<p role="alert">${this._error}</p>` : nothing}
+        ${this._stale || claim?.state === 'approving'
+          ? html`<md-text-button
+              @click=${() => fireEvent(this, 'identity:retry')}
+              >${this._('Refresh')}</md-text-button
+            >`
+          : nothing}
+        <div class="actions">
+          <md-text-button
+            id="leave"
+            @click=${() => fireEvent(this, 'identity:done')}
+            >${this._('Browse now')}</md-text-button
+          >
+        </div>
+      </section>
+    `
+  }
+
+  _renderForm() {
+    return html`
+      ${this._anchorError
+        ? html`
+            <p role="alert">${this._anchorError}</p>
+            <md-outlined-button
+              @click=${this._loadAnchors}
+              ?disabled=${this._busy}
+              >${this._('Try again')}</md-outlined-button
+            >
+          `
+        : nothing}
+      <form
+        novalidate
+        @submit=${this._submit}
+        @keydown=${this._handleFormKeydown}
+      >
+        <div class="fields">
+          <div class="field">
+            <label for="name">${this._('Your name')}</label>
+            <input
+              id="name"
+              name="name"
+              required
+              autocomplete="name"
+              ?disabled=${this._busy}
+              aria-invalid=${!!this._invalid.name}
+              aria-describedby="name-error"
+            />
+            ${this._fieldError('name')}
+          </div>
+          ${this._anchors?.length
+            ? html`
+                <div class="field">
+                  <label for="choice"
+                    >${this._('Choose a deceased ancestor')}</label
+                  >
+                  <select id="choice" name="choice" ?disabled=${this._busy}>
+                    <option value="">
+                      ${this._('Tell reviewers how you fit in')}
+                    </option>
+                    ${this._anchors.map(
+                      anchor =>
+                        html`<option value=${anchor.id}>${anchor.name}</option>`
+                    )}
+                  </select>
+                </div>
+              `
+            : nothing}
+          ${this._anchors?.length === 0
+            ? html`<p class="hint">
+                ${this._('Write how you fit in instead.')}
+              </p>`
+            : nothing}
+          <div class="field" ?hidden=${this._useIntro}>
+            <label for="note">${this._('Tell reviewers how you fit in')}</label>
+            <textarea
+              id="note"
+              name="note"
+              rows="3"
+              ?disabled=${this._busy || this._useIntro}
+              aria-invalid=${!!this._invalid.note}
+              aria-describedby="note-count note-error"
+              @input=${event => {
+                this._count = textLength(event.target.value)
+              }}
+            ></textarea>
+            <p class="hint" id="note-count">
+              ${this._('%s of %s characters', this._count, joinTextLimit)}
+            </p>
+            ${this._fieldError('note')}
+          </div>
+          ${this._claim?.state === 'draft'
+            ? html`<label class="intro-choice">
+                <input
+                  type="checkbox"
+                  name="use_intro"
+                  .checked=${!!this._useIntro}
+                  ?disabled=${this._busy}
+                  @change=${event => {
+                    this._useIntro = event.target.checked
+                  }}
+                />
+                ${this._('Include my sign-up answer')}
+              </label>`
+            : nothing}
+        </div>
+        <div class="actions">
+          <md-filled-button type="submit" ?disabled=${this._busy || this._stale}
+            >${this._('Submit for review')}</md-filled-button
+          >
+        </div>
+      </form>
+    `
+  }
+
+  _fieldError(field) {
+    const error = this._invalid[field]
+    return html`<span id="${field}-error" ?hidden=${!error} role="alert"
+      >${error ? this._(error) : nothing}</span
+    >`
+  }
+
+  _handleFormKeydown(event) {
+    if (
+      event.key === 'Enter' &&
+      !event.isComposing &&
+      event.target.type === 'text'
+    ) {
+      event.preventDefault()
+      event.currentTarget.requestSubmit()
+    }
+  }
+
+  async _submit(event) {
+    event.preventDefault()
+    if (this._busy || this._stale || !this._canSubmit()) return
+    this._error = ''
+    const fields = event.currentTarget.elements
+    const name = fields.name.value.trim()
+    const choice = fields.choice?.value
+    const useIntro = fields.use_intro?.checked ?? false
+    const note = useIntro ? '' : fields.note.value
+    const invalid = {}
+    if (!validJoinName(name))
+      invalid.name = 'Enter your name (up to 100 characters).'
+    if (!validJoinText(note)) invalid.note = 'Use 500 characters or fewer.'
+    this._invalid = invalid
+    if (Object.keys(invalid).length) {
+      await this.updateComplete
+      this.renderRoot.getElementById(Object.keys(invalid)[0])?.focus()
+      return
+    }
+    if (
+      (!choice && !useIntro && !note.trim()) ||
+      (choice && !this._anchors?.some(anchor => anchor.id === choice))
+    ) {
+      this._error = this._(joinErrorMessage({status: 422}))
+      if (!choice) fields.note.focus()
+      return
+    }
+    await this._mutate(
+      '/me/identity/guest-claim',
+      {
+        name,
+        ...(choice ? {choice_id: choice} : {}),
+        ...(note.trim() ? {note} : {}),
+        use_intro: useIntro,
+      },
+      'open'
+    )
+  }
+
+  _withdraw() {
+    const {id, version, state} = this._claim ?? {}
+    if (state === 'open') {
+      this._mutate(
+        `/guest-claims/${encodeURIComponent(id)}/withdraw`,
+        {version},
+        'withdrawn'
+      )
+    }
+  }
+
+  _capture() {
+    const {auth, identity} = this.appState
+    const account = joinAccountKey(auth)
+    const generation = this._generation
+    return () =>
+      this.isConnected &&
+      generation === this._generation &&
+      auth === this.appState.auth &&
+      account === joinAccountKey(auth) &&
+      identity === this.appState.identity
+  }
+
+  async _mutate(path, body, state) {
+    if (this._busy || this._stale) return
+    const current = this._capture()
+    this._busy = true
+    this._error = ''
+    try {
+      const result = await companionRequest(this._auth, path, {
+        method: 'POST',
+        body,
+        isCurrent: current,
+      })
+      if (!current()) return
+      const claim = guestClaimStatus(result)
+      if (
+        !claim ||
+        claim.state !== state ||
+        (state === 'withdrawn' && claim.id !== this._claim?.id)
+      ) {
+        throw new CompanionError(503)
+      }
+      this._claim = claim
+      this._useIntro = false
+      this._count = 0
+      if (state === 'withdrawn') this._loadAnchors()
+    } catch (error) {
+      if (current()) {
+        this._stale = error.status === 409
+        this._error = this._(joinErrorMessage(error))
+      }
+    } finally {
+      if (current()) this._busy = false
+    }
+  }
+}
+
+customElements.define('grampsjs-guest-identity', GrampsjsGuestIdentity)

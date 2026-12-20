@@ -4,9 +4,11 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
 import {companionRequest} from '../companionApi.js'
+import {isGuestIdentity} from '../companionJoin.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {fireEvent, objectDescription} from '../util.js'
 import '../components/GrampsjsFormSelectObject.js'
+import '../components/GrampsjsGuestIdentity.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
 const relations = {
@@ -72,6 +74,11 @@ class GrampsjsViewIdentity extends GrampsjsView {
   }
 
   renderContent() {
+    if (isGuestIdentity(this.appState)) {
+      return html`<grampsjs-guest-identity
+        .appState=${this.appState}
+      ></grampsjs-guest-identity>`
+    }
     const {identity} = this.appState
     const pending =
       this._submitted ||

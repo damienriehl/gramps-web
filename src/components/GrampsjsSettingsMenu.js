@@ -25,6 +25,7 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import './GrampsjsIcon.js'
 import {clickKeyHandler} from '../util.js'
 import {getImageUrl} from '../charts/util.js'
+import {isGuestIdentity} from '../companionJoin.js'
 
 const menuItems = [
   ['User settings', '/settings/user', mdiAccountCogOutline, false],
@@ -114,7 +115,8 @@ class GrampsjsSettingsMenu extends GrampsjsAppStateMixin(LitElement) {
           menu-corner="end-end"
         >
           ${menuItems.map(menuItem => this._menuItem(...menuItem))}
-          ${this.appState.identity?.verified_link === false
+          ${this.appState.identity?.verified_link === false ||
+          (isGuestIdentity(this.appState) && this.appState.identity == null)
             ? this._menuItem(
                 'Find yourself in the tree',
                 '/identity',

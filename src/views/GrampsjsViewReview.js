@@ -4,6 +4,7 @@ import '@material/web/button/text-button.js'
 import '@material/web/focus/md-focus-ring.js'
 
 import {companionRequest} from '../companionApi.js'
+import {joinAccountKey, reviewerGuestClaim} from '../companionJoin.js'
 import {
   companionAuthorName,
   companionErrorMessage,
@@ -14,6 +15,7 @@ import {
 import '../components/GrampsjsCompanionItem.js'
 import '../components/GrampsjsCompanionRoles.js'
 import '../components/GrampsjsCompanionClaim.js'
+import '../components/GrampsjsCompanionGuestClaim.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
 const views = {
@@ -151,10 +153,13 @@ class GrampsjsViewReview extends GrampsjsView {
 
   willUpdate(changed) {
     const previous = changed.get('appState')
+    const account = joinAccountKey(this.appState.auth)
     const accessChanged =
       changed.has('appState') &&
       (previous?.auth !== this.appState.auth ||
+        account !== this._account ||
         previous?.permissions?.canEdit !== this.appState.permissions?.canEdit)
+    this._account = account
     if (this.active && (changed.has('active') || accessChanged)) {
       this._selected = null
       this._owner = false
@@ -182,23 +187,53 @@ class GrampsjsViewReview extends GrampsjsView {
 
   async _loadQueue() {
     const request = ++this._request
+    const {auth} = this.appState
+    const account = joinAccountKey(auth)
+    const view = this._view
+    const current = () =>
+      request === this._request &&
+      this.isConnected &&
+      this.active &&
+      this.appState.permissions?.canEdit &&
+      auth === this.appState.auth &&
+      account === joinAccountKey(auth)
     this.loading = true
     this._queueError = ''
     try {
-      const data = await companionRequest(
-        this.appState.auth,
-        `/queue?view=${this._view}`
-      )
-      if (request !== this._request) return
-      this._items = data.items
+      const data = await companionRequest(auth, `/queue?view=${view}`, {
+        isCurrent: current,
+      })
+      if (!current()) return
+      const items = Array.isArray(data.items) ? data.items : []
+      this._items = items.flatMap(item => {
+        if (!item?.id) return []
+        if (item.kind === 'guest_claim') {
+          const claim = view === 'relatives' && reviewerGuestClaim(item)
+          return claim ? [{id: `guest:${claim.id}`, guestClaim: claim}] : []
+        }
+        if (item.kind === 'roster_review') {
+          return view === 'relatives' && typeof item.user_id === 'string'
+            ? [{id: item.id, rosterReview: item.user_id}]
+            : []
+        }
+        return [item]
+      })
       this._counts = data.counts
+      if (
+        this._selected?.guestClaim &&
+        !this._items.some(item => item.id === this._selected.id)
+      ) {
+        this._selected = null
+      }
     } catch (error) {
-      if (request !== this._request) return
+      if (!current()) return
       this._items = []
       this._counts = null
+      if (this._selected?.guestClaim || this._selected?.rosterReview)
+        this._selected = null
       this._queueError = companionErrorMessage(error, this._.bind(this))
     } finally {
-      if (request === this._request) this.loading = false
+      if (current()) this.loading = false
     }
   }
 
@@ -235,7 +270,32 @@ class GrampsjsViewReview extends GrampsjsView {
     this._loadQueue()
   }
 
+  async _refreshGuestQueue() {
+    const view = this._view
+    const id = this._selected?.id
+    this._selected = null
+    this._items = this._items.filter(item => item.id !== id)
+    await this._loadQueue()
+    if (this.active && this._view === view && !this._selected) {
+      await this.updateComplete
+      this.renderRoot.querySelector('[data-view][aria-pressed="true"]')?.focus()
+    }
+  }
+
   _renderSelected(item) {
+    if (item.rosterReview) {
+      return html`<dl>
+        <dt>${this._('Guest account ID')}</dt>
+        <dd>${item.rosterReview}</dd>
+      </dl>`
+    }
+    if (item.guestClaim) {
+      return html`<grampsjs-companion-guest-claim
+        .appState=${this.appState}
+        .claim=${item.guestClaim}
+        @companion:guest-claim-refresh=${this._refreshGuestQueue}
+      ></grampsjs-companion-guest-claim>`
+    }
     if (item.kind === 'identity') {
       return html`<grampsjs-companion-claim
         .appState=${this.appState}
@@ -314,7 +374,11 @@ class GrampsjsViewReview extends GrampsjsView {
                   >${this._('Back to queue')}</md-text-button
                 >
                 <h2 tabindex="-1">
-                  ${isReport(selected)
+                  ${selected.rosterReview
+                    ? this._('Roster match needs review')
+                    : selected.guestClaim
+                    ? selected.guestClaim.name
+                    : isReport(selected)
                     ? this._('Relationship report')
                     : selected.person?.name ?? this._('Unknown')}
                 </h2>
@@ -349,6 +413,28 @@ class GrampsjsViewReview extends GrampsjsView {
   }
 
   _renderRow(item) {
+    if (item.guestClaim || item.rosterReview) {
+      return html`<li>
+        <button
+          class="queue-row"
+          type="button"
+          value=${item.id}
+          aria-pressed=${this._selected?.id === item.id}
+          @click=${() => this._openItem(item)}
+        >
+          <md-focus-ring inward></md-focus-ring>
+          <strong
+            >${item.guestClaim?.name ??
+            this._('Roster match needs review')}</strong
+          >
+          ${item.guestClaim
+            ? html`<span class="row-meta"
+                >${this._('Guest identity claim')}</span
+              >`
+            : ''}
+        </button>
+      </li>`
+    }
     const report = isReport(item)
     const delta = (Date.parse(item.created_at) - Date.now()) / 86400000
     const age = Number.isFinite(delta)

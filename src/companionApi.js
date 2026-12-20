@@ -13,7 +13,7 @@ export class CompanionError extends Error {
 export async function companionRequest(
   auth,
   path,
-  {method = 'GET', body} = {}
+  {method = 'GET', body, isCurrent} = {}
 ) {
   let token
   try {
@@ -21,7 +21,7 @@ export async function companionRequest(
   } catch {
     throw new CompanionError(401)
   }
-  if (!token) throw new CompanionError(401)
+  if (!token || (isCurrent && !isCurrent())) throw new CompanionError(401)
 
   return request(path, method, body, {Authorization: `Bearer ${token}`})
 }
@@ -39,7 +39,20 @@ export function redeemInvitation(token, isMe, password) {
   )
 }
 
-async function request(path, method, body, headers) {
+export function inspectJoin(mode, token) {
+  const path = mode === 'verify' ? '/join/verify/inspect' : '/join/inspect'
+  return request(path, 'POST', {token}, {}, 'omit')
+}
+
+export function requestJoin(token, fields) {
+  return request('/join/request', 'POST', {token, ...fields}, {}, 'omit')
+}
+
+export function redeemJoin(token, password) {
+  return request('/join/verify/redeem', 'POST', {token, password}, {}, 'omit')
+}
+
+async function request(path, method, body, headers, credentials) {
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   const response = await fetch(`/companion/api${path}`, {
     method,
@@ -48,6 +61,7 @@ async function request(path, method, body, headers) {
     redirect: 'error',
     cache: 'no-store',
     referrerPolicy: 'no-referrer',
+    credentials,
   })
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {

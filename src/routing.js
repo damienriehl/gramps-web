@@ -14,6 +14,12 @@ export const LOADING_STATE_DB_SCHEMA_MISMATCH = 4
 export const LOADING_STATE_NO_TREE = 5
 export const LOADING_STATE_READY = 10
 
+export function joinMode(path) {
+  if (path === '/join') return 'request'
+  if (path === '/join/verify') return 'verify'
+  return null
+}
+
 // Decide which pre-ready view (if any) to show for a given loading state.
 //
 // Pure: no `this`, no window, no rendering. Returns an object describing the
@@ -32,6 +38,7 @@ export function selectPreReadyView(
 ) {
   // Invitation links also work when another account is already signed in.
   if (page === 'invite') return {view: 'invite'}
+  if (page === 'join') return {view: 'join'}
   switch (loadingState) {
     case LOADING_STATE_INITIAL:
       return {view: 'initial'}

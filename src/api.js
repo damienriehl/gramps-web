@@ -735,7 +735,7 @@ export async function apiRegisterUser(
   }
 }
 
-export async function apiGetTokens(username, password) {
+export async function apiGetTokens(username, password, maySignIn) {
   try {
     const resp = await fetch(`${__APIHOST__}/api/token/`, {
       method: 'POST',
@@ -759,11 +759,15 @@ export async function apiGetTokens(username, password) {
       )
     }
     const data = await resp.json()
-    if (data.access_token === undefined) {
+    if (typeof data?.access_token !== 'string' || !data.access_token) {
       return {error: 'Access token missing in response'}
     }
-    if (data.refresh_token === undefined) {
+    if (typeof data.refresh_token !== 'string' || !data.refresh_token) {
       return {error: 'Refresh token missing in response'}
+    }
+    // Onboarding can lose its page or gain a different session during fetch.
+    if (maySignIn && !maySignIn()) {
+      return {error: 'Sign-in superseded'}
     }
     const expires = Date.now() + ACCESS_TOKEN_EXPIRY_MS
     storeAuthToken(data.access_token, expires)

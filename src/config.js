@@ -1,1 +1,1 @@
-window.grampsjsConfig = {}
+window.grampsjsConfig = {hideRegisterLink: true}
