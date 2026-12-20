@@ -1117,9 +1117,11 @@ export class GrampsJs extends LitElement {
       }
     }
     if (!isCurrent()) return
+    const requiresIdentity =
+      identity?.required === undefined ? eligible : identity.required === true
     if (
       offer &&
-      eligible &&
+      requiresIdentity &&
       !remembered &&
       !['identity', 'invite'].includes(this.appState.path?.page)
     ) {

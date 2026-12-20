@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 
 # Build the frontend first with npm ci && npm run build.
-# Overlay two API fork patches on API v3.27.0: the email button label (c05174c)
-# and the operator-settable access-token lifetime (9f0b13d).
+# Overlay the API fork's email button label (c05174c), configurable access-token
+# lifetime (9f0b13d), and access revocation (7e90174) on API v3.27.0.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=9f0b13d
+ARG API_PATCH_REV=7e90174
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -14,15 +14,17 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=9f0b13d49f0e81d541621bb942e6310f2c12cb7f
+ARG API_PATCH_REF=7e901747e1a6a7283c036f3782b1184c9114353e
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
 WORKDIR /apisrc/gramps_webapi
 RUN set -eu; \
-    mkdir -p /api-overlay/api /api-overlay/locale; \
+    mkdir -p /api-overlay/api/resources /api-overlay/auth /api-overlay/locale; \
     cp app.py config.py /api-overlay/; \
-    cp api/emails.py /api-overlay/api/; \
+    cp api/auth.py api/emails.py /api-overlay/api/; \
+    cp api/resources/token.py /api-overlay/api/resources/; \
+    cp auth/__init__.py /api-overlay/auth/; \
     cp locale/gramps-webapi.pot /api-overlay/locale/; \
     for lang in bg cs de es fr hr it ja nl pt_BR pt_PT ru sk sv; do \
         messages="locale/$lang/LC_MESSAGES"; \
@@ -38,7 +40,7 @@ COPY dist /app/static
 COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION
+ARG FAMILY_VERSION=26.12.0-family.5
 ARG API_PATCH_REV
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \

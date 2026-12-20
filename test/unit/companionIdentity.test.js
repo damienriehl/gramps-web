@@ -155,22 +155,34 @@ it('offers identity once, lets the user skip, and keeps the account menu link', 
   expect(settings.renderRoot.querySelector('[href="/identity"]')).toBeTruthy()
 })
 
-it.each([{verified_link: true}, {claim}])(
-  'does not automatically prompt an account with identity status %j',
-  async status => {
+it.each([
+  ['an unlinked Owner', {required: false}, false],
+  ['an unlinked Member', {required: true}, true],
+  ['a verified link', {required: false, verified_link: true}, false],
+  ['a legacy verified link', {verified_link: true}, false],
+  ['a legacy pending claim', {claim}, false],
+])(
+  'handles the automatic identity prompt for %s',
+  async (_account, status, redirects) => {
     vi.stubGlobal(
       'fetch',
       vi.fn(() => reply({...identity, ...status}))
     )
     const app = {
-      appState: state,
+      appState: {...state, path: {page: 'home'}},
       _identityRequest: 0,
       _identityKey: GrampsJs.prototype._identityKey,
       _handleNav: vi.fn(),
       _updateAppState: vi.fn(),
     }
     await GrampsJs.prototype._loadIdentity.call(app, true)
-    expect(app._handleNav).not.toHaveBeenCalled()
+    if (redirects) {
+      expect(app._handleNav).toHaveBeenCalledExactlyOnceWith({
+        detail: {path: 'identity', replace: true},
+      })
+    } else {
+      expect(app._handleNav).not.toHaveBeenCalled()
+    }
   }
 )
 
