@@ -1,7 +1,7 @@
 // Vector map files (KML, GPX and GeoJSON) stored as media objects.
 
 import {gpx, kml} from '@tmcw/togeojson'
-import {getMediaUrl} from './api.js'
+import {captureTabSession, getMediaUrl} from './api.js'
 
 const KML_MIMES = ['application/vnd.google-earth.kml+xml']
 const GPX_MIMES = ['application/gpx+xml']
@@ -100,10 +100,18 @@ export function vectorBounds(featureCollections) {
 export async function fetchVector(media, {signal} = {}) {
   const format = vectorFormat(media)
   if (!format) return null
+  const session = captureTabSession()
+  const requestSignal =
+    signal && session.signal
+      ? AbortSignal.any([signal, session.signal])
+      : signal ?? session.signal
   try {
-    const res = await fetch(getMediaUrl(media.handle), {signal})
+    session.check()
+    const res = await fetch(getMediaUrl(media.handle), {signal: requestSignal})
     if (!res.ok) return null
-    const data = parseVector(await res.text(), format)
+    const content = await res.text()
+    session.check()
+    const data = parseVector(content, format)
     return data ? {handle: media.handle, data} : null
   } catch {
     return null

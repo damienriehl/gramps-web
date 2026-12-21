@@ -1,38 +1,109 @@
 import {jwtDecode} from 'jwt-decode'
 
-import {fireEvent, normalizeRect} from './util.js'
+import {fireEvent, makeHandle, normalizeRect} from './util.js'
 
 export const __APIHOST__ = 'http://localhost:5555'
 
-// Access token expiration time (15 minutes in milliseconds)
-export const ACCESS_TOKEN_EXPIRY_MS = 15 * 60 * 1000
+const AUTH_SESSION_KEY = 'grampsjs_auth_session'
+const LEGACY_AUTH_KEYS = [
+  'access_token',
+  'access_token_expires',
+  'refresh_token',
+  'id_token',
+]
+let tabAuth = null
+
+function readAuthSession() {
+  const stored = localStorage.getItem(AUTH_SESSION_KEY)
+  if (stored !== null) {
+    try {
+      return JSON.parse(stored) ?? {}
+    } catch {
+      return {}
+    }
+  }
+  // Existing installations can continue using their saved login. The next
+  // sign-in publishes the single-record format.
+  return {
+    accessToken: localStorage.getItem('access_token'),
+    refreshToken: localStorage.getItem('refresh_token'),
+    idToken: localStorage.getItem('id_token'),
+  }
+}
+
+function tokenClaims(token) {
+  try {
+    return jwtDecode(token) ?? {}
+  } catch {
+    return {}
+  }
+}
+
+function sessionIdentity({id, accessToken, refreshToken}) {
+  // Use the per-login ID for a new record and the refresh token for an
+  // existing legacy login. Bind either representation to the JWT subject.
+  return JSON.stringify([
+    id ?? refreshToken ?? null,
+    tokenClaims(accessToken).sub ?? null,
+    Boolean(accessToken),
+  ])
+}
+
+function clearLegacyAuth() {
+  LEGACY_AUTH_KEYS.forEach(key => localStorage.removeItem(key))
+}
+
+function clearAuthSession() {
+  clearLegacyAuth()
+  localStorage.removeItem(AUTH_SESSION_KEY)
+}
+
+export function isAuthStorageEvent(event) {
+  return (
+    (!event.storageArea || event.storageArea === localStorage) &&
+    (event.key === null ||
+      event.key === AUTH_SESSION_KEY ||
+      LEGACY_AUTH_KEYS.includes(event.key))
+  )
+}
+
+export function storeAuthSession(data) {
+  localStorage.setItem(
+    AUTH_SESSION_KEY,
+    JSON.stringify({
+      id: makeHandle(),
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token ?? null,
+      idToken: data.id_token ?? null,
+    })
+  )
+  clearLegacyAuth()
+  tabAuth?.invalidate()
+  clearMediaCaches()
+}
 
 export function doLogout(detail) {
-  localStorage.removeItem('access_token')
-  localStorage.removeItem('access_token_expires')
-  localStorage.removeItem('refresh_token')
-  localStorage.removeItem('id_token')
+  clearAuthSession()
+  tabAuth?.invalidate()
   fireEvent(window, 'user:loggedout', detail)
 }
 
-export function storeAuthToken(authToken, expires) {
-  localStorage.setItem('access_token', authToken)
-  localStorage.setItem('access_token_expires', expires)
+export function getSessionAccessToken() {
+  return tabAuth ? tabAuth.accessToken : readAuthSession().accessToken ?? null
 }
 
-export function storeRefreshToken(refreshToken) {
-  localStorage.setItem('refresh_token', refreshToken)
+export function captureTabSession() {
+  const auth = tabAuth
+  const session = auth?.session
+  return {
+    signal: session?.signal,
+    check: () => auth?.assertSession(session),
+    isCurrent: () => auth?.isSessionCurrent(session) ?? true,
+  }
 }
 
 export function getTreeId() {
-  const accessToken = localStorage.getItem('access_token')
-  let claims = {}
-  try {
-    claims = jwtDecode(accessToken) || {}
-  } catch {
-    claims = {}
-  }
-  return claims.tree
+  return tokenClaims(getSessionAccessToken()).tree
 }
 
 export function getTreeFromToken(token) {
@@ -85,7 +156,7 @@ export function clearMediaCaches() {
 }
 
 export function getPermissions() {
-  const accessToken = localStorage.getItem('access_token')
+  const accessToken = getSessionAccessToken()
   if (!accessToken || accessToken === '1') {
     return []
   }
@@ -740,16 +811,28 @@ export async function apiRegisterUser(
   }
 }
 
-export async function apiGetTokens(username, password) {
+export async function apiGetTokens(username, password, auth) {
+  const requestAuth = auth ?? tabAuth
+  const session = requestAuth?.session
+  const identity = sessionIdentity(readAuthSession())
+  const checkSession = () => {
+    requestAuth?.assertSession(session)
+    if (identity !== sessionIdentity(readAuthSession())) {
+      throw new SessionExpiredError()
+    }
+  }
   try {
+    checkSession()
     const resp = await fetch(`${__APIHOST__}/api/token/`, {
       method: 'POST',
+      signal: session?.signal,
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({username, password}),
     })
+    checkSession()
     if (resp.status === 401 || resp.status === 403) {
       throw new Error('Wrong username or password')
     } else if (resp.status !== 200) {
@@ -759,29 +842,35 @@ export async function apiGetTokens(username, password) {
       } catch {
         resJson = {}
       }
+      checkSession()
       throw new Error(
         resJson?.error?.message || resp.statusText || `Error ${resp.status}`
       )
     }
     const data = await resp.json()
+    checkSession()
     if (data.access_token === undefined) {
       return {error: 'Access token missing in response'}
     }
     if (data.refresh_token === undefined) {
       return {error: 'Refresh token missing in response'}
     }
-    const expires = Date.now() + ACCESS_TOKEN_EXPIRY_MS
-    storeAuthToken(data.access_token, expires)
-    storeRefreshToken(data.refresh_token)
+    if (auth) auth.replaceSession(data, session)
+    else storeAuthSession(data)
     return {}
   } catch (error) {
+    try {
+      checkSession()
+    } catch (sessionError) {
+      return {error: sessionError.message}
+    }
     return {error: error.message}
   }
 }
 
 // Creates the first tree for a user whose token has no `tree` claim yet,
 // assigns it via the one-time `PUT /users/-/` onboarding write, and
-// refreshes the stored access token so it picks up the new claim.
+// refreshes the access token so it picks up the new claim.
 // db:changed is suppressed for the intermediate calls: firing it before the
 // token refresh completes would send <gramps-js> back into the "no tree"
 // state via its own db:changed handler, even though this is about to succeed.
@@ -803,13 +892,13 @@ export async function createFirstTree(appState, name) {
 }
 
 export function getExporterUrl(id, options) {
-  const jwt = localStorage.getItem('access_token')
+  const jwt = getSessionAccessToken()
   const queryParam = new URLSearchParams(options).toString()
   return `${__APIHOST__}/api/exporters/${id}/file?jwt=${jwt}&${queryParam}`
 }
 
 export function getExporterDownloadUrl(url) {
-  const jwt = localStorage.getItem('access_token')
+  const jwt = getSessionAccessToken()
   return `${__APIHOST__}${url}?jwt=${jwt}`
 }
 
@@ -830,14 +919,17 @@ export function isExportDownloadUrl(url) {
  * first.
  */
 export async function downloadExportFile(appState, anchor, url, fileName) {
+  const {auth} = appState
+  const session = auth?.session
   await appState.refreshTokenIfNeeded()
+  auth?.assertSession?.(session)
   anchor.href = getExporterDownloadUrl(url)
   anchor.download = fileName
   anchor.click()
 }
 
 export function getTileUrl(handle, checksum = null) {
-  const jwt = localStorage.getItem('access_token')
+  const jwt = getSessionAccessToken()
   const base = `${__APIHOST__}/api/media/${handle}/tile/{z}/{x}/{y}`
   if (jwt === null) {
     return checksum ? `${base}?checksum=${checksum}` : base
@@ -846,7 +938,7 @@ export function getTileUrl(handle, checksum = null) {
 }
 
 export function getMediaUrl(handle, download = false) {
-  const jwt = localStorage.getItem('access_token')
+  const jwt = getSessionAccessToken()
   if (jwt === null) {
     const url = `${__APIHOST__}/api/media/${handle}/file`
     return download ? `${url}?download=1` : url
@@ -879,7 +971,7 @@ export function getMediaUrlCropped(handle, rect) {
   if (!normalizedRect) {
     return getMediaUrl(handle)
   }
-  const jwt = localStorage.getItem('access_token')
+  const jwt = getSessionAccessToken()
   const [x1, y1, x2, y2] = normalizedRect
   if (jwt === null) {
     return `${__APIHOST__}/api/media/${handle}/cropped/${x1}/${y1}/${x2}/${y2}`
@@ -892,7 +984,7 @@ function _checksumParam(checksum) {
 }
 
 export function getThumbnailUrl(handle, size, square = false, checksum = null) {
-  const jwt = localStorage.getItem('access_token')
+  const jwt = getSessionAccessToken()
   const cs = _checksumParam(checksum)
   if (jwt === null) {
     return `${__APIHOST__}/api/media/${handle}/thumbnail/${size}?square=${square}${cs}`
@@ -911,7 +1003,7 @@ export function getThumbnailUrlCropped(
   if (!normalizedRect) {
     return getThumbnailUrl(handle, size, square, checksum)
   }
-  const jwt = localStorage.getItem('access_token')
+  const jwt = getSessionAccessToken()
   const cs = _checksumParam(checksum)
   const [x1, y1, x2, y2] = normalizedRect
   if (jwt === null) {
@@ -998,83 +1090,163 @@ export function deleteBookmark(endpoint, handle) {
   }
 }
 
+const REFRESH_DEADLINE_MS = 15_000
+
+function waitForPoll(ms, signal) {
+  return new Promise(resolve => {
+    if (signal?.aborted) {
+      resolve()
+      return
+    }
+    const done = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, {once: true})
+  })
+}
+
 export class Auth {
   constructor() {
     this._refreshingTokens = null
-    // Tree this tab works in. Tokens are shared between tabs via localStorage,
-    // so the stored token can move to another tree underneath this tab.
-    this.tabTreeId = null
+    this.unpinTree()
+    this.tabTreeId = getTreeFromToken(this.accessToken) ?? null
   }
 
-  // Logout only; a tab never repins itself while showing one tree's data.
+  bindToTab() {
+    tabAuth = this
+  }
+
+  unbindFromTab() {
+    if (tabAuth === this) tabAuth = null
+  }
+
+  // Start a new generation after a local logout, sign-in, or reauthentication.
   unpinTree() {
+    this.invalidate()
+    const stored = readAuthSession()
+    this._sessionController = new AbortController()
+    this.session = Object.freeze({
+      identity: sessionIdentity(stored),
+      signal: this._sessionController.signal,
+    })
     this.tabTreeId = null
+    this._refreshedAccessToken = null
   }
 
-  // eslint-disable-next-line class-methods-use-this
-  get accessToken() {
-    return localStorage.getItem('access_token')
+  invalidate() {
+    this._sessionController?.abort()
   }
 
-  // eslint-disable-next-line class-methods-use-this
-  get refreshToken() {
-    return localStorage.getItem('refresh_token')
-  }
-
-  async getValidAccessToken(force = false, rejectedToken) {
-    // A late 401 can reuse a token that another request already refreshed.
-    const recovering = rejectedToken !== undefined
-    if (!this._refreshingTokens) {
-      const shouldRefresh = recovering
-        ? rejectedToken === this.accessToken
-        : force || this._shouldRefresh()
-      if (shouldRefresh) {
-        // Keep the proactive rate-limit backoff outside request recovery.
-        this._refreshingTokens = this.refreshAuthTokens(
-          recovering ? 0 : undefined
-        ).finally(() => {
-          this._refreshingTokens = null
-        })
-      }
+  replaceSession(data, session = this.session) {
+    this.assertSession(session)
+    // A relogin can replace credentials while the same account stays on screen.
+    const {sub, tree} = this.claims
+    const next = tokenClaims(data.access_token)
+    if (this.accessToken && (sub !== next.sub || tree !== next.tree)) {
+      throw new SessionExpiredError()
     }
-    if (this._refreshingTokens) await this._refreshingTokens
-    const token = this.accessToken
-    this._checkTree(token)
-    return token
+    storeAuthSession(data)
+    this.unpinTree()
+    this.onSessionReplaced?.()
   }
 
-  // Pins from the token the request will carry, so reads and writes are both
-  // covered by one rule.
-  _checkTree(token) {
-    if (!token) return
-    let claims
-    try {
-      claims = jwtDecode(token)
-    } catch {
-      // Undecodable: let the backend answer with the auth error.
-      return
+  assertSession(session = this.session, stored = readAuthSession()) {
+    if (session !== this.session || session.signal.aborted) {
+      throw new SessionExpiredError()
     }
-    // A decodable token with no tree still mismatches a pinned tab.
-    const tree = claims?.tree
-    if (isTreeMismatch(this.tabTreeId, tree)) {
+    // Preserve the distinction between a tree mismatch and an auth failure.
+    const storedTree = getTreeFromToken(stored.accessToken)
+    const tree = storedTree ?? getTreeFromToken(this._refreshedAccessToken)
+    if (stored.accessToken && isTreeMismatch(this.tabTreeId, tree)) {
       throw new TreeMismatchError()
     }
-    if (tree) {
-      this.tabTreeId = tree
+    if (session.identity !== sessionIdentity(stored)) {
+      throw new SessionExpiredError()
     }
   }
 
-  _shouldRefresh() {
-    const {claims} = this
-    if (!claims.exp) return true
-    const tolerance = 60 * 1000 // 1 minute tolerance
-    return claims.exp * 1000 < Date.now() + tolerance
+  isSessionCurrent(session = this.session) {
+    try {
+      this.assertSession(session)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  get accessToken() {
+    const stored = readAuthSession()
+    try {
+      this.assertSession(this.session, stored)
+      return this._refreshedAccessToken ?? stored.accessToken ?? null
+    } catch {
+      return null
+    }
+  }
+
+  get refreshToken() {
+    return this.isSessionCurrent()
+      ? readAuthSession().refreshToken ?? null
+      : null
+  }
+
+  async getValidAccessToken(
+    force = false,
+    rejectedToken,
+    session = this.session
+  ) {
+    const stored = readAuthSession()
+    this.assertSession(session, stored)
+    const accessToken = this._refreshedAccessToken ?? stored.accessToken
+    const {refreshToken} = stored
+    const {exp, tree} = tokenClaims(accessToken)
+    // A first-tree assignment is picked up by a tab-local refresh. A new
+    // document must recheck a saved token issued before that assignment.
+    const checkTreeAssignment = !tree && !this._refreshedAccessToken
+    const recovering = rejectedToken !== undefined
+    const shouldRefresh = recovering
+      ? rejectedToken === accessToken
+      : force ||
+        (refreshToken &&
+          exp &&
+          (checkTreeAssignment || exp * 1000 < Date.now() + 60_000))
+    let flight = this._refreshingTokens
+    if (flight?.session !== session) flight = null
+    if (!flight && shouldRefresh) {
+      const deadline = AbortSignal.timeout(REFRESH_DEADLINE_MS)
+      flight = {
+        session,
+        promise: this.refreshAuthTokens(
+          recovering ? 0 : 3,
+          session,
+          stored,
+          AbortSignal.any([session.signal, deadline])
+        )
+          .catch(error => {
+            if (deadline.aborted && !session.signal.aborted) {
+              throw new Error('Network error')
+            }
+            throw error
+          })
+          .finally(() => {
+            if (this._refreshingTokens === flight) this._refreshingTokens = null
+          }),
+      }
+      this._refreshingTokens = flight
+    }
+    if (flight) await flight.promise
+    const current = readAuthSession()
+    this.assertSession(session, current)
+    const token = this._refreshedAccessToken ?? current.accessToken
+    this.tabTreeId = getTreeFromToken(token) ?? this.tabTreeId
+    return token ?? null
   }
 
   get claims() {
-    const token = this.accessToken
-    if (!token) return {}
-    return jwtDecode(token)
+    return tokenClaims(this.accessToken)
   }
 
   isTokenFresh() {
@@ -1082,13 +1254,12 @@ export class Auth {
   }
 
   async signout() {
+    if (!this.isSessionCurrent()) return
     const oidcProvider = this.claims.oidc_provider
-    const idToken = localStorage.getItem('id_token')
-
-    localStorage.removeItem('access_token')
-    localStorage.removeItem('access_token_expires')
-    localStorage.removeItem('refresh_token')
-    localStorage.removeItem('id_token')
+    const {idToken} = readAuthSession()
+    clearAuthSession()
+    this.invalidate()
+    const signedOutIdentity = sessionIdentity(readAuthSession())
 
     // Resolve the logout URL before firing `user:loggedout`: the login view it
     // renders auto-redirects to the IdP, aborting this request and logging the
@@ -1109,58 +1280,64 @@ export class Auth {
       }
     }
 
-    // `redirecting`: clean up, but stay put — we are leaving for the IdP.
+    if (signedOutIdentity !== sessionIdentity(readAuthSession())) return
     fireEvent(window, 'user:loggedout', {redirecting: !!logoutUrl})
-
-    if (logoutUrl) {
-      window.location.href = logoutUrl
-    }
+    if (logoutUrl) window.location.href = logoutUrl
   }
 
-  async refreshAuthTokens(attempts = 3, refreshToken = this.refreshToken) {
-    if (refreshToken === null) {
-      throw new Error('No refresh token found')
-    }
-    if (this.refreshToken !== refreshToken) throw new SessionExpiredError()
+  async refreshAuthTokens(attempts, session, stored, signal) {
+    const {refreshToken} = stored
+    if (!refreshToken) throw new Error('No refresh token found')
+    this.assertSession(session)
+    signal.throwIfAborted()
     const resp = await fetch(`${__APIHOST__}/api/token/refresh/`, {
       method: 'POST',
+      signal,
       headers: {
         Authorization: `Bearer ${refreshToken}`,
         Accept: 'application/json',
         'Content-Type': 'application/json',
       },
     })
-    if (this.refreshToken !== refreshToken) throw new SessionExpiredError()
+    this.assertSession(session)
+    signal.throwIfAborted()
     if ([401, 403, 422].includes(resp.status)) {
+      this.invalidate()
       doLogout({sessionExpired: true})
       throw new SessionExpiredError()
     }
-    // handle 429 too-many-attempts
     if (resp.status === 429 && attempts > 0) {
-      // retry after 1s
       const jitter = Math.floor(Math.random() * 1000)
-      await new Promise(resolve => setTimeout(resolve, 1000 + jitter))
-      return this.refreshAuthTokens(attempts - 1, refreshToken)
+      await waitForPoll(1000 + jitter, signal)
+      return this.refreshAuthTokens(attempts - 1, session, stored, signal)
     }
     const data = await resp.json()
-    if (this.refreshToken !== refreshToken) throw new SessionExpiredError()
+    this.assertSession(session)
+    signal.throwIfAborted()
     if (data.access_token === undefined) {
       throw new Error('Access token missing in response')
     }
-    localStorage.setItem('access_token', data.access_token)
+    if (
+      sessionIdentity({...stored, accessToken: data.access_token}) !==
+        session.identity ||
+      isTreeMismatch(this.tabTreeId, getTreeFromToken(data.access_token))
+    ) {
+      throw new SessionExpiredError()
+    }
+    // A tab-local refresh can never overwrite a sign-in in another tab.
+    this._refreshedAccessToken = data.access_token
     fireEvent(window, 'token:refreshed')
-    return {}
   }
 }
 
-async function getOptionalAccessToken(auth) {
+async function getOptionalAccessToken(auth, session) {
   try {
-    return await auth.getValidAccessToken()
+    return await auth.getValidAccessToken(false, undefined, session)
   } catch (error) {
-    // Keep anonymous requests working when no session was established.
     if (
       error instanceof TreeMismatchError ||
-      error instanceof SessionExpiredError
+      error instanceof SessionExpiredError ||
+      auth.accessToken
     ) {
       throw error
     }
@@ -1168,39 +1345,64 @@ async function getOptionalAccessToken(auth) {
   }
 }
 
-export async function sendWithAuthRetry(auth, send) {
-  if (!auth) return send(null)
-  const {refreshToken} = auth
-  const token = await getOptionalAccessToken(auth)
-  if (auth.refreshToken !== refreshToken) throw new SessionExpiredError()
+export async function sendWithAuthRetry(
+  auth,
+  send,
+  {session = auth?.session, retry401 = true, skipAuth = false} = {}
+) {
+  const check = () => auth?.assertSession?.(session)
+  const signal = session?.signal
+  try {
+    check()
+    const token =
+      auth && !skipAuth ? await getOptionalAccessToken(auth, session) : null
+    check()
+    const response = await send(token, signal)
+    check()
+    if (!retry401 || response.status !== 401 || !token) return response
 
-  const response = await send(token)
-  if (response.status !== 401 || !token) return response
-
-  // A request from a previous session must not be replayed with a new login.
-  if (auth.refreshToken !== refreshToken) throw new SessionExpiredError()
-  const retryToken = await auth.getValidAccessToken(true, token)
-  if (!retryToken || auth.refreshToken !== refreshToken) {
-    throw new SessionExpiredError()
+    const retryToken = await auth.getValidAccessToken(true, token, session)
+    check()
+    if (!retryToken) throw new SessionExpiredError()
+    const retryResponse = await send(retryToken, signal)
+    check()
+    return retryResponse
+  } catch (error) {
+    check()
+    throw error
   }
-  return send(retryToken)
+}
+
+function checkResponseError(auth, session, error) {
+  try {
+    auth?.assertSession?.(session)
+    return error
+  } catch (sessionError) {
+    return sessionError
+  }
 }
 
 // With `etag`, the request is conditional: an unchanged resource returns
 // `{notModified: true}` with the response headers and no data.
 export async function apiGet(auth, endpoint, {etag} = {}) {
+  const session = auth?.session
   let status
   let resJson
   try {
-    const resp = await sendWithAuthRetry(auth, accessToken =>
-      fetch(`${__APIHOST__}${endpoint}`, {
-        method: 'GET',
-        headers: {
-          ...(etag ? {'If-None-Match': etag} : {}),
-          ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
-        },
-      })
+    const resp = await sendWithAuthRetry(
+      auth,
+      (accessToken, signal) =>
+        fetch(`${__APIHOST__}${endpoint}`, {
+          method: 'GET',
+          signal,
+          headers: {
+            ...(etag ? {'If-None-Match': etag} : {}),
+            ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
+          },
+        }),
+      {session}
     )
+    auth?.assertSession?.(session)
     status = resp.status
     if (etag && resp.status === 304) {
       return {
@@ -1209,11 +1411,9 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
         etag: resp.headers.get('ETag'),
       }
     }
-    try {
-      resJson = await resp.json()
-    } catch (error) {
-      resJson = {}
-    }
+    const body = await resp.json().catch(() => ({}))
+    auth?.assertSession?.(session)
+    resJson = body
     if (resp.status === 403) {
       throw new Error(
         resJson?.error?.message || resJson?.message || 'Authorization error'
@@ -1234,16 +1434,17 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
       etag: resp.headers.get('ETag'),
     }
   } catch (error) {
+    const failure = checkResponseError(auth, session, error)
     const errorDetail = {
       method: 'GET',
       endpoint,
-      status: error instanceof SessionExpiredError ? 401 : status,
-      response: resJson,
+      status: failure instanceof SessionExpiredError ? 401 : status,
+      response: failure === error ? resJson : undefined,
     }
-    if (error instanceof TypeError) {
+    if (failure instanceof TypeError) {
       return {error: 'Network error', errorDetail}
     }
-    return {error: error.message, errorDetail}
+    return {error: failure.message, errorDetail}
   }
 }
 
@@ -1253,21 +1454,25 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
 // that apiPutPostDelete reads.
 export function sendWithUploadProgress(
   url,
-  {method, headers, body},
+  {method, headers, body, signal},
   onUploadProgress
 ) {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
     const xhr = new XMLHttpRequest()
+    const abort = () => xhr.abort()
+    const cleanup = () => signal?.removeEventListener('abort', abort)
     xhr.open(method, url)
     Object.entries(headers).forEach(([name, value]) =>
       xhr.setRequestHeader(name, value)
     )
     xhr.upload.addEventListener('progress', e => {
-      if (e.lengthComputable && e.total > 0) {
+      if (!signal?.aborted && e.lengthComputable && e.total > 0) {
         onUploadProgress(e.loaded / e.total)
       }
     })
-    xhr.addEventListener('load', () =>
+    xhr.addEventListener('load', () => {
+      cleanup()
       resolve({
         status: xhr.status,
         statusText: xhr.statusText,
@@ -1275,13 +1480,22 @@ export function sendWithUploadProgress(
         text: async () => xhr.responseText,
         headers: {get: name => xhr.getResponseHeader(name)},
       })
-    )
+    })
     // fetch rejects with a TypeError on network failures, too
-    const fail = () => reject(new TypeError('Network error'))
+    const fail = () => {
+      cleanup()
+      reject(new TypeError('Network error'))
+    }
     xhr.addEventListener('error', fail)
     xhr.addEventListener('abort', fail)
     xhr.addEventListener('timeout', fail)
-    xhr.send(body)
+    signal?.addEventListener('abort', abort, {once: true})
+    try {
+      xhr.send(body)
+    } catch (error) {
+      cleanup()
+      reject(error)
+    }
   })
 }
 
@@ -1300,6 +1514,7 @@ export async function apiPutPostDelete(
     headers: extraHeaders = {},
   } = {}
 ) {
+  const session = auth?.session
   let resJson
   let status
   try {
@@ -1309,11 +1524,18 @@ export async function apiPutPostDelete(
     }
     const body = isJson ? JSON.stringify(payload) : payload
     const url = `${__APIHOST__}${endpoint}`
+    // PUT replaces resource state and DELETE removes it. POST may create
+    // another object or task, so only replay it with a caller-supplied key.
+    const retry401 =
+      method === 'PUT' ||
+      method === 'DELETE' ||
+      Boolean(new Headers(headers).get('Idempotency-Key')?.trim())
     const resp = await sendWithAuthRetry(
-      skipAuth ? null : auth,
-      accessToken => {
+      auth,
+      (accessToken, signal) => {
         const request = {
           method,
+          signal,
           headers: accessToken
             ? {
                 ...headers,
@@ -1324,19 +1546,27 @@ export async function apiPutPostDelete(
           body,
         }
         return onUploadProgress
-          ? sendWithUploadProgress(url, request, onUploadProgress)
+          ? sendWithUploadProgress(url, request, progress => {
+              if (!auth?.isSessionCurrent || auth.isSessionCurrent(session))
+                onUploadProgress(progress)
+            })
           : fetch(url, request)
-      }
+      },
+      {session, retry401, skipAuth}
     )
+    auth?.assertSession?.(session)
+    let responseBody
     try {
       const readAsText =
         acceptTextResult &&
         (resp.status === 200 || resp.status === 201) &&
         resp.headers.get('Content-Type')?.startsWith('text/')
-      resJson = readAsText ? await resp.text() : await resp.json()
+      responseBody = readAsText ? await resp.text() : await resp.json()
     } catch (error) {
-      resJson = {}
+      responseBody = {}
     }
+    auth?.assertSession?.(session)
+    resJson = responseBody
     status = resp.status
     if (resp.status === 401) {
       if (requireFresh) {
@@ -1359,6 +1589,7 @@ export async function apiPutPostDelete(
     }
     if (dbChanged) {
       fireEvent(window, 'db:changed')
+      auth?.assertSession?.(session)
     }
     if (resp.status === 202 && 'task' in resJson) {
       return resJson
@@ -1369,13 +1600,14 @@ export async function apiPutPostDelete(
       etag: resp.headers.get('ETag'),
     }
   } catch (error) {
+    const failure = checkResponseError(auth, session, error)
     return {
-      error: error.message,
+      error: failure.message,
       errorDetail: {
         method,
         endpoint,
-        status: error instanceof SessionExpiredError ? 401 : status,
-        response: resJson,
+        status: failure instanceof SessionExpiredError ? 401 : status,
+        response: failure === error ? resJson : undefined,
       },
     }
   }
@@ -1397,19 +1629,19 @@ export async function updateTaskStatus(
   maxPolls = Infinity,
   shouldContinue = () => true
 ) {
+  const session = auth?.session
+  const canPoll = () =>
+    (!auth?.isSessionCurrent || auth.isSessionCurrent(session)) &&
+    shouldContinue()
   const doneStates = ['FAILURE', 'REVOKED', 'SUCCESS']
   let i = 0
   let consecutiveFailures = 0
   let status = {}
   // Let callers stop polling when the owning UI task changes or disconnects.
-  while (
-    shouldContinue() &&
-    !doneStates.includes(status?.state) &&
-    i < maxPolls
-  ) {
+  while (canPoll() && !doneStates.includes(status?.state) && i < maxPolls) {
     // eslint-disable-next-line no-await-in-loop
     status = await fetchStatus(auth, taskId)
-    if (!shouldContinue()) {
+    if (!canPoll()) {
       break
     }
     // Guard: fetchStatus returns undefined when the API call fails (network
@@ -1425,7 +1657,7 @@ export async function updateTaskStatus(
         break
       }
       // eslint-disable-next-line no-await-in-loop
-      await new Promise(resolve => setTimeout(resolve, pollInterval))
+      await waitForPoll(pollInterval, session?.signal)
       i += 1
       // Reset to empty object so the while condition stays valid on re-entry.
       status = {}
@@ -1434,12 +1666,12 @@ export async function updateTaskStatus(
     }
     consecutiveFailures = 0
     statusCallback(status)
-    if (!shouldContinue() || doneStates.includes(status.state)) {
+    if (!canPoll() || doneStates.includes(status.state)) {
       break
     }
     // wait for pollInterval ms before next tick
     // eslint-disable-next-line no-await-in-loop
-    await new Promise(resolve => setTimeout(resolve, pollInterval))
+    await waitForPoll(pollInterval, session?.signal)
     i += 1
   }
 }

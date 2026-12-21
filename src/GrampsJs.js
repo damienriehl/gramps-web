@@ -9,8 +9,7 @@ import {
   getSettings,
   getTreeConfig,
   getTreeId,
-  getTreeFromToken,
-  isTreeMismatch,
+  isAuthStorageEvent,
   clearMediaCaches,
   cleanOldDrafts,
   getTreeName,
@@ -145,6 +144,8 @@ export class GrampsJs extends LitElement {
     this._searchIndexBuilding = false
     this._drawerOpen = false
     this._metadataConfirmed = false
+    this._handleStorage = this._handleStorage.bind(this)
+    this._handlePageShow = this._handlePageShow.bind(this)
   }
 
   get canUseChat() {
@@ -290,6 +291,7 @@ export class GrampsJs extends LitElement {
   }
 
   render() {
+    if (this._sessionInvalidated) return html``
     return html`
       ${this.renderContent()} ${this._renderKeyboardShortcuts()}
       <grampsjs-snackbar
@@ -673,11 +675,13 @@ export class GrampsJs extends LitElement {
 
   connectedCallback() {
     super.connectedCallback()
+    this.appState.auth.bindToTab()
 
     // Clean up old editor drafts (older than 7 days)
     cleanOldDrafts()
 
-    window.addEventListener('storage', event => this._handleStorage(event))
+    window.addEventListener('storage', this._handleStorage)
+    window.addEventListener('pageshow', this._handlePageShow)
     window.addEventListener('settings:changed', () => this._handleSettings())
     window.addEventListener('treeconfig:changed', () =>
       this._handleTreeConfig()
@@ -726,6 +730,13 @@ export class GrampsJs extends LitElement {
     this._applyColorScheme()
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
     mediaQuery.addEventListener('change', () => this._applyColorScheme())
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback()
+    this.appState.auth.unbindFromTab()
+    window.removeEventListener('storage', this._handleStorage)
+    window.removeEventListener('pageshow', this._handlePageShow)
   }
 
   _applyColorScheme() {
@@ -786,9 +797,12 @@ export class GrampsJs extends LitElement {
   }
 
   _loadDbInfo(setReady = true) {
-    if (this._sessionExpired) return
+    if (this._sessionExpired || this._sessionInvalidated) return
+    const {auth} = this.appState
+    const session = auth?.session
     this.appState.apiGet('/api/metadata/').then(data => {
-      if (this._sessionExpired) return
+      if (this._sessionExpired || auth?.isSessionCurrent(session) === false)
+        return
       if ('error' in data) {
         if (data.error === 'Network error') {
           this.loadingState = LOADING_STATE_UNAUTHORIZED_NOCONNECTION
@@ -1414,6 +1428,7 @@ export class GrampsJs extends LitElement {
 
   _handleLogout(e) {
     this._historyPoller.stop()
+    this.appState.clearSessionState?.()
     this._linkedPersonGeneration += 1
     this._identityRequest += 1
     this._identityAccount = null
@@ -1441,19 +1456,42 @@ export class GrampsJs extends LitElement {
     }
   }
 
-  _handleStorage(e) {
-    // Another tab moved the shared token to a different tree. This tab's
-    // loaded data and its URL both belong to the old tree, and it would keep
-    // repopulating the origin-wide media caches with it, so reload into the
-    // new tree from the home page.
-    if (
-      e?.key === 'access_token' &&
-      isTreeMismatch(this.appState.auth.tabTreeId, getTreeFromToken(e.newValue))
-    ) {
-      clearMediaCaches()
-      window.location.href = '/'
-      return
+  _handlePageShow(event) {
+    if (event.persisted) this._checkTabSession()
+  }
+
+  _checkTabSession() {
+    if (this._sessionInvalidated) return false
+    const {auth} = this.appState
+    if (auth.isSessionCurrent()) return true
+
+    this._sessionInvalidated = true
+    this.style.display = 'none'
+    auth.invalidate()
+    this._historyPoller.stop()
+    this._linkedPersonGeneration += 1
+    this._identityRequest += 1
+    this._identityAccount = null
+    this._identityReturnPath = ''
+    this._homePersonDetails = {}
+    this._metadataConfirmed = false
+    this.appState = {
+      ...this.appState,
+      dbInfo: {},
+      treeConfig: {},
+      identity: undefined,
+      linkedPerson: null,
+      permissions: {},
+      path: {page: 'home', pageId: '', pageId2: ''},
     }
+    this.appState.clearSessionState()
+    clearMediaCaches()
+    window.location.replace('/')
+    return false
+  }
+
+  _handleStorage(e) {
+    if (isAuthStorageEvent(e) && !this._checkTabSession()) return
     // A plugin's code keeps running until the page loads again
     if (
       [CONSENT_STORAGE_KEY, 'grampsjs_tree_config'].includes(e?.key) &&
@@ -1464,14 +1502,6 @@ export class GrampsJs extends LitElement {
     }
     if (e?.key === 'grampsjs_tree_config') {
       this._handleTreeConfig()
-    }
-    if (
-      e?.key === 'access_token' &&
-      this._metadataConfirmed &&
-      this._identityKey() !== this._identityAccount
-    ) {
-      this._updateAppState({identity: undefined})
-      this._loadIdentity(true)
     }
     this._handleSettings()
   }
@@ -1588,6 +1618,7 @@ export class GrampsJs extends LitElement {
   }
 
   _updateAppState(obj) {
+    if (this._sessionInvalidated) return
     this.appState = {...this.appState, ...obj}
   }
 }

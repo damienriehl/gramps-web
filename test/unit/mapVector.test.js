@@ -1,6 +1,12 @@
-import {describe, it, expect} from 'vitest'
+import {describe, it, expect, vi} from 'vitest'
 
-import {parseVector, vectorBounds, vectorFormat} from '../../src/mapVector.js'
+import {Auth} from '../../src/api.js'
+import {
+  fetchVector,
+  parseVector,
+  vectorBounds,
+  vectorFormat,
+} from '../../src/mapVector.js'
 
 const KML = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
@@ -129,4 +135,30 @@ describe('vectorBounds', () => {
     expect(vectorBounds([empty])).to.equal(null)
     expect(vectorBounds([])).to.equal(null)
   })
+})
+
+it('discards downloaded vector media after the tab changes accounts', async () => {
+  localStorage.setItem('access_token', 'previous-access')
+  localStorage.setItem('refresh_token', 'previous-refresh')
+  const auth = new Auth()
+  auth.bindToTab?.()
+  const fetch = vi.fn().mockResolvedValueOnce({
+    ok: true,
+    text: async () => {
+      localStorage.setItem('refresh_token', 'next-refresh')
+      auth.invalidate?.()
+      return GPX
+    },
+  })
+  vi.stubGlobal('fetch', fetch)
+  try {
+    expect(
+      await fetchVector({handle: 'fixture', path: 'fixture.gpx'})
+    ).toBeNull()
+    expect(fetch.mock.calls[0][1].signal?.aborted).toBe(true)
+  } finally {
+    auth.unbindFromTab?.()
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
 })

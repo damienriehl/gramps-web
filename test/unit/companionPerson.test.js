@@ -183,6 +183,60 @@ test.each([false, true])(
   }
 )
 
+test('reuses the instant addition key after a lost response and renews it after confirmation', async () => {
+  const posts = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url, options) => {
+      if (url !== '/companion/api/items' || options.method !== 'POST') {
+        return reply({items: []})
+      }
+      posts.push(options)
+      if (posts.length === 1)
+        return Promise.reject(new TypeError('Network error'))
+      return reply(
+        {item: item({state: 'applied', mine: true}), applied: true},
+        201
+      )
+    })
+  )
+  const openKeyedForm = async () => {
+    const {root} = await openPerson()
+    const form = await openForm(root, 'birth')
+    const {host} = form
+    host.appState = {
+      ...host.appState,
+      auth: {
+        ...host.appState.auth,
+        claims: {tree: 'synthetic-tree', sub: 'synthetic-account'},
+      },
+    }
+    return {root, form}
+  }
+  const first = await openKeyedForm()
+  const fields = {newPerson: 'Synthetic', source: 'Synthetic register'}
+  submit(first.form, fields)
+  await vi.waitFor(() =>
+    expect(first.form.querySelector('[role=alert]')).toBeTruthy()
+  )
+  document.body.replaceChildren()
+  const {root, form} = await openKeyedForm()
+  submit(form, fields)
+  await vi.waitFor(() =>
+    expect(form.querySelector('[role=status]')?.textContent).toContain(
+      'Applied'
+    )
+  )
+  await openForm(root, 'birth')
+  submit(form, fields)
+  await vi.waitFor(() => expect(posts).toHaveLength(3))
+  const keys = posts.map(({headers}) => headers['Idempotency-Key'])
+  expect(keys[0]).toMatch(/^[A-Za-z0-9._~-]{1,128}$/)
+  expect(keys[1]).toBe(keys[0])
+  expect(keys[2]).not.toBe(keys[0])
+  expect(posts[1].body).toBe(posts[0].body)
+})
+
 test('allows one-tap agree and take back using the shown revision', async () => {
   const author = {display_name: 'Reed Finch', username: 'reed-login'}
   const first = item({actions: ['agree'], author})

@@ -175,7 +175,7 @@ class GrampsjsRelogin extends GrampsjsAppStateMixin(LitElement) {
     if (!password) {
       return 'Password is required'
     }
-    const res = await apiGetTokens(this.username, password)
+    const res = await apiGetTokens(this.username, password, this.appState.auth)
     if ('error' in res) {
       return res.error
     }

@@ -10,6 +10,7 @@ import '@material/web/checkbox/checkbox'
 import './GrampsjsMapOverlay.js'
 import './GrampsjsMapLayerSwitcher.js'
 import './GrampsjsIcon.js'
+import {__APIHOST__, getSessionAccessToken} from '../api.js'
 import {fireEvent} from '../util.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
@@ -342,6 +343,7 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
 
   _createMap() {
     const mapel = this.shadowRoot.getElementById(this.mapid)
+    const apiOrigin = new URL(__APIHOST__, location.origin).origin
     // The style is set by _syncStyle, from updated().
     this._map = new maplibregl.Map({
       container: mapel,
@@ -351,11 +353,11 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       transformRequest: (url, resourceType) => {
         const u = new URL(url, location.origin)
         if (
+          u.origin === apiOrigin &&
           (resourceType === 'Image' || resourceType === 'Tile') &&
           u.pathname.startsWith('/api/media/')
         ) {
-          const jwt =
-            localStorage.getItem('access_token') || u.searchParams.get('jwt')
+          const jwt = getSessionAccessToken()
           u.searchParams.delete('jwt')
           const headers = jwt ? {Authorization: `Bearer ${jwt}`} : {}
           return {url: u.toString(), headers}

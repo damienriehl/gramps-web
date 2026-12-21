@@ -1,4 +1,5 @@
 import {
+  captureTabSession,
   sendWithAuthRetry,
   SessionExpiredError,
   TreeMismatchError,
@@ -19,11 +20,11 @@ export class CompanionError extends Error {
 export async function companionRequest(
   auth,
   path,
-  {method = 'GET', body} = {}
+  {method = 'GET', body, idempotencyKey} = {}
 ) {
   if (!auth) throw new CompanionError(401)
   try {
-    return await request(path, method, body, auth)
+    return await request(path, method, body, auth, idempotencyKey)
   } catch (error) {
     if (error instanceof SessionExpiredError) {
       throw new CompanionError(401, {message: error.message})
@@ -45,23 +46,34 @@ export function redeemInvitation(token, isMe, password) {
   })
 }
 
-async function request(path, method, body, auth) {
+async function request(path, method, body, auth, idempotencyKey) {
   const json = JSON.stringify(body)
-  const response = await sendWithAuthRetry(auth, accessToken => {
-    if (auth && !accessToken) throw new CompanionError(401)
-    return fetch(`/companion/api${path}`, {
-      method,
-      headers: {
-        ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
-        ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
-      },
-      body: json,
-      redirect: 'error',
-      cache: 'no-store',
-      referrerPolicy: 'no-referrer',
-    })
-  })
+  const session = auth?.session
+  const anonymous = auth ? null : captureTabSession()
+  anonymous?.check()
+  const response = await sendWithAuthRetry(
+    auth,
+    (accessToken, signal) => {
+      if (auth && !accessToken) throw new CompanionError(401)
+      return fetch(`/companion/api${path}`, {
+        method,
+        signal: signal ?? anonymous?.signal,
+        headers: {
+          ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
+          ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
+          ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
+        },
+        body: json,
+        redirect: 'error',
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+      })
+    },
+    {session, retry401: method === 'GET' || Boolean(idempotencyKey)}
+  )
   const data = await response.json().catch(() => null)
+  auth?.assertSession?.(session)
+  anonymous?.check()
   if (!response.ok || !data) {
     throw new CompanionError(response.status, data ?? {})
   }

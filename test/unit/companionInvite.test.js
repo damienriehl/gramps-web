@@ -6,8 +6,10 @@ import {
   selectPreReadyView,
 } from '../../src/routing.js'
 import {__APIHOST__} from '../../src/api.js'
+import {getInitialAppState} from '../../src/appState.js'
 import {mount, reply} from './companionFixtures.js'
 
+const AUTH_SESSION_KEY = 'grampsjs_auth_session'
 const token = 'synthetic-invitation'
 const person = {name: 'Aster Finch', years: '1975–'}
 const password = 'Synthetic-fixture-only'
@@ -113,7 +115,98 @@ it('inspects, confirms, checks the password, redeems and signs in normally', asy
   ])
   expect(fetch.mock.calls[0][1].headers.Authorization).toBeUndefined()
   expect(root.textContent).not.toContain(token)
-  expect(localStorage.getItem('access_token')).toBe('test-access')
+  expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY))).toMatchObject({
+    accessToken: 'test-access',
+    refreshToken: 'test-refresh',
+  })
+  expect(localStorage.getItem('access_token')).toBeNull()
+  expect(localStorage.getItem('refresh_token')).toBeNull()
+})
+
+function tokenFor(sub) {
+  return `fixture.${btoa(
+    JSON.stringify({sub, tree: 'synthetic-tree', exp: 9999999999})
+  )}.fixture`
+}
+
+it('an invitation sign-in in a second tab stops polling, clears state, and reloads the old tab', async () => {
+  localStorage.setItem('access_token', tokenFor('previous-account'))
+  localStorage.setItem('refresh_token', 'previous-refresh')
+  const appState = getInitialAppState()
+  const app = Object.assign(Object.create(GrampsJs.prototype), {
+    appState: {
+      ...appState,
+      linkedPerson: {handle: 'synthetic-previous-person'},
+      dbInfo: {database: {private: true}},
+    },
+    _linkedPersonGeneration: 0,
+    _identityRequest: 0,
+    _historyPoller: {stop: vi.fn()},
+    _handleSettings: vi.fn(),
+  })
+  Object.defineProperty(app, 'style', {value: {}})
+  appState.addNotification({message: 'Synthetic old notification'})
+  let pendingSignal
+  let finishPoll
+  const polling = new Promise(resolve => {
+    finishPoll = resolve
+  })
+  const fetch = vi.fn((url, options) => {
+    if (url.endsWith('/api/tasks/synthetic-task')) {
+      pendingSignal = options.signal
+      return polling
+    }
+    if (url.endsWith('/invitations/inspect')) return reply({person})
+    if (url.endsWith('/invitations/redeem'))
+      return reply({username: 'next-account'})
+    if (url.endsWith('/api/token/'))
+      return reply({
+        access_token: tokenFor('next-account'),
+        refresh_token: 'next-refresh',
+      })
+    throw new Error('Unexpected request')
+  })
+  const replace = vi
+    .spyOn(window.location, 'replace')
+    .mockImplementation(() => {})
+  const view = await openInvite(fetch)
+  appState.registerTask('synthetic-task', 'Synthetic task')
+  await vi.waitFor(() =>
+    expect(
+      fetch.mock.calls.some(([url]) =>
+        url.endsWith('/api/tasks/synthetic-task')
+      )
+    ).toBe(true)
+  )
+
+  view.renderRoot.querySelector('#yes').click()
+  await view.updateComplete
+  const form = view.renderRoot.querySelector('form')
+  form.elements.password.value = password
+  form.elements.confirmation.value = password
+  const signedIn = vi.fn()
+  view.addEventListener('invite:signed-in', signedIn)
+  form.requestSubmit()
+  await vi.waitFor(() => expect(signedIn).toHaveBeenCalledOnce())
+  try {
+    app._handleStorage(
+      new StorageEvent('storage', {
+        key: AUTH_SESSION_KEY,
+        newValue: localStorage.getItem(AUTH_SESSION_KEY),
+        storageArea: localStorage,
+      })
+    )
+    expect(app._historyPoller.stop).toHaveBeenCalledOnce()
+    expect(pendingSignal?.aborted).toBe(true)
+    expect(app.style.display).toBe('none')
+    expect(app.appState.linkedPerson).toBeNull()
+    expect(app.appState.dbInfo).toEqual({})
+    expect(appState.getNotifications()).toEqual([])
+    expect(appState.getActiveTasks()).toEqual([])
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/')
+  } finally {
+    finishPoll(reply({state: 'SUCCESS', result_object: {private: true}}))
+  }
 })
 
 it('declines without a password or login and shows a thank-you', async () => {

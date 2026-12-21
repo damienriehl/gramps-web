@@ -1,19 +1,9 @@
-import {__APIHOST__, ACCESS_TOKEN_EXPIRY_MS} from './api.js'
-
-function storeTokens(data) {
-  const expiresAt = Date.now() + ACCESS_TOKEN_EXPIRY_MS
-  localStorage.setItem('access_token', data.access_token)
-  localStorage.setItem('access_token_expires', expiresAt.toString())
-  if (data.refresh_token) {
-    localStorage.setItem('refresh_token', data.refresh_token)
-  }
-  if (data.id_token) {
-    localStorage.setItem('id_token', data.id_token)
-  }
-}
+import {__APIHOST__, captureTabSession, storeAuthSession} from './api.js'
 
 export async function handleOIDCCallback(errorCallback) {
+  const session = captureTabSession()
   try {
+    session.check()
     const urlParams = new URLSearchParams(window.location.search)
     const code = urlParams.get('code')
     const state = urlParams.get('state')
@@ -31,6 +21,7 @@ export async function handleOIDCCallback(errorCallback) {
       }&provider=${provider || ''}`,
       {
         method: 'GET',
+        signal: session.signal,
         headers: {
           Accept: 'application/json',
         },
@@ -42,16 +33,18 @@ export async function handleOIDCCallback(errorCallback) {
     }
 
     const data = await resp.json()
+    session.check()
     if (!data.access_token) {
       throw new Error('Access token missing in response')
     }
 
-    storeTokens(data)
+    storeAuthSession(data)
 
     requestAnimationFrame(() => {
       window.location.href = data.frontend_url || '/'
     })
   } catch (error) {
+    if (!session.isCurrent()) return
     errorCallback(`OIDC authentication failed: ${error.message}`)
     window.location.href = '/'
   }
@@ -102,6 +95,8 @@ export function reloginProviders(config, accounts, claimProvider) {
 // A link started in Settings comes back with `link_code` or `error` instead of
 // a login code. Only the user who started it can complete it, with their token.
 export async function completeLink(appState, linkCode, error) {
+  const session = captureTabSession()
+  if (!session.isCurrent()) return
   let result = {error: error || 'link_failed'}
   if (linkCode) {
     const res = await appState.apiPost(
@@ -109,6 +104,7 @@ export async function completeLink(appState, linkCode, error) {
       {code: linkCode},
       {dbChanged: false, saving: false}
     )
+    if (!session.isCurrent()) return
     result = 'error' in res ? {error: res.error} : {linked: res.data.provider}
   }
   try {
@@ -127,7 +123,9 @@ export async function handleOIDCComplete(errorCallback, appState) {
     return
   }
   oidcCompleteStarted = true
+  const session = captureTabSession()
   try {
+    session.check()
     const params = new URLSearchParams(window.location.hash.slice(1))
     const code = params.get('code')
 
@@ -148,6 +146,7 @@ export async function handleOIDCComplete(errorCallback, appState) {
 
     const resp = await fetch(`${__APIHOST__}/api/oidc/tokens/`, {
       method: 'POST',
+      signal: session.signal,
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
@@ -157,23 +156,26 @@ export async function handleOIDCComplete(errorCallback, appState) {
 
     if (!resp.ok) {
       const errorText = await resp.text()
+      session.check()
       throw new Error(
         errorText ? `${resp.statusText}: ${errorText}` : `Error ${resp.status}`
       )
     }
 
     const data = await resp.json()
+    session.check()
     if (!data.access_token) {
       throw new Error('Access token missing in response')
     }
 
-    storeTokens(data)
+    storeAuthSession(data)
 
     const path = takeReturnPath()
     requestAnimationFrame(() => {
       window.location.href = path
     })
   } catch (error) {
+    if (!session.isCurrent()) return
     errorCallback(`OIDC authentication failed: ${error.message}`)
     window.location.href = '/'
   }

@@ -5,6 +5,7 @@ import {
   setTreeConfig,
   apiGet,
   Auth,
+  SessionExpiredError,
   apiPutPostDelete,
   updateSettings,
   updateTaskStatus,
@@ -76,7 +77,7 @@ export function getInitialAppState() {
     notifyTasks()
   }
 
-  function startPolling(taskId) {
+  function startPolling(taskId, session) {
     const doneStates = ['SUCCESS', 'FAILURE', 'REVOKED']
     updateTaskStatus(
       auth,
@@ -100,7 +101,7 @@ export function getInitialAppState() {
               },
               userName: entry.userName ?? null,
             })
-            removeTask(taskId)
+            if (auth.isSessionCurrent(session)) removeTask(taskId)
             return
           }
         }
@@ -111,12 +112,16 @@ export function getInitialAppState() {
           result: status.result ?? null,
           result_object: status.result_object ?? null,
         })
-        if (doneStates.includes(status.state)) {
+        if (
+          auth.isSessionCurrent(session) &&
+          doneStates.includes(status.state)
+        ) {
           // Re-read after updateTask so the event payload has the final state.
           const updatedEntry = activeTasks.get(taskId)
           const eventName =
             status.state === 'SUCCESS' ? 'task:complete' : 'task:error'
           fireEvent(window, eventName, {taskId, status: updatedEntry})
+          if (!auth.isSessionCurrent(session)) return
           // Add a persistent entry to the notification log.
           if (status.state === 'SUCCESS') {
             addNotification({
@@ -135,7 +140,9 @@ export function getInitialAppState() {
               userName: updatedEntry?.userName ?? null,
             })
           }
-          setTimeout(() => removeTask(taskId), 10_000)
+          setTimeout(() => {
+            if (auth.isSessionCurrent(session)) removeTask(taskId)
+          }, 10_000)
         }
       },
       1000,
@@ -161,7 +168,8 @@ export function getInitialAppState() {
       state = 'PENDING',
     } = {}
   ) {
-    if (activeTasks.has(id)) return // already tracked
+    const session = auth.session
+    if (!auth.isSessionCurrent(session) || activeTasks.has(id)) return
     activeTasks.set(id, {
       id,
       label,
@@ -175,13 +183,15 @@ export function getInitialAppState() {
       createdAt,
     })
     notifyTasks()
-    startPolling(id)
+    if (auth.isSessionCurrent(session)) startPolling(id, session)
   }
 
   async function loadActiveTasks() {
+    const session = auth.session
     const res = await apiGet(auth, '/api/tasks/?include_state=true')
-    if (!res.data) return
+    if (!auth.isSessionCurrent(session) || !res.data) return
     for (const t of res.data) {
+      if (!auth.isSessionCurrent(session)) break
       if (
         isTaskActive(t) &&
         !activeTasks.has(t.task_id) &&
@@ -225,6 +235,7 @@ export function getInitialAppState() {
     detail = {},
     userName = null,
   }) {
+    if (!auth.isSessionCurrent()) return
     const notification = {
       id: makeHandle(),
       type,
@@ -275,11 +286,48 @@ export function getInitialAppState() {
     })
   }
 
-  function completeSave(result) {
-    activeSaveCount = Math.max(0, activeSaveCount - 1)
-    lastSaveSucceeded = !('error' in result)
+  function clearSessionState() {
+    activeTasks.clear()
+    activeGetCount = 0
+    activeSaveCount = 0
+    lastSaveSucceeded = true
+    clearNotifications()
+    notifyTasks()
     notifyCounters()
-    return result
+  }
+
+  auth.onSessionReplaced = clearSessionState
+
+  function resultForSession(session, result) {
+    if (auth.isSessionCurrent(session)) return result
+    return {
+      error: new SessionExpiredError().message,
+      errorDetail: {status: 401},
+    }
+  }
+
+  async function save(method, endpoint, payload, options) {
+    const session = auth.session
+    const {saving = true} = options
+    if (saving && auth.isSessionCurrent(session)) {
+      if (activeSaveCount === 0) lastSaveSucceeded = true
+      activeSaveCount += 1
+      notifyCounters()
+    }
+    if (!auth.isSessionCurrent(session)) return resultForSession(session)
+    const result = await apiPutPostDelete(
+      auth,
+      method,
+      endpoint,
+      payload,
+      options
+    )
+    if (saving && auth.isSessionCurrent(session)) {
+      activeSaveCount = Math.max(0, activeSaveCount - 1)
+      lastSaveSucceeded = !('error' in result)
+      notifyCounters()
+    }
+    return resultForSession(session, result)
   }
 
   return {
@@ -312,59 +360,32 @@ export function getInitialAppState() {
       pageId2: '',
     },
     // `background: true` keeps the request out of the progress indicator.
-    apiGet: (endpoint, {background = false, ...options} = {}) => {
-      if (background) {
-        return apiGet(auth, endpoint, options)
+    apiGet: async (endpoint, {background = false, ...options} = {}) => {
+      const session = auth.session
+      if (!background && auth.isSessionCurrent(session)) {
+        activeGetCount += 1
+        notifyCounters()
       }
-      activeGetCount += 1
-      notifyCounters()
-      return apiGet(auth, endpoint, options).finally(() => {
+      if (!auth.isSessionCurrent(session)) return resultForSession(session)
+      const result = await apiGet(auth, endpoint, options)
+      if (!background && auth.isSessionCurrent(session)) {
         activeGetCount = Math.max(0, activeGetCount - 1)
         notifyCounters()
-      })
-    },
-    apiPost: (endpoint, payload, options = {}) => {
-      const {saving: isSave = true} = options
-      if (isSave) {
-        if (activeSaveCount === 0) lastSaveSucceeded = true
-        activeSaveCount += 1
-        notifyCounters()
       }
-      return apiPutPostDelete(auth, 'POST', endpoint, payload, options).then(
-        result => (isSave ? completeSave(result) : result)
-      )
+      return resultForSession(session, result)
     },
-    apiPut: (endpoint, payload, options = {}) => {
-      const {saving: isSave = true} = options
-      if (isSave) {
-        if (activeSaveCount === 0) lastSaveSucceeded = true
-        activeSaveCount += 1
-        notifyCounters()
-      }
-      return apiPutPostDelete(auth, 'PUT', endpoint, payload, options).then(
-        result => (isSave ? completeSave(result) : result)
-      )
-    },
-    apiDelete: (endpoint, options = {}) => {
-      const {saving: isSave = true} = options
-      if (isSave) {
-        if (activeSaveCount === 0) lastSaveSucceeded = true
-        activeSaveCount += 1
-        notifyCounters()
-      }
-      return apiPutPostDelete(
-        auth,
-        'DELETE',
-        endpoint,
-        options.payload ?? {},
-        options
-      ).then(result => (isSave ? completeSave(result) : result))
-    },
+    apiPost: (endpoint, payload, options = {}) =>
+      save('POST', endpoint, payload, options),
+    apiPut: (endpoint, payload, options = {}) =>
+      save('PUT', endpoint, payload, options),
+    apiDelete: (endpoint, options = {}) =>
+      save('DELETE', endpoint, options.payload ?? {}, options),
     refreshTokenIfNeeded: (force = false) => auth.getValidAccessToken(force),
     signout: () => auth.signout(),
     updateSettings: (settings = {}, tree = false) =>
       updateSettings(settings, tree),
     updateTreeConfig: async (patch = {}) => {
+      const session = auth.session
       const merged = {...getTreeConfig(), ...patch}
       const res = await apiPutPostDelete(
         auth,
@@ -373,13 +394,14 @@ export function getInitialAppState() {
         merged,
         {saving: false, dbChanged: false}
       )
-      if (!('error' in res)) {
+      if (auth.isSessionCurrent(session) && !('error' in res)) {
         setTreeConfig(merged)
         fireEvent(window, 'treeconfig:changed', merged)
       }
-      return res
+      return resultForSession(session, res)
     },
     replaceTreeConfig: async (config = {}) => {
+      const session = auth.session
       const res = await apiPutPostDelete(
         auth,
         'PUT',
@@ -387,11 +409,11 @@ export function getInitialAppState() {
         config,
         {saving: false, dbChanged: false}
       )
-      if (!('error' in res)) {
+      if (auth.isSessionCurrent(session) && !('error' in res)) {
         setTreeConfig(config)
         fireEvent(window, 'treeconfig:changed', config)
       }
-      return res
+      return resultForSession(session, res)
     },
     cacheTreeConfig: config => {
       setTreeConfig(config)
@@ -404,6 +426,7 @@ export function getInitialAppState() {
     addNotification,
     markAllRead,
     clearNotifications,
+    clearSessionState,
     registerTask,
     loadActiveTasks,
     getActiveTasks() {

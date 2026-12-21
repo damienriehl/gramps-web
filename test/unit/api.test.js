@@ -18,6 +18,7 @@ import {
   updateTaskStatus,
 } from '../../src/api.js'
 import {companionRequest} from '../../src/companionApi.js'
+import {getInitialAppState} from '../../src/appState.js'
 
 // jwtDecode only base64-decodes the payload, so no signature is needed.
 function makeFakeJwt(claims) {
@@ -166,7 +167,7 @@ describe('recovering authenticated requests after a 401', () => {
     ])
   })
 
-  it('replays a mutation once and stops if its retry still returns 401', async () => {
+  it('replays a keyed mutation once and stops if its retry still returns 401', async () => {
     fetchMock
       .mockResolvedValueOnce(revoked())
       .mockResolvedValueOnce(refreshed())
@@ -177,7 +178,7 @@ describe('recovering authenticated requests after a 401', () => {
       'POST',
       '/api/people/',
       {name: 'Synthetic Person'},
-      {requireFresh: true}
+      {requireFresh: true, headers: {'Idempotency-Key': 'synthetic-key'}}
     )
     expect(result.error).toBe('Fresh token required')
     expect(result.errorDetail.status).toBe(401)
@@ -191,6 +192,208 @@ describe('recovering authenticated requests after a 401', () => {
       },
     ])
     expect(loggedOut).not.toHaveBeenCalled()
+  })
+
+  it.each([200, 403])(
+    'discards a native %s body read across a session replacement',
+    async status => {
+      fetchMock.mockResolvedValueOnce({
+        status,
+        headers: new Headers(),
+        json: async () => {
+          localStorage.setItem('refresh_token', 'replacement')
+          return {message: 'synthetic previous account data'}
+        },
+      })
+
+      const result = await apiGet(auth, '/api/people/')
+      expect(result).toMatchObject({
+        error: 'Please sign in again.',
+        errorDetail: {status: 401, response: undefined},
+      })
+      expect(result).not.toHaveProperty('data')
+    }
+  )
+
+  it('discards companion error details after reading a retried response', async () => {
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(refreshed())
+      .mockResolvedValueOnce({
+        status: 409,
+        ok: false,
+        json: async () => {
+          localStorage.setItem('refresh_token', 'replacement')
+          return {item: {id: 'synthetic-item'}, message: 'Previous account'}
+        },
+      })
+
+    await expect(companionRequest(auth, '/items')).rejects.toMatchObject({
+      status: 401,
+      message: 'Please sign in again.',
+      item: undefined,
+    })
+  })
+
+  it.each([201, 202])(
+    'suppresses save and database events for a late write body (%s)',
+    async status => {
+      const app = getInitialAppState()
+      const changes = vi.fn()
+      const requests = vi.fn()
+      window.addEventListener('db:changed', changes)
+      window.addEventListener('requests:changed', requests)
+      fetchMock.mockResolvedValueOnce({
+        status,
+        headers: new Headers({'Content-Type': 'text/plain'}),
+        text: async () => {
+          localStorage.setItem('refresh_token', 'replacement')
+          return 'synthetic previous account data'
+        },
+        json: async () => {
+          localStorage.setItem('refresh_token', 'replacement')
+          return {task: {id: 'synthetic-task'}}
+        },
+      })
+      try {
+        const result = await app.apiPost(
+          '/api/people/',
+          {},
+          {
+            acceptTextResult: true,
+          }
+        )
+        expect(result).toHaveProperty('error', 'Please sign in again.')
+        expect(result).not.toHaveProperty('task')
+        expect(result.errorDetail.response).toBeUndefined()
+        expect(changes).not.toHaveBeenCalled()
+        expect(requests).toHaveBeenCalledTimes(1)
+      } finally {
+        window.removeEventListener('db:changed', changes)
+        window.removeEventListener('requests:changed', requests)
+      }
+    }
+  )
+
+  it('does not publish a task result after the polling session is replaced', async () => {
+    fetchMock.mockResolvedValueOnce({
+      status: 200,
+      headers: new Headers(),
+      json: async () => {
+        localStorage.setItem('refresh_token', 'replacement')
+        return {state: 'SUCCESS', result_object: {value: 'previous account'}}
+      },
+    })
+    const notify = vi.fn()
+    await updateTaskStatus(auth, 'synthetic-task', notify, 0, 1)
+    expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('does not send a same-tree write with a replacement account before storage notification', async () => {
+    const replacement = makeFakeJwt({exp, tree: 'tree-1', sub: 'account-2'})
+    fetchMock.mockResolvedValueOnce(
+      reply(200, {
+        access_token: replacement,
+        refresh_token: 'replacement',
+      })
+    )
+    await apiGetTokens('account-2', 'synthetic-password')
+    fetchMock.mockResolvedValueOnce(reply(201, {}))
+    const result = await apiPutPostDelete(auth, 'POST', '/api/people/', {})
+    expect(result).toHaveProperty('error', 'Please sign in again.')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets local reauthentication send immediately and cancels the old refresh', async () => {
+    let signal
+    let resolveRefresh
+    const oldRefresh = new Promise(resolve => {
+      resolveRefresh = resolve
+    })
+    fetchMock
+      .mockImplementationOnce((_, options) => {
+        signal = options.signal
+        return oldRefresh
+      })
+      .mockResolvedValueOnce(
+        reply(200, {
+          access_token: newToken,
+          refresh_token: 'replacement',
+        })
+      )
+      .mockResolvedValueOnce(reply(200, {current: true}))
+    const old = auth.getValidAccessToken(true).catch(error => error)
+    try {
+      await apiGetTokens('account-1', 'synthetic-password', auth)
+      const current = apiGet(auth, '/api/people/')
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+      expect(await current).toMatchObject({data: {current: true}})
+      expect(signal?.aborted).toBe(true)
+    } finally {
+      resolveRefresh(reply(403, {}))
+      await old
+    }
+    expect(await old).toMatchObject({name: 'SessionExpiredError'})
+    expect(loggedOut).not.toHaveBeenCalled()
+  })
+
+  it.each(['native', 'companion'])(
+    'does not replay an unkeyed %s POST after a 401',
+    async kind => {
+      fetchMock
+        .mockResolvedValueOnce(revoked())
+        .mockResolvedValueOnce(refreshed())
+        .mockResolvedValueOnce(reply(201, {created: true}))
+      if (kind === 'native') {
+        expect(
+          await apiPutPostDelete(auth, 'POST', '/api/people/', {})
+        ).toMatchObject({errorDetail: {status: 401}})
+      } else {
+        await expect(
+          companionRequest(auth, '/items', {
+            method: 'POST',
+            body: {},
+          })
+        ).rejects.toMatchObject({status: 401})
+      }
+      expect(
+        fetchMock.mock.calls.filter(([url]) => !url.endsWith('/refresh/'))
+      ).toHaveLength(1)
+    }
+  )
+
+  it('replays an idempotent PUT after refresh', async () => {
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(refreshed())
+      .mockResolvedValueOnce(reply(200, {updated: true}))
+    const result = await apiPutPostDelete(auth, 'PUT', '/api/people/fixture', {
+      private: true,
+    })
+    expect(result).toMatchObject({data: {updated: true}})
+    expect(fetchMock.mock.calls.map(([, options]) => options.method)).toEqual([
+      'PUT',
+      'POST',
+      'PUT',
+    ])
+  })
+
+  it('replays companion creation with exactly the same submission key and body', async () => {
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(refreshed())
+      .mockResolvedValueOnce(reply(201, {item: {id: 'synthetic-item'}}))
+    expect(
+      await companionRequest(auth, '/items', {
+        method: 'POST',
+        body: {kind: 'birth'},
+        idempotencyKey: 'synthetic-submission',
+      })
+    ).toEqual({item: {id: 'synthetic-item'}})
+    const [first, , retry] = fetchMock.mock.calls
+    expect(first[1].headers['Idempotency-Key']).toBe('synthetic-submission')
+    expect(retry[1].headers['Idempotency-Key']).toBe('synthetic-submission')
+    expect(retry[1].body).toBe(first[1].body)
   })
 
   it('does not retry a request after a different session has signed in', async () => {
@@ -1277,7 +1480,7 @@ describe('apiPutPostDelete upload progress', () => {
     expect(result).toEqual({task: {id: 't1'}})
   })
 
-  it('retries the same upload over XHR with the refreshed token', async () => {
+  it('retries the same keyed upload over XHR with the refreshed token', async () => {
     const oldToken = makeFakeJwt({exp, tree: 'tree-1'})
     const newToken = makeFakeJwt({exp, tree: 'tree-1', version: 1})
     localStorage.setItem('access_token', oldToken)
@@ -1310,7 +1513,12 @@ describe('apiPutPostDelete upload progress', () => {
         'POST',
         '/api/importers/ged/file',
         upload,
-        {isJson: false, dbChanged: false, onUploadProgress: vi.fn()}
+        {
+          isJson: false,
+          dbChanged: false,
+          onUploadProgress: vi.fn(),
+          headers: {'Idempotency-Key': 'synthetic-upload-key'},
+        }
       )
       expect(result).toEqual({task: {id: 't1'}})
       expect(fetch).toHaveBeenCalledExactlyOnceWith(

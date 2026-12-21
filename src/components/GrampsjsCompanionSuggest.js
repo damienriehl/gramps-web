@@ -7,7 +7,7 @@ import '@material/web/select/select-option.js'
 import '@material/web/checkbox/checkbox.js'
 import '@material/web/textfield/outlined-text-field.js'
 
-import {companionRequest} from '../companionApi.js'
+import {CompanionError, companionRequest} from '../companionApi.js'
 import {
   companionErrorMessage,
   companionStyles,
@@ -15,7 +15,7 @@ import {
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {personProfileName} from '../personName.js'
-import {fireEvent, objectDescription} from '../util.js'
+import {fireEvent, makeHandle, objectDescription} from '../util.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsFormSelectObject.js'
 
@@ -103,6 +103,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._busy = false
     this._error = ''
     this._result = null
+    this._pendingSubmissions = new Map()
   }
 
   get _families() {
@@ -480,6 +481,28 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return body
   }
 
+  async _submissionKey(body, {sub, tree} = {}) {
+    const input = JSON.stringify([tree, sub, body])
+    // Keep a tab's outstanding key across reloads without storing the draft.
+    // On an insecure connection, Web Crypto hashing may be unavailable.
+    if (crypto.subtle && sub) {
+      const digest = await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(input)
+      )
+      const fingerprint = [...new Uint8Array(digest)]
+        .map(byte => byte.toString(16).padStart(2, '0'))
+        .join('')
+      const entry = `grampsjs:submission:${fingerprint}`
+      const key = sessionStorage.getItem(entry) ?? makeHandle()
+      sessionStorage.setItem(entry, key)
+      return {key, confirm: () => sessionStorage.removeItem(entry)}
+    }
+    const key = this._pendingSubmissions.get(input) ?? makeHandle()
+    this._pendingSubmissions.set(input, key)
+    return {key, confirm: () => this._pendingSubmissions.delete(input)}
+  }
+
   async _submit(event) {
     event.preventDefault()
     if (this._busy || this.appState.permissions.canEdit) return
@@ -492,12 +515,21 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     }
     this._busy = true
     this._error = ''
+    const {auth} = this.appState
+    const session = auth.session
     try {
-      this._result = await companionRequest(this.appState.auth, '/items', {
+      const submission = await this._submissionKey(body, auth.claims)
+      auth.assertSession?.(session)
+      const result = await companionRequest(auth, '/items', {
         method: 'POST',
         body,
+        idempotencyKey: submission.key,
       })
-      fireEvent(this, 'companion:item-updated', {item: this._result.item})
+      auth.assertSession?.(session)
+      if (!result.item) throw new CompanionError(0)
+      submission.confirm()
+      this._result = result
+      fireEvent(this, 'companion:item-updated', {item: result.item})
       if (this._result.applied) fireEvent(window, 'db:changed')
       this._close()
     } catch (error) {

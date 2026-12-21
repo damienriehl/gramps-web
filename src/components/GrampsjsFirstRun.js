@@ -10,6 +10,7 @@ import {
   apiGetTokens,
   createFirstTree,
   getTreeFromToken,
+  getTreeId,
 } from '../api.js'
 import {fireEvent} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
@@ -263,13 +264,13 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
     if (this.stateUser === STATE_ERROR) {
       return
     }
-    const resp = await apiGetTokens(username, password)
+    const resp = await apiGetTokens(username, password, this.appState.auth)
     if ('error' in resp) {
       this.stateUser = STATE_ERROR
       this._errorUser = resp.error || ''
       return
     }
-    this._hasTree = !!getTreeFromToken(localStorage.getItem('access_token'))
+    this._hasTree = !!getTreeId()
 
     if (!this._tree && !this._hasTree) {
       await this._submitTree()

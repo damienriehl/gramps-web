@@ -22,10 +22,7 @@ import {GrampsjsView} from './GrampsjsView.js'
 import {mdiCheck, mdiContentCopy} from '@mdi/js'
 import {
   __APIHOST__,
-  ACCESS_TOKEN_EXPIRY_MS,
   apiGetOIDCConfig,
-  storeAuthToken,
-  storeRefreshToken,
   TREE_CONFIG_PRIMARY_COLOR,
   TREE_CONFIG_SECONDARY_COLOR,
 } from '../api.js'
@@ -596,10 +593,13 @@ export class GrampsjsViewSettingsUser extends GrampsjsView {
       old_password: formOldPw.value,
       new_password: formNewPw.value,
     }
+    const {auth} = this.appState
+    const session = auth.session
     this.appState
       .apiPost('/api/users/-/password/change', payload)
       .then(data => {
         this.loading = false
+        if (!auth.isSessionCurrent(session)) return
         if ('error' in data) {
           this.error = true
           this._errorMessage = data.error
@@ -608,11 +608,7 @@ export class GrampsjsViewSettingsUser extends GrampsjsView {
           // A new password ends every other session; the API hands this one
           // a new token pair so that it keeps working.
           if (data.data?.refresh_token) {
-            storeAuthToken(
-              data.data.access_token,
-              Date.now() + ACCESS_TOKEN_EXPIRY_MS
-            )
-            storeRefreshToken(data.data.refresh_token)
+            auth.replaceSession(data.data, session)
           }
           fireEvent(this, 'grampsjs:notification', {
             message: 'Password successfully updated',

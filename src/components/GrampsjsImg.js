@@ -9,7 +9,12 @@ import {keyed} from 'lit/directives/keyed.js'
 import {mdiImageBroken, mdiPlayCircle} from '@mdi/js'
 
 import {sharedStyles} from '../SharedStyles.js'
-import {getMediaUrl, getThumbnailUrl, getThumbnailUrlCropped} from '../api.js'
+import {
+  captureTabSession,
+  getMediaUrl,
+  getThumbnailUrl,
+  getThumbnailUrlCropped,
+} from '../api.js'
 import {hasThumbnail, mediaIconPath, normalizeRect} from '../util.js'
 import './GrampsjsIcon.js'
 
@@ -187,7 +192,18 @@ class GrampsjsImg extends LitElement {
   }
 
   async _reloadImageUrl(url) {
-    await fetch(url, {cache: 'reload', mode: 'no-cors'})
+    const session = captureTabSession()
+    try {
+      session.check()
+      await fetch(url, {
+        cache: 'reload',
+        mode: 'no-cors',
+        signal: session.signal,
+      })
+      session.check()
+    } catch {
+      return
+    }
     this.renderRoot.querySelectorAll('img').forEach(img => {
       if (img.src === url) {
         // eslint-disable-next-line no-param-reassign
