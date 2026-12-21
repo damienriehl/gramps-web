@@ -1,6 +1,7 @@
 // Vector map files (KML, GPX and GeoJSON) stored as media objects.
 
 import {gpx, kml} from '@tmcw/togeojson'
+import {combineAbortSignals} from './abortSignals.js'
 import {captureTabSession, getMediaUrl} from './api.js'
 
 const KML_MIMES = ['application/vnd.google-earth.kml+xml']
@@ -101,19 +102,23 @@ export async function fetchVector(media, {signal} = {}) {
   const format = vectorFormat(media)
   if (!format) return null
   const session = captureTabSession()
-  const requestSignal =
-    signal && session.signal
-      ? AbortSignal.any([signal, session.signal])
-      : signal ?? session.signal
+  let cleanup
   try {
     session.check()
+    const combined = combineAbortSignals(signal, session.signal)
+    const requestSignal = combined.signal
+    cleanup = combined.cleanup
+    requestSignal?.throwIfAborted()
     const res = await fetch(getMediaUrl(media.handle), {signal: requestSignal})
     if (!res.ok) return null
     const content = await res.text()
     session.check()
+    requestSignal?.throwIfAborted()
     const data = parseVector(content, format)
     return data ? {handle: media.handle, data} : null
   } catch {
     return null
+  } finally {
+    cleanup?.()
   }
 }

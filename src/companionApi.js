@@ -8,12 +8,13 @@ import {
 // The companion is served on the frontend origin and uses the app's current
 // access token, including the Auth instance's refresh and tree checks.
 export class CompanionError extends Error {
-  constructor(status, {error, message, item, field} = {}) {
+  constructor(status, {error, message, item, field, retryRequired} = {}) {
     super(message)
     this.status = status
     this.code = error
     this.item = item
     this.field = field
+    this.retryRequired = retryRequired
   }
 }
 
@@ -51,7 +52,7 @@ async function request(path, method, body, auth, idempotencyKey) {
   const session = auth?.session
   const anonymous = auth ? null : captureTabSession()
   anonymous?.check()
-  const response = await sendWithAuthRetry(
+  const {response, retryRequired} = await sendWithAuthRetry(
     auth,
     (accessToken, signal) => {
       if (auth && !accessToken) throw new CompanionError(401)
@@ -69,13 +70,13 @@ async function request(path, method, body, auth, idempotencyKey) {
         referrerPolicy: 'no-referrer',
       })
     },
-    {session, retry401: method === 'GET' || Boolean(idempotencyKey)}
+    {session, replay401: method === 'GET' || Boolean(idempotencyKey)}
   )
   const data = await response.json().catch(() => null)
   auth?.assertSession?.(session)
   anonymous?.check()
   if (!response.ok || !data) {
-    throw new CompanionError(response.status, data ?? {})
+    throw new CompanionError(response.status, {...data, retryRequired})
   }
   return data
 }

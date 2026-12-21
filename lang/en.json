@@ -51,6 +51,7 @@
   "Validated": "Validated",
   "Applied": "Applied",
   "Rejected": "Rejected",
+  "Cannot apply due to an invalid name": "Cannot apply due to an invalid name",
   "Reversed": "Reversed",
   "Adoption": "Adoption",
   "Correction": "Correction",

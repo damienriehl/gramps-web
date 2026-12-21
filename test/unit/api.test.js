@@ -87,6 +87,61 @@ describe('recovering authenticated requests after a 401', () => {
     })
   })
 
+  it.each(['any', 'timeout'])(
+    'refreshes a stale token without AbortSignal.%s',
+    async unavailable => {
+      const stale = makeFakeJwt({exp: 1, tree: 'tree-1'})
+      localStorage.setItem('access_token', stale)
+      const staleAuth = new Auth()
+      const Signal = AbortSignal
+      vi.stubGlobal(
+        'AbortSignal',
+        Object.defineProperty(class extends Signal {}, unavailable, {
+          value: undefined,
+        })
+      )
+      fetchMock.mockResolvedValueOnce(refreshed())
+      await expect(staleAuth.getValidAccessToken()).resolves.toBe(newToken)
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        refreshUrl,
+        expect.objectContaining({signal: expect.any(Signal)})
+      )
+    }
+  )
+
+  it('clears a revoked grant after a vote 401 without resending the vote', async () => {
+    fetchMock
+      .mockResolvedValueOnce(revoked())
+      .mockResolvedValueOnce(reply(403, {}))
+    await expect(
+      companionRequest(auth, '/items/synthetic/agree', {
+        method: 'POST',
+        body: {revision: 3},
+      })
+    ).rejects.toMatchObject({status: 401, message: 'Please sign in again.'})
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/companion/api/items/synthetic/agree',
+      refreshUrl,
+    ])
+    expect(auth.accessToken).toBeNull()
+    expect(loggedOut).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({detail: {sessionExpired: true}})
+    )
+  })
+
+  it('prompts for sign-in after a vote 401 when no refresh grant exists', async () => {
+    localStorage.removeItem('refresh_token')
+    const accessOnly = new Auth()
+    fetchMock.mockResolvedValueOnce(revoked())
+    await expect(
+      companionRequest(accessOnly, '/items/synthetic/agree', {method: 'POST'})
+    ).rejects.toMatchObject({status: 401, message: 'Please sign in again.'})
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(loggedOut).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({detail: {sessionExpired: true}})
+    )
+  })
+
   it('shares one refresh across simultaneous API and companion 401s', async () => {
     fetchMock
       .mockResolvedValueOnce(revoked())

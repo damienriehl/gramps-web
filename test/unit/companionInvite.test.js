@@ -1,11 +1,13 @@
 import {afterEach, expect, it, vi} from 'vitest'
+import {html, LitElement} from 'lit'
 import '../../src/components/GrampsjsInvite.js'
+import '../../src/components/GrampsjsCompanionSuggest.js'
 import {GrampsJs} from '../../src/GrampsJs.js'
 import {
   LOADING_STATE_UNAUTHORIZED,
   selectPreReadyView,
 } from '../../src/routing.js'
-import {__APIHOST__} from '../../src/api.js'
+import {__APIHOST__, apiGetTokens} from '../../src/api.js'
 import {getInitialAppState} from '../../src/appState.js'
 import {mount, reply} from './companionFixtures.js'
 
@@ -123,28 +125,138 @@ it('inspects, confirms, checks the password, redeems and signs in normally', asy
   expect(localStorage.getItem('refresh_token')).toBeNull()
 })
 
-function tokenFor(sub) {
+function tokenFor(sub, tree = 'synthetic-tree', revision = 1) {
   return `fixture.${btoa(
-    JSON.stringify({sub, tree: 'synthetic-tree', exp: 9999999999})
+    JSON.stringify({sub, tree, exp: 9999999999, revision})
   )}.fixture`
 }
+
+class SuggestionTestApp extends GrampsJs {
+  connectedCallback() {
+    LitElement.prototype.connectedCallback.call(this)
+  }
+
+  firstUpdated() {}
+
+  // Exercise the root's real session and render paths with a single child.
+  renderContent() {
+    return html`<grampsjs-companion-suggest
+      .appState=${this.appState}
+      .person=${{handle: 'synthetic-person'}}
+    ></grampsjs-companion-suggest>`
+  }
+}
+customElements.define('synthetic-suggestion-app', SuggestionTestApp)
+
+it.each(['same account', 'different account', 'different tree', 'sign-out'])(
+  'handles a %s storage change with an open suggestion',
+  async change => {
+    const subject = 'synthetic-account'
+    vi.stubGlobal('grampsjsConfig', {})
+    localStorage.setItem('access_token', tokenFor(subject))
+    localStorage.setItem('refresh_token', 'synthetic-old-refresh')
+    const app = document.createElement('synthetic-suggestion-app')
+    document.body.append(app)
+    await app.updateComplete
+    const suggestion = () =>
+      app.shadowRoot.querySelector('grampsjs-companion-suggest')
+    await suggestion().updateComplete
+    suggestion().shadowRoot.querySelector('#suggest').click()
+    await suggestion().updateComplete
+    const draft = suggestion()
+    const text = draft.shadowRoot.querySelector('[name=firstName]')
+    const source = draft.shadowRoot.querySelector('[name=source]')
+    text.value = 'Synthetic correction'
+    source.value = 'Synthetic source'
+
+    const replace = vi
+      .spyOn(window.location, 'replace')
+      .mockImplementation(() => {})
+    const {auth} = app.appState
+    const previous = auth.session
+    const next = tokenFor(
+      change === 'different account' ? 'other-fixture' : subject,
+      change === 'different tree' ? 'other-tree' : 'synthetic-tree',
+      2
+    )
+    const fetch = vi.fn(() =>
+      reply({access_token: next, refresh_token: 'synthetic-new-refresh'})
+    )
+    vi.stubGlobal('fetch', fetch)
+    if (change === 'sign-out') localStorage.clear()
+    else expect(await apiGetTokens('synthetic-login', password)).toEqual({})
+    expect(auth.isSessionCurrent(previous)).toBe(false)
+
+    app._handleStorage(
+      new StorageEvent('storage', {
+        key: change === 'sign-out' ? null : AUTH_SESSION_KEY,
+        newValue: localStorage.getItem(AUTH_SESSION_KEY),
+        storageArea: localStorage,
+      })
+    )
+    await app.updateComplete
+    expect(previous.signal.aborted).toBe(true)
+    if (change === 'same account') {
+      expect(replace).not.toHaveBeenCalled()
+      expect(suggestion()).toBe(draft)
+      expect(draft.shadowRoot.querySelector('[name=firstName]').value).toBe(
+        'Synthetic correction'
+      )
+      expect(draft.shadowRoot.querySelector('[name=source]').value).toBe(
+        'Synthetic source'
+      )
+      expect(auth.refreshToken).toBe('synthetic-new-refresh')
+      expect(auth.accessToken).toBe(next)
+    } else {
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/')
+      expect(suggestion()).toBeNull()
+    }
+  }
+)
+
+it('ignores a pending refresh when another tab changes trees before the storage event', async () => {
+  localStorage.setItem('access_token', tokenFor('synthetic-account'))
+  localStorage.setItem('refresh_token', 'synthetic-old-refresh')
+  const app = document.createElement('synthetic-suggestion-app')
+  const setPermissions = vi.spyOn(app, 'setPermissions')
+  let finishRefresh
+  const response = new Promise(resolve => {
+    finishRefresh = resolve
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => response)
+  )
+  const refreshing = app._handleRefresh(true)
+
+  localStorage.setItem(
+    'access_token',
+    tokenFor('synthetic-account', 'other-tree')
+  )
+  finishRefresh(reply({access_token: tokenFor('synthetic-account')}))
+
+  await expect(refreshing).resolves.toBeUndefined()
+  expect(setPermissions).not.toHaveBeenCalled()
+})
 
 it('an invitation sign-in in a second tab stops polling, clears state, and reloads the old tab', async () => {
   localStorage.setItem('access_token', tokenFor('previous-account'))
   localStorage.setItem('refresh_token', 'previous-refresh')
   const appState = getInitialAppState()
-  const app = Object.assign(Object.create(GrampsJs.prototype), {
-    appState: {
-      ...appState,
-      linkedPerson: {handle: 'synthetic-previous-person'},
-      dbInfo: {database: {private: true}},
-    },
-    _linkedPersonGeneration: 0,
-    _identityRequest: 0,
-    _historyPoller: {stop: vi.fn()},
-    _handleSettings: vi.fn(),
-  })
-  Object.defineProperty(app, 'style', {value: {}})
+  const app = Object.assign(
+    document.createElement('synthetic-suggestion-app'),
+    {
+      appState: {
+        ...appState,
+        linkedPerson: {handle: 'synthetic-previous-person'},
+        dbInfo: {database: {private: true}},
+      },
+      _linkedPersonGeneration: 0,
+      _identityRequest: 0,
+      _historyPoller: {stop: vi.fn()},
+      _handleSettings: vi.fn(),
+    }
+  )
   appState.addNotification({message: 'Synthetic old notification'})
   let pendingSignal
   let finishPoll

@@ -1,5 +1,6 @@
 import {jwtDecode} from 'jwt-decode'
 
+import {combineAbortSignals} from './abortSignals.js'
 import {fireEvent, makeHandle, normalizeRect} from './util.js'
 
 export const __APIHOST__ = 'http://localhost:5555'
@@ -1123,13 +1124,15 @@ export class Auth {
     if (tabAuth === this) tabAuth = null
   }
 
-  // Start a new generation after a local logout, sign-in, or reauthentication.
-  unpinTree() {
+  // Start a new generation when the tab changes credentials.
+  unpinTree(stored = readAuthSession()) {
     this.invalidate()
-    const stored = readAuthSession()
+    const {sub, tree} = tokenClaims(stored.accessToken)
     this._sessionController = new AbortController()
     this.session = Object.freeze({
       identity: sessionIdentity(stored),
+      subject: sub,
+      tree: tree ?? null,
       signal: this._sessionController.signal,
     })
     this.tabTreeId = null
@@ -1138,6 +1141,26 @@ export class Auth {
 
   invalidate() {
     this._sessionController?.abort()
+  }
+
+  adoptSameAccountSession() {
+    const stored = readAuthSession()
+    const {sub, tree} = tokenClaims(stored.accessToken)
+    const previousTree = this.tabTreeId ?? this.session.tree
+    if (
+      !sub ||
+      sub !== this.session.subject ||
+      (tree ?? null) !== previousTree
+    ) {
+      return false
+    }
+
+    // Keep the mounted page while cancelling requests made with the old grant.
+    this.unpinTree(stored)
+    this.tabTreeId = previousTree
+    this.onSessionReplaced?.()
+    fireEvent(window, 'token:refreshed')
+    return true
   }
 
   replaceSession(data, session = this.session) {
@@ -1216,22 +1239,33 @@ export class Auth {
     let flight = this._refreshingTokens
     if (flight?.session !== session) flight = null
     if (!flight && shouldRefresh) {
-      const deadline = AbortSignal.timeout(REFRESH_DEADLINE_MS)
+      if (recovering && !refreshToken) {
+        doLogout({sessionExpired: true})
+        throw new SessionExpiredError()
+      }
+      const deadline = new AbortController()
+      const {signal, cleanup} = combineAbortSignals(
+        session.signal,
+        deadline.signal
+      )
+      const timer = setTimeout(() => deadline.abort(), REFRESH_DEADLINE_MS)
       flight = {
         session,
         promise: this.refreshAuthTokens(
           recovering ? 0 : 3,
           session,
           stored,
-          AbortSignal.any([session.signal, deadline])
+          signal
         )
           .catch(error => {
-            if (deadline.aborted && !session.signal.aborted) {
+            if (deadline.signal.aborted && !session.signal.aborted) {
               throw new Error('Network error')
             }
             throw error
           })
           .finally(() => {
+            clearTimeout(timer)
+            cleanup()
             if (this._refreshingTokens === flight) this._refreshingTokens = null
           }),
       }
@@ -1348,7 +1382,7 @@ async function getOptionalAccessToken(auth, session) {
 export async function sendWithAuthRetry(
   auth,
   send,
-  {session = auth?.session, retry401 = true, skipAuth = false} = {}
+  {session = auth?.session, replay401 = true, skipAuth = false} = {}
 ) {
   const check = () => auth?.assertSession?.(session)
   const signal = session?.signal
@@ -1359,14 +1393,15 @@ export async function sendWithAuthRetry(
     check()
     const response = await send(token, signal)
     check()
-    if (!retry401 || response.status !== 401 || !token) return response
+    if (response.status !== 401 || !token) return {response}
 
     const retryToken = await auth.getValidAccessToken(true, token, session)
     check()
     if (!retryToken) throw new SessionExpiredError()
+    if (!replay401) return {response, retryRequired: true}
     const retryResponse = await send(retryToken, signal)
     check()
-    return retryResponse
+    return {response: retryResponse}
   } catch (error) {
     check()
     throw error
@@ -1389,7 +1424,7 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
   let status
   let resJson
   try {
-    const resp = await sendWithAuthRetry(
+    const {response: resp} = await sendWithAuthRetry(
       auth,
       (accessToken, signal) =>
         fetch(`${__APIHOST__}${endpoint}`, {
@@ -1526,11 +1561,11 @@ export async function apiPutPostDelete(
     const url = `${__APIHOST__}${endpoint}`
     // PUT replaces resource state and DELETE removes it. POST may create
     // another object or task, so only replay it with a caller-supplied key.
-    const retry401 =
+    const replay401 =
       method === 'PUT' ||
       method === 'DELETE' ||
       Boolean(new Headers(headers).get('Idempotency-Key')?.trim())
-    const resp = await sendWithAuthRetry(
+    const {response: resp} = await sendWithAuthRetry(
       auth,
       (accessToken, signal) => {
         const request = {
@@ -1552,7 +1587,7 @@ export async function apiPutPostDelete(
             })
           : fetch(url, request)
       },
-      {session, retry401, skipAuth}
+      {session, replay401, skipAuth}
     )
     auth?.assertSession?.(session)
     let responseBody

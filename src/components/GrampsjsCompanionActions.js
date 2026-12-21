@@ -98,7 +98,9 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
   render() {
     const actions = (this.item?.actions ?? []).filter(
       action =>
-        labels[action] && (!this.allowed || this.allowed.includes(action))
+        labels[action] &&
+        (this.item.state !== 'unapplicable' || action !== 'agree') &&
+        (!this.allowed || this.allowed.includes(action))
     )
     if (!actions.length && !this._error) return ''
     return html`

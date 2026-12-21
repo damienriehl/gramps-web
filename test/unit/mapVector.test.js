@@ -162,3 +162,38 @@ it('discards downloaded vector media after the tab changes accounts', async () =
     vi.unstubAllGlobals()
   }
 })
+
+it.each([null, 'map', 'session', 'already aborted'])(
+  'combines vector fetch signals without AbortSignal.any (%s)',
+  async cancelledBy => {
+    const auth = new Auth()
+    auth.bindToTab()
+    const map = new AbortController()
+    if (cancelledBy === 'already aborted') map.abort()
+    vi.stubGlobal('AbortSignal', {any: undefined})
+    const fetch = vi.fn(async (_, {signal}) => {
+      if (cancelledBy === 'map') map.abort()
+      if (cancelledBy === 'session') auth.invalidate()
+      signal.throwIfAborted()
+      return {ok: true, text: async () => GPX}
+    })
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const result = await fetchVector(
+        {handle: 'synthetic-vector', path: 'synthetic.gpx'},
+        {signal: map.signal}
+      )
+      if (cancelledBy) {
+        expect(result).toBeNull()
+      } else {
+        expect(result).toMatchObject({
+          handle: 'synthetic-vector',
+          data: {type: 'FeatureCollection'},
+        })
+      }
+    } finally {
+      auth.unbindFromTab()
+      vi.unstubAllGlobals()
+    }
+  }
+)

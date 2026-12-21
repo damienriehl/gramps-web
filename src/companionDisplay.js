@@ -18,6 +18,7 @@ const states = {
   validated: 'Validated',
   applied: 'Applied',
   rejected: 'Rejected',
+  unapplicable: 'Cannot apply due to an invalid name',
   withdrawn: 'Withdrawn',
   reversed: 'Reversed',
   claimed: 'Pending',
@@ -39,6 +40,7 @@ export function companionAuthorName(author, translate) {
 }
 
 export function companionErrorMessage(error, translate) {
+  if (error.retryRequired) return translate('Try again')
   const fallback = translate(
     errors[error.status] ?? 'Could not reach the suggestion service. Try again.'
   )

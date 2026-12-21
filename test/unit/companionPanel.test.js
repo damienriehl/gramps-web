@@ -1,11 +1,13 @@
 import {afterEach, expect, test, vi} from 'vitest'
 
 import '../../src/components/GrampsjsCompanionItem.js'
+import {Auth} from '../../src/api.js'
 import {companionRequest} from '../../src/companionApi.js'
 import {appState, item, mount, reply} from './companionFixtures.js'
 
 afterEach(() => {
   document.body.replaceChildren()
+  localStorage.clear()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -64,6 +66,83 @@ test('displays exactly the allowed actions and orders checks before the picture 
 test('renders no mutation controls when the item has no actions', async () => {
   const {actionRoot} = await panelWith([])
   expect(actionRoot.querySelector('[data-action]')).toBeNull()
+})
+
+test('labels an invalid name and shows only the offered reviewer decisions', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() =>
+      reply({
+        item: item({
+          state: 'unapplicable',
+          actions: ['agree', 'accept', 'reject'],
+          person: {handle: 'synthetic-person'},
+          proposed: 'synthetic invalid value',
+        }),
+        context: {rows: []},
+        checks: [],
+      })
+    )
+  )
+  const panel = mount('grampsjs-companion-item', {itemId: 'synthetic'})
+  await vi.waitFor(() => {
+    const badge = panel.renderRoot.querySelector('[data-state=unapplicable]')
+    expect(badge?.textContent.trim()).toBe(
+      'Cannot apply due to an invalid name'
+    )
+  })
+  const actions = panel.renderRoot.querySelector('grampsjs-companion-actions')
+  await actions.updateComplete
+  expect(
+    [...actions.renderRoot.querySelectorAll('[data-action]')].map(
+      button => button.dataset.action
+    )
+  ).toEqual(['accept', 'reject'])
+})
+
+test('recovers an unkeyed vote 401 and shows a retry message before a manual retry', async () => {
+  const token = revision =>
+    `fixture.${btoa(
+      JSON.stringify({tree: 'synthetic-tree', exp: 9999999999, revision})
+    )}.fixture`
+  localStorage.setItem('access_token', token(1))
+  localStorage.setItem('refresh_token', 'synthetic-refresh')
+  const auth = new Auth()
+  const voteItem = item({
+    actions: ['agree'],
+    person: {handle: 'synthetic-person'},
+  })
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({error: 'unauthorized'}, 401))
+    .mockImplementationOnce(() => reply({access_token: token(2)}))
+    .mockImplementationOnce(() => reply({item: {...voteItem, actions: []}}))
+  vi.stubGlobal('fetch', fetch)
+  const actions = mount('grampsjs-companion-actions', {
+    item: voteItem,
+    appState: {...appState, auth},
+  })
+  await actions.updateComplete
+  const vote = actions.renderRoot.querySelector('[data-action=agree]')
+  vote.click()
+  await vi.waitFor(() =>
+    expect(actions.renderRoot.querySelector('[role=alert]')?.textContent).toBe(
+      'Try again'
+    )
+  )
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/items/synthetic/agree',
+    expect.stringMatching(/\/api\/token\/refresh\/$/),
+  ])
+  expect(vote.disabled).toBe(false)
+  const updated = vi.fn()
+  actions.addEventListener('companion:item-updated', updated)
+  vote.click()
+  await vi.waitFor(() => expect(updated).toHaveBeenCalledOnce())
+  expect(fetch.mock.calls[2][0]).toBe('/companion/api/items/synthetic/agree')
+  expect(fetch.mock.calls[2][1].headers.Authorization).toBe(
+    `Bearer ${token(2)}`
+  )
 })
 
 test('asks before reversing a change and defaults to Cancel', async () => {

@@ -1,5 +1,6 @@
 import {describe, it, expect, vi} from 'vitest'
 import {GrampsJs} from '../../src/GrampsJs.js'
+import {Auth} from '../../src/api.js'
 import {grampsStrings} from '../../src/strings.js'
 import {LOADING_STATE_READY} from '../../src/routing.js'
 
@@ -43,6 +44,35 @@ const update = app => app.updated(new Map([['appState', app.appState]]))
 const settle = () => new Promise(resolve => setTimeout(resolve))
 
 describe('loading the translations', () => {
+  it('ignores a pending translation error when the session is invalidated', async () => {
+    let finish
+    const request = new Promise(resolve => {
+      finish = resolve
+    })
+    const app = makeApp({response: () => request})
+    const auth = new Auth()
+    app.appState.auth = auth
+    app._showError = vi.fn(GrampsJs.prototype._showError)
+    Object.defineProperty(app, 'shadowRoot', {
+      value: document.createElement('div').attachShadow({mode: 'open'}),
+    })
+    const loading = app._loadStrings(grampsStrings, 'de')
+    auth.invalidate()
+    app._sessionInvalidated = true
+    finish({error: 'Please sign in again.'})
+    await expect(loading).resolves.toBeUndefined()
+    expect(app._showError).not.toHaveBeenCalled()
+    expect(app._loadingStrings).toBe(false)
+  })
+
+  it('handles an in-flight notification after teardown removes the snackbar', () => {
+    const app = makeApp()
+    Object.defineProperty(app, 'shadowRoot', {
+      value: document.createElement('div').attachShadow({mode: 'open'}),
+    })
+    expect(() => app._showMessage('Synthetic notification')).not.toThrow()
+  })
+
   it('sends a failed request once, however often the app updates', async () => {
     const app = makeApp({response: () => ({error: 'Server error'})})
     for (let i = 0; i < 20; i++) {

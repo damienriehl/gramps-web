@@ -1316,16 +1316,18 @@ export class GrampsJs extends LitElement {
     this._handleRefresh()
   }
 
-  // eslint-disable-next-line class-methods-use-this
   async _handleRefresh(force = false) {
-    if (this._sessionExpired) return
+    if (this._sessionExpired || this._sessionInvalidated) return
+    const {auth} = this.appState
+    const session = auth?.session
+    const isCurrent = () => auth?.isSessionCurrent(session) !== false
     try {
       await this.appState.refreshTokenIfNeeded(force)
     } catch (error) {
-      if (error instanceof SessionExpiredError) return
+      if (error instanceof SessionExpiredError || !isCurrent()) return
       throw error
     }
-    this.setPermissions()
+    if (isCurrent()) this.setPermissions()
   }
 
   updated(changed) {
@@ -1374,14 +1376,21 @@ export class GrampsJs extends LitElement {
   _shouldLoadStrings() {
     const {lang} = this.appState.settings
     return (
+      !this._sessionInvalidated &&
+      this.loadingState > LOADING_STATE_UNAUTHORIZED_NOCONNECTION &&
       !!lang &&
       !this._loadingStrings &&
       lang !== this._stringsRequestedLang &&
-      'gramps_webapi' in (this.appState.dbInfo ?? {})
+      'gramps_webapi' in (this.appState.dbInfo ?? {}) &&
+      this.appState.auth?.isSessionCurrent() !== false
     )
   }
 
   async _loadStrings(strings, lang) {
+    const {auth} = this.appState
+    const session = auth?.session
+    const isCurrent = () =>
+      !this._sessionInvalidated && auth?.isSessionCurrent(session) !== false
     this._loadingStrings = true
     this._stringsRequestedLang = lang
     this._stringsFailed = false
@@ -1389,31 +1398,37 @@ export class GrampsJs extends LitElement {
     const versionParam = apiVersion
       ? `?v=${encodeURIComponent(apiVersion)}`
       : ''
-    const data = await this.appState.apiPost(
-      `/api/translations/${lang}${versionParam}`,
-      {strings},
-      {dbChanged: false, saving: false}
-    )
-    let _strings
-    if ('data' in data) {
-      _strings = data.data.reduce(
-        (obj, item) => Object.assign(obj, {[item.original]: item.translation}),
-        {}
+    try {
+      const data = await this.appState.apiPost(
+        `/api/translations/${lang}${versionParam}`,
+        {strings},
+        {dbChanged: false, saving: false}
       )
-      if (frontendLanguages.includes(lang)) {
-        const additionalStrings = await getFrontendStrings(lang)
-        _strings = Object.assign(additionalStrings, _strings)
+      if (!isCurrent()) return
+      if ('data' in data) {
+        let translated = data.data.reduce(
+          (obj, item) =>
+            Object.assign(obj, {[item.original]: item.translation}),
+          {}
+        )
+        if (frontendLanguages.includes(lang)) {
+          const additionalStrings = await getFrontendStrings(lang)
+          if (!isCurrent()) return
+          translated = {...additionalStrings, ...translated}
+        }
+        this._updateAppState({i18n: {strings: translated, lang}})
       }
-      this._updateAppState({i18n: {strings: _strings, lang}})
-    }
-    this._loadingStrings = false
-    if ('error' in data) {
-      this._stringsFailed = true
-      this._showError(data.error)
-    }
-    // the language may have changed while loading
-    if (this._shouldLoadStrings()) {
-      this._loadStrings(grampsStrings, this.appState.settings.lang)
+      if ('error' in data) {
+        this._stringsFailed = true
+        this._showError(data.error)
+      }
+    } finally {
+      this._loadingStrings = false
+      if (!isCurrent()) this._stringsRequestedLang = null
+      // A new session or language may now need translations.
+      if (this._shouldLoadStrings()) {
+        this._loadStrings(grampsStrings, this.appState.settings.lang)
+      }
     }
   }
 
@@ -1422,8 +1437,8 @@ export class GrampsJs extends LitElement {
   }
 
   _showMessage(message, options = {}) {
-    const snackbar = this.shadowRoot.getElementById('app-snackbar')
-    snackbar.show({message, ...options})
+    const snackbar = this.shadowRoot?.getElementById('app-snackbar')
+    snackbar?.show({message, ...options})
   }
 
   _handleLogout(e) {
@@ -1464,6 +1479,10 @@ export class GrampsJs extends LitElement {
     if (this._sessionInvalidated) return false
     const {auth} = this.appState
     if (auth.isSessionCurrent()) return true
+    if (auth.adoptSameAccountSession()) {
+      this.setPermissions()
+      return true
+    }
 
     this._sessionInvalidated = true
     this.style.display = 'none'
