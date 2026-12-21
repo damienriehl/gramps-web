@@ -14,10 +14,12 @@
 # family.9 also carries the 401 refresh-and-retry frontend fix.
 # 9bcd1ae: rc3.1 review fixes (uniform anonymous reset response, active-account refresh, default-person preservation)
 # family.10 also carries session-bound requests, account-change reload, map auth origin check and keyed instant additions.
+# a0c1355: rc3.2 review fixes (guarded account writes keep the 409 mismatch contract; reset contract documented)
+# family.11 also keeps same-account tabs, drops AbortSignal.any, and labels unapplicable items.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=9bcd1ae
+ARG API_PATCH_REV=a0c1355
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -25,7 +27,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=9bcd1ae7c48b3305e14ac7146d82142939122d9f
+ARG API_PATCH_REF=a0c13556f45fdbfefb3e4471ec0e632ccb70b297
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -35,8 +37,8 @@ RUN set -eu; \
     cp app.py config.py /api-overlay/; \
     cp api/artifacts.py api/auth.py api/emails.py api/media.py api/tasks.py /api-overlay/api/; \
     cp api/resources/export_media.py api/resources/exporters.py api/resources/history.py \
-        api/resources/reports.py api/resources/tasks.py api/resources/token.py \
-        api/resources/transactions.py api/resources/user.py /api-overlay/api/resources/; \
+        api/resources/reports.py api/resources/schemas.py api/resources/tasks.py \
+        api/resources/token.py api/resources/transactions.py api/resources/user.py /api-overlay/api/resources/; \
     cp auth/__init__.py /api-overlay/auth/; \
     cp util/task_state.py /api-overlay/util/; \
     cp locale/gramps-webapi.pot /api-overlay/locale/; \
@@ -54,8 +56,8 @@ COPY dist /app/static
 COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.10
-ARG API_PATCH_REV=9bcd1ae
+ARG FAMILY_VERSION=26.12.0-family.11
+ARG API_PATCH_REV=a0c1355
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \
