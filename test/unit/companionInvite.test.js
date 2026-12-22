@@ -15,6 +15,7 @@ const AUTH_SESSION_KEY = 'grampsjs_auth_session'
 const token = 'synthetic-invitation'
 const person = {name: 'Aster Finch', years: '1975–'}
 const password = 'Synthetic-fixture-only'
+const email = 'relative+invite@example.invalid'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -76,7 +77,7 @@ async function openInvite(fetch) {
 it('inspects, confirms, checks the password, redeems and signs in normally', async () => {
   const fetch = vi
     .fn()
-    .mockImplementationOnce(() => reply({person, username: 'aster'}))
+    .mockImplementationOnce(() => reply({person, username: 'aster', email}))
     .mockImplementationOnce(() => reply({username: 'aster'}))
     .mockImplementationOnce(() =>
       reply({access_token: 'test-access', refresh_token: 'test-refresh'})
@@ -85,9 +86,14 @@ it('inspects, confirms, checks the password, redeems and signs in normally', asy
   const root = view.renderRoot
   expect(root.textContent).toContain(person.name)
   expect(root.textContent).toContain(person.years)
+  expect(root.textContent).not.toContain(email)
   root.querySelector('#yes').click()
   await view.updateComplete
 
+  expect(root.textContent).toContain(
+    'Next time, sign in with your email address and this password.'
+  )
+  expect(root.textContent).not.toContain(email)
   const form = root.querySelector('form')
   form.elements.password.value = password
   form.elements.confirmation.value = 'different'
@@ -123,6 +129,30 @@ it('inspects, confirms, checks the password, redeems and signs in normally', asy
   })
   expect(localStorage.getItem('access_token')).toBeNull()
   expect(localStorage.getItem('refresh_token')).toBeNull()
+})
+
+it('explains email sign-in if automatic sign-in fails after redemption', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({person: null, email}))
+    .mockImplementationOnce(() => reply({username: 'invite-fixture'}))
+    .mockImplementationOnce(() => reply({}, 401))
+  const view = await openInvite(fetch)
+  const root = view.renderRoot
+  root.querySelector('#yes').click()
+  await view.updateComplete
+  const form = root.querySelector('form')
+  form.elements.password.value = password
+  form.elements.confirmation.value = password
+  form.requestSubmit()
+
+  await vi.waitFor(() =>
+    expect(root.textContent).toContain('Your password is set')
+  )
+  expect(root.textContent).toContain(
+    'Automatic sign-in failed. Sign in with your email address and this password.'
+  )
+  expect(root.textContent).not.toContain(email)
 })
 
 function tokenFor(sub, tree = 'synthetic-tree', revision = 1) {

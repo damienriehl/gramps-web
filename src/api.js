@@ -610,20 +610,21 @@ export function cleanOldDrafts() {
   }
 }
 
-// The e-mail is in the language `locale`, with API 3.27.0 or newer; older
-// versions ignore it.
-export async function apiResetPassword(username, locale = '') {
+export async function apiResetPassword(identifier, lang = '') {
   try {
-    const query = locale ? `?${new URLSearchParams({locale})}` : ''
     const resp = await fetch(
-      `${__APIHOST__}/api/users/${username}/password/reset/trigger/${query}`,
+      `${__APIHOST__}/api/users/-/password/reset/request/`,
       {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
+        body: JSON.stringify(lang ? {identifier, lang} : {identifier}),
       }
     )
+    if (resp.status === 201 || resp.status === 202) {
+      return {}
+    }
     let resJson
     try {
       resJson = await resp.json()
@@ -638,12 +639,9 @@ export async function apiResetPassword(username, locale = '') {
         'The server encountered an error while trying to send the e-mail.'
       )
     }
-    if (resp.status !== 201 && resp.status !== 202) {
-      throw new Error(
-        resJson?.error?.message || resp.statusText || `Error ${resp.status}`
-      )
-    }
-    return {}
+    throw new Error(
+      resJson?.error?.message || resp.statusText || `Error ${resp.status}`
+    )
   } catch (error) {
     return {error: error.message}
   }
@@ -834,9 +832,7 @@ export async function apiGetTokens(username, password, auth) {
       body: JSON.stringify({username, password}),
     })
     checkSession()
-    if (resp.status === 401 || resp.status === 403) {
-      throw new Error('Wrong username or password')
-    } else if (resp.status !== 200) {
+    if (resp.status !== 200) {
       let resJson
       try {
         resJson = await resp.json()
@@ -844,6 +840,14 @@ export async function apiGetTokens(username, password, auth) {
         resJson = {}
       }
       checkSession()
+      if (resp.status === 401 || resp.status === 403) {
+        const error = 'Wrong username or password'
+        const errorType = resJson?.error?.type
+        if (resp.status === 403 && errorType === 'ambiguous_credentials') {
+          return {error, errorType}
+        }
+        return {error}
+      }
       throw new Error(
         resJson?.error?.message || resp.statusText || `Error ${resp.status}`
       )

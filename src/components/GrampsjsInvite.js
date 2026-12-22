@@ -122,7 +122,7 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
           <h1 tabindex="-1">${this._('Your password is set')}</h1>
           <p>
             ${this._(
-              'Automatic sign-in failed. Sign in using your new password.'
+              'Automatic sign-in failed. Sign in with your email address and this password.'
             )}
           </p>
           <md-filled-button href="/login" target="_self"
@@ -137,6 +137,11 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
   _renderPassword() {
     return html`
       <h1 tabindex="-1">${this._('Set your password')}</h1>
+      <p>
+        ${this._(
+          'Next time, sign in with your email address and this password.'
+        )}
+      </p>
       <form
         @submit=${this._submitPassword}
         @input=${this._checkPassword}

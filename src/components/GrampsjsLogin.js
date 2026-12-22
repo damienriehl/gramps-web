@@ -320,7 +320,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
                     @input="${this._credChanged}"
                     @change="${this._credChanged}"
                   />
-                  <label for="username">${this._('Username')}</label>
+                  <label for="username">${this._('Email or username')}</label>
                 </div>
                 <div class="text-field-wrapper">
                   <input
@@ -424,7 +424,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
                 autocapitalize="off"
                 placeholder=" "
               />
-              <label for="username">${this._('Username')}</label>
+              <label for="username">${this._('Email or username')}</label>
             </div>
             <md-filled-button type="submit" style="width: 100%;">
               ${this._('reset password')}
@@ -436,7 +436,9 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
               color="currentColor"
             ></grampsjs-icon
             ><br />
-            ${this._('A password reset link has been sent by e-mail.')}
+            ${this._(
+              'If an account matches, a password reset link is on its way. If two of you share this email, each of you gets one.'
+            )}
           </p>
           <p class="reset-link">
             <span
@@ -463,7 +465,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     const username = this.shadowRoot.getElementById('username')?.value
     const password = this.shadowRoot.getElementById('password')?.value
 
-    if (!username || !password || this._loggingIn) {
+    if (!username?.trim() || !password || this._loggingIn) {
       return
     }
 
@@ -471,7 +473,14 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     apiGetTokens(username, password).then(res => {
       if ('error' in res) {
         this._loggingIn = false
-        this._showError(res.error)
+        const message =
+          res.errorType === 'ambiguous_credentials'
+            ? this._(
+                "More than one person uses this email and password. Use '%s' to set a different password for one of you.",
+                this._('Lost password?')
+              )
+            : res.error
+        this._showError(message)
       } else {
         document.location.href = '/'
       }
@@ -495,15 +504,12 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     e?.preventDefault()
     e?.stopPropagation()
 
-    const userField = this.shadowRoot.getElementById('username')
-    if (userField.value === '') {
-      this._showError('Username must not be empty.')
+    const username = this.shadowRoot.getElementById('username').value
+    if (!username.trim()) {
+      this._showError(this._('Email or username must not be empty.'))
       return
     }
-    const res = await apiResetPassword(
-      userField.value,
-      this.appState?.i18n?.lang
-    )
+    const res = await apiResetPassword(username, this.appState?.i18n?.lang)
     const innerForm = this.shadowRoot.getElementById('inner-form')
     const divSuccess = this.shadowRoot.getElementById('reset-success')
     if ('error' in res) {

@@ -582,6 +582,27 @@ describe('apiGetTokens error handling', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([
+    [401, {error: {type: 'ambiguous_credentials'}}],
+    [403, {error: {type: 'invalid_credentials'}}],
+    [403, null],
+  ])(
+    'keeps the generic credentials error for %i with %j',
+    async (status, body) => {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            new Response(body && JSON.stringify(body), {status})
+          )
+      )
+
+      const result = await apiGetTokens('synthetic-user', 'synthetic-password')
+      expect(result).toEqual({error: 'Wrong username or password'})
+    }
+  )
+
   it('returns error.message from JSON body on non-200 response', async () => {
     vi.stubGlobal(
       'fetch',
@@ -800,16 +821,17 @@ describe('e-mail language', () => {
     const fetchMock = vi.fn().mockResolvedValue(created)
     vi.stubGlobal('fetch', fetchMock)
     await apiResetPassword('user', 'pt_BR')
-    expect(fetchMock.mock.calls[0][0]).toMatch(
-      /\/api\/users\/user\/password\/reset\/trigger\/\?locale=pt_BR$/
-    )
+    expect(body(fetchMock.mock.calls[0])).toEqual({
+      identifier: 'user',
+      lang: 'pt_BR',
+    })
   })
 
   it('sends no language for the password reset without one', async () => {
     const fetchMock = vi.fn().mockResolvedValue(created)
     vi.stubGlobal('fetch', fetchMock)
     await apiResetPassword('user')
-    expect(fetchMock.mock.calls[0][0]).toMatch(/\/trigger\/$/)
+    expect(body(fetchMock.mock.calls[0])).toEqual({identifier: 'user'})
   })
 
   it('sends the language with the registration', async () => {
