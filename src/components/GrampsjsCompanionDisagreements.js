@@ -101,17 +101,16 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       this._comments = undefined
       this._capabilities = undefined
       this._detailKey = null
-      this._refreshCapabilities = false
+      this._refreshDetail = false
       this._show = false
       this._form = null
+      this._draftText = ''
       this._draftDirty = false
       this._busy = false
       this._error = ''
     }
-    // Detail seeds the thread. The comment endpoints own it once it is shown,
-    // so a concurrent agreement refresh cannot restore older comments.
-    if (!this._comments && Array.isArray(this.disagreements)) {
-      this._comments = this.disagreements
+    if (changed.has('disagreements') && Array.isArray(this.disagreements)) {
+      this._mergeComments(this.disagreements)
     }
     if (changed.has('capabilities') && this.capabilities) {
       this._capabilities = this.capabilities
@@ -121,15 +120,12 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   updated() {
     // Person cards have a summary item. Fetch the detail to obtain the
     // caller's controls, and refresh them after a vote or discussion write.
-    const {id, revision, state, parked} = this.item
-    const key = JSON.stringify([id, revision, state, parked])
-    if (
-      !this._busy &&
-      (this._refreshCapabilities ||
-        (!this.disagreements && key !== this._detailKey))
-    ) {
+    if (this._busy || this.disagreements) return
+    const {id, revision, state, parked, open_disagreements: count} = this.item
+    const key = JSON.stringify([id, revision, state, parked, count])
+    if (this._refreshDetail || key !== this._detailKey) {
       this._detailKey = key
-      this._refreshCapabilities = false
+      this._refreshDetail = false
       this._request()
     }
   }
@@ -270,7 +266,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           : 'comment-help comment-limit'}
         ?required=${!resolving}
         ?disabled=${this._busy}
-        .value=${this._form.mode === 'edit' ? this._form.comment.reason : ''}
+        .value=${this._draftText}
         @input=${event => this._onDraftInput(event.currentTarget.value)}
       ></textarea>
       <span id="comment-limit">${this._('Use 500 characters or fewer.')}</span>
@@ -291,7 +287,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   async _toggleComments() {
     this._show = !this._show
     this._error = ''
-    if (this._show && !this._comments) await this._request()
+    if (this._show) await this._request()
   }
 
   async _startComment(event) {
@@ -305,7 +301,9 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   async _openForm(mode, comment, trigger) {
     if (this._busy || this._form) return
     this._error = ''
-    this._form = {mode, comment, trigger}
+    const initialText = mode === 'edit' ? comment.reason : ''
+    this._draftText = initialText
+    this._form = {mode, comment, trigger, initialText}
     await this.updateComplete
     this.renderRoot.querySelector('textarea')?.focus()
   }
@@ -314,14 +312,18 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const {trigger} = this._form
     this._setDraftDirty(false)
     this._form = null
+    this._draftText = ''
     this._error = ''
     await this.updateComplete
-    trigger.focus()
+    const target = trigger.isConnected
+      ? trigger
+      : this.renderRoot.querySelector('#comments-heading')
+    target?.focus()
   }
 
   _onDraftInput(value) {
-    const {mode, comment} = this._form
-    this._setDraftDirty(value !== (mode === 'edit' ? comment.reason : ''))
+    this._draftText = value
+    this._setDraftDirty(value !== this._form.initialText)
   }
 
   _setDraftDirty(dirty) {
@@ -367,6 +369,12 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const itemPath = companionItemPath(id)
     const path =
       method === 'GET' ? itemPath : `${itemPath}/disagreements${suffix}`
+    const withdrawnId =
+      method === 'DELETE'
+        ? this._comments?.find(
+            comment => comment.mine && comment.state === 'open'
+          )?.id
+        : undefined
     const isCurrent = () =>
       id === this.item.id &&
       auth === this.appState.auth &&
@@ -377,14 +385,22 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       const result = await companionRequest(auth, path, {method, body})
       if (!isCurrent() || !this.isConnected) return false
       if (method === 'GET') {
-        this._comments ??= result.disagreements ?? []
+        if (this.disagreements) return false
+        this._mergeComments(result.disagreements ?? [])
         this._capabilities = result.discussion
       } else {
-        this._updateComments(method, result?.disagreement)
+        if (method === 'DELETE') {
+          this._comments = this._comments.filter(
+            comment => comment.id !== withdrawnId || comment.state !== 'open'
+          )
+        } else {
+          this._mergeComments([result.disagreement], {fullSnapshot: false})
+        }
         this._show = true
         this._setDraftDirty(false)
         this._form = null
-        this._refreshCapabilities = true
+        this._draftText = ''
+        this._refreshDetail = !this.disagreements
         fireEvent(this, 'companion:discussion-changed', {id})
       }
       return true
@@ -396,8 +412,9 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           this._form?.mode === 'resolve' &&
           disagreement?.id === this._form.comment.id
         ) {
-          this._updateComments('POST', disagreement)
-          this._form = {...this._form, comment: disagreement}
+          this._mergeComments([disagreement], {fullSnapshot: false})
+          const comment = this._comments.find(row => row.id === disagreement.id)
+          this._form = {...this._form, comment}
           this._error = this._(
             'The comment changed. Review the updated reason before resolving it.'
           )
@@ -411,18 +428,21 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  _updateComments(method, disagreement) {
-    if (method === 'DELETE') {
-      this._comments = this._comments.filter(
-        comment => !(comment.mine && comment.state === 'open')
-      )
-    } else if (this._comments.some(comment => comment.id === disagreement.id)) {
-      this._comments = this._comments.map(comment =>
-        comment.id === disagreement.id ? disagreement : comment
-      )
-    } else {
-      this._comments = [...this._comments, disagreement]
+  _mergeComments(comments, {fullSnapshot = true} = {}) {
+    const previous = new Map(
+      this._comments?.map(comment => [comment.id, comment])
+    )
+    const merged = fullSnapshot ? new Map() : previous
+    for (const comment of comments) {
+      const existing = previous.get(comment.id)
+      // Resolution can change the row without bumping its reason revision.
+      const keepExisting =
+        existing &&
+        ((existing.revision ?? 0) > (comment.revision ?? 0) ||
+          (existing.state === 'resolved' && comment.state === 'open'))
+      merged.set(comment.id, keepExisting ? existing : comment)
     }
+    this._comments = [...merged.values()]
   }
 }
 

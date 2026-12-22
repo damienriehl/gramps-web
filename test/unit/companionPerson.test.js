@@ -514,68 +514,81 @@ test.each([
   }
 )
 
-test('asks about siblings only after the server asks and confirms the exact placement token', async () => {
-  const placement = {
-    family: 'Fparent',
-    slot: 'father',
-    children: ['Aster Finch', 'Lark Finch'],
-    token: 'placement-one',
-  }
-  const fresh = {
-    ...placement,
-    children: [...placement.children, 'Reed Finch'],
-    token: 'placement-two',
-  }
-  const fetch = vi.fn((url, {body}) => {
-    if (!url.endsWith('/validate'))
-      return reply({item: item({kind: 'parent'}), applied: false}, 201)
-    const {placement_token: token} = JSON.parse(body)
-    if (token === fresh.token)
-      return reply({kind: 'parent', source: 'ready', would_apply: false})
-    return reply(
-      {
-        error: 'invalid_input',
-        field: 'value',
-        placement: token ? fresh : placement,
-      },
-      token ? 409 : 422
+test.each([
+  [
+    ['Aster Finch', 'Lark Finch', 'Reed Finch'],
+    'This person has brothers or sisters recorded: Aster Finch, Lark Finch, Reed Finch. Is this also their parent?',
+  ],
+  [
+    ['Aster Finch'],
+    'Aster Finch is recorded in this family. Is this also their parent?',
+  ],
+])(
+  'names the current family %j and confirms the exact placement token',
+  async (children, question) => {
+    const placement = {
+      family: 'Fparent',
+      slot: 'father',
+      children: ['Aster Finch', 'Lark Finch'],
+      token: 'placement-one',
+    }
+    const fresh = {
+      ...placement,
+      children,
+      token: 'placement-two',
+    }
+    const fetch = vi.fn((url, {body}) => {
+      if (!url.endsWith('/validate'))
+        return reply({item: item({kind: 'parent'}), applied: false}, 201)
+      const {placement_token: token} = JSON.parse(body)
+      if (token === fresh.token)
+        return reply({kind: 'parent', source: 'ready', would_apply: false})
+      return reply(
+        {
+          error: 'invalid_input',
+          field: 'value',
+          placement: token ? fresh : placement,
+        },
+        token ? 409 : 422
+      )
+    })
+    vi.stubGlobal('fetch', fetch)
+    const {suggest, root} = await openParentForm()
+    root.querySelector('[data-parent-role=father]').click()
+    await suggest.updateComplete
+    expect(root.querySelector('#shared-family')).toBeNull()
+    submit(root, {newPerson: 'Finch Senior', source: 'Birth register'})
+    await vi.waitFor(() =>
+      expect(root.querySelector('#shared-family')?.textContent).toContain(
+        'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
+      )
     )
-  })
-  vi.stubGlobal('fetch', fetch)
-  const {suggest, root} = await openParentForm()
-  root.querySelector('[data-parent-role=father]').click()
-  await suggest.updateComplete
-  expect(root.querySelector('#shared-family')).toBeNull()
-  submit(root, {newPerson: 'Finch Senior', source: 'Birth register'})
-  await vi.waitFor(() =>
-    expect(root.querySelector('#shared-family')?.textContent).toContain(
-      'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(root.querySelector('#shared-family').textContent).toContain('Father')
+    expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
+    root.querySelector('#confirm-family').click()
+    await vi.waitFor(() =>
+      expect(root.querySelector('#shared-family')?.textContent).toContain(
+        question
+      )
     )
-  )
-  expect(fetch).toHaveBeenCalledOnce()
-  expect(root.querySelector('#shared-family').textContent).toContain('Father')
-  expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
-  root.querySelector('#confirm-family').click()
-  await vi.waitFor(() =>
-    expect(root.querySelector('#shared-family')?.textContent).toContain(
-      'Reed Finch'
-    )
-  )
-  expect(fetch).toHaveBeenCalledTimes(2)
-  root.querySelector('#confirm-family').click()
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
-  expect(
-    fetch.mock.calls.map(([url, {body}]) => [
-      url,
-      JSON.parse(body).placement_token,
+    expect(root.querySelector('#shared-family').textContent).toContain('Father')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    root.querySelector('#confirm-family').click()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
+    expect(
+      fetch.mock.calls.map(([url, {body}]) => [
+        url,
+        JSON.parse(body).placement_token,
+      ])
+    ).toEqual([
+      ['/companion/api/items/validate', undefined],
+      ['/companion/api/items/validate', placement.token],
+      ['/companion/api/items/validate', fresh.token],
+      ['/companion/api/items', fresh.token],
     ])
-  ).toEqual([
-    ['/companion/api/items/validate', undefined],
-    ['/companion/api/items/validate', placement.token],
-    ['/companion/api/items/validate', fresh.token],
-    ['/companion/api/items', fresh.token],
-  ])
-})
+  }
+)
 
 test('shows a specific 422 and keeps the parent draft without asking to confirm a filled slot', async () => {
   const message = 'The requested parent slot is already filled'
@@ -772,6 +785,59 @@ test.each([
     await vi.waitFor(() => expect(actions()).toBeNull())
   }
 )
+
+test('keeps a marriage disagreement draft when a refresh removes the last family', async () => {
+  const proposal = item({
+    kind: 'marriage',
+    field: 'spouse',
+    actions: ['agree'],
+    open_disagreements: 0,
+  })
+  const state = personState(false)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(url => {
+      if (url.endsWith('/people/P1/items')) return reply({items: [proposal]})
+      if (url.endsWith('/items/synthetic'))
+        return reply({
+          item: proposal,
+          disagreements: [],
+          discussion: {can_post: true, can_edit: false, can_resolve: false},
+        })
+      return reply({claims: []})
+    })
+  )
+  const {view, root} = await openPerson(false, state)
+  const discussion = () =>
+    root
+      .querySelector('[data-fact=marriage]')
+      ?.renderRoot.querySelector('grampsjs-companion-actions')
+      ?.renderRoot.querySelector('grampsjs-companion-disagreements')?.renderRoot
+  expect(root.querySelector('#section-relationships')).toBeTruthy()
+  await vi.waitFor(() =>
+    expect(discussion()?.querySelector('#disagree')).toBeTruthy()
+  )
+  discussion().querySelector('#disagree').click()
+  await vi.waitFor(() =>
+    expect(discussion()?.querySelector('textarea')).toBeTruthy()
+  )
+  const textarea = discussion().querySelector('textarea')
+  textarea.value = 'The marriage register names a different spouse.'
+  textarea.dispatchEvent(new Event('input', {bubbles: true}))
+
+  state.apiGet.mockResolvedValue({
+    data: [
+      {...person, family_list: [], profile: {...person.profile, families: []}},
+    ],
+  })
+  await view._updateData(false)
+  await vi.waitFor(() => {
+    expect(root.querySelector('#section-relationships')).toBeNull()
+    expect(discussion()?.querySelector('textarea')?.value).toBe(
+      'The marriage register names a different spouse.'
+    )
+  })
+})
 
 test('keeps both suggestion entry points off the Guest person page and standalone form', async () => {
   vi.stubGlobal(

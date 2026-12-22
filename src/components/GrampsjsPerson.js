@@ -116,7 +116,6 @@ export class GrampsjsPerson extends GrampsjsObject {
       homePersonDetails: {type: Object},
       timelineData: {type: Array},
       companionItems: {attribute: false},
-      companionDraftOpen: {attribute: false},
       companionEnabled: {type: Boolean},
       companionUnavailable: {type: Boolean},
       _showFamilyEvents: {type: Boolean},
@@ -137,18 +136,6 @@ export class GrampsjsPerson extends GrampsjsObject {
     this.companionUnavailable = false
     this._showFamilyEvents = false
     this._showRelatedEvents = false
-  }
-
-  willUpdate(changed) {
-    super.willUpdate(changed)
-    if (
-      !this.companionDraftOpen ||
-      (changed.has('data') && changed.get('data')?.handle !== this.data.handle)
-    ) {
-      // A vote can add the first relationship section. Keep the editor in
-      // the profile while its draft is open so the refresh cannot remount it.
-      this._companionRelationshipsInProfile = !this._hasRelationshipSection
-    }
   }
 
   renderPicture() {
@@ -232,9 +219,8 @@ export class GrampsjsPerson extends GrampsjsObject {
       ${this._renderCompanionFact('name')} ${this._renderBirth()}
       ${this._renderCompanionFact('birth')} ${this._renderDeath()}
       ${this._renderCompanionFact('death')} ${this._renderRelation()}
-      ${this._companionRelationshipsInProfile
-        ? this._renderCompanionRelationships()
-        : ''}
+      ${this._renderCompanionFact('marriage')}
+      ${this._renderCompanionFact('children')}
       ${this.companionUnavailable
         ? html`<p role="status">
             ${this._('Could not load open suggestions.')}
@@ -255,14 +241,6 @@ export class GrampsjsPerson extends GrampsjsObject {
     `
   }
 
-  get _hasRelationshipSection() {
-    return (
-      (this.data.family_list?.length ?? 0) +
-        (this.data.parent_family_list?.length ?? 0) >
-      0
-    )
-  }
-
   _renderCompanionFact(fact) {
     if (!this.companionEnabled || this.edit) return ''
     const items = this.companionItems.filter(
@@ -276,11 +254,6 @@ export class GrampsjsPerson extends GrampsjsObject {
         .items=${items}
       ></grampsjs-companion-overlays>`
     )
-  }
-
-  _renderCompanionRelationships() {
-    return html`${this._renderCompanionFact('marriage')}
-    ${this._renderCompanionFact('children')}`
   }
 
   _displayName() {
@@ -582,12 +555,6 @@ export class GrampsjsPerson extends GrampsjsObject {
   }
 
   renderSectionContent(sectionKey) {
-    if (sectionKey === 'relationships') {
-      return html`${super.renderSectionContent(sectionKey)}
-      ${this._companionRelationshipsInProfile
-        ? ''
-        : this._renderCompanionRelationships()}`
-    }
     if (sectionKey !== 'events' || this.edit) {
       return super.renderSectionContent(sectionKey)
     }

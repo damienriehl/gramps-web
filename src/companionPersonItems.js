@@ -53,10 +53,6 @@ export class CompanionPersonItems {
     this.host.requestUpdate()
   }
 
-  get hasDraft() {
-    return this._drafts.size > 0
-  }
-
   apply(item) {
     if (
       !this._handle ||

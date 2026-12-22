@@ -399,17 +399,41 @@ async function discussionPanel(
     can_resolve: canEdit && disagreements.length > 0,
   }
 ) {
-  const fetch = vi.fn((url, options) =>
-    options.method === 'GET'
-      ? reply({
-          item: change,
-          disagreements,
-          discussion: capabilities,
-          context: {rows: []},
-          checks: [],
-        })
-      : respond(url, options)
-  )
+  let comments = disagreements
+  let discussionCapabilities = capabilities
+  const fetch = vi.fn(async (url, options) => {
+    if (options.method === 'GET')
+      return reply({
+        item: change,
+        disagreements: comments,
+        discussion: discussionCapabilities,
+        context: {rows: []},
+        checks: [],
+      })
+    const response = await respond(url, options)
+    if (response.ok) {
+      if (options.method === 'DELETE') {
+        comments = comments.filter(
+          comment => !(comment.mine && comment.state === 'open')
+        )
+      } else {
+        const {disagreement} = await response.clone().json()
+        comments = [
+          ...comments.filter(comment => comment.id !== disagreement.id),
+          disagreement,
+        ]
+      }
+      const open = comments.filter(comment => comment.state === 'open')
+      const mine = open.some(comment => comment.mine)
+      const canWrite = capabilities.can_post || capabilities.can_edit
+      discussionCapabilities = {
+        can_post: canWrite && !mine,
+        can_edit: canWrite && mine,
+        can_resolve: canEdit && open.length > 0,
+      }
+    }
+    return response
+  })
   vi.stubGlobal('fetch', fetch)
   const panel = mount('grampsjs-companion-item', {
     itemId: change.id,
@@ -508,7 +532,11 @@ test('posts a comment beside Agree, preserves its text on failure, and leaves ag
 })
 
 test('edits and withdraws the caller’s open comment without taking back an agreement', async () => {
-  const revised = {...openComment, reason: 'The primary record shows 1910.'}
+  const revised = {
+    ...openComment,
+    revision: openComment.revision + 1,
+    reason: 'The primary record shows 1910.',
+  }
   const {discussion, actions, fetch} = await discussionPanel(
     item({actions: ['take_back'], open_disagreements: 1}),
     [openComment],
@@ -639,66 +667,220 @@ test.each([
   }
 )
 
-test('requires a fresh admin confirmation when a third child joins the shared family', async () => {
-  const first = item({kind: 'parent', actions: ['accept'], revision: 1})
-  const second = {...first, revision: 2, conflict: true}
-  const placement = {
-    family: 'Fparent',
-    slot: 'mother',
-    children: ['Aster Finch', 'Lark Finch'],
-    token: 'synthetic-admin-placement-1',
-  }
-  const fresh = {
-    ...placement,
-    children: [...placement.children, 'Reed Finch'],
-    token: 'synthetic-admin-placement-2',
-  }
-  let current = first
-  const fetch = vi.fn((_url, {method, body}) => {
-    if (method === 'GET')
-      return reply({item: current, context: {rows: []}, checks: []})
-    const {placement_token: token} = JSON.parse(body)
-    if (!token) return reply({error: 'invalid_input', placement}, 422)
-    if (token === placement.token) {
-      current = second
-      return reply({error: 'conflict', item: second, placement: fresh}, 409)
+test.each([
+  [
+    ['Aster Finch', 'Lark Finch', 'Reed Finch'],
+    'This person has brothers or sisters recorded: Aster Finch, Lark Finch, Reed Finch. Is this also their parent?',
+  ],
+  [
+    ['Aster Finch'],
+    'Aster Finch is recorded in this family. Is this also their parent?',
+  ],
+])(
+  'requires a fresh admin confirmation for the current family %j',
+  async (children, question) => {
+    const first = item({kind: 'parent', actions: ['accept'], revision: 1})
+    const second = {...first, revision: 2, conflict: true}
+    const placement = {
+      family: 'Fparent',
+      slot: 'mother',
+      children: ['Aster Finch', 'Lark Finch'],
+      token: 'synthetic-admin-placement-1',
     }
-    current = {...second, state: 'applied', actions: []}
-    return reply({item: current})
-  })
-  vi.stubGlobal('fetch', fetch)
-  const panel = mount('grampsjs-companion-item', {itemId: first.id})
-  const root = () =>
-    panel.renderRoot.querySelector('grampsjs-companion-actions')?.renderRoot
-  await vi.waitFor(() =>
-    expect(root()?.querySelector('[data-action=accept]')).toBeTruthy()
-  )
-  root().querySelector('[data-action=accept]').click()
-  await vi.waitFor(() => {
-    expect(root().querySelector('md-dialog')?.textContent).toContain(
-      'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
+    const fresh = {
+      ...placement,
+      children,
+      token: 'synthetic-admin-placement-2',
+    }
+    let current = first
+    const fetch = vi.fn((_url, {method, body}) => {
+      if (method === 'GET')
+        return reply({item: current, context: {rows: []}, checks: []})
+      const {placement_token: token} = JSON.parse(body)
+      if (!token) return reply({error: 'invalid_input', placement}, 422)
+      if (token === placement.token) {
+        current = second
+        return reply({error: 'conflict', item: second, placement: fresh}, 409)
+      }
+      current = {...second, state: 'applied', actions: []}
+      return reply({item: current})
+    })
+    vi.stubGlobal('fetch', fetch)
+    const panel = mount('grampsjs-companion-item', {itemId: first.id})
+    const root = () =>
+      panel.renderRoot.querySelector('grampsjs-companion-actions')?.renderRoot
+    await vi.waitFor(() =>
+      expect(root()?.querySelector('[data-action=accept]')).toBeTruthy()
+    )
+    root().querySelector('[data-action=accept]').click()
+    await vi.waitFor(() => {
+      expect(root().querySelector('md-dialog')?.textContent).toContain(
+        'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
+      )
+      expect(root().querySelector('md-dialog').textContent).toContain('Mother')
+    })
+    root().querySelector('md-dialog [slot=actions] :last-child').click()
+    await vi.waitFor(() =>
+      expect(root().querySelector('md-dialog')?.textContent).toContain(question)
     )
     expect(root().querySelector('md-dialog').textContent).toContain('Mother')
+    const posts = () =>
+      fetch.mock.calls
+        .filter(([, {method}]) => method === 'POST')
+        .map(([, {body}]) => JSON.parse(body))
+    expect(posts()).toEqual([
+      {revision: 1},
+      {revision: 1, placement_token: placement.token},
+    ])
+    root().querySelector('md-dialog [slot=actions] :last-child').click()
+    await vi.waitFor(() =>
+      expect(
+        panel.renderRoot.querySelector('[data-state=applied]')
+      ).toBeTruthy()
+    )
+    expect(posts().at(-1)).toEqual({revision: 2, placement_token: fresh.token})
+  }
+)
+
+test.each(['fetched', 'provided'])(
+  'merges %s discussion detail by revision without clearing an edit draft',
+  async delivery => {
+    const provided = delivery === 'provided'
+    let detail = {
+      item: item({open_disagreements: 0}),
+      disagreements: [],
+      discussion: {can_post: true, can_edit: false, can_resolve: false},
+    }
+    const fetch = vi.fn(() => reply(detail))
+    vi.stubGlobal('fetch', fetch)
+    const discussion = mount('grampsjs-companion-disagreements', {
+      item: detail.item,
+      ...(provided
+        ? {disagreements: detail.disagreements, capabilities: detail.discussion}
+        : {}),
+    })
+    const root = discussion.renderRoot
+    await vi.waitFor(() => expect(root.querySelector('#disagree')).toBeTruthy())
+    if (!provided) {
+      root.querySelector('#show-comments').click()
+      await vi.waitFor(() =>
+        expect(root.textContent).toContain('No disagreements yet.')
+      )
+    }
+    const refresh = disagreements => {
+      const previous = detail
+      detail = {
+        item: {
+          ...previous.item,
+          revision: previous.item.revision + 1,
+          open_disagreements: disagreements.length,
+        },
+        disagreements,
+        discussion: {
+          can_post: !disagreements.length,
+          can_edit: !!disagreements.length,
+          can_resolve: false,
+        },
+      }
+      discussion.item = detail.item
+      if (provided) {
+        discussion.disagreements = detail.disagreements
+        discussion.capabilities = detail.discussion
+      }
+    }
+
+    refresh([openComment])
+    await vi.waitFor(() => {
+      expect(root.querySelector('#disagree')).toBeNull()
+      expect(root.querySelector('li')?.textContent).toContain(
+        openComment.reason
+      )
+      expect(root.querySelector('[data-comment-action=edit]')).toBeTruthy()
+      expect(root.querySelector('[data-comment-action=withdraw]')).toBeTruthy()
+    })
+    root.querySelector('[data-comment-action=edit]').click()
+    await discussion.updateComplete
+    const textarea = root.querySelector('textarea')
+    const draft = 'I am checking another source.'
+    textarea.value = draft
+    textarea.dispatchEvent(new Event('input', {bubbles: true}))
+
+    const revised = {...openComment, revision: 2, reason: 'A later note.'}
+    refresh([revised])
+    await vi.waitFor(() => {
+      expect(root.querySelector('li')?.textContent).toContain(revised.reason)
+      expect(root.querySelector('textarea')?.value).toBe(draft)
+    })
+    refresh([openComment])
+    await discussion.updateComplete
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-comment-action=cancel]')?.disabled).toBe(
+        false
+      )
+    )
+    expect(root.querySelector('li')?.textContent).toContain(revised.reason)
+    expect(root.querySelector('textarea')?.value).toBe(draft)
+    root.querySelector('[data-comment-action=cancel]').click()
+    refresh([])
+    await vi.waitFor(() => {
+      expect(root.querySelector('#disagree')).toBeTruthy()
+      expect(root.querySelector('li')).toBeNull()
+    })
+  }
+)
+
+test('keeps a saved edit when an earlier detail request finishes after the write', async () => {
+  const change = item({open_disagreements: 1})
+  const saved = {...openComment, revision: 2, reason: 'The earlier entry.'}
+  const latest = {...saved, revision: 3, reason: 'A later entry.'}
+  const detail = comment => ({
+    item: change,
+    disagreements: [comment],
+    discussion: {can_post: false, can_edit: true, can_resolve: false},
+    context: {rows: []},
+    checks: [],
   })
-  root().querySelector('md-dialog [slot=actions] :last-child').click()
-  await vi.waitFor(() =>
-    expect(root().querySelector('md-dialog')?.textContent).toContain(
-      'Reed Finch'
+  const staleRead = Promise.withResolvers()
+  const freshRead = Promise.withResolvers()
+  const read = vi
+    .fn(() => reply(detail(latest)))
+    .mockImplementationOnce(() => reply(detail(openComment)))
+    .mockImplementationOnce(() => staleRead.promise)
+    .mockImplementationOnce(() => freshRead.promise)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_url, {method}) =>
+      method === 'GET' ? read() : reply({disagreement: saved})
     )
   )
-  const posts = () =>
-    fetch.mock.calls
-      .filter(([, {method}]) => method === 'POST')
-      .map(([, {body}]) => JSON.parse(body))
-  expect(posts()).toEqual([
-    {revision: 1},
-    {revision: 1, placement_token: placement.token},
-  ])
-  root().querySelector('md-dialog [slot=actions] :last-child').click()
+  const panel = mount('grampsjs-companion-item', {itemId: change.id})
+  const actions = () =>
+    panel.renderRoot.querySelector('grampsjs-companion-actions')
+  const root = () =>
+    actions()?.renderRoot.querySelector('grampsjs-companion-disagreements')
+      ?.renderRoot
   await vi.waitFor(() =>
-    expect(panel.renderRoot.querySelector('[data-state=applied]')).toBeTruthy()
+    expect(root()?.querySelector('[data-comment-action=edit]')).toBeTruthy()
   )
-  expect(posts().at(-1)).toEqual({revision: 2, placement_token: fresh.token})
+  root().querySelector('[data-comment-action=edit]').click()
+  await vi.waitFor(() => expect(root().querySelector('textarea')).toBeTruthy())
+  actions().dispatchEvent(
+    new CustomEvent('companion:item-updated', {detail: {item: change}})
+  )
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2))
+  submitComment(root(), saved.reason)
+  await vi.waitFor(() => {
+    expect(root().querySelector('li')?.textContent).toContain(saved.reason)
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+  staleRead.resolve(await reply(detail(openComment)))
+  await staleRead.promise
+  await panel.updateComplete
+  expect(root().querySelector('li')?.textContent).toContain(saved.reason)
+  freshRead.resolve(await reply(detail(latest)))
+  await vi.waitFor(() =>
+    expect(root().querySelector('li')?.textContent).toContain(latest.reason)
+  )
 })
 
 test('compares the displayed disagreement revision and keeps the note for explicit re-review', async () => {
@@ -791,37 +973,44 @@ test.each([
   }
 )
 
-test('shows the shared-family question before posting an admin decision when detail has placement without child names', async () => {
-  const change = item({kind: 'parent', actions: ['accept']})
-  const placement = {
-    family: 'Fparent',
-    slot: 'father',
-    children: [''],
-    token: 'synthetic-detail-placement',
-  }
-  const fetch = vi.fn((_url, {method}) =>
-    method === 'GET'
-      ? reply({item: change, placement, context: {rows: []}, checks: []})
-      : reply({item: {...change, state: 'applied', actions: []}})
-  )
-  vi.stubGlobal('fetch', fetch)
-  const panel = mount('grampsjs-companion-item', {itemId: change.id})
-  const root = () =>
-    panel.renderRoot.querySelector('grampsjs-companion-actions')?.renderRoot
-  await vi.waitFor(() =>
-    expect(root()?.querySelector('[data-action=accept]')).toBeTruthy()
-  )
-  root().querySelector('[data-action=accept]').click()
-  await vi.waitFor(() =>
-    expect(root().querySelector('md-dialog')?.textContent).toContain(
-      'This person has brothers or sisters recorded. Is this also their parent?'
+test.each([
+  [
+    ['', ''],
+    'This person has brothers or sisters recorded. Is this also their parent?',
+  ],
+  [[''], 'One child is recorded in this family. Is this also their parent?'],
+])(
+  'shows the shared-family question before posting an admin decision when detail has unnamed children %j',
+  async (children, question) => {
+    const change = item({kind: 'parent', actions: ['accept']})
+    const placement = {
+      family: 'Fparent',
+      slot: 'father',
+      children,
+      token: 'synthetic-detail-placement',
+    }
+    const fetch = vi.fn((_url, {method}) =>
+      method === 'GET'
+        ? reply({item: change, placement, context: {rows: []}, checks: []})
+        : reply({item: {...change, state: 'applied', actions: []}})
     )
-  )
-  expect(fetch).toHaveBeenCalledOnce()
-  root().querySelector('md-dialog [slot=actions] :last-child').click()
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
-    revision: change.revision,
-    placement_token: placement.token,
-  })
-})
+    vi.stubGlobal('fetch', fetch)
+    const panel = mount('grampsjs-companion-item', {itemId: change.id})
+    const root = () =>
+      panel.renderRoot.querySelector('grampsjs-companion-actions')?.renderRoot
+    await vi.waitFor(() =>
+      expect(root()?.querySelector('[data-action=accept]')).toBeTruthy()
+    )
+    root().querySelector('[data-action=accept]').click()
+    await vi.waitFor(() =>
+      expect(root().querySelector('md-dialog')?.textContent).toContain(question)
+    )
+    expect(fetch).toHaveBeenCalledOnce()
+    root().querySelector('md-dialog [slot=actions] :last-child').click()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+      revision: change.revision,
+      placement_token: placement.token,
+    })
+  }
+)

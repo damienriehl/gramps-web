@@ -1,6 +1,9 @@
 {
   "Add a parent": "Add a parent",
   "Parent’s name": "Parent’s name",
+  "{names} is recorded in this family. Is this also their parent?": "{names} is recorded in this family. Is this also their parent?",
+  "One child is recorded in this family. Is this also their parent?": "One child is recorded in this family. Is this also their parent?",
+  "Is this also their parent?": "Is this also their parent?",
   "This person has brothers or sisters recorded. Is this also their parent?": "This person has brothers or sisters recorded. Is this also their parent?",
   "This person has brothers or sisters recorded: {names}. Is this also their parent?": "This person has brothers or sisters recorded: {names}. Is this also their parent?",
   "Yes, send suggestion": "Yes, send suggestion",

@@ -347,6 +347,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 .parentPlacement=${placement}
                 @companion:item-updated=${this._updatedItem}
                 @companion:item-conflict=${this._updatedItem}
+                @companion:discussion-changed=${this._load}
               ></grampsjs-companion-actions>
             `
           )}

@@ -54,15 +54,21 @@ export function companionPlacement(error) {
 }
 
 export function renderCompanionPlacement(placement, translate) {
-  const names = placement.children?.filter(Boolean).join(', ')
-  const question = names
-    ? translate(
-        'This person has brothers or sisters recorded: {names}. Is this also their parent?'
-      ).replace('{names}', () => names)
-    : translate(
-        'This person has brothers or sisters recorded. Is this also their parent?'
-      )
-  return html`${translate(parentRoles[placement.slot])}<br />${question}`
+  const children = placement.children ?? []
+  const names = children.filter(Boolean).join(', ')
+  let question = 'Is this also their parent?'
+  if (children.length === 1) {
+    question = names
+      ? '{names} is recorded in this family. Is this also their parent?'
+      : 'One child is recorded in this family. Is this also their parent?'
+  } else if (children.length > 1) {
+    question = names
+      ? 'This person has brothers or sisters recorded: {names}. Is this also their parent?'
+      : 'This person has brothers or sisters recorded. Is this also their parent?'
+  }
+  return html`${translate(parentRoles[placement.slot])}<br />${translate(
+      question
+    ).replace('{names}', () => names)}`
 }
 
 export const canSuggestCompanionChange = ({auth, permissions}) =>

@@ -102,7 +102,6 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         .homePersonDetails=${this.homePersonDetails}
         .timelineData=${this._timelineData}
         .companionItems=${this._companionItems.items}
-        .companionDraftOpen=${this._companionItems.hasDraft}
         .companionUnavailable=${!!this._companionItems.error}
         .companionEnabled=${!!this.appState.auth}
         @companion:item-updated=${this._onCompanionItem}
