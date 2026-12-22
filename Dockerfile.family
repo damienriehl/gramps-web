@@ -16,10 +16,12 @@
 # family.10 also carries session-bound requests, account-change reload, map auth origin check and keyed instant additions.
 # a0c1355: rc3.2 review fixes (guarded account writes keep the 409 mismatch contract; reset contract documented)
 # family.11 also keeps same-account tabs, drops AbortSignal.any, and labels unapplicable items.
+# aee185e: sign in and reset with an email address or username, including shared mailboxes; reset links bound to the address
+# family.12 also carries the email sign-in and invitation guidance.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=a0c1355
+ARG API_PATCH_REV=aee185e
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -27,7 +29,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=a0c13556f45fdbfefb3e4471ec0e632ccb70b297
+ARG API_PATCH_REF=aee185e1855acf2c4df9d01f5404fd799a7e7651
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -35,7 +37,7 @@ WORKDIR /apisrc/gramps_webapi
 RUN set -eu; \
     mkdir -p /api-overlay/api/resources /api-overlay/auth /api-overlay/locale /api-overlay/util; \
     cp app.py config.py /api-overlay/; \
-    cp api/artifacts.py api/auth.py api/emails.py api/media.py api/tasks.py /api-overlay/api/; \
+    cp api/__init__.py api/artifacts.py api/auth.py api/emails.py api/media.py api/tasks.py /api-overlay/api/; \
     cp api/resources/export_media.py api/resources/exporters.py api/resources/history.py \
         api/resources/reports.py api/resources/schemas.py api/resources/tasks.py \
         api/resources/token.py api/resources/transactions.py api/resources/user.py /api-overlay/api/resources/; \
@@ -56,8 +58,8 @@ COPY dist /app/static
 COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.11
-ARG API_PATCH_REV=a0c1355
+ARG FAMILY_VERSION=26.12.0-family.12
+ARG API_PATCH_REV=aee185e
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \
