@@ -19,6 +19,7 @@
 # aee185e: sign in and reset with an email address or username, including shared mailboxes; reset links bound to the address
 # family.12 also carries the email sign-in and invitation guidance.
 # family.13 also carries parent suggestions and disagreement comments; it needs companion rc3.7.
+# family.14 also carries clearer suggestion and disagreement forms.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
@@ -59,7 +60,7 @@ COPY dist /app/static
 COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.13
+ARG FAMILY_VERSION=26.12.0-family.14
 ARG API_PATCH_REV=aee185e
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
