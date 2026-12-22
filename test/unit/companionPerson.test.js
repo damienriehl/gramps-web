@@ -114,6 +114,47 @@ function submit(formRoot, fields) {
 }
 
 test.each([false, true])(
+  'keeps a focused, announced submission confirmation until dismissed (applied=%s)',
+  async applied => {
+    const proposal = item({state: applied ? 'applied' : 'pending', mine: true})
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => reply({item: proposal, applied}, 201))
+    )
+    const component = mount('grampsjs-companion-suggest', {person})
+    await component.updateComplete
+    const root = component.renderRoot
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+    try {
+      root.querySelector('#suggest').click()
+      await component.updateComplete
+      root.querySelector('[data-kind=death]').click()
+      await component.updateComplete
+      submit(root, {date: '1992', source: 'Family register'})
+      const message = () => root.querySelector('#suggestion-confirmation')
+      await vi.waitFor(() => {
+        expect(message()?.textContent.trim()).toBe(
+          applied
+            ? 'Thank you. The tree has been updated.'
+            : 'Thank you. Your suggestion was sent. When another relative agrees, or an admin accepts it, the tree will change.'
+        )
+        expect(message().getAttribute('role')).toBe('status')
+        expect(root.activeElement).toBe(message())
+        expect(scroll.mock.contexts).toContain(message())
+      })
+      root.querySelector('#suggest').click()
+      await component.updateComplete
+      expect(message()).toBeTruthy()
+      root.querySelector('#dismiss-confirmation').click()
+      await component.updateComplete
+      expect(message()).toBeNull()
+    } finally {
+      scroll.mockRestore()
+    }
+  }
+)
+
+test.each([false, true])(
   'submits a sourced death and shows the server outcome (applied=%s)',
   async applied => {
     const proposal = item({
@@ -139,9 +180,9 @@ test.each([false, true])(
     ).toBe(false)
     submit(formRoot, {date: 'about 1992', source: 'Family register'})
     await vi.waitFor(() =>
-      expect(formRoot.querySelector('[role=status]')?.textContent).toContain(
-        applied ? 'Applied' : 'Pending suggestion'
-      )
+      expect(
+        formRoot.querySelector('#suggestion-state')?.textContent
+      ).toContain(applied ? 'Applied' : 'Pending suggestion')
     )
     expect(
       JSON.parse(
@@ -166,7 +207,9 @@ test.each([false, true])(
       expect(fetch.mock.calls.some(([url]) => url.endsWith('/reverse'))).toBe(
         false
       )
-      actionRoot.querySelector('md-dialog [slot=actions] :last-child').click()
+      actionRoot
+        .querySelector('md-dialog [slot=actions] md-text-button:last-child')
+        .click()
       await vi.waitFor(() =>
         expect(
           fetch.mock.calls.some(
@@ -218,7 +261,7 @@ test('reuses the instant addition key after a lost response and renews it after 
   const {root, form} = await openKeyedForm()
   submit(form, fields)
   await vi.waitFor(() =>
-    expect(form.querySelector('[role=status]')?.textContent).toContain(
+    expect(form.querySelector('#suggestion-state')?.textContent).toContain(
       'Applied'
     )
   )
@@ -294,6 +337,41 @@ test('labels parent and partner suggestions on the person page', async () => {
       .flatMap(overlay => [...overlay.shadowRoot.querySelectorAll('li strong')])
       .map(label => label.textContent)
     expect(labels).toEqual(['Parent', 'Partner'])
+  })
+})
+
+test('names the suggested mother and all affected children before Agree on the person page', async () => {
+  const proposal = item({
+    kind: 'parent',
+    field: 'parent',
+    parent_role: 'mother',
+    proposed: 'Hazel Fernwood',
+    affects: [
+      {name: 'Nora', birth_year: 1812},
+      {name: 'Otis', birth_year: 1815},
+      {name: null, birth_year: null},
+    ],
+    actions: ['agree'],
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({items: [proposal]}))
+  )
+  const {root} = await openPerson()
+  await vi.waitFor(() => {
+    const row = root
+      .querySelector('grampsjs-companion-overlays[data-fact=name]')
+      .renderRoot.querySelector('li')
+    const impact = row?.querySelector('.parent-impact')
+    const actions = row?.querySelector('grampsjs-companion-actions')
+    expect(row?.textContent).toContain('Suggested mother: Hazel Fernwood')
+    expect(impact?.textContent.trim()).toBe(
+      'This would also be the mother of: Nora (born 1812), Otis (born 1815), Unknown.'
+    )
+    expect(
+      impact.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(actions.renderRoot.querySelector('[data-action=agree]')).toBeTruthy()
   })
 })
 
@@ -437,6 +515,34 @@ test('an editor opens the full review panel from an inline parked item', async (
   )
 })
 
+test('scrolls to and focuses an announced submission error', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({error: 'forbidden'}, 403))
+  )
+  const component = mount('grampsjs-companion-suggest', {person})
+  await component.updateComplete
+  const root = component.renderRoot
+  root.querySelector('#suggest').click()
+  await component.updateComplete
+  root.querySelector('[data-kind=death]').click()
+  await component.updateComplete
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  try {
+    submit(root, {date: '1992', source: 'Family register'})
+    await vi.waitFor(() => {
+      const alert = root.querySelector('[role=alert]')
+      expect(alert?.textContent).toContain(
+        'You do not have access to this suggestion.'
+      )
+      expect(root.activeElement).toBe(alert)
+      expect(scroll.mock.contexts).toContain(alert)
+    })
+  } finally {
+    scroll.mockRestore()
+  }
+})
+
 test('keeps the form input available after an unsuccessful request', async () => {
   const fetch = vi.fn((url, options) =>
     options.method === 'GET'
@@ -538,23 +644,28 @@ test('validates the parent form on Send in field order and preserves the draft',
   form.requestSubmit()
   await suggest.updateComplete
   expect(error()).toBe('Choose Father or Mother.')
-  expect(root.activeElement).toBe(role)
+  expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
+  const roleGroup = role.closest('[role=group]')
+  expect(roleGroup.getAttribute('aria-describedby')).toBe('suggestion-error')
   role.click()
   await suggest.updateComplete
   expect(error()).toBeUndefined()
+  expect(roleGroup.hasAttribute('aria-describedby')).toBe(false)
   expect(
     source.shadowRoot.querySelector('input').getAttribute('aria-invalid')
   ).not.toBe('true')
   form.requestSubmit()
   await suggest.updateComplete
   expect(error()).toBe('Enter the parent’s name.')
-  expect(root.activeElement).toBe(name)
+  expect(name.error).toBe(true)
+  expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
   name.value = 'Cedar Finch'
   name.dispatchEvent(new Event('input', {bubbles: true}))
   form.requestSubmit()
   await suggest.updateComplete
   expect(error()).toBe('Tell us how you know.')
-  expect(root.activeElement).toBe(source)
+  expect(source.error).toBe(true)
+  expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
   expect(name.value).toBe('Cedar Finch')
   expect(fetch).not.toHaveBeenCalled()
 })
@@ -597,7 +708,7 @@ test.each([
     expect(root.querySelector('#shared-family')).toBeNull()
     submit(root, {newPerson: ' Finch Senior ', source: ' Birth register '})
     await vi.waitFor(() =>
-      expect(root.querySelector('[role=status]')?.textContent).toContain(
+      expect(root.querySelector('#suggestion-state')?.textContent).toContain(
         'Pending suggestion'
       )
     )
@@ -630,10 +741,12 @@ test.each([
       family: 'Fparent',
       slot: 'father',
       children: ['Lark Finch'],
+      children_detail: [{name: 'Lark Finch', birth_year: 1812}],
       token: 'placement-one',
     }
     const fresh = {
-      ...placement,
+      family: placement.family,
+      slot: placement.slot,
       children,
       token: 'placement-two',
     }
@@ -667,7 +780,16 @@ test.each([
       [...root.querySelectorAll('#shared-family ul li')].map(li =>
         li.textContent.trim()
       )
-    expect(names()).toEqual(['Lark Finch'])
+    expect(names()).toEqual(['Lark Finch (born 1812)'])
+    const guidance = root.querySelector('.placement-guidance')
+    expect(guidance?.textContent.trim()).toBe(
+      "If he is only this person's father, press Cancel and explain it in a correction."
+    )
+    expect(
+      root.querySelector('#confirm-family').compareDocumentPosition(guidance) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    expect(root.activeElement).toBe(root.querySelector('#shared-family'))
     expect(root.querySelector('#confirm-family').textContent.trim()).toBe(
       'Yes, send suggestion'
     )
@@ -679,6 +801,7 @@ test.each([
     expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
     root.querySelector('#confirm-family').click()
     await vi.waitFor(() => expect(names()).toEqual(children))
+    expect(root.querySelector('.placement-guidance')).toBeNull()
     expect(root.querySelector('#shared-family').textContent).toContain('Father')
     expect(fetch).toHaveBeenCalledTimes(2)
     root.querySelector('#confirm-family').click()
@@ -863,7 +986,7 @@ test('opens an empty disagreement form without duplicate labels and shows the li
   expect(root.querySelector('[role=alert]').textContent.trim()).toBe(
     'Enter a comment.'
   )
-  expect(root.activeElement).toBe(textarea)
+  expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
   for (const count of [399, 400, 399]) {
     textarea.value = 'a'.repeat(count)
     textarea.dispatchEvent(new Event('input', {bubbles: true}))

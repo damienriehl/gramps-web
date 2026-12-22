@@ -3,7 +3,9 @@ Element for selecting a Gramps object
 */
 
 import {html, css, LitElement} from 'lit'
+import {html as staticHtml, literal} from 'lit/static-html.js'
 
+import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 
 import {mdiLinkPlus, mdiPlus} from '@mdi/js'
@@ -65,6 +67,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
       label: {type: String},
       disabled: {type: Boolean},
       hideButton: {type: Boolean},
+      primary: {type: Boolean},
       initialQuery: {type: String},
       iconPath: {type: String},
       allowNew: {type: Boolean},
@@ -91,13 +94,16 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
   }
 
   focus() {
-    this.renderRoot.querySelector('.buttons md-outlined-button')?.focus()
+    this.renderRoot.querySelector('.buttons > :first-child')?.focus()
   }
 
   render() {
-    return html`
+    const button = this.primary
+      ? literal`md-filled-button`
+      : literal`md-outlined-button`
+    return staticHtml`
       <div class="buttons">
-        <md-outlined-button
+        <${button}
           ?disabled="${this.disabled}"
           style="${this.hideButton ? 'display:none;' : ''}"
           @click="${this._handleBtnClick}"
@@ -108,22 +114,24 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
             color="currentColor"
           ></grampsjs-icon>
           ${this.label || this._(btnLabel[this.objectType]) || this._('Select')}
-        </md-outlined-button>
-        ${this._canCreate()
-          ? html`
-              <md-outlined-button
-                ?disabled="${this.disabled}"
-                @click="${this._handleNewBtnClick}"
-              >
-                <grampsjs-icon
-                  slot="icon"
-                  path="${mdiPlus}"
-                  color="currentColor"
-                ></grampsjs-icon>
-                ${this._(newBtnLabel[this.objectType])}
-              </md-outlined-button>
-            `
-          : ''}
+        </${button}>
+        ${
+          this._canCreate()
+            ? html`
+                <md-outlined-button
+                  ?disabled="${this.disabled}"
+                  @click="${this._handleNewBtnClick}"
+                >
+                  <grampsjs-icon
+                    slot="icon"
+                    path="${mdiPlus}"
+                    color="currentColor"
+                  ></grampsjs-icon>
+                  ${this._(newBtnLabel[this.objectType])}
+                </md-outlined-button>
+              `
+            : ''
+        }
       </div>
 
       <grampsjs-object-picker-dialog

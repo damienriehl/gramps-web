@@ -92,6 +92,29 @@ test('shows the author their rejected and parked suggestions and authorized acti
   ])
 })
 
+test('shows the proposed parent and their impact in My suggestions', async () => {
+  const proposal = item({
+    kind: 'parent',
+    field: 'parent',
+    proposed: 'Hazel Fernwood',
+    parent_role: 'mother',
+    affects: [{name: 'Nora', birth_year: 1812}],
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({items: [proposal]}))
+  )
+  const view = mount('grampsjs-view-my-suggestions', {active: true})
+  await vi.waitFor(() => {
+    expect(view.renderRoot.querySelector('article h2')?.textContent).toContain(
+      'Suggested mother: Hazel Fernwood'
+    )
+    expect(
+      view.renderRoot.querySelector('.parent-impact')?.textContent.trim()
+    ).toBe('This would also be the mother of: Nora (born 1812).')
+  })
+})
+
 test('shows My suggestions in the signed-in menu for a member or an editor', async () => {
   const menu = mount('grampsjs-main-menu', {
     appState: {

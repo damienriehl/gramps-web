@@ -70,7 +70,6 @@
         clickMaterial(root.querySelector('[data-kind=parent]'))
         await suggest.updateComplete
         const mother = root.querySelector('[data-parent-role=mother]')
-        const father = root.querySelector('[data-parent-role=father]')
         const form = root.querySelector('form')
         const name = root.querySelector('[name=newPerson]')
         const send = form.querySelector('[type=submit]')
@@ -87,8 +86,8 @@
         clickMaterial(send)
         await suggest.updateComplete
         assert(
-          root.activeElement === father,
-          'Send did not focus the parent choices'
+          root.activeElement === root.querySelector('[role=alert]'),
+          'Send did not focus the missing-parent-role message'
         )
         assert(
           root.querySelector('[role=alert]').textContent.trim() ===
@@ -137,8 +136,8 @@
         clickMaterial(send)
         await suggest.updateComplete
         assert(
-          root.activeElement === name,
-          'Send did not focus the missing name'
+          root.activeElement === root.querySelector('[role=alert]'),
+          'Send did not focus the missing-name message'
         )
         suggest.remove()
       }
@@ -149,9 +148,46 @@
           appState: {...appState, identity: {candidates: []}},
         })
         const root = view.shadowRoot
-        const select = root.querySelector('#relation')
-        select.value = 'parent'
-        select.dispatchEvent(new Event('change', {bubbles: true}))
+        assert(
+          !root.querySelector('form'),
+          'Initial search shows the relative form'
+        )
+        const picker = root.querySelector('grampsjs-form-select-object')
+        await picker.updateComplete
+        const search = picker.shadowRoot.querySelector('md-filled-button')
+        assertTarget(search.shadowRoot.querySelector('button'))
+        assertContrast(
+          getComputedStyle(search.shadowRoot.querySelector('.label')).color,
+          getComputedStyle(search.shadowRoot.querySelector('.background'))
+            .backgroundColor
+        )
+        const skip = root.querySelector('#leave')
+        assertTarget(skip.shadowRoot.querySelector('button'))
+        assert(
+          skip.textContent.trim() === 'Skip for now',
+          'Skip is missing on the search step'
+        )
+        clickMaterial(root.querySelector('#not-there'))
+        await view.updateComplete
+        assert(
+          root.activeElement === root.querySelector('#write-in-heading'),
+          'The relative question did not receive focus'
+        )
+        assert(
+          !root.querySelector('#search-heading'),
+          'The name search remains open'
+        )
+        assert(
+          skip.textContent.trim() === 'Skip for now',
+          'Skip is missing on the relative step'
+        )
+        assert(
+          !root.querySelector('select'),
+          'The relationship choices are in a dropdown'
+        )
+        const relationships = [...root.querySelectorAll('input[name=relation]')]
+        relationships.forEach(input => assertTarget(input.closest('label')))
+        root.querySelector('input[name=relation][value=parent]').click()
         await view.updateComplete
         const mother = root.querySelector('input[value=mother]')
         const label = mother.closest('label')

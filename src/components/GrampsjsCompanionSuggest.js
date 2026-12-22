@@ -1,4 +1,4 @@
-import {css, html, LitElement} from 'lit'
+import {css, html, LitElement, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
@@ -15,9 +15,12 @@ import {
   companionErrorMessage,
   companionPlacement,
   companionStyles,
+  focusCompanionMessage,
   parentRoles,
   renderCompanionPlacement,
+  renderCompanionPlacementGuidance,
   renderCompanionState,
+  suggestionConfirmation,
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {personProfileName} from '../personName.js'
@@ -51,6 +54,8 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       _busy: {state: true},
       _error: {state: true},
       _result: {state: true},
+      _confirmation: {state: true},
+      _actionSuccess: {state: true},
     }
   }
 
@@ -201,7 +206,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       ${this._open ? this._renderForm() : ''}
       ${this._result
         ? html`
-            <p role="status">
+            <p id="suggestion-state">
               ${this._result.item.state === 'pending'
                 ? this._('Pending suggestion')
                 : renderCompanionState(this._result.item, this._.bind(this))}
@@ -212,6 +217,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
                   <grampsjs-companion-actions
                     .item=${this._result.item}
                     .allowed=${['undo']}
+                    .externalSuccess=${true}
                     .appState=${this.appState}
                     @companion:item-updated=${this._updateResult}
                     @companion:item-conflict=${this._undoConflict}
@@ -219,9 +225,29 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
                 `
               : ''}
             ${!this._open && this._error
-              ? html`<p role="alert">${this._error}</p>`
+              ? html`<p id="suggestion-error" role="alert" tabindex="-1">
+                  ${this._error}
+                </p>`
               : ''}
           `
+        : ''}
+      ${this._confirmation
+        ? html`
+            <p id="suggestion-confirmation" role="status" tabindex="-1">
+              ${this._confirmation}
+            </p>
+            <md-text-button
+              id="dismiss-confirmation"
+              @click=${this._dismissConfirmation}
+            >
+              ${this._('Dismiss')}
+            </md-text-button>
+          `
+        : ''}
+      ${this._actionSuccess
+        ? html`<p id="suggestion-action-success" role="status" tabindex="-1">
+            ${this._actionSuccess}
+          </p>`
         : ''}
     `
   }
@@ -261,10 +287,12 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
             : ''
         )}
         ${this._error
-          ? html`<p id="suggestion-error" role="alert">${this._error}</p>`
+          ? html`<p id="suggestion-error" role="alert" tabindex="-1">
+              ${this._error}
+            </p>`
           : ''}
         ${this._placement
-          ? html`<div id="shared-family" role="status">
+          ? html`<div id="shared-family" role="status" tabindex="-1">
               ${renderCompanionPlacement(
                 this._placement.placement,
                 this._.bind(this)
@@ -291,6 +319,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
             >${this._('Cancel')}</md-text-button
           >
         </div>
+        ${renderCompanionPlacementGuidance(
+          this._placement?.placement,
+          this._.bind(this)
+        )}
       </form>
     `
   }
@@ -307,9 +339,15 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderParent() {
+    const missingRole = this._invalid === '[data-parent-role]'
     return html`
       <p class="lead">${this._('Who is the missing parent?')}</p>
-      <div class="controls" role="group" aria-label=${this._('Parent')}>
+      <div
+        class="controls"
+        role="group"
+        aria-label=${this._('Parent')}
+        aria-describedby=${missingRole ? 'suggestion-error' : nothing}
+      >
         ${Object.entries(parentRoles).map(
           ([role, label]) => html`<md-filter-chip
             data-parent-role=${role}
@@ -567,11 +605,28 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   async _start() {
     this._open = true
     this._error = ''
+    this._actionSuccess = ''
     await this.updateComplete
     this.renderRoot.querySelector(`[data-kind="${this._kind}"]`)?.focus()
   }
 
   async _close() {
+    this._clearDraft()
+    await this.updateComplete
+    this.renderRoot.querySelector('#suggest')?.focus()
+  }
+
+  async _dismissConfirmation() {
+    this._confirmation = ''
+    await this.updateComplete
+    const root = this.renderRoot
+    const target = this._open
+      ? root.querySelector(`[data-kind="${this._kind}"]`)
+      : root.querySelector('#suggest')
+    target?.focus()
+  }
+
+  _clearDraft() {
     this._open = false
     this._error = ''
     this._place = null
@@ -580,8 +635,6 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._family = null
     this._invalid = null
     this._placement = null
-    await this.updateComplete
-    this.renderRoot.querySelector('#suggest')?.focus()
   }
 
   _changeKind(kind) {
@@ -598,13 +651,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._invalid = null
   }
 
-  async _showMissing(form, selector, message) {
+  _showMissing(selector, message) {
     this._invalid = selector
     this._error = this._(message)
-    await this.updateComplete
-    if (form.isConnected && this._invalid === selector) {
-      form.querySelector(selector)?.focus()
-    }
+    focusCompanionMessage(this, '#suggestion-error')
   }
 
   _confirmFamily(event) {
@@ -621,7 +671,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     const read = name =>
       form.querySelector(`[name="${name}"]`)?.value?.trim() ?? ''
     const missing = (selector, message) => {
-      if (showMissing) this._showMissing(form, selector, message)
+      if (showMissing) this._showMissing(selector, message)
       return null
     }
     const source = read('source')
@@ -755,31 +805,38 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       if (!result.item) throw new CompanionError(0)
       submission.confirm()
       this._result = result
+      this._confirmation = suggestionConfirmation(
+        result.applied || result.item.state === 'applied',
+        this._.bind(this)
+      )
       fireEvent(this, 'companion:item-updated', {item: result.item})
       if (this._result.applied) fireEvent(window, 'db:changed')
-      this._close()
+      this._clearDraft()
+      focusCompanionMessage(this, '#suggestion-confirmation')
     } catch (error) {
       const placement = body.kind === 'parent' && companionPlacement(error)
       if (placement) {
         this._placement = {draft: JSON.stringify(body), placement}
+        focusCompanionMessage(this, '#shared-family')
       } else {
         if ([409, 422].includes(error.status)) this._draftChanged()
         this._error =
           body.kind === 'parent' && error.status === 422 && error.message
             ? error.message
             : companionErrorMessage(error, this._.bind(this))
+        focusCompanionMessage(this, '#suggestion-error')
       }
     } finally {
       this._busy = false
-    }
-    if (this._placement) {
-      await this.updateComplete
-      this.renderRoot.querySelector('#confirm-family')?.focus()
     }
   }
 
   _updateResult(event) {
     this._result = {item: event.detail.item}
+    this._error = ''
+    this._actionSuccess = event.detail.message
+    if (this._actionSuccess)
+      focusCompanionMessage(this, '#suggestion-action-success')
   }
 
   _undoConflict(event) {
@@ -788,6 +845,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._error = `${this._('Revision %s', revision)} · ${current} · ${this._(
       'Review the current value and decide again.'
     )}`
+    focusCompanionMessage(this, '#suggestion-error')
   }
 }
 

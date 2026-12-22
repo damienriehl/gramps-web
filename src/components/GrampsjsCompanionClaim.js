@@ -3,14 +3,18 @@ import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import {companionRequest} from '../companionApi.js'
-import {companionAuthorName} from '../companionDisplay.js'
+import {
+  companionAuthorName,
+  companionStyles,
+  focusCompanionMessage,
+} from '../companionDisplay.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 
 class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
-    return companionOnboardingStyles
+    return [companionStyles, companionOnboardingStyles]
   }
 
   static get properties() {
@@ -37,7 +41,11 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
           ${years ? html` · ${years}` : ''}
         </p>
         ${claim.state === 'claimed' ? this._renderActions(claim) : ''}
-        ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
+        ${this._error
+          ? html`<p id="claim-error" role="alert" tabindex="-1">
+              ${this._error}
+            </p>`
+          : ''}
       </article>
     `
   }
@@ -116,6 +124,7 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
     const note = event.currentTarget.elements.note.value.trim()
     if (!note) {
       this._error = this._('A rejection note is required.')
+      focusCompanionMessage(this, '#claim-error')
       return
     }
     this._decide(this.claim, 'reject', {note})
@@ -144,6 +153,7 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
         error.status === 403
           ? this._('You do not have access to decide this claim.')
           : this._('Could not decide this claim. Try again.')
+      focusCompanionMessage(this, '#claim-error')
     } finally {
       this._busy = false
     }

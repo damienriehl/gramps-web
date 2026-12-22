@@ -6,7 +6,10 @@ import '@material/web/button/text-button.js'
 import {
   companionAuthorName,
   companionKind,
+  companionParentProposal,
   companionStyles,
+  focusCompanionMessage,
+  renderCompanionParentImpact,
   renderCompanionState,
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
@@ -41,6 +44,7 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
       items: {attribute: false},
       _reviewId: {state: true},
       _conflict: {state: true},
+      _feedback: {state: true},
     }
   }
 
@@ -92,8 +96,13 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
-    if (!this.items.length && !this._reviewId) return ''
+    if (!this.items.length && !this._reviewId && !this._feedback) return ''
     return html`
+      ${this._feedback
+        ? html`<p id="vote-feedback" role="status" tabindex="-1">
+            ${this._feedback}
+          </p>`
+        : ''}
       ${this.items.length
         ? html` <ul aria-label=${this._('Open suggestions')}>
             ${repeat(
@@ -125,6 +134,8 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderOverlay(item) {
+    const translate = this._.bind(this)
+    const proposal = companionParentProposal(item, translate)
     const conflict = this._conflict?.id === item.id ? this._conflict : null
     const canVote = item.actions.some(action => voting.includes(action))
     const label = ['parent', 'partner'].includes(item.kind)
@@ -133,18 +144,19 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
     return html`
       <li>
         <p>
-          <strong>${this._(label)}</strong>
-          ${renderCompanionState(item, this._.bind(this))}
+          <strong>${proposal || translate(label)}</strong>
+          ${renderCompanionState(item, translate)}
         </p>
         <p>
-          ${item.proposed} ·
+          ${proposal ? '' : html`${item.proposed} ·`}
           ${this._(
             'Suggested by %s',
             companionAuthorName(item.author, this._.bind(this))
           )}
         </p>
+        ${renderCompanionParentImpact(item, translate)}
         ${conflict
-          ? html`<p role="alert">
+          ? html`<p role="alert" tabindex="-1">
               ${this._('Revision %s', conflict.revision)} · ${conflict.current}
               · ${this._('Review the current value and decide again.')}
             </p>`
@@ -156,8 +168,9 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
                   .item=${item}
                   .allowed=${voting}
                   .discussion=${true}
+                  .externalSuccess=${true}
                   .appState=${this.appState}
-                  @companion:item-updated=${this._clearConflict}
+                  @companion:item-updated=${this._showFeedback}
                   @companion:item-conflict=${this._showConflict}
                 ></grampsjs-companion-actions>
               `
@@ -193,10 +206,14 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
 
   _showConflict(event) {
     this._conflict = event.detail.item
+    this._feedback = ''
+    focusCompanionMessage(this, '[role="alert"]')
   }
 
-  _clearConflict() {
+  _showFeedback(event) {
     this._conflict = null
+    this._feedback = event.detail.message
+    focusCompanionMessage(this, '#vote-feedback')
   }
 }
 

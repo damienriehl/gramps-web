@@ -8,7 +8,10 @@ import {
   companionAuthorName,
   companionErrorMessage,
   companionKind,
+  companionParentProposal,
   companionStyles,
+  focusCompanionMessage,
+  renderCompanionParentImpact,
   renderCompanionState,
 } from '../companionDisplay.js'
 import '../components/GrampsjsCompanionItem.js'
@@ -188,7 +191,7 @@ class GrampsjsViewReview extends GrampsjsView {
     }
   }
 
-  async _loadQueue() {
+  async _loadQueue(focusFeedback = false) {
     const request = ++this._request
     this.loading = true
     this._queueError = ''
@@ -200,11 +203,15 @@ class GrampsjsViewReview extends GrampsjsView {
       if (request !== this._request) return
       this._items = data.items
       this._counts = data.counts
+      if (focusFeedback && !this._items.length) {
+        focusCompanionMessage(this, '#empty-queue')
+      }
     } catch (error) {
       if (request !== this._request) return
       this._items = []
       this._counts = null
       this._queueError = companionErrorMessage(error, this._.bind(this))
+      if (focusFeedback) focusCompanionMessage(this, '#queue-error')
     } finally {
       if (request === this._request) this.loading = false
     }
@@ -215,7 +222,7 @@ class GrampsjsViewReview extends GrampsjsView {
     this._view = view
     this._selected = null
     this._items = []
-    this._loadQueue()
+    this._loadQueue(true)
   }
 
   async _openItem(item) {
@@ -267,9 +274,9 @@ class GrampsjsViewReview extends GrampsjsView {
       .itemId=${item.id}
       .report=${isReport(item)}
       .hideHeading=${true}
-      @companion:item-updated=${this._loadQueue}
-      @companion:item-conflict=${this._loadQueue}
-      @companion:discussion-changed=${this._loadQueue}
+      @companion:item-updated=${() => this._loadQueue()}
+      @companion:item-conflict=${() => this._loadQueue()}
+      @companion:discussion-changed=${() => this._loadQueue()}
     ></grampsjs-companion-item>`
   }
 
@@ -338,13 +345,13 @@ class GrampsjsViewReview extends GrampsjsView {
   _renderList() {
     if (this._queueError)
       return html`
-        <p role="alert">${this._queueError}</p>
-        <md-text-button @click=${this._loadQueue}
+        <p id="queue-error" role="alert" tabindex="-1">${this._queueError}</p>
+        <md-text-button @click=${() => this._loadQueue(true)}
           >${this._('Retry')}</md-text-button
         >
       `
     if (!this._items.length) {
-      return html`<p role="status">
+      return html`<p id="empty-queue" role="status" tabindex="-1">
         ${this._(this.loading ? 'Loading…' : 'No changes in this view.')}
       </p>`
     }
@@ -359,6 +366,8 @@ class GrampsjsViewReview extends GrampsjsView {
 
   _renderRow(item) {
     const report = isReport(item)
+    const translate = this._.bind(this)
+    const proposal = companionParentProposal(item, translate)
     const delta = (Date.parse(item.created_at) - Date.now()) / 86400000
     const age = Number.isFinite(delta)
       ? new Intl.RelativeTimeFormat(this.appState.i18n.lang || 'en', {
@@ -379,7 +388,10 @@ class GrampsjsViewReview extends GrampsjsView {
             ${report && !item.person?.name
               ? ''
               : html`${item.person?.name ?? this._('Unknown')} ·`}
-            ${this._(companionKind(report ? 'relationship_report' : item.kind))}
+            ${proposal ||
+            translate(
+              companionKind(report ? 'relationship_report' : item.kind)
+            )}
           </strong>
           ${renderCompanionState(item, this._.bind(this))}
           ${item.open_disagreements > 0
@@ -387,7 +399,8 @@ class GrampsjsViewReview extends GrampsjsView {
                 >${this._('Disagreement (%s)', item.open_disagreements)}</span
               >`
             : ''}
-          <span>${item.proposed}</span>
+          ${proposal ? '' : html`<span>${item.proposed}</span>`}
+          ${renderCompanionParentImpact(item, translate)}
           <span class="row-meta"
             >${companionAuthorName(item.author ?? item, this._.bind(this))} ·
             <time datetime=${item.created_at}>${age}</time></span

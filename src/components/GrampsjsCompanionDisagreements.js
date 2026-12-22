@@ -5,7 +5,11 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
 import {companionItemPath, companionRequest} from '../companionApi.js'
-import {companionErrorMessage, companionStyles} from '../companionDisplay.js'
+import {
+  companionErrorMessage,
+  companionStyles,
+  focusCompanionMessage,
+} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 
@@ -22,6 +26,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       _draftText: {state: true},
       _busy: {state: true},
       _error: {state: true},
+      _saved: {state: true},
     }
   }
 
@@ -108,6 +113,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       this._draftDirty = false
       this._busy = false
       this._error = ''
+      this._saved = false
     }
     if (changed.has('disagreements') && Array.isArray(this.disagreements)) {
       this._mergeComments(this.disagreements)
@@ -135,7 +141,8 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const comments = this._show ? this._comments ?? [] : []
     const open = comments.filter(comment => comment.state === 'open')
     const resolved = comments.filter(comment => comment.state === 'resolved')
-    const showSection = comments.length || this._form || this._error
+    const showSection =
+      comments.length || this._form || this._error || this._saved
     return html`
       ${this._capabilities?.can_post
         ? html`<md-outlined-button
@@ -162,7 +169,16 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
         ?hidden=${!showSection}
       >
         ${this._form ? this._renderForm() : ''}
-        ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
+        ${this._error
+          ? html`<p id="comment-error" role="alert" tabindex="-1">
+              ${this._error}
+            </p>`
+          : ''}
+        ${this._saved
+          ? html`<p id="comment-saved" role="status" tabindex="-1">
+              ${this._('Saved.')}
+            </p>`
+          : ''}
         ${open.length
           ? html`<ul>
               ${this._renderComments(open)}
@@ -309,6 +325,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   async _openForm(mode, comment, trigger) {
     if (this._busy || this._form) return
     this._error = ''
+    this._saved = false
     const initialText = mode === 'edit' ? comment.reason : ''
     this._draftText = initialText
     this._form = {mode, comment, trigger, initialText}
@@ -348,7 +365,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const value = text.trim()
     if ([...value].length > 500) {
       this._error = this._('Use 500 characters or fewer.')
-      textarea.focus()
+      focusCompanionMessage(this, '#comment-error')
       return
     }
     const {mode, comment} = this._form
@@ -361,14 +378,19 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       this._mutate('', 'POST', {reason: value})
     } else {
       this._error = this._('Enter a comment.')
-      textarea.focus()
+      focusCompanionMessage(this, '#comment-error')
     }
   }
 
   async _mutate(suffix, method, body) {
-    if (!(await this._request(method, suffix, body))) return
-    await this.updateComplete
-    this._focusThread()
+    if (this._busy) return
+    this._saved = false
+    if (await this._request(method, suffix, body)) {
+      this._saved = true
+      focusCompanionMessage(this, '#comment-saved')
+    } else if (this._error) {
+      focusCompanionMessage(this, '#comment-error')
+    }
   }
 
   _focusThread() {

@@ -65,6 +65,38 @@ test('loads each queue tab, shows counts, and opens the selected item', async ()
   )
 })
 
+test('focuses queue errors and empty results after changing tabs or retrying', async () => {
+  let attempts = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(url => {
+      if (url.endsWith('/me')) return reply({role: 3})
+      if (url.endsWith('candidates') && attempts++ === 0)
+        return reply({error: 'unavailable'}, 503)
+      return reply({items: [item()], counts: null})
+    })
+  )
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  await view.updateComplete
+  const root = view.renderRoot
+  root.querySelector('[data-view=candidates]').click()
+  await vi.waitFor(() => {
+    const error = root.querySelector('[role=alert]')
+    expect(error).toBeTruthy()
+    expect(root.activeElement).toBe(error)
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({items: [], counts: null}))
+  )
+  root.querySelector('md-text-button').click()
+  await vi.waitFor(() => {
+    const status = root.querySelector('[role=status]')
+    expect(status?.textContent.trim()).toBe('No changes in this view.')
+    expect(root.activeElement).toBe(status)
+  })
+})
+
 test('focuses the heading for a change selected near the end of the queue', async () => {
   const entries = Array.from({length: 20}, (_, index) =>
     item({id: String(index), person: {handle: 'P1', name: `Finch ${index}`}})
@@ -138,6 +170,30 @@ test('labels partner and parent suggestions in the queue', async () => {
       )
     ).toEqual(['Aster Finch · Partner', 'Aster Finch · Parent'])
   )
+})
+
+test('shows the proposed parent and their impact in the review queue', async () => {
+  const proposal = item({
+    kind: 'parent',
+    field: 'parent',
+    proposed: 'Hazel Fernwood',
+    parent_role: 'father',
+    affects: [{name: 'Otis', birth_year: 1815}],
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(url =>
+      url.endsWith('/me') ? reply({role: 3}) : reply({items: [proposal]})
+    )
+  )
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  await vi.waitFor(() => {
+    const row = view.renderRoot.querySelector('.queue-row')
+    expect(row?.textContent).toContain('Suggested father: Hazel Fernwood')
+    expect(row?.querySelector('.parent-impact')?.textContent.trim()).toBe(
+      'This would also be the father of: Otis (born 1815).'
+    )
+  })
 })
 
 test.each([{handle: 'P1', name: 'Aster Finch', years: '1975–'}, null])(

@@ -6,7 +6,10 @@ import {companionRequest} from '../companionApi.js'
 import {
   companionErrorMessage,
   companionKind,
+  companionParentProposal,
   companionStyles,
+  focusCompanionMessage,
+  renderCompanionParentImpact,
   renderCompanionState,
   renderParkNotice,
 } from '../companionDisplay.js'
@@ -75,7 +78,7 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
     }
   }
 
-  async _load() {
+  async _load(focusError = false) {
     const request = ++this._request
     this.loading = true
     this._fetchError = ''
@@ -83,8 +86,10 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
       const {items} = await companionRequest(this.appState.auth, '/me/items')
       if (request === this._request) this._items = items
     } catch (error) {
-      if (request === this._request)
+      if (request === this._request) {
         this._fetchError = companionErrorMessage(error, this._.bind(this))
+        if (focusError) focusCompanionMessage(this, '#load-error')
+      }
     } finally {
       if (request === this._request) this.loading = false
     }
@@ -96,13 +101,16 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
       previous.id === item.id ? item : previous
     )
     this._conflict = event.type === 'companion:item-conflict' ? item : null
+    if (this._conflict) focusCompanionMessage(this, '#item-conflict')
   }
 
   renderContent() {
     if (this._fetchError) {
       return html`
-        <p role="alert">${this._fetchError}</p>
-        <md-text-button @click=${this._load}>${this._('Retry')}</md-text-button>
+        <p id="load-error" role="alert" tabindex="-1">${this._fetchError}</p>
+        <md-text-button @click=${() => this._load(true)}
+          >${this._('Retry')}</md-text-button
+        >
       `
     }
     if (!this._items.length) {
@@ -124,11 +132,16 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
 
   _renderItem(item) {
     const translate = this._.bind(this)
+    const proposal = companionParentProposal(item, translate)
     return html`
       <article>
-        <h2>${item.person.name} · ${this._(companionKind(item.kind))}</h2>
+        <h2>
+          ${item.person.name} ·
+          ${proposal || translate(companionKind(item.kind))}
+        </h2>
         ${renderCompanionState(item, translate)}
-        <p>${item.proposed}</p>
+        ${proposal ? '' : html`<p>${item.proposed}</p>`}
+        ${renderCompanionParentImpact(item, translate)}
         ${renderParkNotice(item.parked, translate)}
         ${item.notes?.length
           ? html`
@@ -141,7 +154,7 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
             `
           : ''}
         ${this._conflict?.id === item.id
-          ? html`<p role="alert">
+          ? html`<p id="item-conflict" role="alert" tabindex="-1">
               ${this._('Revision %s', item.revision)} · ${item.current} ·
               ${this._('Review the current value and decide again.')}
             </p>`

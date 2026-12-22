@@ -10,8 +10,12 @@ import {
   acceptConflictMessage,
   companionErrorMessage,
   companionPlacement,
+  companionStateLabel,
   companionStyles,
+  focusCompanionMessage,
   renderCompanionPlacement,
+  renderCompanionPlacementGuidance,
+  votesRestartMessage,
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
@@ -55,11 +59,13 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       discussionCapabilities: {attribute: false},
       disagreements: {attribute: false},
       parentPlacement: {attribute: false},
+      externalSuccess: {type: Boolean},
       _prompt: {state: true},
       _confirmation: {state: true},
       _placement: {state: true},
       _busy: {state: true},
       _error: {state: true},
+      _success: {state: true},
     }
   }
 
@@ -83,6 +89,12 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         }
         md-outlined-text-field {
           width: 100%;
+        }
+        .dialog-actions {
+          width: 100%;
+        }
+        .dialog-actions .form-actions {
+          justify-content: end;
         }
         [role='alert'] {
           color: var(--md-sys-color-error);
@@ -109,6 +121,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       this._confirmation = ''
       this._placement = null
       this._error = ''
+      this._success = null
     }
     if (
       changed.has('item') &&
@@ -128,7 +141,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     )
     const discussion =
       this.discussion && Number.isInteger(this.item?.open_disagreements)
-    if (!actions.length && !discussion && !this._error) return ''
+    if (!actions.length && !discussion && !this._error && !this._success)
+      return ''
     const vote = actions.find(
       action => action === 'agree' || action === 'take_back'
     )
@@ -162,7 +176,16 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       (this._placement && actions.includes('accept'))
         ? this._renderConfirmation()
         : ''}
-      ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
+      ${this._error
+        ? html`<p id="action-error" role="alert" tabindex="-1">
+            ${this._error}
+          </p>`
+        : ''}
+      ${this._success
+        ? html`<p id="action-success" role="status" tabindex="-1">
+            ${this._success}
+          </p>`
+        : ''}
     `
   }
 
@@ -206,36 +229,64 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     const placement = this._placement?.placement
     const action = placement ? 'accept' : this._confirmation
     return html`
-      <md-dialog open @cancel=${this._cancelConfirmation}>
+      <md-dialog
+        open
+        @cancel=${this._cancelConfirmation}
+        @opened=${placement ? this._focusPlacement : null}
+      >
         <div slot="headline">
           ${placement
             ? this._(labels[action])
             : this._('Undo this change to %s?', this.item.person.name)}
         </div>
         <div slot="content">
-          ${this._placement?.stale
-            ? html`<p role="alert">${this._(acceptConflictMessage)}</p>`
-            : ''}
           ${placement
-            ? renderCompanionPlacement(placement, this._.bind(this))
+            ? html`
+                ${this._placement.stale
+                  ? html`<p id="placement-conflict" role="alert" tabindex="-1">
+                      ${this._(acceptConflictMessage)}${this._placement
+                        .votesRestarted
+                        ? ` ${this._(votesRestartMessage)}`
+                        : ''}
+                    </p>`
+                  : ''}
+                <div id="placement-question" role="status" tabindex="-1">
+                  ${renderCompanionPlacement(placement, this._.bind(this))}
+                </div>
+              `
             : this._('This restores the previous value.')}
         </div>
-        <div slot="actions">
-          <md-text-button
-            autofocus
-            ?disabled=${this._busy}
-            @click=${this._cancelConfirmation}
-          >
-            ${this._('Cancel')}
-          </md-text-button>
-          <md-text-button ?disabled=${this._busy} @click=${this._confirmAction}>
-            ${this._(placement ? 'Yes, send suggestion' : labels[action])}
-          </md-text-button>
+        <div class="dialog-actions" slot="actions">
+          <div class="form-actions">
+            <md-text-button
+              autofocus
+              ?disabled=${this._busy}
+              @click=${this._cancelConfirmation}
+            >
+              ${this._('Cancel')}
+            </md-text-button>
+            <md-text-button
+              ?disabled=${this._busy}
+              @click=${this._confirmAction}
+            >
+              ${this._(
+                placement ? 'Accept and change the tree' : labels[action]
+              )}
+            </md-text-button>
+          </div>
+          ${renderCompanionPlacementGuidance(placement, this._.bind(this))}
         </div>
       </md-dialog>
     `
   }
   /* eslint-enable lit-a11y/no-autofocus */
+
+  _focusPlacement() {
+    return focusCompanionMessage(
+      this,
+      this._placement?.stale ? '#placement-conflict' : '#placement-question'
+    )
+  }
 
   async _cancelConfirmation(event) {
     if (this._busy) {
@@ -266,6 +317,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     if (this._busy || this._prompt || this._confirmation || this._placement)
       return
     this._error = ''
+    this._success = null
     if (action === 'reverse' || action === 'undo') {
       this._confirmation = action
     } else if (action === 'accept' && this.parentPlacement) {
@@ -301,6 +353,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     )
     if (Object.values(fields).some(value => !value)) {
       this._error = this._('Complete the required fields.')
+      focusCompanionMessage(this, '#action-error')
       return
     }
     this._act(this._prompt, fields)
@@ -316,9 +369,10 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       session === auth?.session
     this._busy = true
     this._error = ''
+    this._success = null
     try {
       const {item} = await companionAction(auth, previous, action, fields)
-      if (!isCurrent()) return
+      if (!isCurrent() || !this.isConnected) return
       this._prompt = ''
       this._placement = null
       if (
@@ -328,7 +382,15 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       ) {
         fireEvent(window, 'db:changed')
       }
-      fireEvent(this, 'companion:item-updated', {item})
+      const changedState = previous.state !== item.state
+      const message = this._(
+        changedState ? companionStateLabel(item) : 'Saved.'
+      )
+      if (!this.externalSuccess) {
+        this._success = message
+        focusCompanionMessage(this, '#action-success')
+      }
+      fireEvent(this, 'companion:item-updated', {item, message})
     } catch (error) {
       if (!isCurrent()) return
       const placement = action === 'accept' && companionPlacement(error)
@@ -336,11 +398,17 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         action === 'accept' &&
         error.status === 409 &&
         error.item?.revision > previous.revision
+      const votesRestarted =
+        stale &&
+        previous.agreements?.count > 0 &&
+        error.item.agreements?.count === 0
+      const dialogWasOpen = Boolean(this._placement)
       this._placement = placement
         ? {
             placement,
             revision: error.item?.revision ?? previous.revision,
             stale,
+            votesRestarted,
           }
         : null
       if (error.status === 409 && error.item) {
@@ -348,10 +416,14 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         fireEvent(this, 'companion:item-conflict', {
           item: error.item,
           acceptConflict: stale,
+          votesRestarted,
+          placementConflict: Boolean(placement),
         })
       } else if (!placement) {
         this._error = companionErrorMessage(error, this._.bind(this))
       }
+      if (placement && dialogWasOpen) this._focusPlacement()
+      if (this._error) focusCompanionMessage(this, '#action-error')
     } finally {
       this._busy = false
     }

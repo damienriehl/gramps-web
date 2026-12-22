@@ -40,8 +40,69 @@ export const companionKind = kind => kinds[kind] ?? 'Change'
 
 export const parentRoles = {father: 'Father', mother: 'Mother'}
 
+const parentSuggestions = {
+  mother: 'Suggested mother: %s',
+  father: 'Suggested father: %s',
+}
+
+const parentImpacts = {
+  mother: 'This would also be the mother of: %s.',
+  father: 'This would also be the father of: %s.',
+}
+
+const placementGuidance = {
+  mother:
+    "If she is only this person's mother, press Cancel and explain it in a correction.",
+  father:
+    "If he is only this person's father, press Cancel and explain it in a correction.",
+}
+
 export const acceptConflictMessage =
   'The tree changed since this was suggested. Check it again, then press Accept.'
+
+export const votesRestartMessage =
+  'Earlier votes were for the old version, so they start again.'
+
+export const suggestionConfirmation = (applied, translate) =>
+  translate(
+    applied
+      ? 'Thank you. The tree has been updated.'
+      : 'Thank you. Your suggestion was sent. When another relative agrees, or an admin accepts it, the tree will change.'
+  )
+
+function childName({name, birth_year: year}, translate) {
+  if (!name?.trim()) return translate('Unknown')
+  return year == null ? name : translate('%s (born %s)', name, year)
+}
+
+export function companionParentProposal(item, translate) {
+  if (item.kind !== 'parent' || !Object.hasOwn(item, 'parent_role')) return ''
+  return translate(
+    parentSuggestions[item.parent_role] ?? 'Suggested parent: %s',
+    item.proposed || translate('Unknown')
+  )
+}
+
+export function renderCompanionParentImpact(item, translate) {
+  if (item.kind !== 'parent' || !item.affects?.length) return ''
+  return html`<span class="parent-impact">
+    ${translate(
+      parentImpacts[item.parent_role] ??
+        'This would also be the parent of: %s.',
+      item.affects.map(child => childName(child, translate)).join(', ')
+    )}
+  </span>`
+}
+
+export async function focusCompanionMessage(host, selector) {
+  await host.updateComplete
+  if (!host.isConnected || host.active === false) return
+  const message = host.renderRoot.querySelector(selector)
+  if (message) {
+    message.scrollIntoView({block: 'nearest'})
+    message.focus({preventScroll: true})
+  }
+}
 
 export function companionPlacement(error) {
   const {placement} = error
@@ -57,21 +118,29 @@ export function companionPlacement(error) {
 }
 
 export function renderCompanionPlacement(placement, translate) {
-  const names = placement.children ?? []
+  const children =
+    placement.children_detail ??
+    (placement.children ?? []).map(name => ({name}))
   return html`
     <div class="companion-placement">
       <span>${translate(parentRoles[placement.slot])}</span>
       <h3>${translate('Is this also their parent?')}</h3>
-      ${names.length
+      ${children.length
         ? html`<ul>
-            ${names.map(
-              name =>
-                html`<li>${name?.trim() ? name : translate('Unknown')}</li>`
+            ${children.map(
+              child => html`<li>${childName(child, translate)}</li>`
             )}
           </ul>`
         : ''}
     </div>
   `
+}
+
+export function renderCompanionPlacementGuidance(placement, translate) {
+  if (!placement?.children_detail) return ''
+  return html`<p class="placement-guidance">
+    ${translate(placementGuidance[placement.slot])}
+  </p>`
 }
 
 export const canSuggestCompanionChange = ({auth, permissions}) =>
@@ -95,9 +164,11 @@ export function companionErrorMessage(error, translate) {
   return fallback
 }
 
+export const companionStateLabel = item => states[item.state] ?? 'Unknown'
+
 export function renderCompanionState(item, translate) {
   return html`<span class="companion-state" data-state=${item.state}>
-    ${translate(states[item.state] ?? 'Unknown')}
+    ${translate(companionStateLabel(item))}
     ${item.parked ? html` · ${translate('Parked')}` : ''}
   </span>`
 }
@@ -141,14 +212,43 @@ export const companionStyles = css`
   .companion-placement ul {
     padding-inline-start: 1.5em;
   }
+  .parent-impact {
+    display: block;
+    margin-block: 4px 8px;
+  }
+  .placement-guidance {
+    margin-block: 8px 0;
+  }
+  [tabindex='-1']:is([role='alert'], [role='status']):focus {
+    outline: 2px solid var(--companion-accent);
+    outline-offset: 2px;
+  }
   md-filled-button,
   md-outlined-button,
   md-text-button {
     --md-filled-button-container-height: 44px;
     --md-outlined-button-container-height: 44px;
     --md-text-button-container-height: 44px;
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
-  md-filled-button {
+  md-outlined-button,
+  grampsjs-form-select-object {
+    --md-outlined-button-label-text-color: var(--md-sys-color-on-surface);
+    --md-outlined-button-focus-label-text-color: var(--md-sys-color-on-surface);
+    --md-outlined-button-hover-label-text-color: var(--md-sys-color-on-surface);
+    --md-outlined-button-pressed-label-text-color: var(
+      --md-sys-color-on-surface
+    );
+  }
+  md-text-button {
+    --md-text-button-label-text-color: var(--md-sys-color-on-surface);
+    --md-text-button-focus-label-text-color: var(--md-sys-color-on-surface);
+    --md-text-button-hover-label-text-color: var(--md-sys-color-on-surface);
+    --md-text-button-pressed-label-text-color: var(--md-sys-color-on-surface);
+  }
+  md-filled-button,
+  grampsjs-form-select-object[primary] {
     --companion-filled-text: var(--md-sys-color-primary-container);
     --md-filled-button-container-color: var(
       --md-sys-color-on-primary-container

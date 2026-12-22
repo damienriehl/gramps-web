@@ -9,6 +9,7 @@ afterEach(() => {
   document.body.replaceChildren()
   localStorage.clear()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -61,6 +62,38 @@ test('displays exactly the allowed actions and orders checks before the picture 
   expect(panel.constructor.styles.at(-1).cssText).toMatch(
     /@media[^}]+grid-template-areas:\s*'change'\s*'checks'\s*'family'/
   )
+})
+
+test('names a suggested father and places the affected children before Agree in item detail', async () => {
+  const proposal = item({
+    kind: 'parent',
+    field: 'parent',
+    parent_role: 'father',
+    proposed: 'Hazel Fernwood',
+    affects: [
+      {name: 'Nora Fernwood', birth_year: 1812},
+      {name: 'Otis', birth_year: null},
+    ],
+    actions: ['agree'],
+  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({item: proposal, checks: [], context: {rows: []}}))
+  )
+  const panel = mount('grampsjs-companion-item', {itemId: proposal.id})
+  await vi.waitFor(() => {
+    expect(panel.renderRoot.textContent).toContain(
+      'Suggested father: Hazel Fernwood'
+    )
+    const impact = panel.renderRoot.querySelector('.parent-impact')
+    expect(impact?.textContent.trim()).toBe(
+      'This would also be the father of: Nora Fernwood (born 1812), Otis.'
+    )
+    const actions = panel.renderRoot.querySelector('grampsjs-companion-actions')
+    expect(
+      impact.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+  })
 })
 
 test('renders no mutation controls when the item has no actions', async () => {
@@ -125,11 +158,11 @@ test('recovers an unkeyed vote 401 and shows a retry message before a manual ret
   await actions.updateComplete
   const vote = actions.renderRoot.querySelector('[data-action=agree]')
   vote.click()
-  await vi.waitFor(() =>
-    expect(actions.renderRoot.querySelector('[role=alert]')?.textContent).toBe(
-      'Try again'
-    )
-  )
+  await vi.waitFor(() => {
+    const alert = actions.renderRoot.querySelector('[role=alert]')
+    expect(alert?.textContent.trim()).toBe('Try again')
+    expect(actions.renderRoot.activeElement).toBe(alert)
+  })
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     '/companion/api/items/synthetic/agree',
     expect.stringMatching(/\/api\/token\/refresh\/$/),
@@ -172,7 +205,9 @@ test('asks before reversing a change and defaults to Cancel', async () => {
 
   reverse.click()
   await actionRoot.host.updateComplete
-  confirmation().querySelector('[slot=actions] :last-child').click()
+  confirmation()
+    .querySelector('[slot=actions] md-text-button:last-child')
+    .click()
   await vi.waitFor(() => {
     expect(posts()).toHaveLength(1)
     expect(posts()[0][0]).toBe('/companion/api/items/synthetic/reverse')
@@ -234,11 +269,13 @@ test('shows the new revision and current value after a 409 and requires another 
           conflict: true,
           revision: 4,
           current: 'about 1910',
+          agreements: {count: 0, needed: 2, names: [], mine: false},
         }),
       },
       409
     )
   )
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
   actionRoot.querySelector('[data-action=accept]').click()
   await vi.waitFor(() =>
     expect(panel.shadowRoot.querySelector('.meta').textContent).toContain(
@@ -249,8 +286,12 @@ test('shows the new revision and current value after a 409 and requires another 
   expect(
     panel.shadowRoot.querySelector('[role=alert]').textContent.trim()
   ).toBe(
-    'The tree changed since this was suggested. Check it again, then press Accept.'
+    'The tree changed since this was suggested. Check it again, then press Accept. Earlier votes were for the old version, so they start again.'
   )
+  const alert = panel.shadowRoot.querySelector('[role=alert]')
+  expect(panel.shadowRoot.activeElement).toBe(alert)
+  expect(scroll.mock.contexts).toContain(alert)
+  scroll.mockRestore()
   expect(
     fetch.mock.calls.filter(([, options]) => options.method === 'POST')
   ).toHaveLength(1)
@@ -502,6 +543,7 @@ test('posts a comment beside Agree, preserves its text on failure, and leaves ag
     )
   )
   expect(root.querySelector('textarea').value).toBe(draft)
+  expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
   const dbChanged = vi.fn()
   window.addEventListener('db:changed', dbChanged)
   try {
@@ -511,6 +553,10 @@ test('posts a comment beside Agree, preserves its text on failure, and leaves ag
         openComment.reason
       )
     )
+    expect(root.querySelector('[role=status]')?.textContent.trim()).toBe(
+      'Saved.'
+    )
+    expect(root.activeElement).toBe(root.querySelector('[role=status]'))
     const posts = fetch.mock.calls.filter(
       ([, options]) => options.method === 'POST'
     )
@@ -673,17 +719,24 @@ test.each([{children: ['Lark Finch', 'Reed Finch']}, {children: []}])(
   'requires a fresh admin confirmation for the current family $children',
   async ({children}) => {
     const first = item({kind: 'parent', actions: ['accept'], revision: 1})
-    const second = {...first, revision: 2, conflict: true}
+    const second = {
+      ...first,
+      revision: 2,
+      conflict: true,
+      agreements: {count: 0, needed: 2, names: [], mine: false},
+    }
     const placement = {
       family: 'Fparent',
       slot: 'mother',
       children: ['Lark Finch'],
-      token: 'synthetic-admin-placement-1',
+      children_detail: [{name: 'Lark Finch', birth_year: 1812}],
+      token: 'first placement',
     }
     const fresh = {
-      ...placement,
+      family: placement.family,
+      slot: placement.slot,
       children,
-      token: 'synthetic-admin-placement-2',
+      token: 'second placement',
     }
     let current = first
     const fetch = vi.fn((_url, {method, body}) => {
@@ -716,13 +769,18 @@ test.each([{children: ['Lark Finch', 'Reed Finch']}, {children: []}])(
       [...root().querySelectorAll('md-dialog ul li')].map(li =>
         li.textContent.trim()
       )
-    expect(names()).toEqual(['Lark Finch'])
+    expect(names()).toEqual(['Lark Finch (born 1812)'])
+    expect(
+      root().querySelector('.placement-guidance')?.textContent.trim()
+    ).toBe(
+      "If she is only this person's mother, press Cancel and explain it in a correction."
+    )
     const confirm = () =>
-      root().querySelector('md-dialog [slot=actions] :last-child')
-    expect(confirm().textContent.trim()).toBe('Yes, send suggestion')
+      root().querySelector('md-dialog [slot=actions] md-text-button:last-child')
+    expect(confirm().textContent.trim()).toBe('Accept and change the tree')
     expect(
       root()
-        .querySelector('md-dialog [slot=actions] :first-child')
+        .querySelector('md-dialog [slot=actions] md-text-button:first-child')
         .textContent.trim()
     ).toBe('Cancel')
     confirm().click()
@@ -731,6 +789,11 @@ test.each([{children: ['Lark Finch', 'Reed Finch']}, {children: []}])(
       'The tree changed since this was suggested. Check it again, then press Accept.'
     )
     expect(root().querySelector('md-dialog').textContent).toContain('Mother')
+    const alert = root().querySelector('md-dialog [role=alert]')
+    expect(alert?.textContent).toContain(
+      'Earlier votes were for the old version, so they start again.'
+    )
+    expect(root().activeElement).toBe(alert)
     const posts = () =>
       fetch.mock.calls
         .filter(([, {method}]) => method === 'POST')
@@ -739,13 +802,18 @@ test.each([{children: ['Lark Finch', 'Reed Finch']}, {children: []}])(
       {revision: 1},
       {revision: 1, placement_token: placement.token},
     ])
-    root().querySelector('md-dialog [slot=actions] :last-child').click()
+    root()
+      .querySelector('md-dialog [slot=actions] md-text-button:last-child')
+      .click()
     await vi.waitFor(() =>
       expect(
         panel.renderRoot.querySelector('[data-state=applied]')
       ).toBeTruthy()
     )
     expect(posts().at(-1)).toEqual({revision: 2, placement_token: fresh.token})
+    const result = root().querySelector('[role=status]')
+    expect(result?.textContent.trim()).toBe('Applied')
+    expect(root().activeElement).toBe(result)
   }
 )
 
@@ -1018,7 +1086,9 @@ test.each([
       )
     ).toEqual(siblings)
     expect(fetch).toHaveBeenCalledOnce()
-    root().querySelector('md-dialog [slot=actions] :last-child').click()
+    root()
+      .querySelector('md-dialog [slot=actions] md-text-button:last-child')
+      .click()
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
       revision: change.revision,

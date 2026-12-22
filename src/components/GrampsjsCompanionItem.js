@@ -1,4 +1,4 @@
-import {css, html, LitElement} from 'lit'
+import {css, html, LitElement, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 
 import {describeValue} from '../chatProposal.js'
@@ -8,9 +8,13 @@ import {
   companionAuthorName,
   companionErrorMessage,
   companionKind,
+  companionParentProposal,
   companionStyles,
+  focusCompanionMessage,
+  renderCompanionParentImpact,
   renderCompanionState,
   renderParkNotice,
+  votesRestartMessage,
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import './GrampsjsCompanionActions.js'
@@ -158,11 +162,11 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     ) {
       this._detail = null
       this._stale = false
-      this._load()
+      this._load(true)
     }
   }
 
-  async _load() {
+  async _load(focusError = false) {
     const request = ++this._request
     const {itemId, report} = this
     this._error = ''
@@ -193,26 +197,32 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         report === this.report
       ) {
         this._error = companionErrorMessage(error, this._.bind(this))
+        if (focusError) focusCompanionMessage(this, '#detail-error')
       }
     }
   }
 
   _updatedItem(event) {
-    const {item} = event.detail
+    const {item, acceptConflict, votesRestarted, placementConflict} =
+      event.detail
     if (item.id !== this.itemId) return
     this._stale =
       event.type === 'companion:item-conflict'
-        ? event.detail.acceptConflict
-          ? acceptConflictMessage
-          : 'Review the current value and decide again.'
-        : false
+        ? {acceptConflict, votesRestarted, placementConflict}
+        : null
     this._detail = this._stale ? {item} : {...this._detail, item}
+    if (this._stale && !placementConflict)
+      focusCompanionMessage(this, '.conflict')
     this._load()
   }
 
   render() {
     return html`
-      ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
+      ${this._error
+        ? html`<p id="detail-error" role="alert" tabindex="-1">
+            ${this._error}
+          </p>`
+        : ''}
       ${this._detail
         ? this.report
           ? this._renderReport(this._detail.item ?? this._detail.report)
@@ -256,6 +266,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
 
   _renderItem({item, context, checks, disagreements, discussion, placement}) {
     const translate = this._.bind(this)
+    const proposal = companionParentProposal(item, translate)
     // The journal values are display-ready text. Use the same field-value
     // descriptors as the transaction change rows.
     const value = side =>
@@ -265,7 +276,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
       <div class="item-layout">
         <section class="change">
           <p class="meta">
-            ${this._(companionKind(item.kind))} ·
+            ${proposal ? '' : html`${this._(companionKind(item.kind))} ·`}
             ${this._('Revision %s', item.revision)}
           </p>
           ${this.hideHeading ? '' : html`<h2>${item.person.name}</h2>`}
@@ -279,13 +290,22 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           </p>
           ${this._stale || item.conflict
             ? html`
-                <p class="conflict" role="alert">
-                  ${this._stale === acceptConflictMessage
-                    ? this._(acceptConflictMessage)
+                <p
+                  class="conflict"
+                  role=${this._stale?.placementConflict ? nothing : 'alert'}
+                  tabindex="-1"
+                >
+                  ${this._stale?.acceptConflict
+                    ? this._(acceptConflictMessage) +
+                      (this._stale.votesRestarted
+                        ? ` ${this._(votesRestartMessage)}`
+                        : '')
                     : html`
                         ${this._('Revision %s', item.revision)} ·
                         ${this._('The current value has changed.')}
-                        ${this._stale ? this._(this._stale) : ''}
+                        ${this._stale
+                          ? this._('Review the current value and decide again.')
+                          : ''}
                       `}
                 </p>
               `
@@ -297,9 +317,10 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
             </div>
             <div class="proposed">
               <dt>${this._('Proposed value')}</dt>
-              <dd>${value('proposed')}</dd>
+              <dd>${proposal || value('proposed')}</dd>
             </div>
           </dl>
+          ${renderCompanionParentImpact(item, translate)}
           <dl class="evidence">
             <div>
               <dt>${this._('Source')}</dt>
@@ -355,7 +376,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 .parentPlacement=${placement}
                 @companion:item-updated=${this._updatedItem}
                 @companion:item-conflict=${this._updatedItem}
-                @companion:discussion-changed=${this._load}
+                @companion:discussion-changed=${() => this._load()}
               ></grampsjs-companion-actions>
             `
           )}
