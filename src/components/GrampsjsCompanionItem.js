@@ -248,7 +248,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  _renderItem({item, context, checks}) {
+  _renderItem({item, context, checks, disagreements}) {
     const translate = this._.bind(this)
     // The journal values are display-ready text. Use the same field-value
     // descriptors as the transaction change rows.
@@ -341,6 +341,8 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
               <grampsjs-companion-actions
                 .appState=${this.appState}
                 .item=${item}
+                .discussion=${true}
+                .disagreements=${disagreements}
                 @companion:item-updated=${this._updatedItem}
                 @companion:item-conflict=${this._updatedItem}
               ></grampsjs-companion-actions>

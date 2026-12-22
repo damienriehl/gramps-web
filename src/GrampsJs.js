@@ -34,6 +34,7 @@ import {
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
+import {isOpenCompanionState} from './companionDisplay.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {
@@ -1125,6 +1126,9 @@ export class GrampsJs extends LitElement {
     const remembered = localStorage.getItem(key)
     const eligible = identity?.verified_link === false && !identity.claim
     let writeInPending = eligible && !!remembered?.startsWith('write-in:')
+    let writeInState = writeInPending
+      ? this.appState.identity?.writeInState
+      : undefined
     if (writeInPending) {
       // Write-ins live in the suggestion journal rather than /me/identity.
       const id = remembered.slice('write-in:'.length)
@@ -1133,9 +1137,9 @@ export class GrampsJs extends LitElement {
           this.appState.auth,
           companionItemPath(id)
         )
-        writeInPending = ['pending', 'tentative', 'validated'].includes(
-          item.state
-        )
+        writeInState = item.state
+        writeInPending =
+          isOpenCompanionState(item.state) || item.state === 'validated'
       } catch {
         // Keep the saved pending state until the journal can be read again.
       }
@@ -1162,11 +1166,12 @@ export class GrampsJs extends LitElement {
       identity: identity && {
         ...identity,
         writeInPending,
+        writeInState,
       },
     })
   }
 
-  _identitySubmitted({detail: {claim, report, writeInId}}) {
+  _identitySubmitted({detail: {claim, report, writeInId, writeInState}}) {
     const key = this._identityKey()
     if (!key) return
     this._identityRequest += 1
@@ -1177,6 +1182,7 @@ export class GrampsJs extends LitElement {
         claim,
         report,
         writeInPending: !!writeInId,
+        writeInState,
       },
     })
   }

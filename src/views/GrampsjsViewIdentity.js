@@ -4,6 +4,7 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
 import {companionRequest} from '../companionApi.js'
+import {renderCompanionState} from '../companionDisplay.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {fireEvent, objectDescription} from '../util.js'
 import '../components/GrampsjsFormSelectObject.js'
@@ -115,7 +116,11 @@ class GrampsjsViewIdentity extends GrampsjsView {
       </p>`
     }
     if (pending) {
+      const writeInState = identity.writeInState ?? this._writeInState
       return html`<p role="status">
+        ${writeInState === 'validated-needs-review'
+          ? renderCompanionState({state: writeInState}, this._.bind(this))
+          : ''}
         ${this._(
           identity.report
             ? 'We received your relationship report. A reviewer will place you in the tree. You can browse the tree while you wait.'
@@ -249,6 +254,10 @@ class GrampsjsViewIdentity extends GrampsjsView {
                 ?disabled=${this._busy}
               />
             </div>
+            <div class="field">
+              <label for="source">${this._('Source (optional)')}</label>
+              <input id="source" name="source" ?disabled=${this._busy} />
+            </div>
           </div>
           <div class="actions">
             <md-filled-button
@@ -280,7 +289,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
 
   _writeIn(event) {
     event.preventDefault()
-    const {relation, name, born} = event.currentTarget.elements
+    const {relation, name, born, source} = event.currentTarget.elements
     if (
       !this._relative?.handle ||
       !Object.hasOwn(relations, relation.value) ||
@@ -291,11 +300,13 @@ class GrampsjsViewIdentity extends GrampsjsView {
       )
       return
     }
+    const evidence = source.value.trim()
     this._submit('write-in', {
       person: this._relative.handle,
       relation: relation.value,
       name: name.value.trim(),
       ...(born.value ? {born: born.valueAsNumber} : {}),
+      ...(evidence ? {source: evidence} : {}),
     })
   }
 
@@ -322,7 +333,8 @@ class GrampsjsViewIdentity extends GrampsjsView {
       } else if (result.report) {
         detail = {report: result.report}
       } else {
-        detail = {writeInId: result.item.id}
+        this._writeInState = result.item.state
+        detail = {writeInId: result.item.id, writeInState: result.item.state}
       }
       this._submitted = true
       fireEvent(this, 'identity:submitted', detail)

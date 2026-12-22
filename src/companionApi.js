@@ -72,10 +72,11 @@ async function request(path, method, body, auth, idempotencyKey) {
     },
     {session, replay401: method === 'GET' || Boolean(idempotencyKey)}
   )
-  const data = await response.json().catch(() => null)
+  const data =
+    response.status === 204 ? null : await response.json().catch(() => null)
   auth?.assertSession?.(session)
   anonymous?.check()
-  if (!response.ok || !data) {
+  if (!response.ok || (!data && response.status !== 204)) {
     throw new CompanionError(response.status, {...data, retryRequired})
   }
   return data

@@ -136,6 +136,22 @@ it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
   })
 })
 
+it('forwards the optional source text on an identity write-in', async () => {
+  const fetch = vi.fn(() => reply({item: item()}, 201))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, identity},
+  })
+  await view.updateComplete
+  const source = view.renderRoot.querySelector('[name=source]')
+  expect(source).toBeTruthy()
+  source.value = '  Family register  '
+  await submitWriteIn(view, 'widow')
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(JSON.parse(fetch.mock.calls[0][1].body).source).toBe('Family register')
+})
+
 it('shows an other relationship write-in as pending after submission', async () => {
   const fetch = vi.fn(() => reply({report}, 201))
   vi.stubGlobal('fetch', fetch)
@@ -288,6 +304,15 @@ it('shows a saved write-in as pending only while its suggestion is open', async 
   })
   await GrampsJs.prototype._loadIdentity.call(app)
   expect(app.appState.identity.writeInPending).toBe(true)
+  proposalState = 'validated-needs-review'
+  await GrampsJs.prototype._loadIdentity.call(app)
+  expect(app.appState.identity.writeInPending).toBe(true)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: app.appState,
+  })
+  await view.updateComplete
+  expect(view.renderRoot.textContent).toContain('Agreed, waiting for an admin')
   proposalState = 'rejected'
   await GrampsJs.prototype._loadIdentity.call(app)
   expect(app.appState.identity.writeInPending).toBe(false)

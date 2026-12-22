@@ -99,12 +99,7 @@ async function openForm(root, kind) {
   const formRoot = component.shadowRoot
   formRoot.querySelector('#suggest').click()
   await component.updateComplete
-  const select = formRoot.querySelector('[name=kind]')
-  await select.updateComplete
-  await Promise.all([...select.children].map(option => option.updateComplete))
-  // happy-dom does not flatten the Material menu's nested option slots.
-  Object.defineProperty(select, 'value', {configurable: true, value: kind})
-  select.dispatchEvent(new Event('change'))
+  formRoot.querySelector(`[data-kind="${kind}"]`).click()
   await component.updateComplete
   return formRoot
 }
@@ -458,4 +453,204 @@ test('keeps the form input available after an unsuccessful request', async () =>
   )
   expect(form.querySelector('[name=date]').value).toBe('about 1992')
   expect(form.querySelector('[name=source]').value).toBe('Family register')
+})
+
+async function openParentForm() {
+  const suggest = mount('grampsjs-companion-suggest', {
+    person: {...person, parent_family_list: ['Fparent', 'Fother']},
+  })
+  await suggest.updateComplete
+  const root = suggest.renderRoot
+  root.querySelector('#suggest').click()
+  await suggest.updateComplete
+  const parent = root.querySelector('[data-kind=parent]')
+  expect(parent?.textContent.trim()).toBe('Add a parent')
+  parent.click()
+  await suggest.updateComplete
+  expect(
+    [...root.querySelectorAll('[data-parent-role]')].map(button =>
+      button.textContent.trim()
+    )
+  ).toEqual(['Father', 'Mother'])
+  return {suggest, root}
+}
+
+test.each([
+  ['father', 1],
+  ['mother', 0],
+])(
+  'validates and sends a parent suggestion for %s with evidence',
+  async (role, gender) => {
+    const fetch = vi.fn(url =>
+      url.endsWith('/validate')
+        ? reply({kind: 'parent', source: 'ready', would_apply: false})
+        : reply({item: item({kind: 'parent'}), applied: false}, 201)
+    )
+    vi.stubGlobal('fetch', fetch)
+    const {suggest, root} = await openParentForm()
+    root.querySelector(`[data-parent-role=${role}]`).click()
+    await suggest.updateComplete
+    expect(root.querySelector('#shared-family')).toBeNull()
+    submit(root, {newPerson: ' Finch Senior ', source: ' Birth register '})
+    await vi.waitFor(() =>
+      expect(root.querySelector('[role=status]')?.textContent).toContain(
+        'Pending suggestion'
+      )
+    )
+    const payload = {
+      kind: 'parent',
+      person: 'P1',
+      field: 'parent',
+      value: {},
+      new_person: {name: 'Finch Senior', gender},
+      source: 'Birth register',
+    }
+    expect(
+      fetch.mock.calls.map(([url, options]) => [url, JSON.parse(options.body)])
+    ).toEqual([
+      ['/companion/api/items/validate', payload],
+      ['/companion/api/items', payload],
+    ])
+  }
+)
+
+test('asks about siblings only after the server asks and confirms with the main family', async () => {
+  const placement =
+    'This family has other children. Choose the family only if this parent applies to every child.'
+  const fetch = vi.fn((url, {body}) => {
+    if (!url.endsWith('/validate'))
+      return reply({item: item({kind: 'parent'}), applied: false}, 201)
+    return JSON.parse(body).family
+      ? reply({kind: 'parent', source: 'ready', would_apply: false})
+      : reply({error: 'invalid_input', field: 'value', message: placement}, 422)
+  })
+  vi.stubGlobal('fetch', fetch)
+  const {suggest, root} = await openParentForm()
+  root.querySelector('[data-parent-role=father]').click()
+  await suggest.updateComplete
+  submit(root, {newPerson: 'Finch Senior', source: 'Birth register'})
+  await vi.waitFor(() =>
+    expect(root.querySelector('#shared-family')?.textContent).toContain(
+      'This person has brothers or sisters recorded. Is this also their parent?'
+    )
+  )
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
+  root.querySelector('#confirm-family').click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  expect(
+    fetch.mock.calls.map(([url, {body}]) => [url, JSON.parse(body).family])
+  ).toEqual([
+    ['/companion/api/items/validate', undefined],
+    ['/companion/api/items/validate', 'Fparent'],
+    ['/companion/api/items', 'Fparent'],
+  ])
+})
+
+test('shows a specific 422 and keeps the parent draft without asking to confirm a filled slot', async () => {
+  const message = 'The requested parent slot is already filled'
+  const fetch = vi.fn(() =>
+    reply({error: 'invalid_input', field: 'value', message}, 422)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const {suggest, root} = await openParentForm()
+  root.querySelector('[data-parent-role=mother]').click()
+  await suggest.updateComplete
+  submit(root, {newPerson: 'Finch Senior', source: 'Birth register'})
+  await vi.waitFor(() =>
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(message)
+  )
+  expect(root.querySelector('#shared-family')).toBeNull()
+  expect(root.querySelector('[name=source]').value).toBe('Birth register')
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+test('keeps a person suggestion visible after its agreement moves it to admin review', async () => {
+  const initial = item({actions: ['agree'], proposed: 'proposed year'})
+  const waiting = {
+    ...initial,
+    state: 'validated-needs-review',
+    actions: ['take_back'],
+  }
+  const fetch = vi.fn((url, {method}) =>
+    method === 'POST'
+      ? reply({item: waiting})
+      : url.endsWith('/items')
+      ? reply({items: [initial]})
+      : reply({claims: []})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const {root} = await openPerson()
+  const overlay = [
+    ...root.querySelectorAll('grampsjs-companion-overlays'),
+  ].find(element => element.items.length)
+  await overlay.updateComplete
+  const actions = overlay.renderRoot.querySelector('grampsjs-companion-actions')
+  await actions.updateComplete
+  actions.renderRoot.querySelector('[data-action=agree]').click()
+  await vi.waitFor(() =>
+    expect(overlay.renderRoot.textContent).toContain(
+      'Agreed, waiting for an admin'
+    )
+  )
+  expect(overlay.renderRoot.textContent).toContain('proposed year')
+  expect(
+    overlay.renderRoot
+      .querySelector('grampsjs-companion-actions')
+      .renderRoot.querySelector('[data-action=take_back]')
+  ).toBeTruthy()
+})
+
+test('offers inline Disagree beside Agree and loads the comment thread from the person card', async () => {
+  const proposal = item({actions: ['agree'], open_disagreements: 1})
+  const fetch = vi.fn(url =>
+    url.endsWith('/people/P1/items')
+      ? reply({items: [proposal]})
+      : url.endsWith('/items/synthetic')
+      ? reply({
+          item: proposal,
+          disagreements: [
+            {
+              id: 1,
+              reason: 'Check the register.',
+              author: 'Lark Finch',
+              mine: false,
+              state: 'open',
+              created_at: '2026-12-18T18:00:00Z',
+            },
+          ],
+        })
+      : reply({claims: []})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const {root} = await openPerson()
+  const overlay = [
+    ...root.querySelectorAll('grampsjs-companion-overlays'),
+  ].find(element => element.items.length)
+  await overlay.updateComplete
+  const actions = overlay.renderRoot.querySelector('grampsjs-companion-actions')
+  await actions.updateComplete
+  expect(actions.renderRoot.querySelector('[data-action=agree]')).toBeTruthy()
+  const discussion = actions.renderRoot.querySelector(
+    'grampsjs-companion-disagreements'
+  )
+  expect(discussion).toBeTruthy()
+  await discussion.updateComplete
+  discussion.renderRoot.querySelector('#disagree').click()
+  await vi.waitFor(() => {
+    expect(discussion.renderRoot.querySelector('textarea')).toBeTruthy()
+    expect(discussion.renderRoot.querySelector('li')?.textContent).toContain(
+      'Check the register.'
+    )
+  })
+  expect(fetch).toHaveBeenCalledWith(
+    '/companion/api/items/synthetic',
+    expect.objectContaining({method: 'GET'})
+  )
+  discussion.renderRoot.querySelector('[data-comment-action=cancel]').click()
+  await discussion.updateComplete
+  expect(discussion.renderRoot.querySelector('textarea')).toBeNull()
+  expect(actions.renderRoot.querySelector('[data-action=agree]').disabled).toBe(
+    false
+  )
 })

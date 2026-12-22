@@ -15,6 +15,7 @@ const kinds = {
 const states = {
   pending: 'Pending',
   tentative: 'Tentative',
+  'validated-needs-review': 'Agreed, waiting for an admin',
   validated: 'Validated',
   applied: 'Applied',
   rejected: 'Rejected',
@@ -31,6 +32,9 @@ const errors = {
   409: 'This suggestion changed. Review it before trying again.',
   422: 'Check the information you entered.',
 }
+
+export const isOpenCompanionState = state =>
+  ['pending', 'tentative', 'validated-needs-review'].includes(state)
 
 export const companionKind = kind => kinds[kind] ?? 'Change'
 

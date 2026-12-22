@@ -150,6 +150,7 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
           .appState=${this.appState}
           .item=${item}
           .allowed=${authorActions}
+          .discussion=${true}
           @companion:item-updated=${this._updateItem}
           @companion:item-conflict=${this._updateItem}
         ></grampsjs-companion-actions>

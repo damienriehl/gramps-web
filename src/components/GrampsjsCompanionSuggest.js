@@ -1,6 +1,7 @@
 import {css, html, LitElement} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import '@material/web/button/filled-button.js'
+import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/select/outlined-select.js'
 import '@material/web/select/select-option.js'
@@ -24,7 +25,11 @@ const kindLabels = {
   death: 'Death',
   marriage: 'Marriage',
   correction: 'Correction',
+  parent: 'Add a parent',
 }
+const parentRoles = {father: 'Father', mother: 'Mother'}
+const sharedFamilyReason =
+  'This family has other children. Choose the family only if this parent applies to every child.'
 const factLabels = {birth: 'Birth', death: 'Death', marriage: 'Marriage'}
 
 class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
@@ -33,6 +38,8 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       person: {attribute: false},
       _open: {state: true},
       _kind: {state: true},
+      _parentRole: {state: true},
+      _placement: {state: true},
       _target: {state: true},
       _spouseMode: {state: true},
       _spouse: {state: true},
@@ -66,6 +73,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           flex-wrap: wrap;
           gap: 6px;
           align-items: center;
+        }
+        md-outlined-button[aria-pressed='true'] {
+          background: var(--md-sys-color-secondary-container);
+          border-radius: 22px;
         }
         .adopted {
           display: flex;
@@ -165,14 +176,22 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       ([kind]) => kind !== 'birth' || this._families.length
     )
     return html`
-      <form id="suggestion-form" @submit=${this._submit}>
-        ${this._select(
-          'kind',
-          'Change type',
-          options,
-          this._kind,
-          this._changeKind
-        )}
+      <form
+        id="suggestion-form"
+        @submit=${this._submit}
+        @input=${this._clearPlacement}
+      >
+        <div class="controls" role="group" aria-label=${this._('Change type')}>
+          ${options.map(
+            ([kind, label]) => html`<md-outlined-button
+              data-kind=${kind}
+              aria-pressed=${this._kind === kind}
+              ?disabled=${this._busy}
+              @click=${() => this._changeKind(kind)}
+              >${this._(label)}</md-outlined-button
+            >`
+          )}
+        </div>
         ${keyed(this._kind, this._renderKind())}
         <md-outlined-text-field
           name="source"
@@ -181,10 +200,25 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           ?disabled=${this._busy}
         ></md-outlined-text-field>
         ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
+        ${this._placement
+          ? html`<p id="shared-family" role="status">
+              ${this._(
+                'This person has brothers or sisters recorded. Is this also their parent?'
+              )}
+            </p>`
+          : ''}
         <div class="controls">
-          <md-filled-button type="submit" ?disabled=${this._busy}
-            >${this._('Send suggestion')}</md-filled-button
-          >
+          ${this._placement
+            ? html`<md-filled-button
+                id="confirm-family"
+                aria-describedby="shared-family"
+                ?disabled=${this._busy}
+                @click=${this._confirmFamily}
+                >${this._('Yes, send suggestion')}</md-filled-button
+              >`
+            : html`<md-filled-button type="submit" ?disabled=${this._busy}
+                >${this._('Send suggestion')}</md-filled-button
+              >`}
           <md-text-button ?disabled=${this._busy} @click=${this._close}
             >${this._('Cancel')}</md-text-button
           >
@@ -195,11 +229,37 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _renderKind() {
     if (this._kind === 'correction') return this._renderCorrection()
+    if (this._kind === 'parent') return this._renderParent()
     return html`
       ${this._kind === 'birth' ? this._renderChild() : ''}
       ${this._kind === 'marriage' ? this._renderSpouse() : ''}
       ${this._renderDate(false)}
       ${this._renderPicker('place', 'Select an existing place', this._place)}
+    `
+  }
+
+  _renderParent() {
+    return html`
+      <div class="controls" role="group" aria-label=${this._('Parent')}>
+        ${Object.entries(parentRoles).map(
+          ([role, label]) => html`<md-outlined-button
+            data-parent-role=${role}
+            aria-pressed=${this._parentRole === role}
+            ?disabled=${this._busy}
+            @click=${() => {
+              if (this._parentRole !== role) this._clearPlacement()
+              this._parentRole = role
+            }}
+            >${this._(label)}</md-outlined-button
+          >`
+        )}
+      </div>
+      <md-outlined-text-field
+        name="newPerson"
+        label=${this._('Parent’s name')}
+        required
+        ?disabled=${this._busy}
+      ></md-outlined-text-field>
     `
   }
 
@@ -408,7 +468,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._open = true
     this._error = ''
     await this.updateComplete
-    this.renderRoot.querySelector('[name=kind]')?.focus()
+    this.renderRoot.querySelector('[data-kind][aria-pressed=true]')?.focus()
   }
 
   async _close() {
@@ -416,15 +476,34 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
     this._place = null
     this._spouse = null
+    this._parentRole = undefined
+    this._clearPlacement()
     await this.updateComplete
     this.renderRoot.querySelector('#suggest')?.focus()
   }
 
-  _changeKind(event) {
-    this._kind = event.currentTarget.value
+  _changeKind(kind) {
+    this._kind = kind
+    this._clearPlacement()
     this._place = null
     this._spouse = null
     this._error = ''
+  }
+
+  _clearPlacement() {
+    if (!this._placement) return
+    this._placement = null
+    this._error = ''
+  }
+
+  _confirmFamily(event) {
+    const body = this._payload(event.currentTarget.closest('form'))
+    const {draft, family} = this._placement
+    if (draft !== JSON.stringify(body)) {
+      this._clearPlacement()
+      return
+    }
+    this._send({...body, family})
   }
 
   _payload(form) {
@@ -443,6 +522,15 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     const place = this._place?.handle
     const name = read('newPerson')
     const body = {kind: this._kind, person: this.person.handle, source}
+    if (this._kind === 'parent') {
+      if (!name || !this._parentRole) return null
+      return {
+        ...body,
+        field: 'parent',
+        value: {},
+        new_person: {name, gender: this._parentRole === 'father' ? 1 : 0},
+      }
+    }
     if (family) body.family = family
     if (this._kind === 'correction') {
       const field = this._target
@@ -503,10 +591,13 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return {key, confirm: () => this._pendingSubmissions.delete(input)}
   }
 
-  async _submit(event) {
+  _submit(event) {
     event.preventDefault()
+    if (!this._placement) this._send(this._payload(event.currentTarget))
+  }
+
+  async _send(body) {
     if (this._busy || this.appState.permissions.canEdit) return
-    const body = this._payload(event.currentTarget)
     if (!body) {
       this._error = this._(
         'Complete the required fields, including how you know.'
@@ -518,6 +609,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     const {auth} = this.appState
     const session = auth.session
     try {
+      if (body.kind === 'parent') {
+        await companionRequest(auth, '/items/validate', {method: 'POST', body})
+      }
       const submission = await this._submissionKey(body, auth.claims)
       auth.assertSession?.(session)
       const result = await companionRequest(auth, '/items', {
@@ -533,9 +627,28 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       if (this._result.applied) fireEvent(window, 'db:changed')
       this._close()
     } catch (error) {
-      this._error = companionErrorMessage(error, this._.bind(this))
+      const family = this.person.parent_family_list?.[0]
+      if (
+        body.kind === 'parent' &&
+        !body.family &&
+        family &&
+        error.status === 422 &&
+        error.message === sharedFamilyReason
+      ) {
+        this._placement = {draft: JSON.stringify(body), family}
+      } else {
+        if (error.status === 422) this._clearPlacement()
+        this._error =
+          body.kind === 'parent' && error.status === 422 && error.message
+            ? error.message
+            : companionErrorMessage(error, this._.bind(this))
+      }
     } finally {
       this._busy = false
+    }
+    if (this._placement) {
+      await this.updateComplete
+      this.renderRoot.querySelector('#confirm-family')?.focus()
     }
   }
 

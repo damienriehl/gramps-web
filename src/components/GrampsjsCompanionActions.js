@@ -9,6 +9,7 @@ import {companionAction} from '../companionApi.js'
 import {companionErrorMessage, companionStyles} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
+import './GrampsjsCompanionDisagreements.js'
 
 const labels = {
   accept: 'Accept',
@@ -44,6 +45,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     return {
       item: {attribute: false},
       allowed: {attribute: false},
+      discussion: {type: Boolean},
+      disagreements: {attribute: false},
       _prompt: {state: true},
       _confirmation: {state: true},
       _busy: {state: true},
@@ -102,10 +105,19 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         (this.item.state !== 'unapplicable' || action !== 'agree') &&
         (!this.allowed || this.allowed.includes(action))
     )
-    if (!actions.length && !this._error) return ''
+    const discussion =
+      this.discussion && Number.isInteger(this.item?.open_disagreements)
+    if (!actions.length && !discussion && !this._error) return ''
+    const vote = actions.find(
+      action => action === 'agree' || action === 'take_back'
+    )
+    const ordered =
+      discussion && vote
+        ? [...actions.filter(action => action !== vote), vote]
+        : actions
     return html`
       <div class="actions">
-        ${actions.map(
+        ${ordered.map(
           action => html`
             <md-outlined-button
               data-action=${action}
@@ -115,6 +127,13 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
             >
           `
         )}
+        ${discussion
+          ? html`<grampsjs-companion-disagreements
+              .appState=${this.appState}
+              .item=${this.item}
+              .disagreements=${this.disagreements}
+            ></grampsjs-companion-disagreements>`
+          : ''}
       </div>
       ${actions.includes(this._prompt) ? this._renderPrompt() : ''}
       ${actions.includes(this._confirmation) ? this._renderConfirmation() : ''}

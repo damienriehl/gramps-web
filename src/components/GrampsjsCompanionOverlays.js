@@ -66,6 +66,10 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
         p {
           margin: 4px 0;
         }
+        grampsjs-companion-actions {
+          flex: 1 1 auto;
+          min-width: 0;
+        }
         .controls {
           display: flex;
           align-items: start;
@@ -146,11 +150,12 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
             </p>`
           : ''}
         <div class="controls">
-          ${canVote
+          ${canVote || Number.isInteger(item.open_disagreements)
             ? html`
                 <grampsjs-companion-actions
                   .item=${item}
                   .allowed=${voting}
+                  .discussion=${true}
                   .appState=${this.appState}
                   @companion:item-updated=${this._clearConflict}
                   @companion:item-conflict=${this._showConflict}

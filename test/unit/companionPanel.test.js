@@ -366,3 +366,250 @@ test.each([401, 403, 404, 409, 422])(
     )
   }
 )
+
+const commentPath = '/companion/api/items/synthetic/disagreements'
+const openComment = {
+  id: 7,
+  reason: 'The register shows a different year.',
+  author: 'Lark Finch',
+  mine: true,
+  state: 'open',
+  created_at: '2026-12-18T18:00:00Z',
+}
+
+async function discussionPanel(
+  change,
+  disagreements,
+  respond,
+  canEdit = false
+) {
+  const fetch = vi.fn((url, options) =>
+    options.method === 'GET'
+      ? reply({item: change, disagreements, context: {rows: []}, checks: []})
+      : respond(url, options)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const panel = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit}},
+  })
+  await vi.waitFor(() =>
+    expect(
+      panel.renderRoot.querySelector('grampsjs-companion-actions')
+    ).toBeTruthy()
+  )
+  const actions = panel.renderRoot.querySelector('grampsjs-companion-actions')
+  await actions.updateComplete
+  const discussion = actions.renderRoot.querySelector(
+    'grampsjs-companion-disagreements'
+  )
+  await discussion?.updateComplete
+  return {panel, actions, discussion, fetch}
+}
+
+function submitComment(root, value) {
+  const form = root.querySelector('form')
+  form.querySelector('textarea').value = value
+  form.dispatchEvent(new Event('submit', {cancelable: true}))
+}
+
+test('posts a comment beside Agree, preserves its text on failure, and leaves agreements alone', async () => {
+  const respond = vi
+    .fn()
+    .mockImplementationOnce(() => reply({error: 'unavailable'}, 503))
+    .mockImplementationOnce(() => reply({disagreement: openComment}, 201))
+  const {panel, actions, discussion, fetch} = await discussionPanel(
+    item({actions: ['agree', 'note'], open_disagreements: 0}),
+    [],
+    respond
+  )
+  expect(discussion).toBeTruthy()
+  expect(discussion.previousElementSibling).toBe(
+    actions.renderRoot.querySelector('[data-action=agree]')
+  )
+  const root = discussion.renderRoot
+  root.querySelector('#disagree').click()
+  await discussion.updateComplete
+  expect(root.querySelector('label').textContent).toContain('What looks wrong?')
+  expect(root.textContent).toContain('This comment does not stop the change.')
+  expect(actions.renderRoot.querySelector('[data-action=agree]').disabled).toBe(
+    false
+  )
+  submitComment(root, '  ')
+  await discussion.updateComplete
+  expect(root.querySelector('[role=alert]')?.textContent).toContain(
+    'Enter a comment.'
+  )
+  submitComment(root, 'x'.repeat(501))
+  await discussion.updateComplete
+  expect(root.querySelector('[role=alert]')?.textContent).toContain(
+    'Use 500 characters or fewer.'
+  )
+  expect(respond).not.toHaveBeenCalled()
+  const draft = `  ${openComment.reason}  `
+  submitComment(root, draft)
+  await vi.waitFor(() =>
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(
+      'Try again'
+    )
+  )
+  expect(root.querySelector('textarea').value).toBe(draft)
+  const dbChanged = vi.fn()
+  window.addEventListener('db:changed', dbChanged)
+  try {
+    submitComment(root, draft)
+    await vi.waitFor(() =>
+      expect(root.querySelector('li')?.textContent).toContain(
+        openComment.reason
+      )
+    )
+    const posts = fetch.mock.calls.filter(
+      ([, options]) => options.method === 'POST'
+    )
+    expect(
+      posts.map(([url, options]) => [url, JSON.parse(options.body)])
+    ).toEqual([
+      [commentPath, {reason: openComment.reason}],
+      [commentPath, {reason: openComment.reason}],
+    ])
+    expect(panel.renderRoot.textContent).toContain('1 of 2 agreements')
+    expect(panel.renderRoot.querySelector('[data-state]').dataset.state).toBe(
+      'pending'
+    )
+    expect(
+      actions.renderRoot.querySelector('[data-action=agree]').disabled
+    ).toBe(false)
+    expect(dbChanged).not.toHaveBeenCalled()
+  } finally {
+    window.removeEventListener('db:changed', dbChanged)
+  }
+})
+
+test('edits and withdraws the caller’s open comment without taking back an agreement', async () => {
+  const revised = {...openComment, reason: 'The primary record shows 1910.'}
+  const {discussion, actions, fetch} = await discussionPanel(
+    item({actions: ['take_back'], open_disagreements: 1}),
+    [openComment],
+    (_url, {method}) =>
+      method === 'DELETE'
+        ? Promise.resolve(new Response(null, {status: 204}))
+        : reply({disagreement: revised})
+  )
+  expect(discussion).toBeTruthy()
+  const root = discussion.renderRoot
+  expect(root.querySelector('li').textContent).toContain('Lark Finch')
+  expect(root.querySelector('time').dateTime).toBe(openComment.created_at)
+  root.querySelector('[data-comment-action=edit]').click()
+  await discussion.updateComplete
+  expect(root.querySelector('textarea').value).toBe(openComment.reason)
+  submitComment(root, revised.reason)
+  await vi.waitFor(() =>
+    expect(root.querySelector('li').textContent).toContain(revised.reason)
+  )
+  root.querySelector('[data-comment-action=withdraw]').click()
+  await vi.waitFor(() => expect(root.querySelector('li')).toBeNull())
+  expect(
+    fetch.mock.calls
+      .filter(([, {method}]) => method !== 'GET')
+      .map(([url, {method, body}]) => [url, method, body && JSON.parse(body)])
+  ).toEqual([
+    [commentPath, 'POST', {reason: revised.reason}],
+    [`${commentPath}/mine`, 'DELETE', undefined],
+  ])
+  expect(
+    actions.renderRoot.querySelector('[data-action=take_back]').disabled
+  ).toBe(false)
+})
+
+test.each(['The registry was checked.', ''])(
+  'reviewers can resolve with optional note %j and results collapse',
+  async note => {
+    const resolved = {
+      ...openComment,
+      mine: false,
+      state: 'resolved',
+      note,
+      resolved_at: '2026-12-19T18:00:00Z',
+    }
+    const {discussion, fetch} = await discussionPanel(
+      item({state: 'applied', open_disagreements: 1}),
+      [{...openComment, mine: false}],
+      () => reply({disagreement: resolved}),
+      true
+    )
+    expect(discussion).toBeTruthy()
+    const root = discussion.renderRoot
+    expect(root.querySelector('[data-comment-action=edit]')).toBeNull()
+    root.querySelector('[data-comment-action=resolve]').click()
+    await discussion.updateComplete
+    submitComment(root, note)
+    await vi.waitFor(() => expect(root.querySelector('details')).toBeTruthy())
+    const [url, {body}] = fetch.mock.calls.find(
+      ([, options]) => options.method === 'POST'
+    )
+    expect(url).toBe(`${commentPath}/7/resolve`)
+    expect(JSON.parse(body)).toEqual(note ? {note} : {})
+    const details = root.querySelector('details')
+    expect(details.open).toBe(false)
+    expect(details.querySelector('summary').textContent).toContain('Resolved')
+    expect(details.textContent).toContain(openComment.reason)
+    if (note) expect(details.textContent).toContain(note)
+    expect(details.querySelector('[data-comment-action]')).toBeNull()
+  }
+)
+
+test('shows a disagreement while a reviewer’s state changes without authorizing a proposal action', async () => {
+  const {panel, actions, discussion} = await discussionPanel(
+    item({
+      state: 'validated-needs-review',
+      actions: ['reject'],
+      open_disagreements: 1,
+    }),
+    [{...openComment, mine: false}],
+    vi.fn()
+  )
+  expect(panel.renderRoot.querySelector('[data-state]').textContent).toContain(
+    'Agreed, waiting for an admin'
+  )
+  expect(actions.renderRoot.querySelector('[data-action=reject]')).toBeTruthy()
+  expect(actions.renderRoot.querySelector('[data-action=accept]')).toBeNull()
+  expect(discussion.renderRoot.querySelector('li').textContent).toContain(
+    openComment.reason
+  )
+  expect(
+    discussion.renderRoot.querySelector('[data-comment-action=resolve]')
+  ).toBeNull()
+})
+
+test.each([
+  'tentative',
+  'applied',
+  'validated',
+  'parked',
+  'rejected',
+  'reversed',
+  'own',
+  'guest',
+])(
+  'gates the comment entry point for %s independently of voting',
+  async state => {
+    const guest = state === 'guest'
+    const {discussion} = await discussionPanel(
+      item({
+        state: ['parked', 'own', 'guest'].includes(state) ? 'pending' : state,
+        parked:
+          state === 'parked'
+            ? {reason: 'Check a record', until: '2027-01-01'}
+            : null,
+        mine: state === 'own',
+        ...(guest ? {} : {open_disagreements: 0}),
+      }),
+      guest ? undefined : [],
+      vi.fn()
+    )
+    expect(Boolean(discussion?.renderRoot.querySelector('#disagree'))).toBe(
+      ['tentative', 'applied', 'validated', 'parked'].includes(state)
+    )
+    if (guest) expect(discussion).toBeNull()
+  }
+)
