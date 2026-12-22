@@ -6,7 +6,12 @@ import '@material/web/dialog/dialog.js'
 import '@material/web/textfield/outlined-text-field.js'
 
 import {companionAction} from '../companionApi.js'
-import {companionErrorMessage, companionStyles} from '../companionDisplay.js'
+import {
+  companionErrorMessage,
+  companionPlacement,
+  companionStyles,
+  renderCompanionPlacement,
+} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsCompanionDisagreements.js'
@@ -46,9 +51,12 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       item: {attribute: false},
       allowed: {attribute: false},
       discussion: {type: Boolean},
+      discussionCapabilities: {attribute: false},
       disagreements: {attribute: false},
+      parentPlacement: {attribute: false},
       _prompt: {state: true},
       _confirmation: {state: true},
+      _placement: {state: true},
       _busy: {state: true},
       _error: {state: true},
     }
@@ -91,10 +99,22 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
-    if (changed.has('item') && changed.get('item')?.id !== this.item?.id) {
+    if (
+      (changed.has('item') && changed.get('item')?.id !== this.item?.id) ||
+      (changed.has('appState') &&
+        changed.get('appState')?.auth !== this.appState.auth)
+    ) {
       this._prompt = ''
       this._confirmation = ''
+      this._placement = null
       this._error = ''
+    }
+    if (
+      changed.has('item') &&
+      this._placement &&
+      this._placement.revision !== this.item?.revision
+    ) {
+      this._placement = null
     }
   }
 
@@ -131,12 +151,16 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
           ? html`<grampsjs-companion-disagreements
               .appState=${this.appState}
               .item=${this.item}
+              .capabilities=${this.discussionCapabilities}
               .disagreements=${this.disagreements}
             ></grampsjs-companion-disagreements>`
           : ''}
       </div>
       ${actions.includes(this._prompt) ? this._renderPrompt() : ''}
-      ${actions.includes(this._confirmation) ? this._renderConfirmation() : ''}
+      ${actions.includes(this._confirmation) ||
+      (this._placement && actions.includes('accept'))
+        ? this._renderConfirmation()
+        : ''}
       ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
     `
   }
@@ -178,18 +202,30 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
 
   /* eslint-disable lit-a11y/no-autofocus -- Material uses this to focus Cancel when the user opens the dialog. */
   _renderConfirmation() {
+    const placement = this._placement?.placement
+    const action = placement ? 'accept' : this._confirmation
     return html`
       <md-dialog open @cancel=${this._cancelConfirmation}>
         <div slot="headline">
-          ${this._('Undo this change to %s?', this.item.person.name)}
+          ${placement
+            ? this._(labels[action])
+            : this._('Undo this change to %s?', this.item.person.name)}
         </div>
-        <div slot="content">${this._('This restores the previous value.')}</div>
+        <div slot="content">
+          ${placement
+            ? renderCompanionPlacement(placement, this._.bind(this))
+            : this._('This restores the previous value.')}
+        </div>
         <div slot="actions">
-          <md-text-button autofocus @click=${this._cancelConfirmation}>
+          <md-text-button
+            autofocus
+            ?disabled=${this._busy}
+            @click=${this._cancelConfirmation}
+          >
             ${this._('Cancel')}
           </md-text-button>
-          <md-text-button @click=${this._confirmReverse}>
-            ${this._(labels[this._confirmation])}
+          <md-text-button ?disabled=${this._busy} @click=${this._confirmAction}>
+            ${this._(labels[action])}
           </md-text-button>
         </div>
       </md-dialog>
@@ -197,25 +233,42 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
   }
   /* eslint-enable lit-a11y/no-autofocus */
 
-  async _cancelConfirmation() {
-    const action = this._confirmation
+  async _cancelConfirmation(event) {
+    if (this._busy) {
+      event.preventDefault()
+      return
+    }
+    const action = this._placement ? 'accept' : this._confirmation
+    this._placement = null
     this._confirmation = ''
     await this.updateComplete
     this.renderRoot.querySelector(`[data-action="${action}"]`)?.focus()
   }
 
-  _confirmReverse() {
+  _confirmAction() {
+    if (this._busy) return
+    if (this._placement) {
+      if (this._placement.revision === this.item.revision)
+        this._act('accept', {placement_token: this._placement.placement.token})
+      return
+    }
     const action = this._confirmation
-    if (!action || this._busy) return
+    if (!action) return
     this._confirmation = ''
     this._act(action)
   }
 
   async _choose(action) {
-    if (this._busy || this._prompt || this._confirmation) return
+    if (this._busy || this._prompt || this._confirmation || this._placement)
+      return
     this._error = ''
     if (action === 'reverse' || action === 'undo') {
       this._confirmation = action
+    } else if (action === 'accept' && this.parentPlacement) {
+      this._placement = {
+        placement: this.parentPlacement,
+        revision: this.item.revision,
+      }
     } else if (prompts[action]) {
       this._prompt = action
       await this.updateComplete
@@ -251,16 +304,19 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
 
   async _act(action, fields) {
     const previous = this.item
+    const {auth} = this.appState
+    const session = auth?.session
+    const isCurrent = () =>
+      this.item?.id === previous.id &&
+      auth === this.appState.auth &&
+      session === auth?.session
     this._busy = true
     this._error = ''
     try {
-      const {item} = await companionAction(
-        this.appState.auth,
-        previous,
-        action,
-        fields
-      )
+      const {item} = await companionAction(auth, previous, action, fields)
+      if (!isCurrent()) return
       this._prompt = ''
+      this._placement = null
       if (
         ['accept', 'agree', 'reverse', 'undo'].includes(action) &&
         previous.state !== item.state &&
@@ -268,15 +324,17 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       ) {
         fireEvent(window, 'db:changed')
       }
-      if (this.item?.id === previous.id) {
-        fireEvent(this, 'companion:item-updated', {item})
-      }
+      fireEvent(this, 'companion:item-updated', {item})
     } catch (error) {
-      if (this.item?.id !== previous.id) return
+      if (!isCurrent()) return
+      const placement = action === 'accept' && companionPlacement(error)
+      this._placement = placement
+        ? {placement, revision: error.item?.revision ?? previous.revision}
+        : null
       if (error.status === 409 && error.item) {
         this._prompt = ''
         fireEvent(this, 'companion:item-conflict', {item: error.item})
-      } else {
+      } else if (!placement) {
         this._error = companionErrorMessage(error, this._.bind(this))
       }
     } finally {

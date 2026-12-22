@@ -157,7 +157,13 @@ it('explains email sign-in if automatic sign-in fails after redemption', async (
 
 function tokenFor(sub, tree = 'synthetic-tree', revision = 1) {
   return `fixture.${btoa(
-    JSON.stringify({sub, tree, exp: 9999999999, revision})
+    JSON.stringify({
+      sub,
+      tree,
+      exp: 9999999999,
+      revision,
+      permissions: ['EditOwnUser', 'ViewPrivate'],
+    })
   )}.fixture`
 }
 
@@ -186,6 +192,7 @@ it.each(['same account', 'different account', 'different tree', 'sign-out'])(
     localStorage.setItem('access_token', tokenFor(subject))
     localStorage.setItem('refresh_token', 'synthetic-old-refresh')
     const app = document.createElement('synthetic-suggestion-app')
+    app.setPermissions()
     document.body.append(app)
     await app.updateComplete
     const suggestion = () =>

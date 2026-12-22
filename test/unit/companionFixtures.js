@@ -1,7 +1,7 @@
 export const appState = {
   auth: {getValidAccessToken: async () => 'synthetic-token'},
   i18n: {strings: {}, lang: 'en'},
-  permissions: {canEdit: false},
+  permissions: {canEdit: false, canViewPrivate: true},
   settings: {},
 }
 

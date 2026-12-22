@@ -4,7 +4,12 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
 import {companionRequest} from '../companionApi.js'
-import {renderCompanionState} from '../companionDisplay.js'
+import {
+  companionPlacement,
+  parentRoles,
+  renderCompanionPlacement,
+  renderCompanionState,
+} from '../companionDisplay.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {fireEvent, objectDescription} from '../util.js'
 import '../components/GrampsjsFormSelectObject.js'
@@ -49,6 +54,19 @@ class GrampsjsViewIdentity extends GrampsjsView {
           margin-block: 20px;
         }
 
+        fieldset {
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 4px;
+        }
+
+        fieldset label {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          min-height: 44px;
+          margin-inline-end: 16px;
+        }
+
         grampsjs-form-select-object {
           --md-outlined-button-container-height: 44px;
           --md-filled-text-field-input-text-size: 16px;
@@ -61,6 +79,8 @@ class GrampsjsViewIdentity extends GrampsjsView {
     return {
       _matchedPerson: {state: true},
       _relative: {state: true},
+      _relation: {state: true},
+      _placement: {state: true},
       _busy: {state: true},
       _submitted: {state: true},
       _submitError: {state: true},
@@ -198,7 +218,11 @@ class GrampsjsViewIdentity extends GrampsjsView {
         <h2 id="write-in-heading">
           ${this._('Connect yourself to a relative')}
         </h2>
-        <form @submit=${this._writeIn} @keydown=${this._handleFormKeydown}>
+        <form
+          @submit=${this._writeIn}
+          @input=${this._clearPlacement}
+          @keydown=${this._handleFormKeydown}
+        >
           <div class="fields">
             <div>
               <grampsjs-form-select-object
@@ -208,6 +232,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
                 ?disabled=${this._busy}
                 @select-object:changed=${({detail}) => {
                   this._relative = detail.objects[0]?.object
+                  this._clearPlacement()
                   this._submitError = ''
                 }}
               ></grampsjs-form-select-object>
@@ -222,6 +247,10 @@ class GrampsjsViewIdentity extends GrampsjsView {
                 name="relation"
                 required
                 ?disabled=${this._busy}
+                @change=${event => {
+                  this._relation = event.currentTarget.value
+                  this._clearPlacement()
+                }}
               >
                 <option value="">${this._('Choose your relationship')}</option>
                 ${Object.entries(relations).map(
@@ -231,6 +260,23 @@ class GrampsjsViewIdentity extends GrampsjsView {
                 )}
               </select>
             </div>
+            ${this._relation === 'parent'
+              ? html`<fieldset>
+                  <legend>${this._('Parent')}</legend>
+                  ${Object.entries(parentRoles).map(
+                    ([role, label]) => html`<label>
+                      <input
+                        type="radio"
+                        name="role"
+                        value=${role}
+                        required
+                        ?disabled=${this._busy}
+                      />
+                      ${this._(label)}
+                    </label>`
+                  )}
+                </fieldset>`
+              : ''}
             <div class="field">
               <label for="name">${this._('Your name')}</label>
               <input
@@ -259,13 +305,34 @@ class GrampsjsViewIdentity extends GrampsjsView {
               <input id="source" name="source" ?disabled=${this._busy} />
             </div>
           </div>
+          ${this._placement
+            ? html`<p id="shared-family" role="status">
+                ${renderCompanionPlacement(
+                  this._placement.placement,
+                  this._.bind(this)
+                )}
+              </p>`
+            : ''}
           <div class="actions">
-            <md-filled-button
-              type="submit"
-              ?disabled=${this._busy || !this._relative}
-            >
-              ${this._('Submit')}
-            </md-filled-button>
+            ${this._placement
+              ? html`<md-filled-button
+                    id="confirm-family"
+                    aria-describedby="shared-family"
+                    ?disabled=${this._busy}
+                    @click=${this._confirmFamily}
+                    >${this._('Yes, send suggestion')}</md-filled-button
+                  >
+                  <md-text-button
+                    ?disabled=${this._busy}
+                    @click=${this._clearPlacement}
+                    >${this._('Cancel')}</md-text-button
+                  >`
+              : html`<md-filled-button
+                  type="submit"
+                  ?disabled=${this._busy || !this._relative}
+                >
+                  ${this._('Submit')}
+                </md-filled-button>`}
           </div>
         </form>
       </section>
@@ -289,7 +356,27 @@ class GrampsjsViewIdentity extends GrampsjsView {
 
   _writeIn(event) {
     event.preventDefault()
-    const {relation, name, born, source} = event.currentTarget.elements
+    if (this._placement) return
+    const body = this._writeInBody(event.currentTarget)
+    if (body) this._submit('write-in', body)
+  }
+
+  _clearPlacement() {
+    this._placement = null
+  }
+
+  _confirmFamily(event) {
+    const body = this._writeInBody(event.currentTarget.closest('form'))
+    const {draft, placement} = this._placement
+    if (draft !== JSON.stringify(body)) {
+      this._clearPlacement()
+      return
+    }
+    this._submit('write-in', body, placement.token)
+  }
+
+  _writeInBody(form) {
+    const {relation, name, born, source, role} = form.elements
     if (
       !this._relative?.handle ||
       !Object.hasOwn(relations, relation.value) ||
@@ -298,35 +385,40 @@ class GrampsjsViewIdentity extends GrampsjsView {
       this._submitError = this._(
         'Choose a relative and relationship, then enter your name.'
       )
-      return
+      return null
     }
+    if (relation.value === 'parent' && !Object.hasOwn(parentRoles, role?.value))
+      return null
     const evidence = source.value.trim()
-    this._submit('write-in', {
+    return {
       person: this._relative.handle,
       relation: relation.value,
       name: name.value.trim(),
+      ...(relation.value === 'parent' ? {role: role.value} : {}),
       ...(born.value ? {born: born.valueAsNumber} : {}),
       ...(evidence ? {source: evidence} : {}),
-    })
+    }
   }
 
-  async _submit(action, body) {
+  async _submit(action, body, placementToken) {
     if (this._busy || this._submitted) return
     this._busy = true
     this._submitError = ''
     const {auth} = this.appState
     const account = auth.claims?.sub
+    const isCurrent = () =>
+      this.isConnected &&
+      auth === this.appState.auth &&
+      account === auth.claims?.sub
     try {
       const result = await companionRequest(auth, `/me/identity/${action}`, {
         method: 'POST',
-        body,
+        body: placementToken
+          ? {...body, placement_token: placementToken}
+          : body,
       })
-      if (
-        !this.isConnected ||
-        auth !== this.appState.auth ||
-        account !== auth.claims?.sub
-      )
-        return
+      if (!isCurrent()) return
+      this._clearPlacement()
       let detail
       if (action === 'claim') {
         detail = {claim: result.claim}
@@ -341,12 +433,23 @@ class GrampsjsViewIdentity extends GrampsjsView {
       await this.updateComplete
       this.renderRoot.querySelector('h1')?.focus()
     } catch (error) {
-      this._submitError =
-        error.status === 422 && error.message
-          ? error.message
-          : this._('Could not submit your match. Try again.')
+      if (!isCurrent()) return
+      const placement = body.relation === 'parent' && companionPlacement(error)
+      if (placement) {
+        this._placement = {draft: JSON.stringify(body), placement}
+      } else {
+        if ([409, 422].includes(error.status)) this._clearPlacement()
+        this._submitError =
+          error.status === 422 && error.message
+            ? error.message
+            : this._('Could not submit your match. Try again.')
+      }
     } finally {
       this._busy = false
+    }
+    if (this._placement) {
+      await this.updateComplete
+      this.renderRoot.querySelector('#confirm-family')?.focus()
     }
   }
 

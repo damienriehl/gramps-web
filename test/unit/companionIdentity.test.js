@@ -470,3 +470,101 @@ it('confirms the applicant and person shown in the review queue', async () => {
     })
   })
 })
+
+it('keeps the parent role, birth year and source through first-sign-in family confirmation', async () => {
+  const placement = {
+    family: 'Fparent',
+    slot: 'father',
+    children: ['Aster Finch', 'Lark Finch'],
+    token: 'synthetic-write-in-placement-1',
+  }
+  const fresh = {
+    ...placement,
+    children: [...placement.children, 'Cedar Finch'],
+    token: 'synthetic-write-in-placement-2',
+  }
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      reply({error: 'invalid_input', placement}, 422)
+    )
+    .mockImplementationOnce(() =>
+      reply({error: 'conflict', placement: fresh}, 409)
+    )
+    .mockImplementationOnce(() => reply({item: item({kind: 'parent'})}, 201))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, identity},
+  })
+  await view.updateComplete
+  const root = view.renderRoot
+  const form = root.querySelector('form')
+  form.querySelector('grampsjs-form-select-object').dispatchEvent(
+    new CustomEvent('select-object:changed', {
+      detail: {objects: [searchResult]},
+    })
+  )
+  form.elements.relation.value = 'parent'
+  form.elements.relation.dispatchEvent(new Event('change', {bubbles: true}))
+  await view.updateComplete
+  expect(
+    [...form.querySelectorAll('[name=role]')].map(input => input.value)
+  ).toEqual(['father', 'mother'])
+  form.querySelector('[value=father]').click()
+  form.elements.name.value = 'Reed Finch'
+  form.elements.born.value = '1930'
+  form.elements.source.value = '  Synthetic register  '
+  form.requestSubmit()
+  await vi.waitFor(() => {
+    expect(root.querySelector('#shared-family')?.textContent).toContain(
+      'Aster Finch, Lark Finch'
+    )
+  })
+  root.querySelector('#confirm-family').click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('#shared-family')?.textContent).toContain(
+      'Cedar Finch'
+    )
+  )
+  expect(fetch).toHaveBeenCalledTimes(2)
+  root.querySelector('#confirm-family').click()
+  await vi.waitFor(() =>
+    expect(root.textContent).toContain('It is waiting for confirmation')
+  )
+  const body = {
+    person: 'P1',
+    relation: 'parent',
+    role: 'father',
+    name: 'Reed Finch',
+    born: 1930,
+    source: 'Synthetic register',
+  }
+  expect(
+    fetch.mock.calls.map(([url, options]) => [url, JSON.parse(options.body)])
+  ).toEqual(
+    [
+      body,
+      {...body, placement_token: placement.token},
+      {...body, placement_token: fresh.token},
+    ].map(payload => ['/companion/api/me/identity/write-in', payload])
+  )
+})
+
+it('sends the spouse birth year and optional source together', async () => {
+  const fetch = vi.fn(() => reply({item: item()}, 201))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, identity},
+  })
+  await view.updateComplete
+  view.renderRoot.querySelector('[name=source]').value = 'Synthetic register'
+  await submitWriteIn(view, 'spouse', '1930')
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
+    relation: 'spouse',
+    born: 1930,
+    source: 'Synthetic register',
+  })
+})

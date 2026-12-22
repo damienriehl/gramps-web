@@ -38,6 +38,36 @@ export const isOpenCompanionState = state =>
 
 export const companionKind = kind => kinds[kind] ?? 'Change'
 
+export const parentRoles = {father: 'Father', mother: 'Mother'}
+
+export function companionPlacement(error) {
+  const {placement} = error
+  if (
+    [409, 422].includes(error.status) &&
+    placement?.token &&
+    placement.family &&
+    Object.hasOwn(parentRoles, placement.slot)
+  ) {
+    return placement
+  }
+  return null
+}
+
+export function renderCompanionPlacement(placement, translate) {
+  const names = placement.children?.filter(Boolean).join(', ')
+  const question = names
+    ? translate(
+        'This person has brothers or sisters recorded: {names}. Is this also their parent?'
+      ).replace('{names}', () => names)
+    : translate(
+        'This person has brothers or sisters recorded. Is this also their parent?'
+      )
+  return html`${translate(parentRoles[placement.slot])}<br />${question}`
+}
+
+export const canSuggestCompanionChange = ({auth, permissions}) =>
+  !!auth && !!permissions?.canViewPrivate && !permissions.canEdit
+
 export function companionAuthorName(author, translate) {
   const name = author?.display_name
   return (typeof name === 'string' && name.trim()) || translate('A relative')

@@ -261,6 +261,7 @@ class GrampsjsViewReview extends GrampsjsView {
       .hideHeading=${true}
       @companion:item-updated=${this._loadQueue}
       @companion:item-conflict=${this._loadQueue}
+      @companion:discussion-changed=${this._loadQueue}
     ></grampsjs-companion-item>`
   }
 

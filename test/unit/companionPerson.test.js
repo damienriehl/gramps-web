@@ -22,7 +22,7 @@ const person = {
 const personState = canEdit => ({
   ...appState,
   settings: {},
-  permissions: {canEdit},
+  permissions: {canEdit, canViewPrivate: true},
   path: {page: 'person', pageId: 'I1'},
   apiGet: vi.fn(async () => ({data: [person]})),
 })
@@ -32,11 +32,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function openPerson(canEdit = false) {
+async function openPerson(canEdit = false, state = personState(canEdit)) {
   const view = mount('grampsjs-view-person', {
     active: true,
     grampsId: 'I1',
-    appState: personState(canEdit),
+    appState: state,
   })
   await vi.waitFor(() =>
     expect(
@@ -514,36 +514,66 @@ test.each([
   }
 )
 
-test('asks about siblings only after the server asks and confirms with the main family', async () => {
-  const placement =
-    'This family has other children. Choose the family only if this parent applies to every child.'
+test('asks about siblings only after the server asks and confirms the exact placement token', async () => {
+  const placement = {
+    family: 'Fparent',
+    slot: 'father',
+    children: ['Aster Finch', 'Lark Finch'],
+    token: 'placement-one',
+  }
+  const fresh = {
+    ...placement,
+    children: [...placement.children, 'Reed Finch'],
+    token: 'placement-two',
+  }
   const fetch = vi.fn((url, {body}) => {
     if (!url.endsWith('/validate'))
       return reply({item: item({kind: 'parent'}), applied: false}, 201)
-    return JSON.parse(body).family
-      ? reply({kind: 'parent', source: 'ready', would_apply: false})
-      : reply({error: 'invalid_input', field: 'value', message: placement}, 422)
+    const {placement_token: token} = JSON.parse(body)
+    if (token === fresh.token)
+      return reply({kind: 'parent', source: 'ready', would_apply: false})
+    return reply(
+      {
+        error: 'invalid_input',
+        field: 'value',
+        placement: token ? fresh : placement,
+      },
+      token ? 409 : 422
+    )
   })
   vi.stubGlobal('fetch', fetch)
   const {suggest, root} = await openParentForm()
   root.querySelector('[data-parent-role=father]').click()
   await suggest.updateComplete
+  expect(root.querySelector('#shared-family')).toBeNull()
   submit(root, {newPerson: 'Finch Senior', source: 'Birth register'})
   await vi.waitFor(() =>
     expect(root.querySelector('#shared-family')?.textContent).toContain(
-      'This person has brothers or sisters recorded. Is this also their parent?'
+      'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
     )
   )
   expect(fetch).toHaveBeenCalledOnce()
+  expect(root.querySelector('#shared-family').textContent).toContain('Father')
   expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
   root.querySelector('#confirm-family').click()
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  await vi.waitFor(() =>
+    expect(root.querySelector('#shared-family')?.textContent).toContain(
+      'Reed Finch'
+    )
+  )
+  expect(fetch).toHaveBeenCalledTimes(2)
+  root.querySelector('#confirm-family').click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
   expect(
-    fetch.mock.calls.map(([url, {body}]) => [url, JSON.parse(body).family])
+    fetch.mock.calls.map(([url, {body}]) => [
+      url,
+      JSON.parse(body).placement_token,
+    ])
   ).toEqual([
     ['/companion/api/items/validate', undefined],
-    ['/companion/api/items/validate', 'Fparent'],
-    ['/companion/api/items', 'Fparent'],
+    ['/companion/api/items/validate', placement.token],
+    ['/companion/api/items/validate', fresh.token],
+    ['/companion/api/items', fresh.token],
   ])
 })
 
@@ -609,6 +639,7 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
       : url.endsWith('/items/synthetic')
       ? reply({
           item: proposal,
+          discussion: {can_post: true, can_edit: false, can_resolve: false},
           disagreements: [
             {
               id: 1,
@@ -653,4 +684,111 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
   expect(actions.renderRoot.querySelector('[data-action=agree]').disabled).toBe(
     false
   )
+})
+
+test.each([
+  ['correction', 'birth.date', 'birth'],
+  ['marriage', 'spouse', 'marriage'],
+])(
+  'keeps an unsent disagreement after the second agreement applies a %s',
+  async (kind, field, fact) => {
+    const proposal = item({
+      kind,
+      field,
+      actions: ['agree'],
+      open_disagreements: 0,
+    })
+    const applied = {...proposal, state: 'applied', actions: []}
+    let finished = false
+    const fetch = vi.fn((url, {method}) => {
+      if (url.endsWith('/people/P1/items'))
+        return reply({items: finished ? [] : [proposal]})
+      if (url.endsWith('/items/synthetic'))
+        return reply({
+          item: finished ? applied : proposal,
+          disagreements: [],
+          discussion: {can_post: true, can_edit: true, can_resolve: false},
+        })
+      if (url.endsWith('/agree') && method === 'POST') {
+        finished = true
+        return reply({item: applied})
+      }
+      return reply({claims: []})
+    })
+    vi.stubGlobal('fetch', fetch)
+    const relative = {
+      ...person,
+      family_list: [],
+      profile: {...person.profile, families: []},
+    }
+    const {view, root} = await openPerson(false, {
+      ...personState(false),
+      apiGet: vi.fn(async () => ({
+        data: [kind === 'marriage' && !finished ? relative : person],
+      })),
+    })
+    const actions = () =>
+      root
+        .querySelector(`[data-fact=${fact}]`)
+        ?.renderRoot.querySelector('grampsjs-companion-actions')
+    const discussion = () =>
+      actions()?.renderRoot.querySelector('grampsjs-companion-disagreements')
+        ?.renderRoot
+    await vi.waitFor(() =>
+      expect(discussion()?.querySelector('#disagree')).toBeTruthy()
+    )
+    discussion().querySelector('#disagree').click()
+    await vi.waitFor(() =>
+      expect(discussion().querySelector('textarea')).toBeTruthy()
+    )
+    const textarea = discussion().querySelector('textarea')
+    textarea.value = 'Check the earlier register.'
+    textarea.dispatchEvent(new Event('input', {bubbles: true}))
+
+    const agree = actions().renderRoot.querySelector('[data-action=agree]')
+    expect(agree.disabled).toBe(false)
+    agree.click()
+    await vi.waitFor(() => {
+      expect(finished).toBe(true)
+      expect(view._data.family_list).toEqual(['F1'])
+      expect(
+        Boolean(actions()?.renderRoot.querySelector('[data-action=agree]'))
+      ).toBe(false)
+      expect(discussion()?.querySelector('textarea')?.value).toBe(
+        'Check the earlier register.'
+      )
+    })
+    view._companionItems.sync('P1', view.appState.auth, true)
+    await vi.waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(([url]) => url.endsWith('/people/P1/items'))
+      ).toHaveLength(2)
+    )
+    await view.updateComplete
+    expect(discussion()?.querySelector('textarea')?.value).toBe(
+      'Check the earlier register.'
+    )
+    discussion().querySelector('[data-comment-action=cancel]').click()
+    await vi.waitFor(() => expect(actions()).toBeNull())
+  }
+)
+
+test('keeps both suggestion entry points off the Guest person page and standalone form', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({items: [], claims: []}))
+  )
+  const guest = {
+    ...personState(false),
+    permissions: {canEdit: false, canViewPrivate: false},
+  }
+  const {root} = await openPerson(false, guest)
+  expect(root.querySelector('grampsjs-companion-suggest')).toBeNull()
+  const standalone = mount('grampsjs-companion-suggest', {
+    appState: guest,
+    person,
+  })
+  await standalone.updateComplete
+  expect(standalone.renderRoot.querySelector('#suggest')).toBeNull()
+  expect(standalone.renderRoot.querySelector('[data-kind=parent]')).toBeNull()
 })

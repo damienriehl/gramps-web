@@ -10,8 +10,12 @@ import '@material/web/textfield/outlined-text-field.js'
 
 import {CompanionError, companionRequest} from '../companionApi.js'
 import {
+  canSuggestCompanionChange,
   companionErrorMessage,
+  companionPlacement,
   companionStyles,
+  parentRoles,
+  renderCompanionPlacement,
   renderCompanionState,
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
@@ -27,9 +31,6 @@ const kindLabels = {
   correction: 'Correction',
   parent: 'Add a parent',
 }
-const parentRoles = {father: 'Father', mother: 'Mother'}
-const sharedFamilyReason =
-  'This family has other children. Choose the family only if this parent applies to every child.'
 const factLabels = {birth: 'Birth', death: 'Death', marriage: 'Marriage'}
 
 class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
@@ -132,7 +133,8 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
-    if (!this.person?.handle || this.appState.permissions?.canEdit) return ''
+    if (!this.person?.handle || !canSuggestCompanionChange(this.appState))
+      return ''
     return html`
       <md-filled-button
         id="suggest"
@@ -202,8 +204,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
         ${this._placement
           ? html`<p id="shared-family" role="status">
-              ${this._(
-                'This person has brothers or sisters recorded. Is this also their parent?'
+              ${renderCompanionPlacement(
+                this._placement.placement,
+                this._.bind(this)
               )}
             </p>`
           : ''}
@@ -498,12 +501,12 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _confirmFamily(event) {
     const body = this._payload(event.currentTarget.closest('form'))
-    const {draft, family} = this._placement
+    const {draft, placement} = this._placement
     if (draft !== JSON.stringify(body)) {
       this._clearPlacement()
       return
     }
-    this._send({...body, family})
+    this._send(body, placement.token)
   }
 
   _payload(form) {
@@ -596,8 +599,8 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     if (!this._placement) this._send(this._payload(event.currentTarget))
   }
 
-  async _send(body) {
-    if (this._busy || this.appState.permissions.canEdit) return
+  async _send(body, placementToken) {
+    if (this._busy || !canSuggestCompanionChange(this.appState)) return
     if (!body) {
       this._error = this._(
         'Complete the required fields, including how you know.'
@@ -608,15 +611,21 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
     const {auth} = this.appState
     const session = auth.session
+    const payload = placementToken
+      ? {...body, placement_token: placementToken}
+      : body
     try {
       if (body.kind === 'parent') {
-        await companionRequest(auth, '/items/validate', {method: 'POST', body})
+        await companionRequest(auth, '/items/validate', {
+          method: 'POST',
+          body: payload,
+        })
       }
-      const submission = await this._submissionKey(body, auth.claims)
+      const submission = await this._submissionKey(payload, auth.claims)
       auth.assertSession?.(session)
       const result = await companionRequest(auth, '/items', {
         method: 'POST',
-        body,
+        body: payload,
         idempotencyKey: submission.key,
       })
       auth.assertSession?.(session)
@@ -627,17 +636,11 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       if (this._result.applied) fireEvent(window, 'db:changed')
       this._close()
     } catch (error) {
-      const family = this.person.parent_family_list?.[0]
-      if (
-        body.kind === 'parent' &&
-        !body.family &&
-        family &&
-        error.status === 422 &&
-        error.message === sharedFamilyReason
-      ) {
-        this._placement = {draft: JSON.stringify(body), family}
+      const placement = body.kind === 'parent' && companionPlacement(error)
+      if (placement) {
+        this._placement = {draft: JSON.stringify(body), placement}
       } else {
-        if (error.status === 422) this._clearPlacement()
+        if ([409, 422].includes(error.status)) this._clearPlacement()
         this._error =
           body.kind === 'parent' && error.status === 422 && error.message
             ? error.message

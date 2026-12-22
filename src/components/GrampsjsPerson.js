@@ -17,6 +17,7 @@ import {
 } from '@mdi/js'
 import {GrampsjsObject} from './GrampsjsObject.js'
 import {buttonColorStyles} from '../SharedStyles.js'
+import {canSuggestCompanionChange} from '../companionDisplay.js'
 import {getSymbols} from '../symbols.js'
 import './GrampsjsImg.js'
 import './GrampsjsEditGender.js'
@@ -115,6 +116,7 @@ export class GrampsjsPerson extends GrampsjsObject {
       homePersonDetails: {type: Object},
       timelineData: {type: Array},
       companionItems: {attribute: false},
+      companionDraftOpen: {attribute: false},
       companionEnabled: {type: Boolean},
       companionUnavailable: {type: Boolean},
       _showFamilyEvents: {type: Boolean},
@@ -135,6 +137,18 @@ export class GrampsjsPerson extends GrampsjsObject {
     this.companionUnavailable = false
     this._showFamilyEvents = false
     this._showRelatedEvents = false
+  }
+
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (
+      !this.companionDraftOpen ||
+      (changed.has('data') && changed.get('data')?.handle !== this.data.handle)
+    ) {
+      // A vote can add the first relationship section. Keep the editor in
+      // the profile while its draft is open so the refresh cannot remount it.
+      this._companionRelationshipsInProfile = !this._hasRelationshipSection
+    }
   }
 
   renderPicture() {
@@ -218,7 +232,7 @@ export class GrampsjsPerson extends GrampsjsObject {
       ${this._renderCompanionFact('name')} ${this._renderBirth()}
       ${this._renderCompanionFact('birth')} ${this._renderDeath()}
       ${this._renderCompanionFact('death')} ${this._renderRelation()}
-      ${!this._hasRelationshipSection
+      ${this._companionRelationshipsInProfile
         ? this._renderCompanionRelationships()
         : ''}
       ${this.companionUnavailable
@@ -228,7 +242,7 @@ export class GrampsjsPerson extends GrampsjsObject {
         : ''}
       ${this.companionEnabled &&
       !this.edit &&
-      !this.appState.permissions.canEdit
+      canSuggestCompanionChange(this.appState)
         ? keyed(
             this.data.handle,
             html`<grampsjs-companion-suggest
@@ -570,7 +584,9 @@ export class GrampsjsPerson extends GrampsjsObject {
   renderSectionContent(sectionKey) {
     if (sectionKey === 'relationships') {
       return html`${super.renderSectionContent(sectionKey)}
-      ${this._renderCompanionRelationships()}`
+      ${this._companionRelationshipsInProfile
+        ? ''
+        : this._renderCompanionRelationships()}`
     }
     if (sectionKey !== 'events' || this.edit) {
       return super.renderSectionContent(sectionKey)

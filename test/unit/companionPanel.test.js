@@ -370,6 +370,7 @@ test.each([401, 403, 404, 409, 422])(
 const commentPath = '/companion/api/items/synthetic/disagreements'
 const openComment = {
   id: 7,
+  revision: 1,
   reason: 'The register shows a different year.',
   author: 'Lark Finch',
   mine: true,
@@ -381,11 +382,32 @@ async function discussionPanel(
   change,
   disagreements,
   respond,
-  canEdit = false
+  canEdit = false,
+  capabilities = disagreements && {
+    can_post:
+      !change.mine &&
+      !disagreements.some(comment => comment.mine) &&
+      ([
+        'pending',
+        'tentative',
+        'applied',
+        'validated',
+        'validated-needs-review',
+      ].includes(change.state) ||
+        !!change.parked),
+    can_edit: disagreements.some(comment => comment.mine),
+    can_resolve: canEdit && disagreements.length > 0,
+  }
 ) {
   const fetch = vi.fn((url, options) =>
     options.method === 'GET'
-      ? reply({item: change, disagreements, context: {rows: []}, checks: []})
+      ? reply({
+          item: change,
+          disagreements,
+          discussion: capabilities,
+          context: {rows: []},
+          checks: [],
+        })
       : respond(url, options)
   )
   vi.stubGlobal('fetch', fetch)
@@ -548,7 +570,10 @@ test.each(['The registry was checked.', ''])(
       ([, options]) => options.method === 'POST'
     )
     expect(url).toBe(`${commentPath}/7/resolve`)
-    expect(JSON.parse(body)).toEqual(note ? {note} : {})
+    expect(JSON.parse(body)).toEqual({
+      revision: openComment.revision,
+      ...(note ? {note} : {}),
+    })
     const details = root.querySelector('details')
     expect(details.open).toBe(false)
     expect(details.querySelector('summary').textContent).toContain('Resolved')
@@ -613,3 +638,190 @@ test.each([
     if (guest) expect(discussion).toBeNull()
   }
 )
+
+test('requires a fresh admin confirmation when a third child joins the shared family', async () => {
+  const first = item({kind: 'parent', actions: ['accept'], revision: 1})
+  const second = {...first, revision: 2, conflict: true}
+  const placement = {
+    family: 'Fparent',
+    slot: 'mother',
+    children: ['Aster Finch', 'Lark Finch'],
+    token: 'synthetic-admin-placement-1',
+  }
+  const fresh = {
+    ...placement,
+    children: [...placement.children, 'Reed Finch'],
+    token: 'synthetic-admin-placement-2',
+  }
+  let current = first
+  const fetch = vi.fn((_url, {method, body}) => {
+    if (method === 'GET')
+      return reply({item: current, context: {rows: []}, checks: []})
+    const {placement_token: token} = JSON.parse(body)
+    if (!token) return reply({error: 'invalid_input', placement}, 422)
+    if (token === placement.token) {
+      current = second
+      return reply({error: 'conflict', item: second, placement: fresh}, 409)
+    }
+    current = {...second, state: 'applied', actions: []}
+    return reply({item: current})
+  })
+  vi.stubGlobal('fetch', fetch)
+  const panel = mount('grampsjs-companion-item', {itemId: first.id})
+  const root = () =>
+    panel.renderRoot.querySelector('grampsjs-companion-actions')?.renderRoot
+  await vi.waitFor(() =>
+    expect(root()?.querySelector('[data-action=accept]')).toBeTruthy()
+  )
+  root().querySelector('[data-action=accept]').click()
+  await vi.waitFor(() => {
+    expect(root().querySelector('md-dialog')?.textContent).toContain(
+      'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
+    )
+    expect(root().querySelector('md-dialog').textContent).toContain('Mother')
+  })
+  root().querySelector('md-dialog [slot=actions] :last-child').click()
+  await vi.waitFor(() =>
+    expect(root().querySelector('md-dialog')?.textContent).toContain(
+      'Reed Finch'
+    )
+  )
+  const posts = () =>
+    fetch.mock.calls
+      .filter(([, {method}]) => method === 'POST')
+      .map(([, {body}]) => JSON.parse(body))
+  expect(posts()).toEqual([
+    {revision: 1},
+    {revision: 1, placement_token: placement.token},
+  ])
+  root().querySelector('md-dialog [slot=actions] :last-child').click()
+  await vi.waitFor(() =>
+    expect(panel.renderRoot.querySelector('[data-state=applied]')).toBeTruthy()
+  )
+  expect(posts().at(-1)).toEqual({revision: 2, placement_token: fresh.token})
+})
+
+test('compares the displayed disagreement revision and keeps the note for explicit re-review', async () => {
+  const original = {...openComment, revision: 1, mine: false}
+  const edited = {
+    ...original,
+    revision: 2,
+    reason: 'The second register gives a different date.',
+  }
+  const respond = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      reply({error: 'conflict', disagreement: edited}, 409)
+    )
+    .mockImplementationOnce(() =>
+      reply({disagreement: {...edited, state: 'resolved'}})
+    )
+  const {discussion} = await discussionPanel(
+    item({state: 'applied', open_disagreements: 1}),
+    [original],
+    respond,
+    true,
+    {can_post: true, can_edit: true, can_resolve: true}
+  )
+  const root = discussion.renderRoot
+  root.querySelector('[data-comment-action=resolve]').click()
+  await discussion.updateComplete
+  expect(root.querySelector('blockquote').textContent).toBe(original.reason)
+  submitComment(root, 'Check the primary register.')
+  await vi.waitFor(() => {
+    expect(root.querySelector('blockquote')?.textContent).toBe(edited.reason)
+    expect(root.querySelector('[role=alert]')?.textContent).toContain(
+      'Review the updated reason'
+    )
+  })
+  expect(respond).toHaveBeenCalledOnce()
+  expect(JSON.parse(respond.mock.calls[0][1].body)).toEqual({
+    revision: 1,
+    note: 'Check the primary register.',
+  })
+  expect(root.querySelector('textarea').value).toBe(
+    'Check the primary register.'
+  )
+  submitComment(root, root.querySelector('textarea').value)
+  await vi.waitFor(() => expect(root.querySelector('details')).toBeTruthy())
+  expect(JSON.parse(respond.mock.calls[1][1].body)).toEqual({
+    revision: 2,
+    note: 'Check the primary register.',
+  })
+})
+
+test.each([
+  [
+    'validated-needs-review',
+    {can_post: true, can_edit: true, can_resolve: false},
+    false,
+    true,
+    false,
+  ],
+  [
+    'parked',
+    {can_post: false, can_edit: true, can_resolve: false},
+    false,
+    true,
+    false,
+  ],
+  [
+    'rejected',
+    {can_post: false, can_edit: false, can_resolve: true},
+    true,
+    false,
+    true,
+  ],
+])(
+  'uses the server’s independent discussion capabilities in %s',
+  async (state, capabilities, canEdit, edit, resolve) => {
+    const {discussion} = await discussionPanel(
+      item({state, open_disagreements: 1}),
+      [openComment],
+      vi.fn(),
+      canEdit,
+      capabilities
+    )
+    const root = discussion.renderRoot
+    expect(Boolean(root.querySelector('#disagree'))).toBe(capabilities.can_post)
+    expect(Boolean(root.querySelector('[data-comment-action=edit]'))).toBe(edit)
+    expect(Boolean(root.querySelector('[data-comment-action=resolve]'))).toBe(
+      resolve
+    )
+  }
+)
+
+test('shows the shared-family question before posting an admin decision when detail has placement without child names', async () => {
+  const change = item({kind: 'parent', actions: ['accept']})
+  const placement = {
+    family: 'Fparent',
+    slot: 'father',
+    children: [''],
+    token: 'synthetic-detail-placement',
+  }
+  const fetch = vi.fn((_url, {method}) =>
+    method === 'GET'
+      ? reply({item: change, placement, context: {rows: []}, checks: []})
+      : reply({item: {...change, state: 'applied', actions: []}})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const panel = mount('grampsjs-companion-item', {itemId: change.id})
+  const root = () =>
+    panel.renderRoot.querySelector('grampsjs-companion-actions')?.renderRoot
+  await vi.waitFor(() =>
+    expect(root()?.querySelector('[data-action=accept]')).toBeTruthy()
+  )
+  root().querySelector('[data-action=accept]').click()
+  await vi.waitFor(() =>
+    expect(root().querySelector('md-dialog')?.textContent).toContain(
+      'This person has brothers or sisters recorded. Is this also their parent?'
+    )
+  )
+  expect(fetch).toHaveBeenCalledOnce()
+  root().querySelector('md-dialog [slot=actions] :last-child').click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+    revision: change.revision,
+    placement_token: placement.token,
+  })
+})

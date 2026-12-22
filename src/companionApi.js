@@ -8,11 +8,16 @@ import {
 // The companion is served on the frontend origin and uses the app's current
 // access token, including the Auth instance's refresh and tree checks.
 export class CompanionError extends Error {
-  constructor(status, {error, message, item, field, retryRequired} = {}) {
+  constructor(
+    status,
+    {error, message, item, disagreement, placement, field, retryRequired} = {}
+  ) {
     super(message)
     this.status = status
     this.code = error
     this.item = item
+    this.disagreement = disagreement
+    this.placement = placement
     this.field = field
     this.retryRequired = retryRequired
   }

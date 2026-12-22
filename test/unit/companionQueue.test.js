@@ -303,3 +303,70 @@ test('hides review navigation and makes no direct queue request for a non-editor
   await menu.updateComplete
   expect(menu.shadowRoot.querySelector('a[href="/review"]')).toBeTruthy()
 })
+
+test('refreshes the inbox after resolving its last open disagreement without refreshing the tree', async () => {
+  const finished = item({state: 'applied', open_disagreements: 1})
+  const comment = {
+    id: 7,
+    revision: 1,
+    reason: 'Check the register.',
+    state: 'open',
+    created_at: '2026-12-18T18:00:00Z',
+  }
+  let resolved = false
+  const fetch = vi.fn((url, {method}) => {
+    if (url.endsWith('/me')) return reply({role: 3})
+    if (url.includes('/queue?'))
+      return reply({
+        counts: {relatives: resolved ? 0 : 1},
+        items: resolved ? [] : [finished],
+      })
+    if (method === 'POST') {
+      resolved = true
+      return reply({disagreement: {...comment, state: 'resolved'}})
+    }
+    return reply({
+      item: finished,
+      disagreements: [comment],
+      discussion: {can_post: true, can_edit: true, can_resolve: true},
+    })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const dbChanged = vi.fn()
+  window.addEventListener('db:changed', dbChanged)
+  try {
+    const view = mount('grampsjs-view-review', {
+      active: true,
+      appState: reviewer,
+    })
+    const row = () => view.renderRoot.querySelector('.queue-row')
+    await vi.waitFor(() => expect(row()).toBeTruthy())
+    row().click()
+    const discussion = () =>
+      view.renderRoot
+        .querySelector('grampsjs-companion-item')
+        ?.renderRoot.querySelector('grampsjs-companion-actions')
+        ?.renderRoot.querySelector('grampsjs-companion-disagreements')
+        ?.renderRoot
+    await vi.waitFor(() =>
+      expect(
+        discussion()?.querySelector('[data-comment-action=resolve]')
+      ).toBeTruthy()
+    )
+    discussion().querySelector('[data-comment-action=resolve]').click()
+    await vi.waitFor(() =>
+      expect(discussion().querySelector('form')).toBeTruthy()
+    )
+    discussion().querySelector('form').requestSubmit()
+    await vi.waitFor(() => {
+      expect(resolved).toBe(true)
+      expect(row()).toBeNull()
+      expect(
+        view.renderRoot.querySelector('[data-view=relatives]').textContent
+      ).toContain('Relatives (0)')
+    })
+    expect(dbChanged).not.toHaveBeenCalled()
+  } finally {
+    window.removeEventListener('db:changed', dbChanged)
+  }
+})

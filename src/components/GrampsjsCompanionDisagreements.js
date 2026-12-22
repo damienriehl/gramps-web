@@ -7,20 +7,15 @@ import '@material/web/button/text-button.js'
 import {companionItemPath, companionRequest} from '../companionApi.js'
 import {companionErrorMessage, companionStyles} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-
-const commentableStates = new Set([
-  'pending',
-  'tentative',
-  'parked',
-  'applied',
-  'validated',
-])
+import {fireEvent} from '../util.js'
 
 class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       item: {attribute: false},
       disagreements: {attribute: false},
+      capabilities: {attribute: false},
+      _capabilities: {state: true},
       _comments: {state: true},
       _show: {state: true},
       _form: {state: true},
@@ -97,10 +92,6 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     ]
   }
 
-  get _canComment() {
-    return !this.item.mine && commentableStates.has(this.item.state)
-  }
-
   willUpdate(changed) {
     if (
       (changed.has('item') && changed.get('item')?.id !== this.item.id) ||
@@ -108,8 +99,12 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
         changed.get('appState')?.auth !== this.appState.auth)
     ) {
       this._comments = undefined
+      this._capabilities = undefined
+      this._detailKey = null
+      this._refreshCapabilities = false
       this._show = false
       this._form = null
+      this._draftDirty = false
       this._busy = false
       this._error = ''
     }
@@ -117,6 +112,25 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     // so a concurrent agreement refresh cannot restore older comments.
     if (!this._comments && Array.isArray(this.disagreements)) {
       this._comments = this.disagreements
+    }
+    if (changed.has('capabilities') && this.capabilities) {
+      this._capabilities = this.capabilities
+    }
+  }
+
+  updated() {
+    // Person cards have a summary item. Fetch the detail to obtain the
+    // caller's controls, and refresh them after a vote or discussion write.
+    const {id, revision, state, parked} = this.item
+    const key = JSON.stringify([id, revision, state, parked])
+    if (
+      !this._busy &&
+      (this._refreshCapabilities ||
+        (!this.disagreements && key !== this._detailKey))
+    ) {
+      this._detailKey = key
+      this._refreshCapabilities = false
+      this._request()
     }
   }
 
@@ -128,10 +142,10 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const showSection =
       comments.length || this._show || this._form || this._error
     return html`
-      ${this._canComment
+      ${this._capabilities?.can_post
         ? html`<md-outlined-button
             id="disagree"
-            aria-expanded=${this._form?.mode === 'edit'}
+            aria-expanded=${this._form?.mode === 'post'}
             ?disabled=${this._busy || !!this._form}
             @click=${this._startComment}
             >${this._('Disagree')}</md-outlined-button
@@ -205,7 +219,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
 
   _renderControls(comment) {
     return html`<div class="controls">
-      ${comment.mine && this._canComment
+      ${comment.mine && this._capabilities?.can_edit
         ? html`<md-text-button
             data-comment-action="edit"
             ?disabled=${this._busy || !!this._form}
@@ -222,7 +236,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
             >${this._('Withdraw')}</md-text-button
           >`
         : ''}
-      ${this.appState.permissions?.canEdit
+      ${this._capabilities?.can_resolve
         ? html`<md-outlined-button
             data-comment-action="resolve"
             aria-describedby="reason-${comment.id}"
@@ -256,7 +270,8 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           : 'comment-help comment-limit'}
         ?required=${!resolving}
         ?disabled=${this._busy}
-        .value=${resolving ? '' : this._form.comment?.reason ?? ''}
+        .value=${this._form.mode === 'edit' ? this._form.comment.reason : ''}
+        @input=${event => this._onDraftInput(event.currentTarget.value)}
       ></textarea>
       <span id="comment-limit">${this._('Use 500 characters or fewer.')}</span>
       <div class="controls">
@@ -282,13 +297,9 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   async _startComment(event) {
     const trigger = event.currentTarget
     if (!this._comments && !(await this._request())) return
-    if (!this._canComment) return
+    if (!this._capabilities?.can_post) return
     this._show = true
-    this._openForm(
-      'edit',
-      this._comments.find(comment => comment.mine && comment.state === 'open'),
-      trigger
-    )
+    this._openForm('post', null, trigger)
   }
 
   async _openForm(mode, comment, trigger) {
@@ -301,27 +312,40 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
 
   async _cancel() {
     const {trigger} = this._form
+    this._setDraftDirty(false)
     this._form = null
     this._error = ''
     await this.updateComplete
     trigger.focus()
   }
 
+  _onDraftInput(value) {
+    const {mode, comment} = this._form
+    this._setDraftDirty(value !== (mode === 'edit' ? comment.reason : ''))
+  }
+
+  _setDraftDirty(dirty) {
+    if (dirty === !!this._draftDirty) return
+    this._draftDirty = dirty
+    fireEvent(this, 'companion:discussion-draft', {id: this.item.id, dirty})
+  }
+
   _submit(event) {
     event.preventDefault()
     if (this._busy || !this._form) return
-    const value = event.currentTarget.querySelector('textarea').value.trim()
+    const text = event.currentTarget.querySelector('textarea').value
+    this._onDraftInput(text)
+    const value = text.trim()
     if ([...value].length > 500) {
       this._error = this._('Use 500 characters or fewer.')
       return
     }
     const {mode, comment} = this._form
     if (mode === 'resolve') {
-      this._mutate(
-        `/${encodeURIComponent(comment.id)}/resolve`,
-        'POST',
-        value ? {note: value} : {}
-      )
+      this._mutate(`/${encodeURIComponent(comment.id)}/resolve`, 'POST', {
+        revision: comment.revision,
+        ...(value ? {note: value} : {}),
+      })
     } else if (value) {
       this._mutate('', 'POST', {reason: value})
     } else {
@@ -339,26 +363,47 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     if (this._busy) return false
     const {id} = this.item
     const {auth} = this.appState
+    const session = auth?.session
     const itemPath = companionItemPath(id)
     const path =
       method === 'GET' ? itemPath : `${itemPath}/disagreements${suffix}`
-    const isCurrent = () => id === this.item.id && auth === this.appState.auth
+    const isCurrent = () =>
+      id === this.item.id &&
+      auth === this.appState.auth &&
+      session === auth?.session
     this._busy = true
     this._error = ''
     try {
       const result = await companionRequest(auth, path, {method, body})
       if (!isCurrent() || !this.isConnected) return false
       if (method === 'GET') {
-        this._comments = result.disagreements ?? []
+        this._comments ??= result.disagreements ?? []
+        this._capabilities = result.discussion
       } else {
         this._updateComments(method, result?.disagreement)
         this._show = true
+        this._setDraftDirty(false)
         this._form = null
+        this._refreshCapabilities = true
+        fireEvent(this, 'companion:discussion-changed', {id})
       }
       return true
     } catch (error) {
       if (isCurrent() && this.isConnected) {
-        this._error = companionErrorMessage(error, this._.bind(this))
+        const disagreement = error.disagreement
+        if (
+          error.status === 409 &&
+          this._form?.mode === 'resolve' &&
+          disagreement?.id === this._form.comment.id
+        ) {
+          this._updateComments('POST', disagreement)
+          this._form = {...this._form, comment: disagreement}
+          this._error = this._(
+            'The comment changed. Review the updated reason before resolving it.'
+          )
+        } else {
+          this._error = companionErrorMessage(error, this._.bind(this))
+        }
       }
       return false
     } finally {
