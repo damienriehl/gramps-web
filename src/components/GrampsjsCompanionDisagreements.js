@@ -1,4 +1,4 @@
-import {css, html, LitElement} from 'lit'
+import {css, html, LitElement, nothing} from 'lit'
 import {repeat} from 'lit/directives/repeat.js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
@@ -19,6 +19,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       _comments: {state: true},
       _show: {state: true},
       _form: {state: true},
+      _draftText: {state: true},
       _busy: {state: true},
       _error: {state: true},
     }
@@ -36,9 +37,6 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           min-width: 0;
           overflow-wrap: anywhere;
         }
-        h3 {
-          margin-block: 8px;
-        }
         ul {
           list-style: none;
           margin: 0;
@@ -50,6 +48,8 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
         }
         p {
           margin-block: 6px;
+        }
+        li p {
           white-space: pre-wrap;
         }
         time {
@@ -102,7 +102,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       this._capabilities = undefined
       this._detailKey = null
       this._refreshDetail = false
-      this._show = false
+      this._show = Boolean(this.disagreements)
       this._form = null
       this._draftText = ''
       this._draftDirty = false
@@ -131,12 +131,11 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
-    const comments =
-      this.disagreements || this._show ? this._comments ?? [] : []
+    const count = this._comments?.length ?? this.item.open_disagreements ?? 0
+    const comments = this._show ? this._comments ?? [] : []
     const open = comments.filter(comment => comment.state === 'open')
     const resolved = comments.filter(comment => comment.state === 'resolved')
-    const showSection =
-      comments.length || this._show || this._form || this._error
+    const showSection = comments.length || this._form || this._error
     return html`
       ${this._capabilities?.can_post
         ? html`<md-outlined-button
@@ -147,40 +146,37 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
             >${this._('Disagree')}</md-outlined-button
           >`
         : ''}
-      ${!this.disagreements
+      ${count > 0
         ? html`<md-text-button
             id="show-comments"
             aria-expanded=${!!this._show}
+            aria-controls="disagreement-thread"
             ?disabled=${this._busy || !!this._form}
             @click=${this._toggleComments}
-            >${this._('Disagreements')}</md-text-button
+            >${this._('Disagreements (%s)', count)}</md-text-button
           >`
         : ''}
-      ${showSection
-        ? html`<section aria-labelledby="comments-heading">
-            <h3 id="comments-heading" tabindex="-1">
-              ${this._('Disagreements')}
-            </h3>
-            ${this._form ? this._renderForm() : ''}
-            ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
-            ${this._show && this._comments && !comments.length && !this._form
-              ? html`<p>${this._('No disagreements yet.')}</p>`
-              : ''}
-            ${open.length
-              ? html`<ul>
-                  ${this._renderComments(open)}
-                </ul>`
-              : ''}
-            ${resolved.length
-              ? html`<details>
-                  <summary>${this._('Resolved')}</summary>
-                  <ul>
-                    ${this._renderComments(resolved)}
-                  </ul>
-                </details>`
-              : ''}
-          </section>`
-        : ''}
+      <section
+        id="disagreement-thread"
+        aria-labelledby=${count > 0 ? 'show-comments' : nothing}
+        ?hidden=${!showSection}
+      >
+        ${this._form ? this._renderForm() : ''}
+        ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
+        ${open.length
+          ? html`<ul>
+              ${this._renderComments(open)}
+            </ul>`
+          : ''}
+        ${resolved.length
+          ? html`<details>
+              <summary>${this._('Resolved')}</summary>
+              <ul>
+                ${this._renderComments(resolved)}
+              </ul>
+            </details>`
+          : ''}
+      </section>
     `
   }
 
@@ -247,12 +243,20 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
 
   _renderForm() {
     const resolving = this._form.mode === 'resolve'
-    return html`<form @submit=${this._submit}>
+    const showLimit = [...this._draftText].length >= 400
+    const help = this._(
+      'This comment does not stop the change. An admin will see it.'
+    )
+    const description = [
+      !resolving && 'comment-help',
+      showLimit && 'comment-limit',
+    ]
+      .filter(Boolean)
+      .join(' ')
+    return html`<form novalidate @submit=${this._submit}>
       ${resolving
         ? html`<blockquote>${this._form.comment.reason}</blockquote>`
-        : html`<p id="comment-help">
-            ${this._('This comment does not stop the change.')}
-          </p>`}
+        : ''}
       <label for="comment-text">
         ${this._(
           resolving ? 'Resolution note (optional)' : 'What looks wrong?'
@@ -261,21 +265,25 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       <textarea
         id="comment-text"
         rows="3"
-        aria-describedby=${resolving
-          ? 'comment-limit'
-          : 'comment-help comment-limit'}
+        aria-describedby=${description || nothing}
         ?required=${!resolving}
         ?disabled=${this._busy}
         .value=${this._draftText}
         @input=${event => this._onDraftInput(event.currentTarget.value)}
       ></textarea>
-      <span id="comment-limit">${this._('Use 500 characters or fewer.')}</span>
+      ${resolving ? '' : html`<p id="comment-help">${help}</p>`}
+      ${showLimit
+        ? html`<span id="comment-limit"
+            >${this._('Use 500 characters or fewer.')}</span
+          >`
+        : ''}
       <div class="controls">
         <md-filled-button type="submit" ?disabled=${this._busy}>
           ${this._(resolving ? 'Mark resolved' : 'Send')}
         </md-filled-button>
         <md-text-button
           data-comment-action="cancel"
+          type="button"
           ?disabled=${this._busy}
           @click=${this._cancel}
           >${this._('Cancel')}</md-text-button
@@ -287,7 +295,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   async _toggleComments() {
     this._show = !this._show
     this._error = ''
-    if (this._show) await this._request()
+    if (this._show && !this.disagreements) await this._request()
   }
 
   async _startComment(event) {
@@ -315,14 +323,13 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     this._draftText = ''
     this._error = ''
     await this.updateComplete
-    const target = trigger.isConnected
-      ? trigger
-      : this.renderRoot.querySelector('#comments-heading')
-    target?.focus()
+    if (trigger.isConnected) trigger.focus()
+    else this._focusThread()
   }
 
   _onDraftInput(value) {
     this._draftText = value
+    this._error = ''
     this._setDraftDirty(value !== this._form.initialText)
   }
 
@@ -335,11 +342,13 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   _submit(event) {
     event.preventDefault()
     if (this._busy || !this._form) return
-    const text = event.currentTarget.querySelector('textarea').value
+    const textarea = event.currentTarget.querySelector('textarea')
+    const text = textarea.value
     this._onDraftInput(text)
     const value = text.trim()
     if ([...value].length > 500) {
       this._error = this._('Use 500 characters or fewer.')
+      textarea.focus()
       return
     }
     const {mode, comment} = this._form
@@ -352,13 +361,21 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       this._mutate('', 'POST', {reason: value})
     } else {
       this._error = this._('Enter a comment.')
+      textarea.focus()
     }
   }
 
   async _mutate(suffix, method, body) {
     if (!(await this._request(method, suffix, body))) return
     await this.updateComplete
-    this.renderRoot.querySelector('#comments-heading')?.focus()
+    this._focusThread()
+  }
+
+  _focusThread() {
+    const root = this.renderRoot
+    const target =
+      root.querySelector('#show-comments') ?? root.querySelector('#disagree')
+    target?.focus()
   }
 
   async _request(method = 'GET', suffix = '', body) {

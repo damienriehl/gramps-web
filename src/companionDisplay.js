@@ -40,6 +40,9 @@ export const companionKind = kind => kinds[kind] ?? 'Change'
 
 export const parentRoles = {father: 'Father', mother: 'Mother'}
 
+export const acceptConflictMessage =
+  'The tree changed since this was suggested. Check it again, then press Accept.'
+
 export function companionPlacement(error) {
   const {placement} = error
   if (
@@ -54,21 +57,21 @@ export function companionPlacement(error) {
 }
 
 export function renderCompanionPlacement(placement, translate) {
-  const children = placement.children ?? []
-  const names = children.filter(Boolean).join(', ')
-  let question = 'Is this also their parent?'
-  if (children.length === 1) {
-    question = names
-      ? '{names} is recorded in this family. Is this also their parent?'
-      : 'One child is recorded in this family. Is this also their parent?'
-  } else if (children.length > 1) {
-    question = names
-      ? 'This person has brothers or sisters recorded: {names}. Is this also their parent?'
-      : 'This person has brothers or sisters recorded. Is this also their parent?'
-  }
-  return html`${translate(parentRoles[placement.slot])}<br />${translate(
-      question
-    ).replace('{names}', () => names)}`
+  const names = placement.children ?? []
+  return html`
+    <div class="companion-placement">
+      <span>${translate(parentRoles[placement.slot])}</span>
+      <h3>${translate('Is this also their parent?')}</h3>
+      ${names.length
+        ? html`<ul>
+            ${names.map(
+              name =>
+                html`<li>${name?.trim() ? name : translate('Unknown')}</li>`
+            )}
+          </ul>`
+        : ''}
+    </div>
+  `
 }
 
 export const canSuggestCompanionChange = ({auth, permissions}) =>
@@ -109,7 +112,7 @@ export function renderParkNotice(parked, translate) {
 export const companionStyles = css`
   :host {
     --companion-border: var(--grampsjs-body-font-color-20);
-    --companion-muted: var(--grampsjs-text-secondary-color);
+    --companion-muted: var(--md-sys-color-on-surface-variant);
     --companion-surface: var(--md-sys-color-surface-container-low);
     --companion-accent: var(--md-sys-color-primary);
   }
@@ -131,12 +134,31 @@ export const companionStyles = css`
     border-inline-start: 3px solid var(--companion-accent);
     padding-inline-start: 10px;
   }
+  .companion-placement h3,
+  .companion-placement ul {
+    margin-block: 4px;
+  }
+  .companion-placement ul {
+    padding-inline-start: 1.5em;
+  }
   md-filled-button,
   md-outlined-button,
   md-text-button {
     --md-filled-button-container-height: 44px;
     --md-outlined-button-container-height: 44px;
     --md-text-button-container-height: 44px;
+  }
+  md-filled-button {
+    --companion-filled-text: var(--md-sys-color-primary-container);
+    --md-filled-button-container-color: var(
+      --md-sys-color-on-primary-container
+    );
+    --md-filled-button-label-text-color: var(--companion-filled-text);
+    --md-filled-button-focus-label-text-color: var(--companion-filled-text);
+    --md-filled-button-hover-label-text-color: var(--companion-filled-text);
+    --md-filled-button-pressed-label-text-color: var(--companion-filled-text);
+    --md-filled-button-hover-state-layer-color: var(--companion-filled-text);
+    --md-filled-button-pressed-state-layer-color: var(--companion-filled-text);
   }
   :focus-visible {
     outline: 2px solid var(--companion-accent);

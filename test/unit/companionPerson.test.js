@@ -272,9 +272,10 @@ test('allows one-tap agree and take back using the shown revision', async () => 
 })
 
 function pick(root, name, value) {
-  const select = root.querySelector(`[name="${name}"]`)
-  Object.defineProperty(select, 'value', {configurable: true, value})
-  select.dispatchEvent(new Event('change'))
+  const option = root.querySelector(
+    `[data-choice="${name}"][data-value="${value}"]`
+  )
+  option.click()
   return root.host.updateComplete
 }
 
@@ -464,16 +465,119 @@ async function openParentForm() {
   root.querySelector('#suggest').click()
   await suggest.updateComplete
   const parent = root.querySelector('[data-kind=parent]')
-  expect(parent?.textContent.trim()).toBe('Add a parent')
+  expect(parent.label ?? parent.textContent.trim()).toBe('Add a parent')
   parent.click()
   await suggest.updateComplete
   expect(
-    [...root.querySelectorAll('[data-parent-role]')].map(button =>
-      button.textContent.trim()
+    [...root.querySelectorAll('[data-parent-role]')].map(
+      button => button.label ?? button.textContent.trim()
     )
   ).toEqual(['Father', 'Mother'])
   return {suggest, root}
 }
+
+test('marks every change and parent choice with an accessible check and a large target', async () => {
+  const {suggest, root} = await openParentForm()
+  const kinds = [...root.querySelectorAll('[data-kind]')]
+  expect(kinds.map(chip => chip.label)).toEqual([
+    'Birth',
+    'Death',
+    'Marriage',
+    'Correction',
+    'Add a parent',
+  ])
+  const assertSelected = (choices, selected) => {
+    for (const chip of choices) {
+      const active = chip === selected
+      expect(chip.hasAttribute('selected')).toBe(active)
+      expect(
+        chip.shadowRoot.querySelector('button').getAttribute('aria-pressed')
+      ).toBe(String(active))
+      expect(Boolean(chip.shadowRoot.querySelector('.checkmark'))).toBe(active)
+    }
+  }
+  for (const chip of kinds) {
+    chip.shadowRoot.querySelector('button').click()
+    await suggest.updateComplete
+    assertSelected(kinds, chip)
+    expect(root.querySelector('[role=alert]')).toBeNull()
+  }
+  const roles = [...root.querySelectorAll('[data-parent-role]')]
+  for (const chip of roles) {
+    chip.shadowRoot.querySelector('button').click()
+    await suggest.updateComplete
+    assertSelected(roles, chip)
+    expect(root.querySelector('[role=alert]')).toBeNull()
+  }
+  const styles = suggest.constructor.styles.map(style => style.cssText).join('')
+  expect(styles).toContain('--md-filter-chip-container-height: 44px')
+  expect(styles).toMatch(
+    /--md-filter-chip-selected-container-color:\s*var\(\s*--md-sys-color-primary-container\s*\)/
+  )
+  expect(styles).toContain('::part(focus-ring)')
+})
+
+test('validates the parent form on Send in field order and preserves the draft', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const {suggest, root} = await openParentForm()
+  const form = root.querySelector('form')
+  const role = root.querySelector('[data-parent-role=father]')
+  const name = root.querySelector('[name=newPerson]')
+  const source = root.querySelector('[name=source]')
+  const error = () => form.querySelector('[role=alert]')?.textContent.trim()
+  expect(form.textContent).toContain('Who is the missing parent?')
+  expect(source.supportingText).toBe(
+    'For example: family Bible, birth certificate, Aunt Ruth told me.'
+  )
+  expect(form.noValidate).toBe(true)
+  expect(error()).toBeUndefined()
+  expect(
+    name.shadowRoot.querySelector('input').getAttribute('aria-invalid')
+  ).not.toBe('true')
+  form.requestSubmit()
+  await suggest.updateComplete
+  expect(error()).toBe('Choose Father or Mother.')
+  expect(root.activeElement).toBe(role)
+  role.click()
+  await suggest.updateComplete
+  expect(error()).toBeUndefined()
+  expect(
+    source.shadowRoot.querySelector('input').getAttribute('aria-invalid')
+  ).not.toBe('true')
+  form.requestSubmit()
+  await suggest.updateComplete
+  expect(error()).toBe('Enter the parent’s name.')
+  expect(root.activeElement).toBe(name)
+  name.value = 'Cedar Finch'
+  name.dispatchEvent(new Event('input', {bubbles: true}))
+  form.requestSubmit()
+  await suggest.updateComplete
+  expect(error()).toBe('Tell us how you know.')
+  expect(root.activeElement).toBe(source)
+  expect(name.value).toBe('Cedar Finch')
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+test('uses visible choices for the spouse and the fact to correct', async () => {
+  const {suggest, root} = await openParentForm()
+  for (const [kind, group, value, field] of [
+    ['marriage', 'spouseMode', 'new', 'newPerson'],
+    ['correction', 'target', 'birth.date', 'date'],
+  ]) {
+    root.querySelector(`[data-kind=${kind}]`).click()
+    await suggest.updateComplete
+    const chip = [...root.querySelectorAll(`[data-choice=${group}]`)].find(
+      option => option.dataset.value === value
+    )
+    expect(chip).toBeTruthy()
+    chip.click()
+    await suggest.updateComplete
+    expect(chip.shadowRoot.querySelector('.checkmark')).toBeTruthy()
+    expect(root.querySelector(`[name=${field}]`)).toBeTruthy()
+    expect(root.querySelector('[role=alert]')).toBeNull()
+  }
+})
 
 test.each([
   ['father', 1],
@@ -515,21 +619,17 @@ test.each([
 )
 
 test.each([
-  [
-    ['Aster Finch', 'Lark Finch', 'Reed Finch'],
-    'This person has brothers or sisters recorded: Aster Finch, Lark Finch, Reed Finch. Is this also their parent?',
-  ],
-  [
-    ['Aster Finch'],
-    'Aster Finch is recorded in this family. Is this also their parent?',
-  ],
+  {children: ['Lark Finch', 'Reed Finch']},
+  {children: []},
+  {children: ['Aster Finch', 'Aster Finch']},
+  {children: ['Aster Finch']},
 ])(
-  'names the current family %j and confirms the exact placement token',
-  async (children, question) => {
+  'lists every sibling in $children and confirms the exact placement token',
+  async ({children}) => {
     const placement = {
       family: 'Fparent',
       slot: 'father',
-      children: ['Aster Finch', 'Lark Finch'],
+      children: ['Lark Finch'],
       token: 'placement-one',
     }
     const fresh = {
@@ -559,19 +659,26 @@ test.each([
     expect(root.querySelector('#shared-family')).toBeNull()
     submit(root, {newPerson: 'Finch Senior', source: 'Birth register'})
     await vi.waitFor(() =>
-      expect(root.querySelector('#shared-family')?.textContent).toContain(
-        'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
+      expect(root.querySelector('#shared-family h3')?.textContent.trim()).toBe(
+        'Is this also their parent?'
       )
     )
+    const names = () =>
+      [...root.querySelectorAll('#shared-family ul li')].map(li =>
+        li.textContent.trim()
+      )
+    expect(names()).toEqual(['Lark Finch'])
+    expect(root.querySelector('#confirm-family').textContent.trim()).toBe(
+      'Yes, send suggestion'
+    )
+    expect(
+      root.querySelector('form md-text-button:last-child').textContent.trim()
+    ).toBe('Cancel')
     expect(fetch).toHaveBeenCalledOnce()
     expect(root.querySelector('#shared-family').textContent).toContain('Father')
     expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
     root.querySelector('#confirm-family').click()
-    await vi.waitFor(() =>
-      expect(root.querySelector('#shared-family')?.textContent).toContain(
-        question
-      )
-    )
+    await vi.waitFor(() => expect(names()).toEqual(children))
     expect(root.querySelector('#shared-family').textContent).toContain('Father')
     expect(fetch).toHaveBeenCalledTimes(2)
     root.querySelector('#confirm-family').click()
@@ -605,6 +712,10 @@ test('shows a specific 422 and keeps the parent draft without asking to confirm 
   )
   expect(root.querySelector('#shared-family')).toBeNull()
   expect(root.querySelector('[name=source]').value).toBe('Birth register')
+  root.querySelector('[data-parent-role=father]').click()
+  await suggest.updateComplete
+  expect(root.querySelector('[role=alert]')).toBeNull()
+  expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
   expect(fetch).toHaveBeenCalledOnce()
 })
 
@@ -680,6 +791,19 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
   )
   expect(discussion).toBeTruthy()
   await discussion.updateComplete
+  const toggle = discussion.renderRoot.querySelector('#show-comments')
+  expect(toggle.textContent.trim()).toBe('Disagreements (1)')
+  toggle.click()
+  await discussion.updateComplete
+  await vi.waitFor(() =>
+    expect(discussion.renderRoot.querySelector('#disagree').disabled).toBe(
+      false
+    )
+  )
+  expect(discussion.renderRoot.querySelector('li')?.textContent).toContain(
+    'Check the register.'
+  )
+  expect(discussion.renderRoot.querySelector('#comments-heading')).toBeNull()
   discussion.renderRoot.querySelector('#disagree').click()
   await vi.waitFor(() => {
     expect(discussion.renderRoot.querySelector('textarea')).toBeTruthy()
@@ -697,6 +821,59 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
   expect(actions.renderRoot.querySelector('[data-action=agree]').disabled).toBe(
     false
   )
+})
+
+test('opens an empty disagreement form without duplicate labels and shows the limit from 400 characters', async () => {
+  const fetch = vi.fn(() =>
+    reply({
+      disagreements: [],
+      discussion: {can_post: true},
+    })
+  )
+  vi.stubGlobal('fetch', fetch)
+  const discussion = mount('grampsjs-companion-disagreements', {
+    item: item({open_disagreements: 0}),
+  })
+  const root = discussion.renderRoot
+  await vi.waitFor(() => expect(root.querySelector('#disagree')).toBeTruthy())
+  expect(root.querySelector('#show-comments')).toBeNull()
+  root.querySelector('#disagree').click()
+  await discussion.updateComplete
+  expect(root.querySelector('#comments-heading')).toBeNull()
+  const form = root.querySelector('form')
+  const textarea = form.querySelector('textarea')
+  const help = form.querySelector('#comment-help')
+  expect([...form.children].map(node => node.localName)).toEqual([
+    'label',
+    'textarea',
+    'p',
+    'div',
+  ])
+  expect(form.firstElementChild.textContent.trim()).toBe('What looks wrong?')
+  expect(help.textContent).toBe(
+    'This comment does not stop the change. An admin will see it.'
+  )
+  expect(
+    [...form.querySelectorAll('md-filled-button, md-text-button')].map(button =>
+      button.textContent.trim()
+    )
+  ).toEqual(['Send', 'Cancel'])
+  form.requestSubmit()
+  await discussion.updateComplete
+  expect(root.querySelector('[role=alert]').textContent.trim()).toBe(
+    'Enter a comment.'
+  )
+  expect(root.activeElement).toBe(textarea)
+  for (const count of [399, 400, 399]) {
+    textarea.value = 'a'.repeat(count)
+    textarea.dispatchEvent(new Event('input', {bubbles: true}))
+    await discussion.updateComplete
+    expect(Boolean(form.querySelector('#comment-limit'))).toBe(count >= 400)
+    expect(textarea.getAttribute('aria-describedby')).toBe(
+      count >= 400 ? 'comment-help comment-limit' : 'comment-help'
+    )
+  }
+  expect(fetch).toHaveBeenCalledOnce()
 })
 
 test.each([

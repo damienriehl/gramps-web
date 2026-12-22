@@ -304,6 +304,31 @@ test('hides review navigation and makes no direct queue request for a non-editor
   expect(menu.shadowRoot.querySelector('a[href="/review"]')).toBeTruthy()
 })
 
+test('shows the disagreement badge only for rows with open comments', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/me')
+      ? reply({role: 3})
+      : reply({
+          counts: {relatives: 3},
+          items: [
+            item({id: 'with-comments', open_disagreements: 2}),
+            item({id: 'no-comments', open_disagreements: 0}),
+            item({id: 'older-summary'}),
+          ],
+        })
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  const root = view.renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('.queue-row')).toHaveLength(3)
+  )
+  const badges = root.querySelectorAll('.disagreement-badge')
+  expect(badges).toHaveLength(1)
+  expect(badges[0].textContent.trim()).toBe('Disagreement (2)')
+  expect(badges[0].closest('button').value).toBe('with-comments')
+})
+
 test('refreshes the inbox after resolving its last open disagreement without refreshing the tree', async () => {
   const finished = item({state: 'applied', open_disagreements: 1})
   const comment = {

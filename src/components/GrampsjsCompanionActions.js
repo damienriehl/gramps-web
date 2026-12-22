@@ -7,6 +7,7 @@ import '@material/web/textfield/outlined-text-field.js'
 
 import {companionAction} from '../companionApi.js'
 import {
+  acceptConflictMessage,
   companionErrorMessage,
   companionPlacement,
   companionStyles,
@@ -212,6 +213,9 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
             : this._('Undo this change to %s?', this.item.person.name)}
         </div>
         <div slot="content">
+          ${this._placement?.stale
+            ? html`<p role="alert">${this._(acceptConflictMessage)}</p>`
+            : ''}
           ${placement
             ? renderCompanionPlacement(placement, this._.bind(this))
             : this._('This restores the previous value.')}
@@ -225,7 +229,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
             ${this._('Cancel')}
           </md-text-button>
           <md-text-button ?disabled=${this._busy} @click=${this._confirmAction}>
-            ${this._(labels[action])}
+            ${this._(placement ? 'Yes, send suggestion' : labels[action])}
           </md-text-button>
         </div>
       </md-dialog>
@@ -328,12 +332,23 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     } catch (error) {
       if (!isCurrent()) return
       const placement = action === 'accept' && companionPlacement(error)
+      const stale =
+        action === 'accept' &&
+        error.status === 409 &&
+        error.item?.revision > previous.revision
       this._placement = placement
-        ? {placement, revision: error.item?.revision ?? previous.revision}
+        ? {
+            placement,
+            revision: error.item?.revision ?? previous.revision,
+            stale,
+          }
         : null
       if (error.status === 409 && error.item) {
         this._prompt = ''
-        fireEvent(this, 'companion:item-conflict', {item: error.item})
+        fireEvent(this, 'companion:item-conflict', {
+          item: error.item,
+          acceptConflict: stale,
+        })
       } else if (!placement) {
         this._error = companionErrorMessage(error, this._.bind(this))
       }

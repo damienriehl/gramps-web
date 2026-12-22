@@ -94,6 +94,14 @@ class GrampsjsViewReview extends GrampsjsView {
         .row-meta {
           font-size: 0.875em;
         }
+        .disagreement-badge {
+          width: fit-content;
+          padding: 2px 8px;
+          border-radius: 12px;
+          background: var(--md-sys-color-error-container);
+          color: var(--md-sys-color-on-error-container);
+          font-size: 0.85em;
+        }
         .back {
           display: none;
         }
@@ -374,6 +382,11 @@ class GrampsjsViewReview extends GrampsjsView {
             ${this._(companionKind(report ? 'relationship_report' : item.kind))}
           </strong>
           ${renderCompanionState(item, this._.bind(this))}
+          ${item.open_disagreements > 0
+            ? html`<span class="disagreement-badge"
+                >${this._('Disagreement (%s)', item.open_disagreements)}</span
+              >`
+            : ''}
           <span>${item.proposed}</span>
           <span class="row-meta"
             >${companionAuthorName(item.author ?? item, this._.bind(this))} ·

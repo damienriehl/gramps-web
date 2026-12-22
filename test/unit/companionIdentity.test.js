@@ -471,22 +471,59 @@ it('confirms the applicant and person shown in the review queue', async () => {
   })
 })
 
-it.each([
-  [
-    ['Aster Finch', 'Lark Finch', 'Cedar Finch'],
-    'This person has brothers or sisters recorded: Aster Finch, Lark Finch, Cedar Finch. Is this also their parent?',
-  ],
-  [
-    ['Aster Finch'],
-    'Aster Finch is recorded in this family. Is this also their parent?',
-  ],
-])(
-  'keeps the parent role, birth year and source through first-sign-in family confirmation for %j',
-  async (children, question) => {
+it('shows a checked first-sign-in parent choice and focuses missing fields only on Submit', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {...state, identity},
+  })
+  await view.updateComplete
+  const root = view.renderRoot
+  const form = root.querySelector('form')
+  form.querySelector('grampsjs-form-select-object').dispatchEvent(
+    new CustomEvent('select-object:changed', {
+      detail: {objects: [searchResult]},
+    })
+  )
+  form.elements.relation.value = 'parent'
+  form.elements.relation.dispatchEvent(new Event('change', {bubbles: true}))
+  await view.updateComplete
+  const error = () => root.querySelector('[role=alert]')?.textContent.trim()
+  const [father, mother] = form.querySelectorAll('[name=role]')
+  expect(form.noValidate).toBe(true)
+  expect(error()).toBeUndefined()
+  form.requestSubmit()
+  await view.updateComplete
+  expect(error()).toBe('Choose Father or Mother.')
+  expect(root.activeElement).toBe(father)
+  mother.click()
+  await view.updateComplete
+  expect(mother.checked).toBe(true)
+  expect(father.checked).toBe(false)
+  expect(
+    mother.closest('label').querySelector('grampsjs-icon[aria-hidden=true]')
+  ).toBeTruthy()
+  expect(error()).toBeUndefined()
+  const styles = view.constructor.styles.map(style => style.cssText).join('')
+  expect(styles).toContain(':has(input:checked)')
+  expect(styles).toContain(':has(input:focus-visible)')
+  form.elements.source.value = 'Synthetic register'
+  form.requestSubmit()
+  await view.updateComplete
+  expect(error()).toBe('Enter your name.')
+  expect(root.activeElement).toBe(form.elements.name)
+  expect(form.elements.source.value).toBe('Synthetic register')
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([{children: ['Lark Finch', 'Cedar Finch']}, {children: []}])(
+  'keeps the parent role, birth year and source through first-sign-in family confirmation for $children',
+  async ({children}) => {
     const placement = {
       family: 'Fparent',
       slot: 'father',
-      children: ['Aster Finch', 'Lark Finch'],
+      children: ['Lark Finch'],
       token: 'synthetic-write-in-placement-1',
     }
     const fresh = {
@@ -528,16 +565,23 @@ it.each([
     form.elements.source.value = '  Synthetic register  '
     form.requestSubmit()
     await vi.waitFor(() => {
-      expect(root.querySelector('#shared-family')?.textContent).toContain(
-        'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
+      expect(root.querySelector('#shared-family h3')?.textContent.trim()).toBe(
+        'Is this also their parent?'
       )
     })
-    root.querySelector('#confirm-family').click()
-    await vi.waitFor(() =>
-      expect(root.querySelector('#shared-family')?.textContent).toContain(
-        question
+    const names = () =>
+      [...root.querySelectorAll('#shared-family ul li')].map(li =>
+        li.textContent.trim()
       )
+    expect(names()).toEqual(['Lark Finch'])
+    expect(root.querySelector('#confirm-family').textContent.trim()).toBe(
+      'Yes, send suggestion'
     )
+    expect(root.querySelector('form md-text-button').textContent.trim()).toBe(
+      'Cancel'
+    )
+    root.querySelector('#confirm-family').click()
+    await vi.waitFor(() => expect(names()).toEqual(children))
     expect(root.querySelector('#shared-family').textContent).toContain('Father')
     expect(fetch).toHaveBeenCalledTimes(2)
     root.querySelector('#confirm-family').click()

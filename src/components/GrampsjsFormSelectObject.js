@@ -90,6 +90,10 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
     this._creatingObject = false
   }
 
+  focus() {
+    this.renderRoot.querySelector('.buttons md-outlined-button')?.focus()
+  }
+
   render() {
     return html`
       <div class="buttons">

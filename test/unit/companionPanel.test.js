@@ -241,13 +241,15 @@ test('shows the new revision and current value after a 409 and requires another 
   )
   actionRoot.querySelector('[data-action=accept]').click()
   await vi.waitFor(() =>
-    expect(
-      panel.shadowRoot.querySelector('[role=alert]').textContent
-    ).toContain('Revision 4')
+    expect(panel.shadowRoot.querySelector('.meta').textContent).toContain(
+      'Revision 4'
+    )
   )
   expect(panel.shadowRoot.textContent).toContain('about 1910')
-  expect(panel.shadowRoot.textContent).toContain(
-    'Review the current value and decide again.'
+  expect(
+    panel.shadowRoot.querySelector('[role=alert]').textContent.trim()
+  ).toBe(
+    'The tree changed since this was suggested. Check it again, then press Accept.'
   )
   expect(
     fetch.mock.calls.filter(([, options]) => options.method === 'POST')
@@ -667,24 +669,15 @@ test.each([
   }
 )
 
-test.each([
-  [
-    ['Aster Finch', 'Lark Finch', 'Reed Finch'],
-    'This person has brothers or sisters recorded: Aster Finch, Lark Finch, Reed Finch. Is this also their parent?',
-  ],
-  [
-    ['Aster Finch'],
-    'Aster Finch is recorded in this family. Is this also their parent?',
-  ],
-])(
-  'requires a fresh admin confirmation for the current family %j',
-  async (children, question) => {
+test.each([{children: ['Lark Finch', 'Reed Finch']}, {children: []}])(
+  'requires a fresh admin confirmation for the current family $children',
+  async ({children}) => {
     const first = item({kind: 'parent', actions: ['accept'], revision: 1})
     const second = {...first, revision: 2, conflict: true}
     const placement = {
       family: 'Fparent',
       slot: 'mother',
-      children: ['Aster Finch', 'Lark Finch'],
+      children: ['Lark Finch'],
       token: 'synthetic-admin-placement-1',
     }
     const fresh = {
@@ -714,14 +707,28 @@ test.each([
     )
     root().querySelector('[data-action=accept]').click()
     await vi.waitFor(() => {
-      expect(root().querySelector('md-dialog')?.textContent).toContain(
-        'This person has brothers or sisters recorded: Aster Finch, Lark Finch. Is this also their parent?'
+      expect(root().querySelector('md-dialog h3')?.textContent.trim()).toBe(
+        'Is this also their parent?'
       )
       expect(root().querySelector('md-dialog').textContent).toContain('Mother')
     })
-    root().querySelector('md-dialog [slot=actions] :last-child').click()
-    await vi.waitFor(() =>
-      expect(root().querySelector('md-dialog')?.textContent).toContain(question)
+    const names = () =>
+      [...root().querySelectorAll('md-dialog ul li')].map(li =>
+        li.textContent.trim()
+      )
+    expect(names()).toEqual(['Lark Finch'])
+    const confirm = () =>
+      root().querySelector('md-dialog [slot=actions] :last-child')
+    expect(confirm().textContent.trim()).toBe('Yes, send suggestion')
+    expect(
+      root()
+        .querySelector('md-dialog [slot=actions] :first-child')
+        .textContent.trim()
+    ).toBe('Cancel')
+    confirm().click()
+    await vi.waitFor(() => expect(names()).toEqual(children))
+    expect(root().querySelector('md-dialog').textContent).toContain(
+      'The tree changed since this was suggested. Check it again, then press Accept.'
     )
     expect(root().querySelector('md-dialog').textContent).toContain('Mother')
     const posts = () =>
@@ -761,12 +768,7 @@ test.each(['fetched', 'provided'])(
     })
     const root = discussion.renderRoot
     await vi.waitFor(() => expect(root.querySelector('#disagree')).toBeTruthy())
-    if (!provided) {
-      root.querySelector('#show-comments').click()
-      await vi.waitFor(() =>
-        expect(root.textContent).toContain('No disagreements yet.')
-      )
-    }
+    expect(root.querySelector('#show-comments')).toBeNull()
     const refresh = disagreements => {
       const previous = detail
       detail = {
@@ -790,6 +792,12 @@ test.each(['fetched', 'provided'])(
     }
 
     refresh([openComment])
+    if (!provided) {
+      await vi.waitFor(() =>
+        expect(root.querySelector('#show-comments')?.disabled).toBe(false)
+      )
+      root.querySelector('#show-comments').click()
+    }
     await vi.waitFor(() => {
       expect(root.querySelector('#disagree')).toBeNull()
       expect(root.querySelector('li')?.textContent).toContain(
@@ -974,14 +982,11 @@ test.each([
 )
 
 test.each([
-  [
-    ['', ''],
-    'This person has brothers or sisters recorded. Is this also their parent?',
-  ],
-  [[''], 'One child is recorded in this family. Is this also their parent?'],
+  {children: ['', ''], siblings: ['Unknown', 'Unknown']},
+  {children: [''], siblings: ['Unknown']},
 ])(
   'shows the shared-family question before posting an admin decision when detail has unnamed children %j',
-  async (children, question) => {
+  async ({children, siblings}) => {
     const change = item({kind: 'parent', actions: ['accept']})
     const placement = {
       family: 'Fparent',
@@ -1003,8 +1008,15 @@ test.each([
     )
     root().querySelector('[data-action=accept]').click()
     await vi.waitFor(() =>
-      expect(root().querySelector('md-dialog')?.textContent).toContain(question)
+      expect(root().querySelector('md-dialog h3')?.textContent.trim()).toBe(
+        'Is this also their parent?'
+      )
     )
+    expect(
+      [...root().querySelectorAll('md-dialog li')].map(li =>
+        li.textContent.trim()
+      )
+    ).toEqual(siblings)
     expect(fetch).toHaveBeenCalledOnce()
     root().querySelector('md-dialog [slot=actions] :last-child').click()
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))

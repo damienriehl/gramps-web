@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Companion form browser regression</title>
+  <link rel="stylesheet" href="../../global.css" />
+  <body>
+    <script type="module">
+      import '../../src/components/GrampsjsCompanionSuggest.js'
+      import '../../src/views/GrampsjsViewIdentity.js'
+      import {applyScheme} from '../../src/theme.js'
+
+      const appState = {
+        auth: {},
+        i18n: {strings: {}, lang: 'en'},
+        permissions: {canViewPrivate: true},
+      }
+      const person = {
+        handle: 'synthetic-person',
+        profile: {name_given: 'Aster', name_surname: 'Finch'},
+      }
+
+      function assert(condition, message) {
+        if (!condition) throw new Error(message)
+      }
+
+      function assertTarget(element) {
+        const {width, height} = element.getBoundingClientRect()
+        assert(width >= 44 && height >= 44, 'Target is smaller than 44 px')
+      }
+
+      function luminance(color) {
+        const channels = color
+          .match(/[\d.]+/g)
+          .slice(0, 3)
+          .map(Number)
+        const [r, g, b] = channels.map(value => {
+          const channel = value / 255
+          return channel <= 0.04045
+            ? channel / 12.92
+            : ((channel + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+
+      function assertContrast(text, fill) {
+        const values = [luminance(text), luminance(fill)]
+        const ratio =
+          (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05)
+        assert(ratio >= 4.5, `Text contrast is ${ratio.toFixed(2)}:1`)
+      }
+
+      async function mount(tag, properties) {
+        const element = document.createElement(tag)
+        Object.assign(element, {appState}, properties)
+        document.body.append(element)
+        await element.updateComplete
+        return element
+      }
+
+      function clickMaterial(element) {
+        element.shadowRoot.querySelector('button').click()
+      }
+
+      async function checkSuggestion() {
+        const suggest = await mount('grampsjs-companion-suggest', {person})
+        const root = suggest.shadowRoot
+        clickMaterial(root.querySelector('#suggest'))
+        await suggest.updateComplete
+        clickMaterial(root.querySelector('[data-kind=parent]'))
+        await suggest.updateComplete
+        const mother = root.querySelector('[data-parent-role=mother]')
+        const father = root.querySelector('[data-parent-role=father]')
+        const form = root.querySelector('form')
+        const name = root.querySelector('[name=newPerson]')
+        const send = form.querySelector('[type=submit]')
+        assert(
+          !root.querySelector('[role=alert]'),
+          'Choosing Add a parent showed validation'
+        )
+        assertTarget(send.shadowRoot.querySelector('button'))
+        assertContrast(
+          getComputedStyle(send.shadowRoot.querySelector('.label')).color,
+          getComputedStyle(send.shadowRoot.querySelector('.background'))
+            .backgroundColor
+        )
+        clickMaterial(send)
+        await suggest.updateComplete
+        assert(
+          root.activeElement === father,
+          'Send did not focus the parent choices'
+        )
+        assert(
+          root.querySelector('[role=alert]').textContent.trim() ===
+            'Choose Father or Mother.',
+          'Missing parent role message'
+        )
+        clickMaterial(mother)
+        await suggest.updateComplete
+        assert(
+          !root.querySelector('[role=alert]'),
+          'Choosing Mother showed validation'
+        )
+        assert(
+          name.shadowRoot
+            .querySelector('input')
+            .getAttribute('aria-invalid') !== 'true',
+          'An untouched name was marked invalid'
+        )
+        const button = mother.shadowRoot.querySelector('button')
+        assert(
+          button.getAttribute('aria-pressed') === 'true',
+          'Missing pressed state'
+        )
+        assert(
+          mother.shadowRoot.querySelector('.checkmark'),
+          'Missing check mark'
+        )
+        assertTarget(button)
+        mother.focus()
+        assert(
+          button.matches(':focus-visible'),
+          'The focused choice has no keyboard focus state'
+        )
+        const fill = getComputedStyle(
+          mother.shadowRoot.querySelector('.container'),
+          '::before'
+        ).backgroundColor
+        assert(
+          fill !== 'transparent' && fill !== 'rgba(0, 0, 0, 0)',
+          'Missing selected fill'
+        )
+        assertContrast(
+          getComputedStyle(mother.shadowRoot.querySelector('.label')).color,
+          fill
+        )
+        clickMaterial(send)
+        await suggest.updateComplete
+        assert(
+          root.activeElement === name,
+          'Send did not focus the missing name'
+        )
+        suggest.remove()
+      }
+
+      async function checkFirstSignIn() {
+        const view = await mount('grampsjs-view-identity', {
+          active: true,
+          appState: {...appState, identity: {candidates: []}},
+        })
+        const root = view.shadowRoot
+        const select = root.querySelector('#relation')
+        select.value = 'parent'
+        select.dispatchEvent(new Event('change', {bubbles: true}))
+        await view.updateComplete
+        const mother = root.querySelector('input[value=mother]')
+        const label = mother.closest('label')
+        mother.click()
+        assertTarget(label)
+        assert(
+          mother.checked && !root.querySelector('[role=alert]'),
+          'First sign-in did not select Mother quietly'
+        )
+        const icon = label.querySelector('grampsjs-icon')
+        assert(
+          getComputedStyle(icon).display !== 'none',
+          'First sign-in check mark is hidden'
+        )
+        const style = getComputedStyle(label)
+        assertContrast(style.color, style.backgroundColor)
+        view.remove()
+      }
+
+      try {
+        for (const theme of ['light', 'dark']) {
+          applyScheme(undefined, undefined, theme)
+          await checkSuggestion()
+          await checkFirstSignIn()
+        }
+        document.body.dataset.result = 'pass'
+      } catch (error) {
+        document.body.dataset.result = 'fail'
+        document.body.append(document.createTextNode(error.message))
+      }
+    </script>
+  </body>
+</html>

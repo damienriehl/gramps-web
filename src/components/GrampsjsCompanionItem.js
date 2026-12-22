@@ -4,6 +4,7 @@ import {keyed} from 'lit/directives/keyed.js'
 import {describeValue} from '../chatProposal.js'
 import {companionItemPath, companionRequest} from '../companionApi.js'
 import {
+  acceptConflictMessage,
   companionAuthorName,
   companionErrorMessage,
   companionKind,
@@ -199,7 +200,12 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   _updatedItem(event) {
     const {item} = event.detail
     if (item.id !== this.itemId) return
-    this._stale = event.type === 'companion:item-conflict'
+    this._stale =
+      event.type === 'companion:item-conflict'
+        ? event.detail.acceptConflict
+          ? acceptConflictMessage
+          : 'Review the current value and decide again.'
+        : false
     this._detail = this._stale ? {item} : {...this._detail, item}
     this._load()
   }
@@ -274,11 +280,13 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           ${this._stale || item.conflict
             ? html`
                 <p class="conflict" role="alert">
-                  ${this._('Revision %s', item.revision)} ·
-                  ${this._('The current value has changed.')}
-                  ${this._stale
-                    ? this._('Review the current value and decide again.')
-                    : ''}
+                  ${this._stale === acceptConflictMessage
+                    ? this._(acceptConflictMessage)
+                    : html`
+                        ${this._('Revision %s', item.revision)} ·
+                        ${this._('The current value has changed.')}
+                        ${this._stale ? this._(this._stale) : ''}
+                      `}
                 </p>
               `
             : ''}
