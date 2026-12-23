@@ -23,6 +23,7 @@
 # family.15 also carries the step-by-step first sign-in and named parent suggestions; it needs companion rc3.8.
 # family.16 also carries the corrected first visit; it needs companion rc3.9.
 # family.17 also carries introductions for relatives who are not in the tree; it needs companion rc3.10.
+# family.18 also carries lighter person pages and an eight-character password minimum; it needs companion rc3.11.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
@@ -64,7 +65,7 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.17
+ARG FAMILY_VERSION=26.12.0-family.18
 ARG API_PATCH_REV=aee185e
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
