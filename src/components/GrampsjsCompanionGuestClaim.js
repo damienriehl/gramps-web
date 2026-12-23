@@ -25,8 +25,18 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
           overflow-wrap: anywhere;
         }
 
+        /* Keep the whole label readable on a 320 px screen. */
+        #confirm {
+          --md-filled-button-leading-space: 16px;
+          --md-filled-button-trailing-space: 16px;
+        }
+
         .private-text {
           white-space: pre-wrap;
+        }
+
+        grampsjs-form-select-object {
+          --md-outlined-button-container-height: 44px;
         }
       `,
     ]

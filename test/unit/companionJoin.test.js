@@ -81,7 +81,6 @@ function rootApp() {
   return {
     _disableEditMode: vi.fn(),
     _closeDrawer: vi.fn(),
-    _readJoinLink: GrampsJs.prototype._readJoinLink,
     _updateAppState(state) {
       Object.assign(this, state)
     },

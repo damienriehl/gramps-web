@@ -94,6 +94,24 @@ import {CONSENT_STORAGE_KEY, getConsent} from './plugins/install.js'
 const MINIMUM_API_VERSION = '3.24.0'
 const SESSION_EXPIRED_KEY = 'grampsjs_session_expired'
 
+// Take a sign-up token out of the address bar at once. The history entry
+// keeps it, so a reload in an in-app browser that has no storage still works.
+function readJoinLink(path) {
+  const mode = joinMode(path)
+  if (!mode) return null
+  const {pathname, hash, search} = window.location
+  if (pathname !== path) return {mode, token: ''}
+  const token = hash.slice(1)
+  if (hash || search) {
+    window.history.replaceState(
+      {...window.history.state, ...(token && {join: {token}})},
+      '',
+      path
+    )
+  }
+  return {mode, token: window.history.state?.join?.token ?? ''}
+}
+
 export class GrampsJs extends LitElement {
   static get properties() {
     return {
@@ -1134,7 +1152,7 @@ export class GrampsJs extends LitElement {
     } else if (path !== '/invite') {
       this._invitationToken = ''
     }
-    this._joinLink = this._readJoinLink(path)
+    this._joinLink = readJoinLink(path)
     if (path !== '/identity' && this.appState?.path?.page === 'identity') {
       this._identityController?.abort()
     }
@@ -1176,25 +1194,6 @@ export class GrampsJs extends LitElement {
     }
 
     this._closeDrawer()
-  }
-
-  // Take a sign-up token out of the address bar at once. The history entry
-  // keeps it, so a reload in an in-app browser that has no storage still works.
-  // eslint-disable-next-line class-methods-use-this
-  _readJoinLink(path) {
-    const mode = joinMode(path)
-    if (!mode) return null
-    const {pathname, hash, search} = window.location
-    if (pathname !== path) return {mode, token: ''}
-    const token = hash.slice(1)
-    if (hash || search) {
-      window.history.replaceState(
-        {...window.history.state, ...(token && {join: {token}})},
-        '',
-        path
-      )
-    }
-    return {mode, token: window.history.state?.join?.token ?? ''}
   }
 
   async _finishInvitationLogin() {

@@ -47,8 +47,23 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           line-height: 1.5;
         }
 
+        /* The heading takes focus for screen readers but is not a control. */
+        h1:focus-visible {
+          outline: none;
+        }
+
+        h1 {
+          line-height: 1.3;
+        }
+
         .hint {
           margin: 0;
+        }
+
+        .registered {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
         }
 
         .count {
@@ -59,7 +74,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           resize: vertical;
         }
 
-        [aria-invalid='true'] {
+        .field [aria-invalid='true'] {
           border-color: var(--md-sys-color-error);
         }
 
@@ -325,7 +340,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           >${this._('Use a different email address')}</md-outlined-button
         >
       </div>
-      <p>
+      <p class="registered">
         ${this._('Already registered?')}
         <md-text-button href="/login?signin=1" target="_self"
           >${this._('Sign in')}</md-text-button
@@ -451,7 +466,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
               aria-invalid=${!!this._invalid.password}
               aria-describedby="password-minimum password-error"
             />
-            <small id="password-minimum"
+            <small id="password-minimum" ?hidden=${!!this._invalid.password}
               >${this._('Use at least 8 characters.')}</small
             >
             ${this._fieldError('password')}
