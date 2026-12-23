@@ -31,15 +31,6 @@ export const companionOnboardingStyles = css`
     margin-block-start: 16px;
   }
 
-  md-filled-button,
-  md-outlined-button,
-  md-text-button {
-    --md-filled-button-container-height: 44px;
-    --md-outlined-button-container-height: 44px;
-    --md-text-button-container-height: 44px;
-    min-height: 44px;
-  }
-
   .field :is(input, select, textarea) {
     box-sizing: border-box;
     width: 100%;

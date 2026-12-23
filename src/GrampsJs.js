@@ -13,6 +13,7 @@ import {
   clearMediaCaches,
   cleanOldDrafts,
   getTreeName,
+  RateLimitError,
   SessionExpiredError,
   TREE_CONFIG_PRIMARY_COLOR,
   TREE_CONFIG_SECONDARY_COLOR,
@@ -50,6 +51,7 @@ import {
   OBJECT_PAGES,
   PAGE_TITLES,
   pageTitleDetail,
+  signInHeading,
 } from './routing.js'
 import './components/GrampsjsAppBar.js'
 import './components/GrampsjsDnaTabBar.js'
@@ -97,6 +99,7 @@ export class GrampsJs extends LitElement {
       _saving: {type: Boolean},
       _saveComplete: {type: Boolean},
       _pageTitle: {state: true},
+      _refreshNotice: {state: true},
       loadingState: {type: Number},
       _homePersonDetails: {type: Object},
       _homePersonMissing: {type: Boolean},
@@ -287,6 +290,26 @@ export class GrampsJs extends LitElement {
             display: none !important;
           }
         }
+
+        .refresh-notice {
+          position: fixed;
+          z-index: 10;
+          inset-inline: 16px;
+          inset-block-end: 16px;
+          width: fit-content;
+          max-width: calc(100% - 32px);
+          box-sizing: border-box;
+          margin-inline: auto;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 8px;
+          background: var(--md-sys-color-surface);
+          color: var(--md-sys-color-on-surface);
+        }
+
+        .refresh-notice p {
+          margin: 0;
+          padding: 12px 16px;
+        }
       `,
     ]
   }
@@ -295,6 +318,11 @@ export class GrampsJs extends LitElement {
     if (this._sessionInvalidated) return html``
     return html`
       ${this.renderContent()} ${this._renderKeyboardShortcuts()}
+      <div role="status" class=${this._refreshNotice ? 'refresh-notice' : ''}>
+        ${this._refreshNotice
+          ? html`<p>${this._(this._refreshNotice)}</p>`
+          : ''}
+      </div>
       <grampsjs-snackbar
         id="app-snackbar"
         .appState="${this.appState}"
@@ -464,6 +492,7 @@ export class GrampsJs extends LitElement {
       <grampsjs-login
         .appState="${this.appState}"
         .sessionExpired="${this._sessionExpired}"
+        .resetpw=${this._isPasswordReset()}
         tree="${treeFromPath(this.appState.path)}"
       ></grampsjs-login>
     `
@@ -549,6 +578,7 @@ export class GrampsJs extends LitElement {
   }
 
   renderContent() {
+    if (this._isInvitationAuthRoute()) return this._renderLogin()
     const decision = selectPreReadyView(this.loadingState, {
       page: this.appState.path.page,
       permissions: this.appState.permissions,
@@ -707,6 +737,13 @@ export class GrampsJs extends LitElement {
     )
     window.addEventListener('online', () => this._handleOnline())
     window.addEventListener('token:refresh', () => this._handleRefresh(true))
+    window.addEventListener('token:rate-limited', ({detail}) => {
+      if (this.appState.auth === detail.auth)
+        this._refreshNotice = detail.message
+    })
+    window.addEventListener('token:refreshed', () => {
+      this._refreshNotice = ''
+    })
 
     if (window.location.pathname.includes('/oidc/complete')) {
       return
@@ -805,6 +842,11 @@ export class GrampsJs extends LitElement {
       if (this._sessionExpired || auth?.isSessionCurrent(session) === false)
         return
       if ('error' in data) {
+        if (data.errorDetail?.status === 429) {
+          // The refresh status is already announced. Leave the signed-in view
+          // in place so a temporary limit cannot cause an onboarding redirect.
+          return
+        }
         if (data.error === 'Network error') {
           this.loadingState = LOADING_STATE_UNAUTHORIZED_NOCONNECTION
         } else if (data.errorDetail?.status >= 500) {
@@ -1151,7 +1193,7 @@ export class GrampsJs extends LitElement {
       offer &&
       requiresIdentity &&
       !remembered &&
-      !['identity', 'invite'].includes(this.appState.path?.page)
+      !['identity', 'invite', 'login'].includes(this.appState.path?.page)
     ) {
       localStorage.setItem(key, 'seen')
       this._handleNav({detail: {path: 'identity', replace: true}})
@@ -1197,9 +1239,23 @@ export class GrampsJs extends LitElement {
 
   _updateTitle() {
     const {page, pageId} = this.appState.path
+    if (this._isPasswordReset()) {
+      document.title = this._('reset password')
+      return
+    }
+    if (page === 'invite') {
+      document.title = this._('Welcome to the family tree')
+      return
+    }
+    if (page === 'login' || this.loadingState === LOADING_STATE_UNAUTHORIZED) {
+      document.title = signInHeading(this.appState, this._.bind(this))
+      return
+    }
     const suffix = getTreeName(this.appState) || 'Gramps Web'
     if (OBJECT_PAGES.has(page) && pageId) {
-      document.title = `${pageId} · ${suffix}`
+      document.title = `${
+        pageTitleDetail(this.appState.path, this._pageTitle) || pageId
+      } · ${suffix}`
       return
     }
     const detail = pageTitleDetail(this.appState.path, this._pageTitle)
@@ -1213,6 +1269,21 @@ export class GrampsJs extends LitElement {
     } else {
       document.title = suffix
     }
+  }
+
+  _isPasswordReset() {
+    return (
+      this.appState.path.page === 'login' &&
+      new URLSearchParams(window.location.search).get('reset') === '1'
+    )
+  }
+
+  _isInvitationAuthRoute() {
+    return (
+      this._isPasswordReset() ||
+      (this.appState.path?.page === 'login' &&
+        new URLSearchParams(window.location.search).get('signin') === '1')
+    )
   }
 
   _handleRequestsChanged(e) {
@@ -1330,7 +1401,12 @@ export class GrampsJs extends LitElement {
     try {
       await this.appState.refreshTokenIfNeeded(force)
     } catch (error) {
-      if (error instanceof SessionExpiredError || !isCurrent()) return
+      if (
+        error instanceof SessionExpiredError ||
+        error instanceof RateLimitError ||
+        !isCurrent()
+      )
+        return
       throw error
     }
     if (isCurrent()) this.setPermissions()
@@ -1340,6 +1416,8 @@ export class GrampsJs extends LitElement {
     if (changed.has('appState')) {
       this._applyDocumentLanguage()
     }
+    if (changed.has('appState') || changed.has('loadingState'))
+      this._updateTitle()
     if (
       changed.has('appState') &&
       this.loadingState > LOADING_STATE_UNAUTHORIZED_NOCONNECTION
@@ -1350,16 +1428,6 @@ export class GrampsJs extends LitElement {
       }
       if (this._shouldLoadStrings()) {
         this._loadStrings(grampsStrings, this.appState.settings.lang)
-      }
-      // Re-run on any path change (covers _loadPage() and internal redirects)
-      if (pathChanged) {
-        this._updateTitle()
-      }
-      // Re-run whenever strings are replaced (frontend + backend load separately)
-      if (
-        changed.get('appState')?.i18n?.strings !== this.appState.i18n.strings
-      ) {
-        this._updateTitle()
       }
     }
   }

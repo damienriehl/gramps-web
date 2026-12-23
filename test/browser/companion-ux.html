@@ -7,6 +7,7 @@
   <body>
     <script type="module">
       import '../../src/components/GrampsjsCompanionSuggest.js'
+      import '../../src/components/GrampsjsCompanionActions.js'
       import '../../src/views/GrampsjsViewIdentity.js'
       import {applyScheme} from '../../src/theme.js'
 
@@ -30,10 +31,15 @@
       }
 
       function luminance(color) {
-        const channels = color
-          .match(/[\d.]+/g)
-          .slice(0, 3)
-          .map(Number)
+        const hex = color
+          .trim()
+          .match(/^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i)
+        const channels = hex
+          ? hex.slice(1).map(value => parseInt(value, 16))
+          : color
+              .match(/[\d.]+/g)
+              .slice(0, 3)
+              .map(Number)
         const [r, g, b] = channels.map(value => {
           const channel = value / 255
           return channel <= 0.04045
@@ -60,6 +66,15 @@
 
       function clickMaterial(element) {
         element.shadowRoot.querySelector('button').click()
+      }
+
+      async function back(view) {
+        const popped = new Promise(resolve =>
+          window.addEventListener('popstate', resolve, {once: true})
+        )
+        history.back()
+        await popped
+        await view.updateComplete
       }
 
       async function checkSuggestion() {
@@ -185,10 +200,15 @@
           !root.querySelector('select'),
           'The relationship choices are in a dropdown'
         )
-        const relationships = [...root.querySelectorAll('input[name=relation]')]
-        relationships.forEach(input => assertTarget(input.closest('label')))
-        root.querySelector('input[name=relation][value=parent]').click()
+        root.querySelector('grampsjs-form-select-object').dispatchEvent(
+          new CustomEvent('select-object:changed', {
+            detail: {objects: [{object: person}]},
+          })
+        )
         await view.updateComplete
+        const relationships = [...root.querySelectorAll('input[name=relation]')]
+        assert(relationships.length === 9, 'Missing relationship choices')
+        relationships.forEach(input => assertTarget(input.closest('label')))
         const mother = root.querySelector('input[value=mother]')
         const label = mother.closest('label')
         mother.click()
@@ -204,7 +224,84 @@
         )
         const style = getComputedStyle(label)
         assertContrast(style.color, style.backgroundColor)
+        mother.focus()
+        assert(
+          getComputedStyle(label).outlineWidth === '3px',
+          'The relationship choice has no visible keyboard focus'
+        )
+        const form = root.querySelector('form')
+        form.elements.name.value = 'Morgan Finch'
+        form.requestSubmit()
+        await view.updateComplete
+        const sentence = root.querySelector('#relationship-confirmation')
+        assert(
+          sentence.textContent.trim() === 'Aster Finch is my mother.',
+          'Incorrect relationship confirmation'
+        )
+        for (const selector of [
+          '#confirm-relationship',
+          '#change-relationship',
+        ]) {
+          assertTarget(
+            root.querySelector(selector).shadowRoot.querySelector('button')
+          )
+        }
+        await back(view)
+        assert(
+          !root.querySelector('#relationship-confirmation'),
+          'Back did not leave confirmation'
+        )
+        assert(
+          form.elements.name.value === 'Morgan Finch',
+          'Back dropped the draft'
+        )
+        await back(view)
+        assert(
+          root.activeElement === root.querySelector('#write-in-heading'),
+          'Back did not return to the relative picker'
+        )
+        await back(view)
+        assert(
+          root.querySelector('#search-heading'),
+          'Back did not return to name search'
+        )
         view.remove()
+      }
+
+      async function checkSiblingAdvice() {
+        const actions = await mount('grampsjs-companion-actions', {
+          item: {id: 'fixture suggestion', revision: 1, actions: ['accept']},
+          parentPlacement: {
+            slot: 'mother',
+            family: 'fixture family',
+            token: 'fixture placement',
+            children_detail: [{name: 'Morgan Finch'}, {name: 'River Finch'}],
+          },
+        })
+        const root = actions.shadowRoot
+        clickMaterial(root.querySelector('[data-action=accept]'))
+        await actions.updateComplete
+        await root.querySelector('md-dialog').updateComplete
+        const advice = root.querySelector('.placement-guidance')
+        const content = root.querySelector('[slot=content]')
+        const width = content.getBoundingClientRect().width
+        assert(
+          advice.parentElement === content,
+          'Sibling advice is outside the dialog content'
+        )
+        assert(width >= 200, 'The dialog content is compressed')
+        assert(
+          advice.getBoundingClientRect().width >= width - 1,
+          'Sibling advice does not use the content width'
+        )
+        assertContrast(
+          getComputedStyle(advice).color,
+          getComputedStyle(document.documentElement).getPropertyValue(
+            '--md-sys-color-surface-container-high'
+          )
+        )
+        root.querySelector('md-dialog').close()
+        actions.remove()
       }
 
       try {
@@ -212,6 +309,7 @@
           applyScheme(undefined, undefined, theme)
           await checkSuggestion()
           await checkFirstSignIn()
+          await checkSiblingAdvice()
         }
         document.body.dataset.result = 'pass'
       } catch (error) {

@@ -1,9 +1,11 @@
 import {
   captureTabSession,
+  retryRateLimited,
   sendWithAuthRetry,
   SessionExpiredError,
   TreeMismatchError,
 } from './api.js'
+import {combineAbortSignals} from './abortSignals.js'
 
 // The companion is served on the frontend origin and uses the app's current
 // access token, including the Auth instance's refresh and tree checks.
@@ -12,9 +14,9 @@ export class CompanionError extends Error {
     status,
     {error, message, item, disagreement, placement, field, retryRequired} = {}
   ) {
-    super(message)
+    super(message ?? error?.message)
     this.status = status
-    this.code = error
+    this.code = typeof error === 'string' ? error : error?.type
     this.item = item
     this.disagreement = disagreement
     this.placement = placement
@@ -40,30 +42,60 @@ export async function companionRequest(
   }
 }
 
-export function inspectInvitation(token) {
-  return request('/invitations/inspect', 'POST', {token})
+export function inspectInvitation(token, options) {
+  return requestInvitation('inspect', {token}, options)
 }
 
-export function redeemInvitation(token, isMe, password) {
-  return request('/invitations/redeem', 'POST', {
-    token,
-    is_me: isMe,
-    ...(isMe ? {password} : {}),
-  })
+export function redeemInvitation(token, isMe, password, options) {
+  return requestInvitation(
+    'redeem',
+    {token, is_me: isMe, ...(isMe ? {password} : {})},
+    options
+  )
+}
+
+async function requestInvitation(action, body, options = {}) {
+  const session = captureTabSession()
+  const {signal, cleanup} = combineAbortSignals(session.signal, options.signal)
+  const json = JSON.stringify(body)
+  try {
+    const response = await retryRateLimited(
+      () => {
+        session.check()
+        return fetch(`/companion/api/invitations/${action}`, {
+          method: 'POST',
+          signal,
+          headers: {'Content-Type': 'application/json'},
+          body: json,
+          redirect: 'error',
+          cache: 'no-store',
+          referrerPolicy: 'no-referrer',
+        })
+      },
+      {signal, onRetry: options.onRetry}
+    )
+    const data = await response.json().catch(() => null)
+    signal?.throwIfAborted()
+    session.check()
+    if (!response.ok || !data) {
+      throw new CompanionError(response.status, data ?? undefined)
+    }
+    return data
+  } finally {
+    cleanup?.()
+  }
 }
 
 async function request(path, method, body, auth, idempotencyKey) {
   const json = JSON.stringify(body)
   const session = auth?.session
-  const anonymous = auth ? null : captureTabSession()
-  anonymous?.check()
   const {response, retryRequired} = await sendWithAuthRetry(
     auth,
     (accessToken, signal) => {
       if (auth && !accessToken) throw new CompanionError(401)
       return fetch(`/companion/api${path}`, {
         method,
-        signal: signal ?? anonymous?.signal,
+        signal,
         headers: {
           ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
           ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
@@ -80,7 +112,6 @@ async function request(path, method, body, auth, idempotencyKey) {
   const data =
     response.status === 204 ? null : await response.json().catch(() => null)
   auth?.assertSession?.(session)
-  anonymous?.check()
   if (!response.ok || (!data && response.status !== 204)) {
     throw new CompanionError(response.status, {...data, retryRequired})
   }

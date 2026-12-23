@@ -1,22 +1,26 @@
-/* eslint-disable lit-a11y/click-events-have-key-events */
 import {html, css, LitElement} from 'lit'
 
 import '@material/web/progress/circular-progress.js'
 import '@material/web/button/filled-button'
 import '@material/web/button/filled-tonal-button.js'
+import '@material/web/button/text-button.js'
 
 import {mdiCheckCircle} from '@mdi/js'
 
 import './GrampsjsIcon.js'
 import {renderOidcButtons} from './GrampsjsOidcButton.js'
 import {sharedStyles} from '../SharedStyles.js'
+import {companionStyles} from '../companionDisplay.js'
 import {
   apiGetTokens,
   apiResetPassword,
   apiGetOIDCConfig,
   apiGetRegistrationEnabled,
   apiOIDCLogin,
+  rateLimitBusy,
+  rateLimitWaiting,
 } from '../api.js'
+import {signInHeading} from '../routing.js'
 import {fireEvent} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
@@ -24,6 +28,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
       sharedStyles,
+      companionStyles,
       css`
         #login-container {
           margin: auto;
@@ -161,6 +166,11 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           margin-bottom: 1.5em;
         }
 
+        :focus-visible {
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: 2px;
+        }
+
         p.success {
           padding-top: 1em;
           color: var(--grampsjs-alert-success-font-color);
@@ -199,6 +209,8 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       sessionExpired: {type: Boolean},
       oidcConfig: {type: Object},
       _loggingIn: {type: Boolean},
+      _waiting: {state: true},
+      _rateLimitError: {state: true},
       _oidcProvider: {type: String},
       _registrationEnabled: {type: Boolean},
     }
@@ -300,7 +312,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           @submit="${this._submitLogin}"
           @keydown="${this._handleFormKeydown}"
         >
-          <h2>${this._('Log in to Gramps Web')}</h2>
+          <h2>${signInHeading(this.appState, this._.bind(this))}</h2>
           ${this.sessionExpired
             ? html`<p role="status">${this._('Please sign in again.')}</p>`
             : ''}
@@ -349,23 +361,29 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
                         </md-filled-tonal-button>
                       `
                     : ''}
-                  <md-filled-button type="submit">
+                  <md-filled-button type="submit" ?disabled=${this._loggingIn}>
                     ${this._loggingIn
                       ? html`<md-circular-progress
                           slot="icon"
                           indeterminate
                         ></md-circular-progress>`
                       : ''}
-                    ${this._('login')}
+                    ${this._('Sign in')}
                   </md-filled-button>
                 </div>
+                ${this._waiting
+                  ? html`<p role="status">${this._(rateLimitWaiting)}</p>`
+                  : ''}
+                ${this._rateLimitError
+                  ? html`<p role="alert">${this._(rateLimitBusy)}</p>`
+                  : ''}
                 <p class="forgot-password">
-                  <span
-                    class="link"
+                  <md-text-button
+                    ?disabled=${this._loggingIn}
                     @click="${() => {
                       this.resetpw = true
                     }}"
-                    >${this._('Lost password?')}</span
+                    >${this._('Lost password?')}</md-text-button
                   >
                 </p>
               `}
@@ -441,12 +459,18 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
             )}
           </p>
           <p class="reset-link">
-            <span
-              class="link"
+            <md-text-button
               @click="${() => {
                 this.resetpw = false
+                if (new URLSearchParams(window.location.search).has('reset')) {
+                  window.history.replaceState(
+                    window.history.state,
+                    '',
+                    window.location.pathname
+                  )
+                }
               }}"
-              >${this._('Back to login')}</span
+              >${this._('Back to login')}</md-text-button
             >
           </p>
         </form>
@@ -470,9 +494,19 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     }
 
     this._loggingIn = true
-    apiGetTokens(username, password).then(res => {
+    this._rateLimitError = false
+    apiGetTokens(username, password, undefined, {
+      onRetry: () => {
+        this._waiting = true
+      },
+    }).then(res => {
+      this._waiting = false
       if ('error' in res) {
         this._loggingIn = false
+        if (res.errorType === 'rate_limited') {
+          this._rateLimitError = true
+          return
+        }
         const message =
           res.errorType === 'ambiguous_credentials'
             ? this._(

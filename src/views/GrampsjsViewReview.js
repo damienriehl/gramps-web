@@ -4,6 +4,7 @@ import '@material/web/button/text-button.js'
 import '@material/web/focus/md-focus-ring.js'
 
 import {companionRequest} from '../companionApi.js'
+import {CompanionStepHistory} from '../companionStepHistory.js'
 import {
   companionAuthorName,
   companionErrorMessage,
@@ -158,6 +159,11 @@ class GrampsjsViewReview extends GrampsjsView {
     this._queueError = ''
     this._owner = false
     this._request = 0
+    this._history = new CompanionStepHistory(this, id => {
+      const item = this._items.find(candidate => candidate.id === id)
+      if (item) this._showItem(item)
+      else if (this._selected) this._showQueue()
+    })
   }
 
   willUpdate(changed) {
@@ -219,13 +225,20 @@ class GrampsjsViewReview extends GrampsjsView {
 
   _switchView(view) {
     if (this._view === view) return
+    if (this._selected) this._back()
     this._view = view
     this._selected = null
     this._items = []
     this._loadQueue(true)
   }
 
-  async _openItem(item) {
+  _openItem(item) {
+    if (item.id !== this._selected?.id) {
+      this._history.push(item.id, this._history.step() !== null)
+    }
+  }
+
+  async _showItem(item) {
     this._selected = item
     await this.updateComplete
     if (!this.active || this._selected !== item) return
@@ -234,7 +247,11 @@ class GrampsjsViewReview extends GrampsjsView {
     panel.querySelector('h2').focus()
   }
 
-  async _back() {
+  _back() {
+    this._history.back()
+  }
+
+  async _showQueue() {
     const id = this._selected?.id
     this._selected = null
     await this.updateComplete

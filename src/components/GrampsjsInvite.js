@@ -1,16 +1,24 @@
 import {LitElement, html} from 'lit'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
-import {apiGetTokens} from '../api.js'
+import {apiGetTokens, rateLimitBusy, rateLimitWaiting} from '../api.js'
 import {inspectInvitation, redeemInvitation} from '../companionApi.js'
+import {companionStyles} from '../companionDisplay.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import {passwordsMismatch} from './GrampsjsFirstRun.js'
 
+const invitationOutcomes = {
+  invitation_used: 'used',
+  invitation_expired: 'expired',
+  invitation_declined: 'already-declined',
+}
+const replyAdvice = 'Reply to the email it came in and ask for a new one.'
+
 class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
-    return companionOnboardingStyles
+    return [companionStyles, companionOnboardingStyles]
   }
 
   static get properties() {
@@ -20,6 +28,7 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
       _person: {state: true},
       _busy: {state: true},
       _error: {state: true},
+      _waiting: {state: true},
     }
   }
 
@@ -30,6 +39,11 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
   }
 
+  disconnectedCallback() {
+    this._request?.abort()
+    super.disconnectedCallback()
+  }
+
   updated(changed) {
     if (changed.has('token')) this._inspect()
     if (changed.has('_step') && this._step !== 'loading') {
@@ -37,30 +51,65 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  async _inspect() {
+  _startRequest() {
+    this._request?.abort()
+    const request = new AbortController()
+    this._request = request
+    this._busy = true
+    this._waiting = false
     this._error = ''
-    this._step = 'loading'
-    this._person = null
-    this._busy = false
-    const token = this.token
-    if (!token) {
-      this._step = 'unavailable'
-      return
-    }
-    try {
-      const {person} = await inspectInvitation(token)
-      if (this.token !== token || !this.isConnected) return
-      this._person = person
-      this._step = 'welcome'
-    } catch (error) {
-      if (this.token !== token || !this.isConnected) return
-      this._step = error.status === 410 ? 'unavailable' : 'retry'
+    return {
+      signal: request.signal,
+      onRetry: () => {
+        if (!request.signal.aborted) this._waiting = true
+      },
     }
   }
 
+  _finishRequest({signal}) {
+    if (!signal.aborted) {
+      this._busy = false
+      this._waiting = false
+    }
+  }
+
+  async _inspect() {
+    const options = this._startRequest()
+    this._step = 'loading'
+    this._person = null
+    const token = this.token
+    try {
+      if (!token) {
+        this._step = 'unavailable'
+        return
+      }
+      const {person} = await inspectInvitation(token, options)
+      if (options.signal.aborted || this.token !== token) return
+      this._person = person
+      this._step = 'welcome'
+    } catch (error) {
+      if (options.signal.aborted || this.token !== token) return
+      this._step = error.status === 410 ? this._outcome(error) : 'retry'
+      if (error.status === 429) this._step = 'busy'
+    } finally {
+      this._finishRequest(options)
+    }
+  }
+
+  // Never include response text or person details in an invitation outcome.
+  _outcome(error) {
+    this._person = null
+    return Object.hasOwn(invitationOutcomes, error.code)
+      ? invitationOutcomes[error.code]
+      : 'unavailable'
+  }
+
   render() {
-    return html`<main class="onboarding" aria-busy=${this._busy}>
-      ${this._renderStep()}
+    return html`<main class="onboarding">
+      <div aria-busy=${this._busy}>${this._renderStep()}</div>
+      ${this._waiting
+        ? html`<p role="status">${this._(rateLimitWaiting)}</p>`
+        : ''}
       ${this._error ? html`<p role="alert">${this._error}</p>` : ''}
     </main>`
   }
@@ -95,42 +144,110 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
             <md-outlined-button
               id="no"
               ?disabled=${this._busy}
-              @click=${() => this._redeem(false)}
+              @click=${() => {
+                this._error = ''
+                this._step = 'confirm-decline'
+              }}
               >${this._person
-                ? this._('No')
+                ? this._("No, that's not me")
                 : this._('Decline invitation')}</md-outlined-button
             >
           </div>
         `
       case 'password':
         return this._renderPassword()
+      case 'confirm-decline':
+        return html`
+          <h1 tabindex="-1">
+            ${this._(
+              "Not you? We'll tell the family this link reached the wrong person."
+            )}
+          </h1>
+          <div class="actions">
+            <md-filled-button
+              id="confirm-decline"
+              ?disabled=${this._busy}
+              @click=${() => this._redeem(false)}
+            >
+              ${this._("Yes, it's not me")}
+            </md-filled-button>
+            <md-outlined-button
+              ?disabled=${this._busy}
+              @click=${() => {
+                this._error = ''
+                this._step = 'welcome'
+              }}
+            >
+              ${this._('Go back')}
+            </md-outlined-button>
+          </div>
+        `
       case 'unavailable':
+        return html`
+          <h1 tabindex="-1">${this._("This invitation link can't be used")}</h1>
+          <p>${this._(replyAdvice)}</p>
+        `
+      case 'used':
+        return html`
+          <h1 tabindex="-1">
+            ${this._("You've already set up your account.")}
+          </h1>
+          <div class="actions">
+            <md-filled-button href="/login?signin=1" target="_self"
+              >${this._('Sign in')}</md-filled-button
+            >
+            <md-outlined-button href="/login?reset=1" target="_self"
+              >${this._('Lost password?')}</md-outlined-button
+            >
+          </div>
+        `
+      case 'expired':
         return html`<h1 tabindex="-1">
-          ${this._("This invitation link can't be used")}
+          ${this._(
+            'This link has expired. Reply to the email it came in and ask for a new one.'
+          )}
+        </h1>`
+      case 'already-declined':
+        return html`<h1 tabindex="-1">
+          ${this._(
+            'This invitation was declined. If that was a mistake, reply to the email it came in.'
+          )}
         </h1>`
       case 'declined':
         return html`<h1 tabindex="-1">${this._('Thank you.')}</h1>`
+      case 'busy':
       case 'retry':
         return html`
-          <h1 tabindex="-1">${this._('Could not load the invitation.')}</h1>
+          <h1 tabindex="-1">
+            ${this._(
+              this._step === 'busy'
+                ? rateLimitBusy
+                : 'Could not load the invitation.'
+            )}
+          </h1>
           <md-filled-button @click=${this._inspect}
             >${this._('Try again')}</md-filled-button
           >
         `
       case 'sign-in':
+      case 'sign-in-busy':
         return html`
           <h1 tabindex="-1">${this._('Your password is set')}</h1>
           <p>
             ${this._(
-              'Automatic sign-in failed. Sign in with your email address and this password.'
+              this._step === 'sign-in-busy'
+                ? rateLimitBusy
+                : 'Automatic sign-in failed. Sign in with your email address and this password.'
             )}
           </p>
-          <md-filled-button href="/login" target="_self"
-            >${this._('login')}</md-filled-button
+          <md-filled-button href="/login?signin=1" target="_self"
+            >${this._('Sign in')}</md-filled-button
           >
         `
       default:
-        return html`<p role="status">${this._('Loading…')}</p>`
+        return this._waiting
+          ? ''
+          : html`<p role="status">${this._('Loading…')}</p>`
     }
   }
 
@@ -208,35 +325,38 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
   async _redeem(isMe, password) {
     if (this._busy) return
     const token = this.token
-    this._busy = true
-    this._error = ''
+    const options = this._startRequest()
     try {
-      const {username} = await redeemInvitation(token, isMe, password)
-      if (this.token !== token || !this.isConnected) return
+      const {username} = await redeemInvitation(token, isMe, password, options)
+      if (this.token !== token || options.signal.aborted) return
+      this._waiting = false
       if (!isMe) {
         this._step = 'declined'
         return
       }
-      const result = await apiGetTokens(username, password)
-      if (!this.isConnected) return
+      const result = await apiGetTokens(username, password, undefined, options)
+      if (this.token !== token || options.signal.aborted) return
       if ('error' in result) {
-        this._step = 'sign-in'
+        this._step =
+          result.errorType === 'rate_limited' ? 'sign-in-busy' : 'sign-in'
       } else {
         this._step = 'loading'
         fireEvent(this, 'invite:signed-in')
       }
     } catch (error) {
-      if (this.token !== token || !this.isConnected) return
+      if (this.token !== token || options.signal.aborted) return
       if (error.status === 410) {
-        this._step = 'unavailable'
+        this._step = this._outcome(error)
       } else {
         this._error =
-          error.status === 422 && error.message
+          error.status === 429
+            ? this._(rateLimitBusy)
+            : error.status === 422 && error.message
             ? error.message
             : this._('Could not redeem the invitation. Try again.')
       }
     } finally {
-      if (this.token === token) this._busy = false
+      this._finishRequest(options)
     }
   }
 }

@@ -9,27 +9,46 @@ import {
   companionPlacement,
   companionStyles,
   focusCompanionMessage,
-  parentRoles,
   renderCompanionPlacement,
   renderCompanionPlacementGuidance,
   renderCompanionState,
   suggestionConfirmation,
 } from '../companionDisplay.js'
+import {CompanionStepHistory} from '../companionStepHistory.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {fireEvent, objectDescription} from '../util.js'
 import '../components/GrampsjsFormSelectObject.js'
 import '../components/GrampsjsIcon.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
-const relations = {
-  spouse: 'Spouse',
-  partner: 'Partner',
-  widow: 'Widow',
-  widower: 'Widower',
-  child: 'Child',
-  parent: 'Parent',
-  sibling: 'Sibling',
-  other: 'Other',
+// The choice describes the selected person. The wire value describes the
+// signed-in person, as expected by the companion's existing write-in route.
+const relationships = {
+  mother: {label: 'Mother', sentence: '%s is my mother.', relation: 'child'},
+  father: {label: 'Father', sentence: '%s is my father.', relation: 'child'},
+  son: {label: 'Son', sentence: '%s is my son.', relation: 'parent'},
+  daughter: {
+    label: 'Daughter',
+    sentence: '%s is my daughter.',
+    relation: 'parent',
+  },
+  husband: {
+    label: 'Husband',
+    sentence: '%s is my husband.',
+    relation: 'spouse',
+  },
+  wife: {label: 'Wife', sentence: '%s is my wife.', relation: 'spouse'},
+  brother: {
+    label: 'Brother',
+    sentence: '%s is my brother.',
+    relation: 'sibling',
+  },
+  sister: {label: 'Sister', sentence: '%s is my sister.', relation: 'sibling'},
+  other: {
+    label: 'Other relative',
+    sentence: '%s is a relative of mine.',
+    relation: 'other',
+  },
 }
 
 class GrampsjsViewIdentity extends GrampsjsView {
@@ -132,7 +151,8 @@ class GrampsjsViewIdentity extends GrampsjsView {
   static get properties() {
     return {
       _matchedPerson: {state: true},
-      _lookingForRelative: {state: true},
+      _step: {state: true},
+      _draft: {state: true},
       _relative: {state: true},
       _relation: {state: true},
       _placement: {state: true},
@@ -142,6 +162,29 @@ class GrampsjsViewIdentity extends GrampsjsView {
       _invalidInput: {state: true},
       _confirmation: {state: true},
     }
+  }
+
+  constructor() {
+    super()
+    this._history = new CompanionStepHistory(this, step => {
+      this._step = step
+      this._submitError = ''
+      this._invalidInput = null
+      this._placement = null
+      if (!step) {
+        this._draft = null
+        this._relative = null
+        this._relation = null
+      }
+      const target = {
+        confirm: this._draft
+          ? '#relationship-confirmation'
+          : '#relationship-heading',
+        relationship: '#relationship-heading',
+        'write-in': '#write-in-heading',
+      }[step]
+      focusCompanionMessage(this, target ?? '#search-heading')
+    })
   }
 
   firstUpdated() {
@@ -251,12 +294,8 @@ class GrampsjsViewIdentity extends GrampsjsView {
             )}
           </p>`
         : ''}
-      ${this._lookingForRelative
-        ? this._renderWriteIn()
-        : this._renderSearch(identity)}
-      ${this._submitError && !this._lookingForRelative
-        ? this._renderSubmitError()
-        : ''}
+      ${this._step ? this._renderWriteIn() : this._renderSearch(identity)}
+      ${this._submitError && !this._step ? this._renderSubmitError() : ''}
     `
   }
 
@@ -297,7 +336,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
         <md-text-button
           id="not-there"
           ?disabled=${this._busy}
-          @click=${() => this._showRelativeStep(true)}
+          @click=${() => this._history.push('write-in')}
         >
           ${this._("I'm not there")}
         </md-text-button>
@@ -327,133 +366,107 @@ class GrampsjsViewIdentity extends GrampsjsView {
   }
 
   _renderWriteIn() {
+    const confirm = this._step === 'confirm' && this._draft
+    const choosingRelative = this._step === 'write-in'
+    const name = this._relative && this._personName(this._relative)
     return html`
-      <section aria-labelledby="write-in-heading">
+      <section aria-labelledby="write-in-heading" ?hidden=${!choosingRelative}>
         <h2 id="write-in-heading" tabindex="-1">
           ${this._('Who in the tree are you related to?')}
         </h2>
-        <form
-          novalidate
-          @submit=${this._writeIn}
-          @input=${this._draftChanged}
-          @keydown=${this._handleFormKeydown}
-        >
-          <div class="fields">
-            <div>
-              <grampsjs-form-select-object
-                .appState=${this.appState}
-                objectType="person"
-                label=${this._('Choose a relative in the tree')}
-                ?disabled=${this._busy}
-                @select-object:changed=${({detail}) => {
-                  this._relative = detail.objects[0]?.object
-                  this._draftChanged()
-                  this._submitError = ''
-                }}
-              ></grampsjs-form-select-object>
-              ${this._relative
-                ? html`<p role="status">${this._personName(this._relative)}</p>`
-                : ''}
-            </div>
-            ${this._renderChoices('relation', 'Relationship', relations)}
-            ${this._relation === 'parent'
-              ? this._renderChoices('role', 'Parent', parentRoles)
-              : ''}
-            <div class="field">
-              <label for="name">${this._('Your name')}</label>
-              <input
-                id="name"
-                name="name"
-                autocomplete="name"
-                required
-                aria-invalid=${this._invalidInput === '#name'}
-                ?disabled=${this._busy}
-              />
-            </div>
-            <div class="field">
-              <label for="born">${this._('Birth year (optional)')}</label>
-              <input
-                id="born"
-                name="born"
-                type="number"
-                inputmode="numeric"
-                min="1"
-                step="1"
-                autocomplete="bday-year"
-                aria-invalid=${this._invalidInput === '#born'}
-                ?disabled=${this._busy}
-              />
-            </div>
-            <div class="field">
-              <label for="source">${this._('Source (optional)')}</label>
-              <input id="source" name="source" ?disabled=${this._busy} />
-            </div>
-          </div>
-          ${this._renderSubmitError()}
-          ${this._placement
-            ? html`<div id="shared-family" role="status" tabindex="-1">
-                ${renderCompanionPlacement(
-                  this._placement.placement,
-                  this._.bind(this)
-                )}
-              </div>`
-            : ''}
-          <div class="actions">
-            ${this._placement
-              ? html`<md-filled-button
-                    id="confirm-family"
-                    type="button"
-                    aria-describedby="shared-family"
-                    ?disabled=${this._busy}
-                    @click=${this._confirmFamily}
-                    >${this._('Yes, send suggestion')}</md-filled-button
-                  >
-                  <md-text-button
-                    type="button"
-                    ?disabled=${this._busy}
-                    @click=${this._clearPlacement}
-                    >${this._('Cancel')}</md-text-button
-                  >`
-              : html`<md-filled-button type="submit" ?disabled=${this._busy}>
-                  ${this._('Submit')}
-                </md-filled-button>`}
-          </div>
-          ${renderCompanionPlacementGuidance(
-            this._placement?.placement,
-            this._.bind(this)
-          )}
-        </form>
-        <md-text-button
-          id="back-to-search"
+        <grampsjs-form-select-object
+          .appState=${this.appState}
+          objectType="person"
+          label=${this._('Choose a relative in the tree')}
           ?disabled=${this._busy}
-          @click=${() => this._showRelativeStep(false)}
-        >
-          ${this._('Back to name search')}
-        </md-text-button>
+          @select-object:changed=${({detail}) =>
+            this._chooseRelative(detail.objects[0]?.object)}
+        ></grampsjs-form-select-object>
+        <div class="actions">
+          ${name
+            ? html`<md-filled-button
+                ?disabled=${this._busy}
+                aria-describedby="chosen-relative"
+                @click=${() => this._history.push('relationship')}
+                >${this._('Continue')}</md-filled-button
+              >`
+            : ''}
+          <md-text-button
+            id="back-to-search"
+            ?disabled=${this._busy}
+            @click=${() => this._history.back()}
+          >
+            ${this._('Back to name search')}
+          </md-text-button>
+        </div>
+        ${name ? html`<p id="chosen-relative">${name}</p>` : ''}
       </section>
+      ${this._relative
+        ? html` <section
+            aria-labelledby="relationship-heading"
+            ?hidden=${choosingRelative || Boolean(confirm)}
+          >
+            <form
+              novalidate
+              @submit=${this._writeIn}
+              @input=${this._draftChanged}
+              @keydown=${this._handleFormKeydown}
+            >
+              <div class="fields">${this._renderRelationshipFields(name)}</div>
+              ${confirm || choosingRelative ? '' : this._renderSubmitError()}
+              <div class="actions">
+                <md-filled-button type="submit" ?disabled=${this._busy}>
+                  ${this._('Continue')}
+                </md-filled-button>
+                <md-text-button
+                  id="back-to-relative"
+                  ?disabled=${this._busy}
+                  @click=${() => this._history.back()}
+                >
+                  ${this._('Go back')}
+                </md-text-button>
+              </div>
+            </form>
+          </section>`
+        : ''}
+      ${confirm ? this._renderRelationshipConfirmation(name) : ''}
     `
   }
 
-  _renderChoices(name, legend, options) {
+  _chooseRelative(person) {
+    if (this._busy) return
+    if (person?.handle !== this._relative?.handle) {
+      this._relative = person
+      this._relation = null
+      this._draftChanged()
+    }
+    if (person && this._step === 'write-in') {
+      this._history.push('relationship')
+    }
+  }
+
+  _renderRelationshipFields(name) {
     return html`
       <fieldset
         class="radio-choices"
-        aria-describedby=${this._invalidInput === name
+        aria-describedby=${this._invalidInput === 'relation'
           ? 'identity-error'
           : nothing}
       >
-        <legend>${this._(legend)}</legend>
-        ${Object.entries(options).map(
-          ([value, label]) => html`
+        <legend id="relationship-heading" tabindex="-1">
+          ${this._('%s is my:', name)}
+        </legend>
+        ${Object.entries(relationships).map(
+          ([value, {label}]) => html`
             <label>
               <input
                 type="radio"
-                name=${name}
+                name="relation"
                 value=${value}
-                required
+                .checked=${this._relation === value}
                 ?disabled=${this._busy}
                 @change=${() => {
-                  if (name === 'relation') this._relation = value
+                  this._relation = value
                 }}
               />
               <grampsjs-icon
@@ -468,6 +481,81 @@ class GrampsjsViewIdentity extends GrampsjsView {
           `
         )}
       </fieldset>
+      <div class="field">
+        <label for="name">${this._('Your name')}</label>
+        <input
+          id="name"
+          name="name"
+          autocomplete="name"
+          required
+          aria-invalid=${this._invalidInput === '#name'}
+          ?disabled=${this._busy}
+        />
+      </div>
+      <div class="field">
+        <label for="born">${this._('Birth year (optional)')}</label>
+        <input
+          id="born"
+          name="born"
+          type="number"
+          inputmode="numeric"
+          min="1"
+          step="1"
+          autocomplete="bday-year"
+          aria-invalid=${this._invalidInput === '#born'}
+          ?disabled=${this._busy}
+        />
+      </div>
+      <div class="field">
+        <label for="source">${this._('Source (optional)')}</label>
+        <input id="source" name="source" ?disabled=${this._busy} />
+      </div>
+    `
+  }
+
+  _renderRelationshipConfirmation(name) {
+    const placement = this._placement
+    return html`
+      <section aria-labelledby="relationship-confirmation">
+        <h2 id="relationship-confirmation" tabindex="-1">
+          ${this._(relationships[this._relation].sentence, name)}
+        </h2>
+        ${this._renderSubmitError()}
+        ${placement
+          ? html`<div id="shared-family" role="status" tabindex="-1">
+              ${renderCompanionPlacement(placement, this._.bind(this))}
+            </div>`
+          : ''}
+        <div class="actions">
+          ${placement
+            ? html`<md-filled-button
+                  id="confirm-family"
+                  aria-describedby="shared-family"
+                  ?disabled=${this._busy}
+                  @click=${() =>
+                    this._submit('write-in', this._draft, placement.token)}
+                  >${this._('Yes, send suggestion')}</md-filled-button
+                >
+                <md-text-button
+                  ?disabled=${this._busy}
+                  @click=${() => this._history.back()}
+                  >${this._('Cancel')}</md-text-button
+                >`
+            : html`<md-filled-button
+                  id="confirm-relationship"
+                  ?disabled=${this._busy}
+                  @click=${() => this._submit('write-in', this._draft)}
+                  >${this._("Yes, that's right")}</md-filled-button
+                >
+                <md-outlined-button
+                  id="change-relationship"
+                  ?disabled=${this._busy}
+                  @click=${() => this._history.back()}
+                  >${this._('Change')}</md-outlined-button
+                >`}
+        </div>
+        ${renderCompanionPlacementGuidance(placement, this._.bind(this))}
+      </section>
     `
   }
 
@@ -482,15 +570,6 @@ class GrampsjsViewIdentity extends GrampsjsView {
   _retryIdentity() {
     this._retrying = true
     fireEvent(this, 'identity:retry')
-  }
-
-  _showRelativeStep(show) {
-    this._lookingForRelative = show
-    this._relative = null
-    this._relation = null
-    this._submitError = ''
-    this._draftChanged()
-    focusCompanionMessage(this, show ? '#write-in-heading' : '#search-heading')
   }
 
   async _dismissConfirmation() {
@@ -520,17 +599,44 @@ class GrampsjsViewIdentity extends GrampsjsView {
 
   _writeIn(event) {
     event.preventDefault()
-    if (this._busy || this._placement) return
-    const body = this._writeInBody(event.currentTarget, true)
-    if (body) this._submit('write-in', body)
-  }
-
-  _clearPlacement() {
-    this._placement = null
+    if (
+      this._busy ||
+      !this._relative ||
+      this._step === 'write-in' ||
+      (this._step === 'confirm' && this._draft)
+    )
+      return
+    const relative = this._relative?.handle
+    const selected = event.currentTarget.querySelector(
+      '[name="relation"]:checked'
+    )?.value
+    if (!relative || !Object.hasOwn(relationships, selected)) {
+      this._showMissing('relation', 'Choose your relationship')
+      return
+    }
+    const {name, born, source} = event.currentTarget.elements
+    if (!name.value.trim()) {
+      this._showMissing('#name', 'Enter your name.')
+      return
+    }
+    if (!born.validity.valid) {
+      this._showMissing('#born', 'Enter a valid birth year.')
+      return
+    }
+    const evidence = source.value.trim()
+    this._relation = selected
+    this._draft = {
+      person: relative,
+      relation: relationships[selected].relation,
+      name: name.value.trim(),
+      ...(born.value ? {born: born.valueAsNumber} : {}),
+      ...(evidence ? {source: evidence} : {}),
+    }
+    this._history.push('confirm', this._step === 'confirm')
   }
 
   _draftChanged() {
-    this._clearPlacement()
+    this._draft = null
     if (this._invalidInput) this._submitError = ''
     this._invalidInput = null
   }
@@ -539,47 +645,6 @@ class GrampsjsViewIdentity extends GrampsjsView {
     this._invalidInput = field
     this._submitError = this._(message)
     focusCompanionMessage(this, '#identity-error')
-  }
-
-  _confirmFamily(event) {
-    const body = this._writeInBody(event.currentTarget.closest('form'))
-    const {draft, placement} = this._placement
-    if (draft !== JSON.stringify(body)) {
-      this._clearPlacement()
-      return
-    }
-    this._submit('write-in', body, placement.token)
-  }
-
-  _writeInBody(form, showMissing = false) {
-    const {name, born, source} = form.elements
-    const relation = form.querySelector('[name="relation"]:checked')?.value
-    const role = form.querySelector('[name="role"]:checked')?.value
-    const missing = (selector, message) => {
-      if (showMissing) this._showMissing(selector, message)
-      return null
-    }
-    if (!this._relative?.handle)
-      return missing(
-        'grampsjs-form-select-object',
-        'Choose a relative in the tree'
-      )
-    if (!Object.hasOwn(relations, relation))
-      return missing('relation', 'Choose your relationship')
-    if (relation === 'parent' && !Object.hasOwn(parentRoles, role))
-      return missing('role', 'Choose Father or Mother.')
-    if (!name.value.trim()) return missing('#name', 'Enter your name.')
-    if (!born.validity.valid)
-      return missing('#born', 'Enter a valid birth year.')
-    const evidence = source.value.trim()
-    return {
-      person: this._relative.handle,
-      relation,
-      name: name.value.trim(),
-      ...(relation === 'parent' ? {role} : {}),
-      ...(born.value ? {born: born.valueAsNumber} : {}),
-      ...(evidence ? {source: evidence} : {}),
-    }
   }
 
   async _submit(action, body, placementToken) {
@@ -601,7 +666,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
           : body,
       })
       if (!isCurrent()) return
-      this._clearPlacement()
+      this._placement = null
       let detail
       if (action === 'claim') {
         detail = {claim: result.claim}
@@ -622,13 +687,14 @@ class GrampsjsViewIdentity extends GrampsjsView {
         this._confirmation ? '#identity-confirmation' : '#identity-result'
       )
     } catch (error) {
-      if (!isCurrent()) return
+      if (!isCurrent() || (action === 'write-in' && this._draft !== body))
+        return
       const placement = body.relation === 'parent' && companionPlacement(error)
       if (placement) {
-        this._placement = {draft: JSON.stringify(body), placement}
+        this._placement = placement
         focusCompanionMessage(this, '#shared-family')
       } else {
-        if ([409, 422].includes(error.status)) this._clearPlacement()
+        if ([409, 422].includes(error.status)) this._placement = null
         this._submitError =
           error.status === 422 && error.message
             ? error.message

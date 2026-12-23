@@ -6,6 +6,8 @@
 // keeps the DOM/window side-effects (history navigation, rendering) in the
 // component itself.
 
+import {TREE_CONFIG_APP_TITLE} from './api.js'
+
 export const LOADING_STATE_INITIAL = 0
 export const LOADING_STATE_UNAUTHORIZED = 1
 export const LOADING_STATE_UNAUTHORIZED_NOCONNECTION = 2
@@ -75,6 +77,15 @@ export function selectPreReadyView(
 // page is not a tree.
 export function treeFromPath({page, pageId} = {}) {
   return ['login', 'register'].includes(page) ? pageId ?? '' : ''
+}
+
+export function signInHeading(appState, translate) {
+  const title =
+    appState?.frontendConfig?.appTitle?.trim() ||
+    appState?.treeConfig?.[TREE_CONFIG_APP_TITLE]?.trim()
+  return title
+    ? translate('Sign in to %s', title)
+    : translate('Sign in to the family tree')
 }
 
 // Pages where the Gramps ID is used as the page title
@@ -199,7 +210,7 @@ export function pageTitleParts({page, pageId, pageId2}, detail = '') {
     const [title, path] = OBJECT_LIST_PAGES[page]
     return [
       {title, href: `/${path}`},
-      {title: pageId, literal: true},
+      {title: detail || pageId, literal: true},
     ]
   }
   if (LISTS_PAGES.includes(page)) {

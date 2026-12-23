@@ -117,16 +117,19 @@ it('steps from name search to a relative only when requested, with Skip for now 
   expect(root.activeElement).toBe(heading)
   expect(root.querySelector('#leave').textContent.trim()).toBe('Skip for now')
   expect(root.querySelector('select')).toBeNull()
+  expect(root.querySelector('input[name=relation]')).toBeNull()
+  await chooseRelative(view)
   expect(
     [...root.querySelectorAll('input[name=relation]')].map(input => input.value)
   ).toEqual([
-    'spouse',
-    'partner',
-    'widow',
-    'widower',
-    'child',
-    'parent',
-    'sibling',
+    'mother',
+    'father',
+    'son',
+    'daughter',
+    'husband',
+    'wife',
+    'brother',
+    'sister',
     'other',
   ])
   expect(
@@ -134,9 +137,12 @@ it('steps from name search to a relative only when requested, with Skip for now 
       input => input.name
     )
   ).toEqual(['name', 'born', 'source'])
+  root.querySelector('#back-to-relative').click()
+  await vi.waitFor(() => expect(root.activeElement).toBe(heading))
   root.querySelector('#back-to-search').click()
-  await view.updateComplete
-  expect(root.activeElement).toBe(root.querySelector('#search-heading'))
+  await vi.waitFor(() =>
+    expect(root.activeElement).toBe(root.querySelector('#search-heading'))
+  )
   expect(root.querySelector('form')).toBeNull()
 })
 
@@ -185,6 +191,7 @@ async function openWriteIn(view) {
     root.querySelector('#not-there').click()
     await view.updateComplete
   }
+  await chooseRelative(view)
   return root.querySelector('form')
 }
 
@@ -192,18 +199,24 @@ function chooseRelationship(form, relation) {
   form.querySelector(`[name=relation][value="${relation}"]`).click()
 }
 
-async function submitWriteIn(view, relation, born = '') {
-  const form = await openWriteIn(view)
-  form.querySelector('grampsjs-form-select-object').dispatchEvent(
+async function chooseRelative(view) {
+  view.renderRoot.querySelector('grampsjs-form-select-object').dispatchEvent(
     new CustomEvent('select-object:changed', {
       detail: {objects: [searchResult]},
     })
   )
   await view.updateComplete
+}
+
+async function submitWriteIn(view, relation, born = '', source = '') {
+  const form = await openWriteIn(view)
   chooseRelationship(form, relation)
   form.elements.name.value = '  Reed Finch  '
   form.elements.born.value = born
+  form.elements.source.value = source
   form.requestSubmit()
+  await view.updateComplete
+  view.renderRoot.querySelector('#confirm-relationship').click()
 }
 
 it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
@@ -213,12 +226,12 @@ it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
     active: true,
     appState: {...state, identity},
   })
-  await submitWriteIn(view, 'widow', born)
+  await submitWriteIn(view, 'wife', born)
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/identity/write-in')
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
     person: 'P1',
-    relation: 'widow',
+    relation: 'spouse',
     name: 'Reed Finch',
     ...(born ? {born: 1978} : {}),
   })
@@ -231,11 +244,7 @@ it('forwards the optional source text on an identity write-in', async () => {
     active: true,
     appState: {...state, identity},
   })
-  const form = await openWriteIn(view)
-  const source = form.querySelector('[name=source]')
-  expect(source).toBeTruthy()
-  source.value = '  Family register  '
-  await submitWriteIn(view, 'widow')
+  await submitWriteIn(view, 'wife', '', '  Family register  ')
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   expect(JSON.parse(fetch.mock.calls[0][1].body).source).toBe('Family register')
 })
@@ -282,7 +291,7 @@ it('shows the focused tree-updated confirmation on an immediately applied write-
     active: true,
     appState: {...state, identity},
   })
-  await submitWriteIn(view, 'widow')
+  await submitWriteIn(view, 'wife')
   const root = view.renderRoot
   await vi.waitFor(() => {
     const message = root.querySelector('#identity-confirmation')
@@ -593,20 +602,13 @@ it('shows a checked first-sign-in parent choice and focuses missing fields only 
   })
   const form = await openWriteIn(view)
   const root = view.renderRoot
-  form.querySelector('grampsjs-form-select-object').dispatchEvent(
-    new CustomEvent('select-object:changed', {
-      detail: {objects: [searchResult]},
-    })
-  )
-  chooseRelationship(form, 'parent')
-  await view.updateComplete
   const error = () => root.querySelector('[role=alert]')?.textContent.trim()
-  const [father, mother] = form.querySelectorAll('[name=role]')
+  const [mother, father] = form.querySelectorAll('[name=relation]')
   expect(form.noValidate).toBe(true)
   expect(error()).toBeUndefined()
   form.requestSubmit()
   await view.updateComplete
-  expect(error()).toBe('Choose Father or Mother.')
+  expect(error()).toBe('Choose your relationship')
   expect(father.closest('fieldset').getAttribute('aria-describedby')).toBe(
     'identity-error'
   )
@@ -633,7 +635,7 @@ it('shows a checked first-sign-in parent choice and focuses missing fields only 
 })
 
 it.each([{children: ['Lark Finch', 'Cedar Finch']}, {children: []}])(
-  'keeps the parent role, birth year and source through first-sign-in family confirmation for $children',
+  'keeps the inverse relationship, birth year and source through first-sign-in family confirmation for $children',
   async ({children}) => {
     const placement = {
       family: 'Fparent',
@@ -662,21 +664,13 @@ it.each([{children: ['Lark Finch', 'Cedar Finch']}, {children: []}])(
     })
     const form = await openWriteIn(view)
     const root = view.renderRoot
-    form.querySelector('grampsjs-form-select-object').dispatchEvent(
-      new CustomEvent('select-object:changed', {
-        detail: {objects: [searchResult]},
-      })
-    )
-    chooseRelationship(form, 'parent')
-    await view.updateComplete
-    expect(
-      [...form.querySelectorAll('[name=role]')].map(input => input.value)
-    ).toEqual(['father', 'mother'])
-    form.querySelector('[value=father]').click()
+    chooseRelationship(form, 'son')
     form.elements.name.value = 'Reed Finch'
     form.elements.born.value = '1930'
     form.elements.source.value = '  Synthetic register  '
     form.requestSubmit()
+    await view.updateComplete
+    root.querySelector('#confirm-relationship').click()
     await vi.waitFor(() => {
       expect(root.querySelector('#shared-family h3')?.textContent.trim()).toBe(
         'Is this also their parent?'
@@ -690,9 +684,13 @@ it.each([{children: ['Lark Finch', 'Cedar Finch']}, {children: []}])(
     expect(root.querySelector('#confirm-family').textContent.trim()).toBe(
       'Yes, send suggestion'
     )
-    expect(root.querySelector('form md-text-button').textContent.trim()).toBe(
-      'Cancel'
-    )
+    expect(
+      root
+        .querySelector('#relationship-confirmation')
+        .closest('section')
+        .querySelector('md-text-button')
+        .textContent.trim()
+    ).toBe('Cancel')
     root.querySelector('#confirm-family').click()
     await vi.waitFor(() => expect(names()).toEqual(children))
     expect(root.querySelector('#shared-family').textContent).toContain('Father')
@@ -704,7 +702,6 @@ it.each([{children: ['Lark Finch', 'Cedar Finch']}, {children: []}])(
     const body = {
       person: 'P1',
       relation: 'parent',
-      role: 'father',
       name: 'Reed Finch',
       born: 1930,
       source: 'Synthetic register',
@@ -728,9 +725,7 @@ it('sends the spouse birth year and optional source together', async () => {
     active: true,
     appState: {...state, identity},
   })
-  const form = await openWriteIn(view)
-  form.querySelector('[name=source]').value = 'Synthetic register'
-  await submitWriteIn(view, 'spouse', '1930')
+  await submitWriteIn(view, 'husband', '1930', 'Synthetic register')
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
     relation: 'spouse',

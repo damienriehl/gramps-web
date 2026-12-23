@@ -134,7 +134,9 @@ it('shows the conditional shared-email confirmation after an empty 201', async (
 
 it('quotes the lost-password link in the error for ambiguous credentials', async () => {
   const form = await openForm()
-  const linkLabel = form.querySelector('.forgot-password .link').textContent
+  const linkLabel = form.querySelector(
+    '.forgot-password md-text-button'
+  ).textContent
   expect(linkLabel).toBe('Lost password?')
   fetchMock.mockResolvedValueOnce(
     await reply(

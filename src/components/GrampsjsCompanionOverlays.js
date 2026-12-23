@@ -155,6 +155,9 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
           )}
         </p>
         ${renderCompanionParentImpact(item, translate)}
+        ${canVote && item.source
+          ? html`<p>${translate('How they know: %s', item.source)}</p>`
+          : ''}
         ${conflict
           ? html`<p role="alert" tabindex="-1">
               ${this._('Revision %s', conflict.revision)} · ${conflict.current}

@@ -365,6 +365,8 @@ it('declines without a password or login and shows a thank-you', async () => {
     .mockImplementationOnce(() => reply({declined: true}))
   const view = await openInvite(fetch)
   view.renderRoot.querySelector('#no').click()
+  await view.updateComplete
+  view.renderRoot.querySelector('#confirm-decline').click()
   await vi.waitFor(() =>
     expect(view.renderRoot.textContent).toContain('Thank you.')
   )
@@ -390,6 +392,8 @@ it.each(['inspect', 'redeem'])(
         'Welcome to the family tree'
       )
       view.renderRoot.querySelector('#no').click()
+      await view.updateComplete
+      view.renderRoot.querySelector('#confirm-decline').click()
     }
     await vi.waitFor(() =>
       expect(view.renderRoot.textContent).toContain(

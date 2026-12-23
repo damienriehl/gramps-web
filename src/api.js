@@ -810,9 +810,10 @@ export async function apiRegisterUser(
   }
 }
 
-export async function apiGetTokens(username, password, auth) {
+export async function apiGetTokens(username, password, auth, options = {}) {
   const requestAuth = auth ?? tabAuth
   const session = requestAuth?.session
+  const {signal, cleanup} = combineAbortSignals(session?.signal, options.signal)
   const identity = sessionIdentity(readAuthSession())
   const checkSession = () => {
     requestAuth?.assertSession(session)
@@ -822,15 +823,21 @@ export async function apiGetTokens(username, password, auth) {
   }
   try {
     checkSession()
-    const resp = await fetch(`${__APIHOST__}/api/token/`, {
-      method: 'POST',
-      signal: session?.signal,
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
+    const resp = await retryRateLimited(
+      () => {
+        checkSession()
+        return fetch(`${__APIHOST__}/api/token/`, {
+          method: 'POST',
+          signal,
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({username, password}),
+        })
       },
-      body: JSON.stringify({username, password}),
-    })
+      {signal, onRetry: options.onRetry}
+    )
     checkSession()
     if (resp.status !== 200) {
       let resJson
@@ -854,6 +861,7 @@ export async function apiGetTokens(username, password, auth) {
     }
     const data = await resp.json()
     checkSession()
+    signal?.throwIfAborted()
     if (data.access_token === undefined) {
       return {error: 'Access token missing in response'}
     }
@@ -869,7 +877,12 @@ export async function apiGetTokens(username, password, auth) {
     } catch (sessionError) {
       return {error: sessionError.message}
     }
+    if (error instanceof RateLimitError) {
+      return {error: error.message, errorType: 'rate_limited'}
+    }
     return {error: error.message}
+  } finally {
+    cleanup?.()
   }
 }
 
@@ -1113,6 +1126,45 @@ function waitForPoll(ms, signal) {
   })
 }
 
+export const rateLimitWaiting = 'One moment, please.'
+export const rateLimitBusy = 'The site is busy. Please try again in a minute.'
+
+export class RateLimitError extends Error {
+  constructor() {
+    super(rateLimitBusy)
+    this.status = 429
+    this.code = 'rate_limited'
+  }
+}
+
+export async function retryRateLimited(send, {signal, onRetry} = {}) {
+  for (let attempt = 0; ; attempt += 1) {
+    signal?.throwIfAborted()
+    const response = await send()
+    signal?.throwIfAborted()
+    if (response.status !== 429) return response
+    if (attempt === 5) throw new RateLimitError()
+    const header = response.headers.get('Retry-After')?.trim()
+    const delay = /^\d+$/.test(header ?? '')
+      ? Number(header) * 1000
+      : /[a-z]/i.test(header ?? '')
+      ? Date.parse(header) - Date.now()
+      : NaN
+    onRetry?.()
+    const wait = Number.isFinite(delay)
+      ? Math.max(0, delay)
+      : 1000 + Math.floor(Math.random() * 1000)
+    const retryAt = Date.now() + wait
+    // setTimeout treats a delay above the signed 32-bit maximum as immediate.
+    let remaining = wait
+    do {
+      await waitForPoll(Math.min(remaining, 2_147_483_647), signal)
+      signal?.throwIfAborted()
+      remaining = retryAt - Date.now()
+    } while (remaining > 0)
+  }
+}
+
 export class Auth {
   constructor() {
     this._refreshingTokens = null
@@ -1247,31 +1299,11 @@ export class Auth {
         doLogout({sessionExpired: true})
         throw new SessionExpiredError()
       }
-      const deadline = new AbortController()
-      const {signal, cleanup} = combineAbortSignals(
-        session.signal,
-        deadline.signal
-      )
-      const timer = setTimeout(() => deadline.abort(), REFRESH_DEADLINE_MS)
       flight = {
         session,
-        promise: this.refreshAuthTokens(
-          recovering ? 0 : 3,
-          session,
-          stored,
-          signal
-        )
-          .catch(error => {
-            if (deadline.signal.aborted && !session.signal.aborted) {
-              throw new Error('Network error')
-            }
-            throw error
-          })
-          .finally(() => {
-            clearTimeout(timer)
-            cleanup()
-            if (this._refreshingTokens === flight) this._refreshingTokens = null
-          }),
+        promise: this.refreshAuthTokens(session, stored).finally(() => {
+          if (this._refreshingTokens === flight) this._refreshingTokens = null
+        }),
       }
       this._refreshingTokens = flight
     }
@@ -1323,35 +1355,73 @@ export class Auth {
     if (logoutUrl) window.location.href = logoutUrl
   }
 
-  async refreshAuthTokens(attempts, session, stored, signal) {
+  async refreshAuthTokens(session, stored) {
     const {refreshToken} = stored
     if (!refreshToken) throw new Error('No refresh token found')
     this.assertSession(session)
-    signal.throwIfAborted()
-    const resp = await fetch(`${__APIHOST__}/api/token/refresh/`, {
-      method: 'POST',
-      signal,
-      headers: {
-        Authorization: `Bearer ${refreshToken}`,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-    })
-    this.assertSession(session)
-    signal.throwIfAborted()
-    if ([401, 403, 422].includes(resp.status)) {
-      this.invalidate()
-      doLogout({sessionExpired: true})
-      throw new SessionExpiredError()
+    let data
+    let limited = false
+    let exhausted = false
+    const notify = message =>
+      fireEvent(window, 'token:rate-limited', {auth: this, message})
+    try {
+      const resp = await retryRateLimited(
+        async () => {
+          this.assertSession(session)
+          const deadline = new AbortController()
+          const {signal, cleanup} = combineAbortSignals(
+            session.signal,
+            deadline.signal
+          )
+          const timer = setTimeout(() => deadline.abort(), REFRESH_DEADLINE_MS)
+          try {
+            const response = await fetch(`${__APIHOST__}/api/token/refresh/`, {
+              method: 'POST',
+              signal,
+              headers: {
+                Authorization: `Bearer ${refreshToken}`,
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+              },
+            })
+            if (![401, 403, 422, 429].includes(response.status)) {
+              data = await response.json()
+            }
+            signal.throwIfAborted()
+            return response
+          } catch (error) {
+            if (deadline.signal.aborted && !session.signal.aborted) {
+              throw new Error('Network error')
+            }
+            throw error
+          } finally {
+            clearTimeout(timer)
+            cleanup?.()
+          }
+        },
+        {
+          signal: session.signal,
+          onRetry: () => {
+            limited = true
+            notify(rateLimitWaiting)
+          },
+        }
+      )
+      this.assertSession(session)
+      if ([401, 403, 422].includes(resp.status)) {
+        this.invalidate()
+        doLogout({sessionExpired: true})
+        throw new SessionExpiredError()
+      }
+    } catch (error) {
+      this.assertSession(session)
+      exhausted = error instanceof RateLimitError
+      if (exhausted) notify(rateLimitBusy)
+      throw error
+    } finally {
+      if (limited && !exhausted) notify('')
     }
-    if (resp.status === 429 && attempts > 0) {
-      const jitter = Math.floor(Math.random() * 1000)
-      await waitForPoll(1000 + jitter, signal)
-      return this.refreshAuthTokens(attempts - 1, session, stored, signal)
-    }
-    const data = await resp.json()
     this.assertSession(session)
-    signal.throwIfAborted()
     if (data.access_token === undefined) {
       throw new Error('Access token missing in response')
     }
@@ -1477,7 +1547,8 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
     const errorDetail = {
       method: 'GET',
       endpoint,
-      status: failure instanceof SessionExpiredError ? 401 : status,
+      status:
+        failure instanceof SessionExpiredError ? 401 : failure.status ?? status,
       response: failure === error ? resJson : undefined,
     }
     if (failure instanceof TypeError) {

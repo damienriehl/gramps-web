@@ -64,6 +64,31 @@ test.each([false, true])(
   }
 )
 
+test.each([
+  [false, 'Aster Finch'],
+  [true, ''],
+])(
+  'reports the person name for the header with edit permission %s',
+  async (canEdit, title) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => reply({items: [], claims: []}))
+    )
+    const view = mount('grampsjs-view-person', {
+      active: true,
+      grampsId: 'I1',
+      appState: personState(canEdit),
+    })
+    const reportTitle = vi.fn()
+    view.addEventListener('page-title:changed', reportTitle)
+    await vi.waitFor(() =>
+      expect(reportTitle).toHaveBeenCalledWith(
+        expect.objectContaining({detail: {page: 'person', pageId: 'I1', title}})
+      )
+    )
+  }
+)
+
 test('renders a Member person page silently when the companion returns empty lists', async () => {
   const endpoints = {
     '/companion/api/people/P1/items': {items: []},
@@ -136,7 +161,7 @@ test.each([false, true])(
         expect(message()?.textContent.trim()).toBe(
           applied
             ? 'Thank you. The tree has been updated.'
-            : 'Thank you. Your suggestion was sent. When another relative agrees, or an admin accepts it, the tree will change.'
+            : 'Thank you. Your suggestion was sent. The tree changes when two relatives agree, or when an admin accepts it.'
         )
         expect(message().getAttribute('role')).toBe('status')
         expect(root.activeElement).toBe(message())

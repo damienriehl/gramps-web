@@ -90,9 +90,6 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         md-outlined-text-field {
           width: 100%;
         }
-        .dialog-actions {
-          width: 100%;
-        }
         .dialog-actions .form-actions {
           justify-content: end;
         }
@@ -253,6 +250,10 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
                 <div id="placement-question" role="status" tabindex="-1">
                   ${renderCompanionPlacement(placement, this._.bind(this))}
                 </div>
+                ${renderCompanionPlacementGuidance(
+                  placement,
+                  this._.bind(this)
+                )}
               `
             : this._('This restores the previous value.')}
         </div>
@@ -274,7 +275,6 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
               )}
             </md-text-button>
           </div>
-          ${renderCompanionPlacementGuidance(placement, this._.bind(this))}
         </div>
       </md-dialog>
     `

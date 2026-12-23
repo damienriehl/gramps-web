@@ -76,6 +76,9 @@ export function contextKey(context, message) {
 }
 
 export const grampsStrings = [
+  'Husband',
+  'Daughter',
+  'Brother',
   '%(current)d of %(total)d',
   '_Back',
   '_First',
@@ -813,6 +816,7 @@ export const grampsStrings = [
   'Show Sosa / Sosa-Stradonitz / Ahnentafel number.',
   'Shows some interesting records about people and families',
   'Shows status of links in notes',
+  'Sister',
   'Sibling',
   'Siblings',
   'Simple numbering',
@@ -829,6 +833,7 @@ export const grampsStrings = [
   'Source text',
   'Source: Author',
   'Source: Title',
+  'Son',
   'Source',
   '_Source Citations',
   'Sources having <count> notes',

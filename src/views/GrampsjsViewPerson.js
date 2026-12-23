@@ -2,6 +2,7 @@ import {html} from 'lit'
 
 import {GrampsjsViewObject} from './GrampsjsViewObject.js'
 import {fireEvent} from '../util.js'
+import {personName} from '../personName.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
 import '../components/GrampsjsPerson.js'
 
@@ -80,6 +81,27 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     const handle =
       this._data?.gramps_id === this.grampsId ? this._data.handle : ''
     this._companionItems.sync(handle, this.appState.auth, changed.has('active'))
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    if (
+      this.active &&
+      this._data?.gramps_id === this.grampsId &&
+      (changed.has('_data') || changed.has('active') || changed.has('appState'))
+    ) {
+      const title = !this.appState.permissions?.canEdit
+        ? personName(this._data, {unnamed: this._('Unknown')})
+        : ''
+      if (
+        !changed.has('active') &&
+        this._reportedTitle?.pageId === this.grampsId &&
+        this._reportedTitle?.title === title
+      )
+        return
+      this._reportedTitle = {page: 'person', pageId: this.grampsId, title}
+      fireEvent(this, 'page-title:changed', this._reportedTitle)
+    }
   }
 
   _onCompanionItem(event) {

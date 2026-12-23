@@ -1,4 +1,5 @@
 import {css, html} from 'lit'
+import {rateLimitBusy} from './api.js'
 
 const kinds = {
   birth: 'Birth',
@@ -14,7 +15,7 @@ const kinds = {
 
 const states = {
   pending: 'Pending',
-  tentative: 'Tentative',
+  tentative: '1 relative agrees. One more is needed.',
   'validated-needs-review': 'Agreed, waiting for an admin',
   validated: 'Validated',
   applied: 'Applied',
@@ -67,7 +68,7 @@ export const suggestionConfirmation = (applied, translate) =>
   translate(
     applied
       ? 'Thank you. The tree has been updated.'
-      : 'Thank you. Your suggestion was sent. When another relative agrees, or an admin accepts it, the tree will change.'
+      : 'Thank you. Your suggestion was sent. The tree changes when two relatives agree, or when an admin accepts it.'
   )
 
 function childName({name, birth_year: year}, translate) {
@@ -152,6 +153,7 @@ export function companionAuthorName(author, translate) {
 }
 
 export function companionErrorMessage(error, translate) {
+  if (error.status === 429) return translate(rateLimitBusy)
   if (error.retryRequired) return translate('Try again')
   const fallback = translate(
     errors[error.status] ?? 'Could not reach the suggestion service. Try again.'
