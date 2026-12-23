@@ -11,6 +11,7 @@
       import '../../src/components/GrampsjsCompanionIntroduction.js'
       import '../../src/components/GrampsjsInvite.js'
       import '../../src/views/GrampsjsViewIdentity.js'
+      import '../../src/views/GrampsjsViewTree.js'
       import {applyScheme} from '../../src/theme.js'
 
       const appState = {
@@ -277,12 +278,15 @@
 
       async function checkInvitationBack() {
         const fetchBefore = window.fetch
-        window.fetch = async () =>
-          new Response(
+        let requests = 0
+        window.fetch = async () => {
+          requests += 1
+          return new Response(
             JSON.stringify({
               person: {name: 'Aster Finch'},
             })
           )
+        }
         try {
           const invite = await mount('grampsjs-invite', {
             token: 'fixture invite',
@@ -321,6 +325,26 @@
               root.querySelector('h1').textContent.trim() === heading,
               'Wrong invitation step'
             )
+            if (button === '#yes') {
+              const form = root.querySelector('form')
+              const {password, confirmation} = form.elements
+              const help = root.getElementById(
+                password.getAttribute('aria-describedby')
+              )
+              assert(
+                !password.value &&
+                  help?.textContent.trim() === 'Use at least 8 characters.',
+                'Password guidance must precede typing'
+              )
+              password.value = 'example'
+              confirmation.value = password.value
+              confirmation.dispatchEvent(new Event('input', {bubbles: true}))
+              form.requestSubmit()
+              assert(
+                !password.validity.valid && requests === 1,
+                'Short password was accepted'
+              )
+            }
             await back(invite)
             assert(
               root.querySelector('h1').textContent.trim() === 'Is this you?',
@@ -377,6 +401,23 @@
           getComputedStyle(relativeLink).outlineWidth === '2px',
           'Relative link has no visible focus'
         )
+        clickMaterial(root.querySelector('#mark-done'))
+        await card.updateComplete
+        const confirmation = root.querySelector('#finish-without-link')
+        assert(
+          confirmation?.textContent.trim() ===
+            'Finish without linking Reed Finch? They will be asked to search again.' &&
+            root.activeElement === confirmation,
+          'Unlinked completion has no focused confirmation'
+        )
+        await root.querySelector('#cancel-done').updateComplete
+        clickMaterial(root.querySelector('#cancel-done'))
+        await card.updateComplete
+        assert(
+          root.activeElement === root.querySelector('#mark-done'),
+          'Cancel did not return focus'
+        )
+        await root.querySelector('#link-person').updateComplete
         clickMaterial(root.querySelector('#link-person'))
         await card.updateComplete
         assert(
@@ -388,6 +429,60 @@
           'Link can be confirmed without a person'
         )
         card.remove()
+      }
+
+      async function checkUnlinkedVisit() {
+        const identity = await mount('grampsjs-view-identity', {
+          appState: {
+            ...appState,
+            identity: {verified_link: false, introduction: {state: 'done'}},
+          },
+          active: true,
+        })
+        assert(
+          identity.renderRoot
+            .querySelector('#identity-result')
+            ?.textContent.trim() ===
+            'An admin has answered. Search for your name again.' &&
+            identity.renderRoot.querySelector('#search-heading'),
+          'The answered introduction did not return to name search'
+        )
+        identity.remove()
+
+        const tree = await mount('grampsjs-view-tree', {
+          appState: {
+            ...appState,
+            settings: {},
+            path: {page: 'tree', pageId: 'ancestor', pageId2: ''},
+            dbInfo: {default_person: person.handle, object_counts: {people: 2}},
+            apiGet: async () => ({data: {...person, gramps_id: 'I1001'}}),
+          },
+          active: true,
+        })
+        await tree.updateComplete
+        const root = tree.renderRoot
+        assert(
+          root.querySelector('h2')?.textContent.trim() ===
+            'Choose someone to start from',
+          'The tree did not offer a starting person'
+        )
+        const search = root.querySelector('grampsjs-form-select-object')
+        const start = root.querySelector('#start-from-default')
+        assert(
+          search && start?.textContent.trim() === 'Start from Aster Finch',
+          'The tree is missing search or the named default'
+        )
+        await start.updateComplete
+        let path
+        tree.addEventListener('nav', event => {
+          path = event.detail.path
+        })
+        clickMaterial(start)
+        assert(
+          path === 'tree/ancestor/I1001',
+          'The default person did not open in the tree'
+        )
+        tree.remove()
       }
 
       async function checkSiblingAdvice() {
@@ -433,6 +528,7 @@
           await checkFirstSignIn()
           await checkInvitationBack()
           await checkIntroductionReview()
+          await checkUnlinkedVisit()
           await checkSiblingAdvice()
         }
         document.body.dataset.result = 'pass'

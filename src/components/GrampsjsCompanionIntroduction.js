@@ -24,6 +24,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
       entry: {attribute: false},
       _relativeHref: {state: true},
       _linking: {state: true},
+      _confirmingDone: {state: true},
       _person: {state: true},
       _busy: {state: true},
       _error: {state: true},
@@ -66,6 +67,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
       (changed.has('appState') && previous?.auth !== this.appState.auth)
     ) {
       this._linking = false
+      this._confirmingDone = false
       this._person = null
       this._error = ''
       this._relativeHref = ''
@@ -126,6 +128,37 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderActions() {
+    if (this._confirmingDone) {
+      const name =
+        this.entry.name || this.entry.display_name || this._('Unknown')
+      return html`
+        <p id="finish-without-link" tabindex="-1">
+          ${this._(
+            'Finish without linking %s? They will be asked to search again.',
+            name
+          )}
+        </p>
+        <div class="actions">
+          <md-outlined-button
+            id="confirm-done"
+            aria-describedby="finish-without-link"
+            ?disabled=${this._busy}
+            @click=${() => this._done(null)}
+            >${this._('Mark done')}</md-outlined-button
+          >
+          <md-text-button
+            id="cancel-done"
+            ?disabled=${this._busy}
+            @click=${() => {
+              this._confirmingDone = false
+              this._error = ''
+              focusCompanionMessage(this, '#mark-done')
+            }}
+            >${this._('Cancel')}</md-text-button
+          >
+        </div>
+      `
+    }
     if (this._linking) {
       return html`
         <div class="pick-person">
@@ -189,7 +222,15 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
         <md-outlined-button
           id="mark-done"
           ?disabled=${this._busy}
-          @click=${() => this._done(null)}
+          @click=${() => {
+            if (!isIntroduction(this.entry)) {
+              this._done(null)
+              return
+            }
+            this._confirmingDone = true
+            this._error = ''
+            focusCompanionMessage(this, '#finish-without-link')
+          }}
           >${this._('Mark done')}</md-outlined-button
         >
       </div>

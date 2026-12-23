@@ -380,3 +380,37 @@ it.each([
     await vi.waitFor(() => expect(root.querySelector(back)).toBeTruthy())
   }
 )
+
+it('explains the invitation minimum before typing and submits exactly eight characters', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/inspect')
+      ? reply({person: {name: 'Judith Rowan'}})
+      : reply({error: 'invitation_unavailable'}, 410)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-invite', {token: 'fixture invitation'})
+  const root = view.renderRoot
+  await vi.waitFor(() => expect(root.querySelector('#yes')).toBeTruthy())
+  root.querySelector('#yes').click()
+  await view.updateComplete
+  const form = root.querySelector('form')
+  const {password, confirmation} = form.elements
+  expect(password.value).toBe('')
+  expect(
+    root
+      .getElementById(password.getAttribute('aria-describedby'))
+      ?.textContent.trim()
+  ).toBe('Use at least 8 characters.')
+  password.value = 'example'
+  confirmation.value = password.value
+  confirmation.dispatchEvent(new Event('input', {bubbles: true}))
+  form.requestSubmit()
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(password.validationMessage).toBe('Use at least 8 characters.')
+  password.value = 'examples'
+  confirmation.value = password.value
+  confirmation.dispatchEvent(new Event('input', {bubbles: true}))
+  form.requestSubmit()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  expect(JSON.parse(fetch.mock.lastCall[1].body).password).toBe('examples')
+})

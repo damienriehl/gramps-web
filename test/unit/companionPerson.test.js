@@ -89,7 +89,7 @@ test.each([
   }
 )
 
-test('renders a Member person page silently when the companion returns empty lists', async () => {
+test('renders an empty Member suggestion list and looks up claims only on request', async () => {
   const endpoints = {
     '/companion/api/people/P1/items': {items: []},
     '/companion/api/people/P1/claims': {claims: []},
@@ -101,16 +101,26 @@ test('renders a Member person page silently when the companion returns empty lis
     const {root} = await openPerson()
     const claims = root.querySelector('grampsjs-companion-claims')
     const overlays = [...root.querySelectorAll('grampsjs-companion-overlays')]
+    await vi.waitFor(() =>
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+        '/companion/api/people/P1/items',
+      ])
+    )
+    await claims.updateComplete
+    claims.renderRoot.querySelector('md-text-button').click()
     await vi.waitFor(() => {
       expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(
         Object.keys(endpoints).sort()
       )
       expect(claims.renderRoot.querySelector('section')).toBeNull()
+      expect(claims.renderRoot.textContent).toContain(
+        'No open identity claims.'
+      )
       expect(overlays.length).toBeGreaterThan(0)
       expect(
         overlays.every(overlay => !overlay.renderRoot.querySelector('ul'))
       ).toBe(true)
-      expect(root.textContent).not.toContain('Could not load open suggestions.')
+      expect(root.textContent).not.toContain('Suggestions could not be loaded.')
     })
     expect(errorLog).not.toHaveBeenCalled()
   } finally {
@@ -941,6 +951,9 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
   await discussion.updateComplete
   const toggle = discussion.renderRoot.querySelector('#show-comments')
   expect(toggle.textContent.trim()).toBe('Disagreements (1)')
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/people/P1/items',
+  ])
   toggle.click()
   await discussion.updateComplete
   await vi.waitFor(() =>
@@ -963,6 +976,10 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
     '/companion/api/items/synthetic',
     expect.objectContaining({method: 'GET'})
   )
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/people/P1/items',
+    '/companion/api/items/synthetic',
+  ])
   discussion.renderRoot.querySelector('[data-comment-action=cancel]').click()
   await discussion.updateComplete
   expect(discussion.renderRoot.querySelector('textarea')).toBeNull()
@@ -983,8 +1000,12 @@ test('opens an empty disagreement form without duplicate labels and shows the li
     item: item({open_disagreements: 0}),
   })
   const root = discussion.renderRoot
+  await discussion.updateComplete
+  const toggle = root.querySelector('#show-comments')
+  expect(toggle.textContent.trim()).toBe('View discussion')
+  expect(fetch).not.toHaveBeenCalled()
+  toggle.click()
   await vi.waitFor(() => expect(root.querySelector('#disagree')).toBeTruthy())
-  expect(root.querySelector('#show-comments')).toBeNull()
   root.querySelector('#disagree').click()
   await discussion.updateComplete
   expect(root.querySelector('#comments-heading')).toBeNull()
@@ -1073,7 +1094,11 @@ test.each([
       actions()?.renderRoot.querySelector('grampsjs-companion-disagreements')
         ?.renderRoot
     await vi.waitFor(() =>
-      expect(discussion()?.querySelector('#disagree')).toBeTruthy()
+      expect(discussion()?.querySelector('#show-comments')).toBeTruthy()
+    )
+    discussion().querySelector('#show-comments').click()
+    await vi.waitFor(() =>
+      expect(discussion().querySelector('#disagree')).toBeTruthy()
     )
     discussion().querySelector('#disagree').click()
     await vi.waitFor(() =>
@@ -1140,7 +1165,11 @@ test('keeps a marriage disagreement draft when a refresh removes the last family
       ?.renderRoot.querySelector('grampsjs-companion-disagreements')?.renderRoot
   expect(root.querySelector('#section-relationships')).toBeTruthy()
   await vi.waitFor(() =>
-    expect(discussion()?.querySelector('#disagree')).toBeTruthy()
+    expect(discussion()?.querySelector('#show-comments')).toBeTruthy()
+  )
+  discussion().querySelector('#show-comments').click()
+  await vi.waitFor(() =>
+    expect(discussion().querySelector('#disagree')).toBeTruthy()
   )
   discussion().querySelector('#disagree').click()
   await vi.waitFor(() =>
@@ -1182,4 +1211,79 @@ test('keeps both suggestion entry points off the Guest person page and standalon
   await standalone.updateComplete
   expect(standalone.renderRoot.querySelector('#suggest')).toBeNull()
   expect(standalone.renderRoot.querySelector('[data-kind=parent]')).toBeNull()
+})
+
+test('loads only one companion read after the person content and aborts it when leaving', async () => {
+  const headings = []
+  const fetch = vi.fn(() => {
+    headings.push(
+      view.renderRoot
+        .querySelector('grampsjs-person')
+        ?.renderRoot.querySelector('h2')?.textContent
+    )
+    return new Promise(() => {})
+  })
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-person', {
+    active: true,
+    grampsId: 'I1',
+    appState: personState(false),
+  })
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(headings[0]).toContain('Aster')
+  const [[url, {signal}]] = fetch.mock.calls
+  expect(url).toBe('/companion/api/people/P1/items')
+  expect(signal.aborted).toBe(false)
+  view.appState = {...view.appState}
+  await view.updateComplete
+  expect(fetch).toHaveBeenCalledOnce()
+  view.active = false
+  await view.updateComplete
+  expect(signal.aborted).toBe(true)
+})
+
+test('keeps the person visible, offers a manual retry, and backs off repeated failures', async () => {
+  vi.useFakeTimers()
+  try {
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() => reply({}, 503))
+      .mockImplementationOnce(() => reply({}, 503))
+      .mockImplementation(() => reply({items: []}))
+    vi.stubGlobal('fetch', fetch)
+    const view = mount('grampsjs-view-person', {
+      active: true,
+      grampsId: 'I1',
+      appState: personState(false),
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    const root = view.renderRoot.querySelector('grampsjs-person').renderRoot
+    const retry = () =>
+      [...root.querySelectorAll('md-text-button')].find(
+        button => button.textContent.trim() === 'Try again'
+      )
+    expect(root.querySelector('h2').textContent).toContain('Aster')
+    expect(root.querySelector('[role=status]').textContent).toContain(
+      'Suggestions could not be loaded.'
+    )
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fetch).toHaveBeenCalledOnce()
+    retry().click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(retry().disabled).toBe(true)
+    retry().click()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(retry().disabled).toBe(false)
+    retry().click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(retry()).toBeUndefined()
+    expect(root.querySelector('h2').textContent).toContain('Aster')
+  } finally {
+    document.body.replaceChildren()
+    vi.useRealTimers()
+  }
 })

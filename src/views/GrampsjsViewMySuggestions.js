@@ -23,9 +23,9 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
   static get properties() {
     return {
       _items: {state: true},
-      _introduction: {state: true},
       _fetchError: {state: true},
       _conflict: {state: true},
+      _retryWaiting: {state: true},
     }
   }
 
@@ -64,44 +64,85 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
     this._items = []
     this._fetchError = ''
     this._conflict = null
-    this._request = 0
+    this.loading = true
   }
 
-  willUpdate(changed) {
-    if (
-      this.active &&
-      (changed.has('active') ||
-        (changed.has('appState') &&
-          changed.get('appState')?.auth !== this.appState.auth))
-    ) {
+  disconnectedCallback() {
+    this._stop()
+    this._auth = null
+    super.disconnectedCallback()
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    this.requestUpdate()
+  }
+
+  shouldUpdate(changed) {
+    return this.active || changed.get('active') === true
+  }
+
+  willUpdate() {
+    const auth = this.isConnected && this.active ? this.appState.auth : null
+    if (this._auth !== auth || this._session !== auth?.session) {
+      this._stop()
+      this._auth = auth
+      this._session = auth?.session
       this._items = []
-      this._introduction = null
+      this._fetchError = ''
       this._conflict = null
+      this.loading = Boolean(auth)
+      this._needsLoad = Boolean(auth)
+    }
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    if (this._needsLoad) {
+      this._needsLoad = false
       this._load()
     }
   }
 
+  _stop() {
+    this._request?.abort()
+    this._request = null
+    clearTimeout(this._retryTimer)
+    this._retryWaiting = false
+    this._failures = 0
+  }
+
   async _load(focusError = false) {
-    const request = ++this._request
+    if (this._request || this._retryWaiting || !this.active || !this._auth)
+      return
+    const request = new AbortController()
+    this._request = request
     this.loading = true
-    this._fetchError = ''
     try {
-      const {auth} = this.appState
-      const [{items}, {introduction}] = await Promise.all([
-        companionRequest(auth, '/me/items'),
-        companionRequest(auth, '/me'),
-      ])
-      if (request === this._request) {
-        this._items = items
-        this._introduction = introduction
-      }
+      const {items} = await companionRequest(this._auth, '/me/items', {
+        signal: request.signal,
+      })
+      if (request.signal.aborted) return
+      this._items = items
+      this._fetchError = ''
+      this._failures = 0
     } catch (error) {
-      if (request === this._request) {
+      if (!request.signal.aborted) {
         this._fetchError = companionErrorMessage(error, this._.bind(this))
+        this._failures += 1
+        if (this._failures > 1) {
+          this._retryWaiting = true
+          this._retryTimer = setTimeout(() => {
+            this._retryWaiting = false
+          }, 1000 * 2 ** Math.min(this._failures - 2, 6))
+        }
         if (focusError) focusCompanionMessage(this, '#load-error')
       }
     } finally {
-      if (request === this._request) this.loading = false
+      if (request === this._request) {
+        this._request = null
+        this.loading = false
+      }
     }
   }
 
@@ -115,24 +156,31 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
   }
 
   renderContent() {
-    if (this._fetchError) {
-      return html`
-        <p id="load-error" role="alert" tabindex="-1">${this._fetchError}</p>
-        <md-text-button @click=${() => this._load(true)}
-          >${this._('Retry')}</md-text-button
-        >
-      `
-    }
-    if (!this._items.length && !this._introduction) {
-      return html`<p role="status">
-        ${this._(this.loading ? 'Loading…' : 'You have no suggestions yet.')}
-      </p>`
-    }
+    if (!this.active) return ''
+    const introduction = this.appState.identity?.introduction
     return html`<section
       class="suggestions"
       aria-label=${this._('My suggestions')}
     >
-      ${this._introduction ? this._renderIntroduction(this._introduction) : ''}
+      ${introduction ? this._renderIntroduction(introduction) : ''}
+      ${this._fetchError
+        ? html`
+            <p id="load-error" role="alert" tabindex="-1">
+              ${this._fetchError}
+            </p>
+            <md-text-button
+              ?disabled=${this.loading || this._retryWaiting}
+              @click=${() => this._load(true)}
+              >${this._('Retry')}</md-text-button
+            >
+          `
+        : this.loading || (!this._items.length && !introduction)
+        ? html`<p role="status">
+            ${this._(
+              this.loading ? 'Loading…' : 'You have no suggestions yet.'
+            )}
+          </p>`
+        : ''}
       ${repeat(
         this._items,
         item => item.id,

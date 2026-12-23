@@ -83,7 +83,6 @@ test('shows the author their rejected and parked suggestions and authorized acti
     ])
   ).toEqual([
     ['/companion/api/me/items', 'GET', undefined],
-    ['/companion/api/me', 'GET', undefined],
     [
       '/companion/api/items/parked/detail',
       'POST',
@@ -135,4 +134,88 @@ test('shows My suggestions in the signed-in menu for a member or an editor', asy
   expect(
     menu.shadowRoot.querySelector('a[href="/my-suggestions"]')
   ).toBeTruthy()
+})
+
+test('renders My suggestions while making one list request and aborts it on removal', async () => {
+  const fetch = vi.fn(() => new Promise(() => {}))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-my-suggestions', {active: true})
+  await view.updateComplete
+  expect(view.renderRoot.querySelector('[role=status]').textContent).toContain(
+    'Loading…'
+  )
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  const [[url, {signal}]] = fetch.mock.calls
+  expect(url).toBe('/companion/api/me/items')
+  view.remove()
+  expect(signal.aborted).toBe(true)
+})
+
+test('does not load each discussion while opening My suggestions', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/me/items')
+      ? reply({
+          items: [
+            item({id: 'first', mine: true, open_disagreements: 1}),
+            item({id: 'second', mine: true, open_disagreements: 0}),
+          ],
+        })
+      : reply({disagreements: [], discussion: {can_post: false}})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-my-suggestions', {active: true})
+  const discussions = () =>
+    [...view.renderRoot.querySelectorAll('grampsjs-companion-actions')].map(
+      action =>
+        action.renderRoot.querySelector('grampsjs-companion-disagreements')
+    )
+  await vi.waitFor(() => {
+    const loaded = discussions()
+    expect(loaded).toHaveLength(2)
+    expect(
+      loaded.every(discussion =>
+        discussion?.renderRoot.querySelector('#show-comments')
+      )
+    ).toBe(true)
+  })
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/me/items',
+  ])
+  discussions()[1].renderRoot.querySelector('#show-comments').click()
+  await vi.waitFor(() =>
+    expect(discussions()[1].renderRoot.textContent).toContain(
+      'No disagreements.'
+    )
+  )
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/me/items',
+    '/companion/api/items/second',
+  ])
+})
+
+test('aborts an opened discussion when leaving My suggestions', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/me/items')
+      ? reply({items: [item({open_disagreements: 1})]})
+      : new Promise(() => {})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-my-suggestions', {active: true})
+  const discussion = () =>
+    view.renderRoot
+      .querySelector('grampsjs-companion-actions')
+      ?.renderRoot.querySelector('grampsjs-companion-disagreements')
+  const toggle = () => discussion()?.renderRoot.querySelector('#show-comments')
+  await vi.waitFor(() => expect(toggle()).toBeTruthy())
+  expect(fetch).toHaveBeenCalledOnce()
+  toggle().click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  const [path, {signal}] = fetch.mock.lastCall
+  expect(path).toBe('/companion/api/items/synthetic')
+  expect(signal.aborted).toBe(false)
+  const thread = discussion()
+  view.remove()
+  expect(signal.aborted).toBe(true)
+  await thread.updateComplete
+  expect(fetch).toHaveBeenCalledTimes(2)
 })

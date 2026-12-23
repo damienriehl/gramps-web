@@ -118,6 +118,7 @@ export class GrampsjsPerson extends GrampsjsObject {
       companionItems: {attribute: false},
       companionEnabled: {type: Boolean},
       companionUnavailable: {type: Boolean},
+      companionRetryDisabled: {type: Boolean},
       _showFamilyEvents: {type: Boolean},
       _showRelatedEvents: {type: Boolean},
     }
@@ -222,9 +223,14 @@ export class GrampsjsPerson extends GrampsjsObject {
       ${this._renderCompanionFact('marriage')}
       ${this._renderCompanionFact('children')}
       ${this.companionUnavailable
-        ? html`<p role="status">
-            ${this._('Could not load open suggestions.')}
-          </p>`
+        ? html`
+            <p role="status">${this._('Suggestions could not be loaded.')}</p>
+            <md-text-button
+              ?disabled=${this.companionRetryDisabled}
+              @click=${() => fireEvent(this, 'companion:retry-items')}
+              >${this._('Try again')}</md-text-button
+            >
+          `
         : ''}
       ${this.companionEnabled &&
       !this.edit &&

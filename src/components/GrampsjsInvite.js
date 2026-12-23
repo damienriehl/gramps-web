@@ -270,9 +270,14 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
               name="password"
               type="password"
               autocomplete="new-password"
+              minlength="8"
+              aria-describedby="password-minimum"
               required
               ?disabled=${this._busy}
             />
+            <small id="password-minimum"
+              >${this._('Use at least 8 characters.')}</small
+            >
           </div>
           <div class="field">
             <label for="confirmation">${this._('Confirm Password')}</label>
@@ -304,6 +309,11 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
 
   _checkPassword(event) {
     const {password, confirmation} = event.currentTarget.elements
+    password.setCustomValidity(
+      password.value && [...password.value].length < 8
+        ? this._('Use at least 8 characters.')
+        : ''
+    )
     confirmation.setCustomValidity(
       passwordsMismatch(password.value, confirmation.value)
         ? this._('Passwords do not match.')

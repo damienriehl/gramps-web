@@ -61,6 +61,7 @@ FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4
 RUN find /app/static -mindepth 1 -delete
 COPY dist /app/static
 COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_webapi/
+COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
 ARG FAMILY_VERSION=26.12.0-family.17

@@ -161,6 +161,19 @@ class GrampsjsViewIdentity extends GrampsjsView {
     this.renderRoot.querySelector('h1')?.focus()
   }
 
+  willUpdate(changed) {
+    const introduction = this.appState.identity?.introduction
+    if (
+      changed.has('appState') &&
+      introduction?.state === 'done' &&
+      this._introduction?.id === introduction.id
+    ) {
+      this._introduction = null
+      this._submitted = false
+      this._history.push(null, true)
+    }
+  }
+
   updated(changed) {
     super.updated(changed)
     if (this._retrying && changed.has('appState')) {
@@ -175,8 +188,9 @@ class GrampsjsViewIdentity extends GrampsjsView {
   renderContent() {
     const {identity} = this.appState
     const introduction = this._introduction ?? identity?.introduction
+    const openIntroduction = introduction?.state === 'open'
     const pending =
-      introduction ||
+      openIntroduction ||
       this._submitted ||
       identity?.writeInPending ||
       identity?.report ||
@@ -237,7 +251,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
     if (pending) {
       const writeInState = identity.writeInState
       return html`<p id="identity-result" role="status" tabindex="-1">
-        ${introduction
+        ${introduction?.state === 'open'
           ? this._(
               "Thank you. We'll add you to the tree. You can look around now."
             )
@@ -257,6 +271,11 @@ class GrampsjsViewIdentity extends GrampsjsView {
     }
 
     return html`
+      ${introduction?.state === 'done' && !this._step
+        ? html`<p id="identity-result" role="status" tabindex="-1">
+            ${this._('An admin has answered. Search for your name again.')}
+          </p>`
+        : ''}
       ${identity.claim?.state === 'rejected'
         ? html`<p role="status">
             ${this._(

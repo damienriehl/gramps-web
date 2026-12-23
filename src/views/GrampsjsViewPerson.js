@@ -76,11 +76,17 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     }&profile=all&backlinks=true&extend=all&precision=1`
   }
 
+  shouldUpdate(changed) {
+    return this.active || changed.get('active') === true
+  }
+
   willUpdate(changed) {
     super.willUpdate(changed)
     const handle =
-      this._data?.gramps_id === this.grampsId ? this._data.handle : ''
-    this._companionItems.sync(handle, this.appState.auth, changed.has('active'))
+      this.isConnected && this.active && this._data?.gramps_id === this.grampsId
+        ? this._data.handle
+        : ''
+    this._companionItems.sync(handle, handle ? this.appState.auth : null)
   }
 
   updated(changed) {
@@ -115,6 +121,12 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     }
   }
 
+  renderContent() {
+    return this.active && this._data?.gramps_id === this.grampsId
+      ? super.renderContent()
+      : ''
+  }
+
   renderElement() {
     return html`
       <grampsjs-person
@@ -125,7 +137,9 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         .timelineData=${this._timelineData}
         .companionItems=${this._companionItems.items}
         .companionUnavailable=${!!this._companionItems.error}
+        .companionRetryDisabled=${this._companionItems.retryDisabled}
         .companionEnabled=${!!this.appState.auth}
+        @companion:retry-items=${() => this._companionItems.retry()}
         @companion:item-updated=${this._onCompanionItem}
         @companion:item-conflict=${this._onCompanionItem}
         @companion:discussion-draft=${event =>

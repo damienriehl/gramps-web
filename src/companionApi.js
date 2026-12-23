@@ -28,11 +28,11 @@ export class CompanionError extends Error {
 export async function companionRequest(
   auth,
   path,
-  {method = 'GET', body, idempotencyKey} = {}
+  {method = 'GET', body, idempotencyKey, signal} = {}
 ) {
   if (!auth) throw new CompanionError(401)
   try {
-    return await request(path, method, body, auth, idempotencyKey)
+    return await request(path, method, body, auth, idempotencyKey, signal)
   } catch (error) {
     if (error instanceof SessionExpiredError) {
       throw new CompanionError(401, {message: error.message})
@@ -86,36 +86,46 @@ async function requestInvitation(action, body, options = {}) {
   }
 }
 
-async function request(path, method, body, auth, idempotencyKey) {
+async function request(path, method, body, auth, idempotencyKey, pageSignal) {
   const json = JSON.stringify(body)
   const session = auth?.session
-  const {response, retryRequired} = await sendWithAuthRetry(
-    auth,
-    (accessToken, signal) => {
-      if (auth && !accessToken) throw new CompanionError(401)
-      return fetch(`/companion/api${path}`, {
-        method,
-        signal,
-        headers: {
-          ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
-          ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
-          ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
-        },
-        body: json,
-        redirect: 'error',
-        cache: 'no-store',
-        referrerPolicy: 'no-referrer',
-      })
-    },
-    {session, replay401: method === 'GET' || Boolean(idempotencyKey)}
-  )
-  const data =
-    response.status === 204 ? null : await response.json().catch(() => null)
-  auth?.assertSession?.(session)
-  if (!response.ok || (!data && response.status !== 204)) {
-    throw new CompanionError(response.status, {...data, retryRequired})
+  const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
+  try {
+    signal?.throwIfAborted()
+    const {response, retryRequired} = await sendWithAuthRetry(
+      auth,
+      async accessToken => {
+        signal?.throwIfAborted()
+        if (auth && !accessToken) throw new CompanionError(401)
+        const response = await fetch(`/companion/api${path}`, {
+          method,
+          signal,
+          headers: {
+            ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
+            ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
+            ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
+          },
+          body: json,
+          redirect: 'error',
+          cache: 'no-store',
+          referrerPolicy: 'no-referrer',
+        })
+        signal?.throwIfAborted()
+        return response
+      },
+      {session, replay401: method === 'GET' || Boolean(idempotencyKey)}
+    )
+    const data =
+      response.status === 204 ? null : await response.json().catch(() => null)
+    signal?.throwIfAborted()
+    auth?.assertSession?.(session)
+    if (!response.ok || (!data && response.status !== 204)) {
+      throw new CompanionError(response.status, {...data, retryRequired})
+    }
+    return data
+  } finally {
+    cleanup?.()
   }
-  return data
 }
 
 export const companionItemPath = id => `/items/${encodeURIComponent(id)}`

@@ -6,6 +6,7 @@ import {repeat} from 'lit/directives/repeat.js'
 import '@material/web/textfield/filled-text-field.js'
 import '@material/web/button/filled-button'
 import '@material/web/button/filled-tonal-button.js'
+import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/dialog/dialog.js'
 import '@material/web/fab/fab.js'
@@ -41,6 +42,7 @@ import {fireEvent, isKeyEventInInput} from '../util.js'
 import {chartTransitionDuration, formatChartName} from '../charts/util.js'
 import {renderPersonAvatar} from '../components/personListUtils.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
+import {personName} from '../personName.js'
 import '../components/GrampsjsCompanionOverlays.js'
 import {iconButtonColorStyles, listAvatarStyles} from '../SharedStyles.js'
 import {
@@ -280,6 +282,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       _expanded: {type: Object},
       _editMode: {type: Boolean},
       _chartState: {type: Object},
+      _defaultPerson: {state: true},
     }
   }
 
@@ -349,6 +352,11 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     window.removeEventListener('edit-mode:toggle', this._boundToggleEditMode)
     window.removeEventListener('edit-mode:off', this._boundDisableEditMode)
     window.removeEventListener('keydown', this._boundHandleChartKey)
+    this._defaultPersonRequest = null
+  }
+
+  shouldUpdate(changed) {
+    return this.active || changed.get('active') === true
   }
 
   willUpdate(changed) {
@@ -374,10 +382,13 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._selectedPerson = selected
     }
     const handle =
+      this.isConnected &&
+      this.active &&
       this._selectedPerson?.gramps_id === this.grampsId
         ? this._selectedPerson?.handle
         : ''
-    this._companionItems.sync(handle, this.appState.auth, changed.has('active'))
+    this._companionItems.sync(handle, handle ? this.appState.auth : null)
+    this._syncDefaultPerson()
     // People fetched for another chart are not passed to a new chart
     if (this.chart !== this._dataChart) {
       this._dataChart = this.chart
@@ -397,7 +408,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   update(changed) {
     super.update(changed)
     // A chart that changed during this update fetches in the next one
-    if (this.chart === this._dataChart) {
+    if (this.active && this.chart === this._dataChart) {
       this._fetchIfNeeded()
     }
   }
@@ -471,6 +482,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   renderContent() {
+    if (!this.active) return ''
     if (this.grampsId === '') {
       return this._renderNoHomePerson()
     }
@@ -500,12 +512,22 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (!this._selectedPerson?.handle) return ''
     return keyed(
       this._selectedPerson.handle,
-      html`<grampsjs-companion-overlays
-        .appState=${this.appState}
-        .items=${this._companionItems.items}
-        @companion:item-updated=${this._onCompanionItem}
-        @companion:item-conflict=${this._onCompanionItem}
-      ></grampsjs-companion-overlays>`
+      html` ${this._companionItems.error
+          ? html`
+              <p role="status">${this._('Suggestions could not be loaded.')}</p>
+              <md-text-button
+                ?disabled=${this._companionItems.retryDisabled}
+                @click=${() => this._companionItems.retry()}
+                >${this._('Try again')}</md-text-button
+              >
+            `
+          : ''}
+        <grampsjs-companion-overlays
+          .appState=${this.appState}
+          .items=${this._companionItems.items}
+          @companion:item-updated=${this._onCompanionItem}
+          @companion:item-conflict=${this._onCompanionItem}
+        ></grampsjs-companion-overlays>`
     )
   }
 
@@ -939,52 +961,74 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         </div>
       `
     }
-    // The Home link is the escape hatch for users whose permissions leave them
-    // no action below.
+    if (hasPeople !== 0) {
+      return html`
+        <div class="with-margin">
+          <h2>${this._('Choose someone to start from')}</h2>
+          <grampsjs-form-select-object
+            @select-object:changed=${this._handleStartingPerson}
+            objectType="person"
+            .appState=${this.appState}
+            label=${this._('Search')}
+            primary
+          ></grampsjs-form-select-object>
+          ${this._defaultPerson?.gramps_id
+            ? html`<md-outlined-button
+                id="start-from-default"
+                @click=${() =>
+                  this._navigate(this.chart, this._defaultPerson.gramps_id)}
+                >${this._(
+                  'Start from %s',
+                  personName(this._defaultPerson, {unnamed: this._('Unknown')})
+                )}</md-outlined-button
+              >`
+            : ''}
+        </div>
+      `
+    }
     return html`
       <div class="with-margin">
         <p>
           ${this._('No main person set.')}
           <a href="/">${this._('Home')}</a>
         </p>
-        ${hasPeople ? this._renderHomePersonPicker() : ''}
       </div>
     `
   }
 
-  _renderHomePersonPicker() {
-    return html`
-      <md-filled-tonal-button
-        id="select-home-person"
-        @click="${this._openPicker}"
-      >
-        <grampsjs-icon
-          slot="icon"
-          path="${mdiPencil}"
-          color="currentColor"
-        ></grampsjs-icon>
-        ${this._('Set main person')}
-      </md-filled-tonal-button>
-      <grampsjs-form-select-object
-        @select-object:changed="${this._handleHomePerson}"
-        objectType="person"
-        .appState="${this.appState}"
-        id="homeperson-select"
-        label="${this._('Select')}"
-        fixedMenuPosition
-        hideButton
-      ></grampsjs-form-select-object>
-    `
+  async _syncDefaultPerson() {
+    const handle =
+      this.isConnected && this.active && !this.grampsId
+        ? this.appState.dbInfo?.default_person
+        : null
+    const {auth} = this.appState
+    if (
+      handle &&
+      this._defaultPersonRequest?.handle === handle &&
+      this._defaultPersonRequest.auth === auth &&
+      this._defaultPersonRequest.session === auth?.session
+    )
+      return
+    this._defaultPersonRequest = null
+    this._defaultPerson = null
+    if (!handle) return
+    const request = {handle, auth, session: auth?.session}
+    this._defaultPersonRequest = request
+    try {
+      const {data} = await this.appState.apiGet(
+        `/api/people/${encodeURIComponent(handle)}?profile=self`,
+        {background: true}
+      )
+      if (this._defaultPersonRequest === request) this._defaultPerson = data
+    } catch {
+      // The search is still available if the default record is unreadable.
+    }
   }
 
-  _openPicker() {
-    this.renderRoot.querySelector('#homeperson-select')?.open()
-  }
-
-  _handleHomePerson(e) {
+  _handleStartingPerson(e) {
     const grampsId = e.detail.objects[0]?.object?.gramps_id
     if (grampsId) {
-      this.appState.updateSettings({homePerson: grampsId}, true)
+      this._navigate(this.chart, grampsId)
     }
     e.preventDefault()
     e.stopPropagation()

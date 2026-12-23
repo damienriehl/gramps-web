@@ -835,8 +835,16 @@ test.each(['fetched', 'provided'])(
         : {}),
     })
     const root = discussion.renderRoot
+    await discussion.updateComplete
+    if (provided) {
+      expect(root.querySelector('#show-comments')).toBeNull()
+    } else {
+      const toggle = root.querySelector('#show-comments')
+      expect(toggle.textContent.trim()).toBe('View discussion')
+      expect(fetch).not.toHaveBeenCalled()
+      toggle.click()
+    }
     await vi.waitFor(() => expect(root.querySelector('#disagree')).toBeTruthy())
-    expect(root.querySelector('#show-comments')).toBeNull()
     const refresh = disagreements => {
       const previous = detail
       detail = {
@@ -860,12 +868,6 @@ test.each(['fetched', 'provided'])(
     }
 
     refresh([openComment])
-    if (!provided) {
-      await vi.waitFor(() =>
-        expect(root.querySelector('#show-comments')?.disabled).toBe(false)
-      )
-      root.querySelector('#show-comments').click()
-    }
     await vi.waitFor(() => {
       expect(root.querySelector('#disagree')).toBeNull()
       expect(root.querySelector('li')?.textContent).toContain(

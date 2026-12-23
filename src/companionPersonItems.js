@@ -6,20 +6,26 @@ export class CompanionPersonItems {
     this.host = host
     this.items = []
     this.error = null
-    this._request = 0
+    this._failures = 0
     // A dirty item is held only if it has left the open list.
     this._drafts = new Map()
     host.addController(this)
   }
 
   hostDisconnected() {
-    this._request += 1
-    this._handle = ''
-    this._auth = null
-    this._session = null
-    this._drafts.clear()
-    this.items = []
-    this.error = null
+    this.sync('', null)
+  }
+
+  hostConnected() {
+    this.host.requestUpdate()
+  }
+
+  get retryDisabled() {
+    return Boolean(this._request || this._retryTimer)
+  }
+
+  retry() {
+    if (this.error && !this.retryDisabled) this._load()
   }
 
   sync(handle, auth, refresh = false) {
@@ -28,6 +34,10 @@ export class CompanionPersonItems {
       auth !== this._auth ||
       auth?.session !== this._session
     ) {
+      this._cancel()
+      clearTimeout(this._retryTimer)
+      this._retryTimer = undefined
+      this._failures = 0
       this._handle = handle
       this._auth = auth
       this._session = auth?.session
@@ -61,7 +71,7 @@ export class CompanionPersonItems {
     )
       return
     // An older in-flight read must not reset the revision just returned by a mutation.
-    this._request += 1
+    this._cancel()
     const previous = this.items.some(entry => entry.id === item.id)
     const open = isOpenCompanionState(item.state)
     if (this._drafts.has(item.id)) this._drafts.set(item.id, !open)
@@ -74,15 +84,26 @@ export class CompanionPersonItems {
     this.host.requestUpdate()
   }
 
+  _cancel() {
+    this._request?.abort()
+    this._request = null
+  }
+
   async _load() {
-    const request = ++this._request
-    if (!this._handle || !this._auth) return
+    if (!this._handle || !this._auth || this.retryDisabled) return
+    const request = new AbortController()
+    this._request = request
+    const {signal} = request
+    this.host.requestUpdate()
     try {
+      await this.host.updateComplete
+      if (signal.aborted) return
       const {items} = await companionRequest(
         this._auth,
-        `/people/${encodeURIComponent(this._handle)}/items`
+        `/people/${encodeURIComponent(this._handle)}/items`,
+        {signal}
       )
-      if (request !== this._request) return
+      if (signal.aborted) return
       const ids = new Set(items.map(item => item.id))
       const held = this.items.filter(
         item => this._drafts.has(item.id) && !ids.has(item.id)
@@ -90,15 +111,27 @@ export class CompanionPersonItems {
       for (const id of this._drafts.keys()) this._drafts.set(id, !ids.has(id))
       this.items = [...items, ...held.map(item => ({...item, actions: []}))]
       this.error = null
+      this._failures = 0
     } catch (error) {
-      if (request !== this._request) return
-      // The same frontend can still browse its tree if the companion route
-      // is absent. Expired or unauthorized sessions expose no journal data.
-      const unavailable = [401, 403, 404].includes(error.status)
-      if (unavailable) this._drafts.clear()
+      if (signal.aborted) return
+      const accessDenied = [401, 403].includes(error.status)
+      if (accessDenied) this._drafts.clear()
       this.items = this.items.filter(item => this._drafts.has(item.id))
-      this.error = unavailable ? null : error
+      this.error = error
+      this._failures += 1
+      // The first retry is available immediately. Repeated failures impose
+      // a cooldown and never schedule another network request.
+      if (this._failures > 1) {
+        this._retryTimer = setTimeout(() => {
+          this._retryTimer = undefined
+          this.host.requestUpdate()
+        }, 1000 * 2 ** Math.min(this._failures - 2, 6))
+      }
+    } finally {
+      if (this._request === request) {
+        this._request = null
+        this.host.requestUpdate()
+      }
     }
-    this.host.requestUpdate()
   }
 }

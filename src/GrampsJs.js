@@ -771,6 +771,7 @@ export class GrampsJs extends LitElement {
   }
 
   disconnectedCallback() {
+    this._identityController?.abort()
     super.disconnectedCallback()
     this.appState.auth.unbindFromTab()
     window.removeEventListener('storage', this._handleStorage)
@@ -1022,7 +1023,9 @@ export class GrampsJs extends LitElement {
     this.loadingState = LOADING_STATE_READY
     this.progress = false
     this.setPermissions()
-    this._loadIdentity(true)
+    this.updateComplete.then(() => {
+      if (this.isConnected && this._metadataConfirmed) this._loadIdentity(true)
+    })
     this._loadTreeConfig()
     this.appState.loadActiveTasks()
     // The history endpoints require ViewPrivate.
@@ -1096,6 +1099,9 @@ export class GrampsJs extends LitElement {
     } else if (path !== '/invite') {
       this._invitationToken = ''
     }
+    if (path !== '/identity' && this.appState?.path?.page === 'identity') {
+      this._identityController?.abort()
+    }
 
     if (path.includes('/oidc/callback')) {
       handleOIDCCallback(msg => this._showError(msg))
@@ -1120,7 +1126,11 @@ export class GrampsJs extends LitElement {
         ]
           .filter(Boolean)
           .join('/')
-        if (this._metadataConfirmed && this.appState.identity !== undefined) {
+        if (
+          this._metadataConfirmed &&
+          (this.appState.identity !== undefined ||
+            this._identityController?.signal.aborted)
+        ) {
           this._loadIdentity()
         }
       }
@@ -1157,17 +1167,32 @@ export class GrampsJs extends LitElement {
     const key = this._identityKey()
     this._identityAccount = key
     if (!key) return
+    this._identityController?.abort()
+    const controller = new AbortController()
+    this._identityController = controller
+    const {signal} = controller
     const isCurrent = () =>
-      request === this._identityRequest && key === this._identityKey()
+      !signal.aborted &&
+      request === this._identityRequest &&
+      key === this._identityKey()
     const {auth} = this.appState
-    const [identity, profile] = await Promise.all([
-      companionRequest(auth, '/me/identity').catch(() => null),
-      companionRequest(auth, '/me').catch(() => null),
-    ])
-    const introduction = profile?.introduction
-
+    const profile = await companionRequest(auth, '/me', {signal}).catch(
+      () => null
+    )
     if (!isCurrent()) return
     const remembered = localStorage.getItem(key)
+    const introduction = profile?.introduction
+    const browsing = offer && this.appState.path?.page !== 'identity'
+    const useProfile =
+      browsing &&
+      (profile?.verified_link === true ||
+        (profile?.verified_link === false &&
+          (introduction ||
+            (remembered && !remembered.startsWith('write-in:')))))
+    const identity = useProfile
+      ? {verified_link: profile.verified_link, required: false}
+      : await companionRequest(auth, '/me/identity', {signal}).catch(() => null)
+    if (!isCurrent()) return
     const eligible = identity?.verified_link === false && !identity.claim
     let writeInPending = eligible && !!remembered?.startsWith('write-in:')
     let writeInState = writeInPending
@@ -1177,10 +1202,9 @@ export class GrampsJs extends LitElement {
       // Write-ins live in the suggestion journal rather than /me/identity.
       const id = remembered.slice('write-in:'.length)
       try {
-        const {item} = await companionRequest(
-          this.appState.auth,
-          companionItemPath(id)
-        )
+        const {item} = await companionRequest(auth, companionItemPath(id), {
+          signal,
+        })
         writeInState = item.state
         writeInPending =
           isOpenCompanionState(item.state) || item.state === 'validated'
@@ -1208,8 +1232,8 @@ export class GrampsJs extends LitElement {
       localStorage.setItem(key, 'seen')
     }
     this._updateAppState({
-      identity: identity && {
-        ...identity,
+      identity: (identity || introduction) && {
+        ...(identity ?? {verified_link: profile.verified_link}),
         introduction,
         writeInPending,
         writeInState,
@@ -1220,6 +1244,7 @@ export class GrampsJs extends LitElement {
   _identitySubmitted({detail: {claim, introduction}}) {
     const key = this._identityKey()
     if (!key) return
+    this._identityController?.abort()
     this._identityRequest += 1
     this._updateAppState({
       identity: {

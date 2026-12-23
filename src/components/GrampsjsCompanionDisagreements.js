@@ -97,12 +97,18 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     ]
   }
 
+  disconnectedCallback() {
+    this._cancelRead()
+    super.disconnectedCallback()
+  }
+
   willUpdate(changed) {
     if (
       (changed.has('item') && changed.get('item')?.id !== this.item.id) ||
       (changed.has('appState') &&
         changed.get('appState')?.auth !== this.appState.auth)
     ) {
+      this._cancelRead()
       this._comments = undefined
       this._capabilities = undefined
       this._detailKey = null
@@ -124,16 +130,37 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated() {
-    // Person cards have a summary item. Fetch the detail to obtain the
-    // caller's controls, and refresh them after a vote or discussion write.
-    if (this._busy || this.disagreements) return
-    const {id, revision, state, parked, open_disagreements: count} = this.item
-    const key = JSON.stringify([id, revision, state, parked, count])
+    // List entries fetch their thread only after it has been opened.
+    if (
+      !this.isConnected ||
+      this._busy ||
+      this.disagreements ||
+      (!this._show && this._comments === undefined)
+    )
+      return
+    const key = this._currentDetailKey()
     if (this._refreshDetail || key !== this._detailKey) {
-      this._detailKey = key
-      this._refreshDetail = false
-      this._request()
+      this._readDetail()
     }
+  }
+
+  _currentDetailKey() {
+    const {id, revision, state, parked, open_disagreements: count} = this.item
+    return JSON.stringify([id, revision, state, parked, count])
+  }
+
+  _readDetail() {
+    this._detailKey = this._currentDetailKey()
+    this._refreshDetail = false
+    return this._request()
+  }
+
+  _cancelRead() {
+    if (!this._read) return
+    this._read.abort()
+    this._read = null
+    this._detailKey = null
+    this._busy = false
   }
 
   render() {
@@ -141,8 +168,20 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const comments = this._show ? this._comments ?? [] : []
     const open = comments.filter(comment => comment.state === 'open')
     const resolved = comments.filter(comment => comment.state === 'resolved')
+    const canToggle = count > 0 || !this.disagreements
+    const empty =
+      this._show &&
+      !this.disagreements &&
+      !this._form &&
+      this._comments?.length === 0
+    const loading = this._show && this._busy && !this._comments
     const showSection =
-      comments.length || this._form || this._error || this._saved
+      comments.length ||
+      this._form ||
+      this._error ||
+      this._saved ||
+      empty ||
+      loading
     return html`
       ${this._capabilities?.can_post
         ? html`<md-outlined-button
@@ -153,22 +192,28 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
             >${this._('Disagree')}</md-outlined-button
           >`
         : ''}
-      ${count > 0
+      ${canToggle
         ? html`<md-text-button
             id="show-comments"
             aria-expanded=${!!this._show}
             aria-controls="disagreement-thread"
             ?disabled=${this._busy || !!this._form}
             @click=${this._toggleComments}
-            >${this._('Disagreements (%s)', count)}</md-text-button
+            >${count > 0
+              ? this._('Disagreements (%s)', count)
+              : this._('View discussion')}</md-text-button
           >`
         : ''}
       <section
         id="disagreement-thread"
-        aria-labelledby=${count > 0 ? 'show-comments' : nothing}
+        aria-labelledby=${canToggle ? 'show-comments' : nothing}
         ?hidden=${!showSection}
       >
         ${this._form ? this._renderForm() : ''}
+        ${empty
+          ? html`<p role="status">${this._('No disagreements.')}</p>`
+          : ''}
+        ${loading ? html`<p role="status">${this._('Loading…')}</p>` : ''}
         ${this._error
           ? html`<p id="comment-error" role="alert" tabindex="-1">
               ${this._error}
@@ -311,12 +356,14 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   async _toggleComments() {
     this._show = !this._show
     this._error = ''
-    if (this._show && !this.disagreements) await this._request()
+    if (this._show && !this.disagreements && !this._comments) {
+      await this._readDetail()
+    }
   }
 
   async _startComment(event) {
     const trigger = event.currentTarget
-    if (!this._comments && !(await this._request())) return
+    if (!this._comments && !(await this._readDetail())) return
     if (!this._capabilities?.can_post) return
     this._show = true
     this._openForm('post', null, trigger)
@@ -405,6 +452,8 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const {id} = this.item
     const {auth} = this.appState
     const session = auth?.session
+    const read = method === 'GET' ? new AbortController() : null
+    this._read = read
     const itemPath = companionItemPath(id)
     const path =
       method === 'GET' ? itemPath : `${itemPath}/disagreements${suffix}`
@@ -415,13 +464,18 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           )?.id
         : undefined
     const isCurrent = () =>
+      !read?.signal.aborted &&
       id === this.item.id &&
       auth === this.appState.auth &&
       session === auth?.session
     this._busy = true
     this._error = ''
     try {
-      const result = await companionRequest(auth, path, {method, body})
+      const result = await companionRequest(auth, path, {
+        method,
+        body,
+        signal: read?.signal,
+      })
       if (!isCurrent() || !this.isConnected) return false
       if (method === 'GET') {
         if (this.disagreements) return false
@@ -463,6 +517,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       }
       return false
     } finally {
+      if (this._read === read) this._read = null
       if (isCurrent()) this._busy = false
     }
   }

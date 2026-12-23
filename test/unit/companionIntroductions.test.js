@@ -133,13 +133,15 @@ it.each([
   async (state, label) => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(url =>
-        url.endsWith('/me')
-          ? reply({introduction: {...introduction, state}})
-          : reply({items: []})
-      )
+      vi.fn(() => reply({items: []}))
     )
-    const view = mount('grampsjs-view-my-suggestions', {active: true})
+    const view = mount('grampsjs-view-my-suggestions', {
+      active: true,
+      appState: {
+        ...member,
+        identity: {...member.identity, introduction: {...introduction, state}},
+      },
+    })
     await vi.waitFor(() => {
       const row = view.renderRoot.querySelector('article')
       expect(row?.textContent).toContain(
@@ -259,6 +261,12 @@ it.each([
         card.querySelector('#confirm-link').click()
       } else {
         card.querySelector('#mark-done').click()
+        if (id.startsWith('intro-')) {
+          await vi.waitFor(() =>
+            expect(card.querySelector('#confirm-done')).toBeTruthy()
+          )
+          card.querySelector('#confirm-done').click()
+        }
       }
       await vi.waitFor(() =>
         expect(root.querySelector('.queue-row')).toBeNull()
@@ -395,4 +403,94 @@ it.each([
   })
   await home.updateComplete
   expect(home.renderRoot.querySelector('h3').textContent.trim()).toBe(label)
+})
+
+it('offers name search again after an introduction done without a verified link', async () => {
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {
+      ...member,
+      identity: {...member.identity, introduction},
+    },
+  })
+  await view.updateComplete
+  const root = view.renderRoot
+  expect(root.textContent).toContain("We'll add you to the tree.")
+  view.appState = {
+    ...member,
+    identity: {
+      ...member.identity,
+      introduction: {...introduction, state: 'done'},
+    },
+  }
+  await view.updateComplete
+  expect(root.textContent).toContain(
+    'An admin has answered. Search for your name again.'
+  )
+  expect(root.querySelector('grampsjs-form-select-object')).toBeTruthy()
+  expect(root.textContent).not.toContain("We'll add you to the tree.")
+  view.appState = {
+    ...view.appState,
+    identity: {...view.appState.identity, verified_link: true},
+  }
+  await view.updateComplete
+  expect(root.textContent).toContain('Your identity has been confirmed.')
+  expect(root.querySelector('grampsjs-form-select-object')).toBeNull()
+})
+
+it('asks for confirmation before an admin closes an introduction without a link', async () => {
+  const fetch = vi.fn(() =>
+    reply({introduction: {...introduction, state: 'done'}})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const card = mount('grampsjs-companion-introduction', {
+    appState: {...member, permissions: {canEdit: true}},
+    entry: introduction,
+  })
+  const done = vi.fn()
+  card.addEventListener('companion:introduction-done', done)
+  await card.updateComplete
+  const root = card.renderRoot
+  expect(root.querySelector('md-filled-button').textContent.trim()).toBe(
+    'Link to a person'
+  )
+  root.querySelector('#mark-done').click()
+  await card.updateComplete
+  expect(root.textContent).toContain(
+    'Finish without linking Reed Finch? They will be asked to search again.'
+  )
+  expect(fetch).not.toHaveBeenCalled()
+  root.querySelector('#cancel-done').click()
+  await card.updateComplete
+  expect(root.querySelector('#mark-done')).toBeTruthy()
+  expect(fetch).not.toHaveBeenCalled()
+  root.querySelector('#mark-done').click()
+  await card.updateComplete
+  root.querySelector('#confirm-done').click()
+  await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    '/companion/api/introductions/intro-1/done',
+    expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({person: null}),
+    })
+  )
+})
+
+it('loads a linked relative’s startup profile with one companion read', async () => {
+  const fetch = vi.fn(() => reply({verified_link: true, introduction: null}))
+  vi.stubGlobal('fetch', fetch)
+  const app = {
+    appState: {...member, path: {page: 'home'}},
+    _identityRequest: 0,
+    _identityKey: GrampsJs.prototype._identityKey,
+    _handleNav: vi.fn(),
+    _updateAppState(change) {
+      this.appState = {...this.appState, ...change}
+    },
+  }
+  await GrampsJs.prototype._loadIdentity.call(app, true)
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/companion/api/me'])
+  expect(app.appState.identity.verified_link).toBe(true)
+  expect(app._handleNav).not.toHaveBeenCalled()
 })
