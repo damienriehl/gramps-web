@@ -507,14 +507,18 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           this._rateLimitError = true
           return
         }
-        const message =
-          res.errorType === 'ambiguous_credentials'
-            ? this._(
-                "More than one person uses this email and password. Use '%s' to set a different password for one of you.",
-                this._('Lost password?')
-              )
-            : res.error
-        this._showError(message)
+        const messages = {
+          account_disabled: () =>
+            this._(
+              'Your account is waiting for a family admin to confirm you.'
+            ),
+          ambiguous_credentials: () =>
+            this._(
+              "More than one person uses this email and password. Use '%s' to set a different password for one of you.",
+              this._('Lost password?')
+            ),
+        }
+        this._showError(messages[res.errorType]?.() ?? res.error)
       } else {
         document.location.href = '/'
       }

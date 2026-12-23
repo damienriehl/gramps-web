@@ -23,6 +23,9 @@ export function joinErrorMessage(error) {
       ? "We've reached today's email limit. Please try tomorrow."
       : 'Too many attempts. Please try later.'
   }
+  if (error.code === 'account_enabled') {
+    return 'This account was turned on outside the queue. It is off again. Refresh and decide.'
+  }
   if (error.status === 422) {
     return "We couldn't submit this request. Review your entry or write it in."
   }
@@ -64,6 +67,9 @@ export function isGuestIdentity(appState) {
   return appState.permissions?.canViewPrivate === false
 }
 
+export const verifiedEmail = value =>
+  typeof value?.verified_email === 'string' ? value.verified_email : ''
+
 export function reviewerGuestClaim(value) {
   const status = guestClaimStatus(value)
   const name = value?.name
@@ -82,6 +88,7 @@ export function reviewerGuestClaim(value) {
     ...status,
     user_id: value.user_id,
     accountWaiting: value.account_waiting === true,
+    verifiedEmail: verifiedEmail(value),
     name,
     text: typeof value.note === 'string' ? value.note : '',
     actions: Array.isArray(value.actions)

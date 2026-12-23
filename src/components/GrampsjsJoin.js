@@ -297,7 +297,14 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
               </p>
               ${this._renderSignIn()}
             `
-          : html`<h1 tabindex="-1">${this._('Access is by invitation.')}</h1>`
+          : html`
+              <h1 tabindex="-1">${this._('Access is by invitation.')}</h1>
+              <p>
+                ${this._(
+                  'If this link came from the family group, ask a family admin for a new one.'
+                )}
+              </p>
+            `
       default:
         return nothing
     }

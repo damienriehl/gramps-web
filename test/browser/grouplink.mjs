@@ -66,6 +66,7 @@ const claim = {
   name: applicant,
   note: 'My grandparents were Aster and Wren Finch.',
   anchor: null,
+  verified_email: 'rowan@example.test',
   actions: ['confirm', 'reject'],
 }
 const jwt = permissions =>
@@ -175,6 +176,8 @@ async function visitor(browser, options, {blockStorage, permissions} = {}) {
           },
         })
       case '/guest-claims/claim-one/confirm':
+        if (!body.override_invitation)
+          return reply({error: 'person_invited'}, 409)
         queue = []
         return reply({id: claim.id, version: 2, state: 'confirmed'})
       default:
@@ -241,6 +244,7 @@ try {
       const {page, form, calls} = first
       await page.goto(`/join#${refused}`)
       await heading(form, 'Access is by invitation.')
+      await form.getByText('ask a family admin for a new one').waitFor()
       await shoot(page, '1-bad-link', form)
       await page.goto(`/join/verify#${refused}`)
       await heading(form, "This link can't be used.")
@@ -344,6 +348,8 @@ try {
       const confirm = card.getByRole('button', {
         name: 'Confirm and grant Member access',
       })
+      await card.getByText('Verified email').waitFor()
+      await card.getByText(claim.verified_email).waitFor()
       assert(await confirm.isDisabled())
       await shoot(reviewer.page, '8-reviewer-card', review)
       await card.getByRole('button', {name: 'Search people'}).click()
@@ -365,14 +371,20 @@ try {
         .waitFor({state: 'hidden'})
       await shoot(reviewer.page, '8-reviewer-chosen', review)
       await confirm.click()
+      await card
+        .getByText('Check that this is really them before you confirm.')
+        .waitFor()
+      await shoot(reviewer.page, '8-reviewer-invited', review)
+      await card.getByRole('button', {name: 'Confirm anyway'}).click()
       await review.getByText('No changes in this view.').waitFor()
-      const decision = reviewer.calls.find(({path}) =>
+      const decision = reviewer.calls.findLast(({path}) =>
         path.endsWith('/confirm')
       )
       assert.deepEqual(decision.body, {
         version: 1,
         user_id: claim.user_id,
         person: person.handle,
+        override_invitation: true,
       })
       assert.deepEqual(reviewer.problems, [])
       await reviewer.context.close()

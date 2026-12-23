@@ -49,6 +49,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
       _busy: {state: true},
       _error: {state: true},
       _stale: {state: true},
+      _invited: {state: true},
       _decided: {state: true},
     }
   }
@@ -76,6 +77,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
       this._busy = false
       this._error = ''
       this._stale = false
+      this._invited = false
       this._decided = false
     }
   }
@@ -96,6 +98,12 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
               ${this._(
                 'This person confirmed an email address but cannot sign in until you confirm them.'
               )}
+            </p>`
+          : nothing}
+        ${claim.verifiedEmail
+          ? html`<p>
+              <strong>${this._('Verified email')}</strong><br />
+              <span id="verified-email">${claim.verifiedEmail}</span>
             </p>`
           : nothing}
         ${claim.text
@@ -133,6 +141,13 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
                         `
                       : nothing}`
                 : nothing}
+              ${this._invited
+                ? html`<p id="invited" role="alert" tabindex="-1">
+                    ${this._(
+                      'This person already has an invitation sent to a different email address. Check that this is really them before you confirm.'
+                    )}
+                  </p>`
+                : nothing}
               <div class="actions">
                 ${canConfirm
                   ? html`<md-filled-button
@@ -140,7 +155,9 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
                       ?disabled=${!canDecide || !this._person?.handle}
                       @click=${() => this._decide('confirm')}
                       >${this._(
-                        'Confirm and grant Member access'
+                        this._invited
+                          ? 'Confirm anyway'
+                          : 'Confirm and grant Member access'
                       )}</md-filled-button
                     >`
                   : nothing}
@@ -191,6 +208,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
     )
       return
     this._error = ''
+    this._invited = false
     if (person?.handle && person.handle === this.claim.anchor?.handle) {
       this._person = null
       this._error = this._(this._ownRecord)
@@ -214,6 +232,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
       return
     const {auth} = this.appState
     const context = this._context
+    const override = action === 'confirm' && this._invited
     const current = () =>
       this.isConnected &&
       context === this._context &&
@@ -236,6 +255,8 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
             version,
             user_id: userId,
             ...(action === 'confirm' ? {person} : {}),
+            // Sent only after the reviewer has read the warning.
+            ...(override ? {override_invitation: true} : {}),
           },
         }
       )
@@ -251,6 +272,11 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
       fireEvent(this, 'companion:guest-claim-refresh')
     } catch (error) {
       if (!current()) return
+      if (error.status === 409 && error.code === 'person_invited') {
+        this._invited = true
+        focusCompanionMessage(this, '#invited')
+        return
+      }
       this._stale = error.status === 409
       this._error = this._(
         error.status === 422 ? this._ownRecord : joinErrorMessage(error)

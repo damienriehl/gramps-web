@@ -856,7 +856,11 @@ export async function apiGetTokens(username, password, auth, options = {}) {
       if (resp.status === 401 || resp.status === 403) {
         const error = 'Wrong username or password'
         const errorType = resJson?.error?.type
-        if (resp.status === 403 && errorType === 'ambiguous_credentials') {
+        // The API names either state only after it has verified the password.
+        if (
+          resp.status === 403 &&
+          ['ambiguous_credentials', 'account_disabled'].includes(errorType)
+        ) {
           return {error, errorType}
         }
         return {error}

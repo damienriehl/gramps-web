@@ -1,10 +1,10 @@
-import {css, html} from 'lit'
+import {css, html, nothing} from 'lit'
 import {repeat} from 'lit/directives/repeat.js'
 import '@material/web/button/text-button.js'
 import '@material/web/focus/md-focus-ring.js'
 
 import {companionRequest} from '../companionApi.js'
-import {reviewerGuestClaim} from '../companionJoin.js'
+import {reviewerGuestClaim, verifiedEmail} from '../companionJoin.js'
 import {CompanionStepHistory} from '../companionStepHistory.js'
 import {
   companionAuthorName,
@@ -42,7 +42,13 @@ function queueItem(item) {
   }
   if (item?.kind === 'roster_review') {
     return typeof item.user_id === 'string'
-      ? [{id: item.id, rosterReview: item.user_id}]
+      ? [
+          {
+            id: item.id,
+            rosterReview: item.user_id,
+            verifiedEmail: verifiedEmail(item),
+          },
+        ]
       : []
   }
   return [item]
@@ -298,6 +304,10 @@ class GrampsjsViewReview extends GrampsjsView {
       return html`<dl>
         <dt>${this._('Guest account ID')}</dt>
         <dd>${item.rosterReview}</dd>
+        ${item.verifiedEmail
+          ? html`<dt>${this._('Verified email')}</dt>
+              <dd>${item.verifiedEmail}</dd>`
+          : nothing}
       </dl>`
     }
     if (item.guestClaim) {

@@ -1,4 +1,10 @@
 {
+  "If this link came from the family group, ask a family admin for a new one.": "If this link came from the family group, ask a family admin for a new one.",
+  "Your account is waiting for a family admin to confirm you.": "Your account is waiting for a family admin to confirm you.",
+  "Verified email": "Verified email",
+  "This person already has an invitation sent to a different email address. Check that this is really them before you confirm.": "This person already has an invitation sent to a different email address. Check that this is really them before you confirm.",
+  "Confirm anyway": "Confirm anyway",
+  "This account was turned on outside the queue. It is off again. Refresh and decide.": "This account was turned on outside the queue. It is off again. Refresh and decide.",
   "Roster match needs review": "Roster match needs review",
   "Guest account ID": "Guest account ID",
   "Access is by invitation.": "Access is by invitation.",

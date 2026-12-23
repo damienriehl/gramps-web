@@ -1,5 +1,6 @@
 import {afterEach, expect, it, vi} from 'vitest'
 import {GrampsJs} from '../../src/GrampsJs.js'
+import {reviewerGuestClaim} from '../../src/companionJoin.js'
 import {appState, mount, reply} from './companionFixtures.js'
 
 const anchor = {
@@ -477,3 +478,84 @@ it.each([true, false])(
     )
   }
 )
+
+it('shows the verified email on both sign-up cards, and nothing when it is missing', async () => {
+  const address = 'rowan.finch@example.test'
+  const view = mount('grampsjs-companion-guest-claim', {
+    appState: reviewer,
+    claim: reviewerGuestClaim({...card, verified_email: address}),
+  })
+  await shown(view, 'Verified email')
+  await shown(view, address)
+  view.claim = reviewerGuestClaim({...card, verified_email: 42})
+  await view.updateComplete
+  expect(view.renderRoot.textContent).not.toContain('Verified email')
+})
+
+it('warns about another invitation and confirms only after a second choice', async () => {
+  const warning =
+    'This person already has an invitation sent to a different email address.'
+  const fetch = vi.fn((url, {body: sent} = {}) =>
+    JSON.parse(sent).override_invitation
+      ? reply({...status, version: 2, state: 'confirmed'})
+      : reply({error: 'person_invited', message: 'private detail'}, 409)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-companion-guest-claim', {
+    appState: reviewer,
+    claim: reviewerGuestClaim(card),
+  })
+  const refresh = vi.fn()
+  view.addEventListener('companion:guest-claim-refresh', refresh)
+  await view.updateComplete
+  const choose = handle =>
+    view.renderRoot.querySelector('grampsjs-form-select-object').dispatchEvent(
+      new CustomEvent('select-object:changed', {
+        detail: {objects: [{object: {handle}}]},
+      })
+    )
+  const confirm = () => view.renderRoot.querySelector('#confirm')
+  choose('person-one')
+  await view.updateComplete
+  expect(view.renderRoot.textContent).not.toContain(warning)
+  confirm().click()
+  await shown(view, warning)
+  expect(view.renderRoot.textContent).not.toContain('private detail')
+  expect(view.renderRoot.textContent).not.toContain('This request changed')
+  expect(confirm().textContent.trim()).toBe('Confirm anyway')
+  expect(refresh).not.toHaveBeenCalled()
+
+  // Another person starts over without the override.
+  choose('person-two')
+  await view.updateComplete
+  expect(view.renderRoot.textContent).not.toContain(warning)
+  confirm().click()
+  await shown(view, warning)
+  confirm().click()
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
+  expect(fetch.mock.calls.map((_, index) => body(fetch, index))).toEqual([
+    {version: 1, user_id: card.user_id, person: 'person-one'},
+    {version: 1, user_id: card.user_id, person: 'person-two'},
+    {
+      version: 1,
+      user_id: card.user_id,
+      person: 'person-two',
+      override_invitation: true,
+    },
+  ])
+})
+
+it('says when an account had been turned on outside the queue', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({error: 'account_enabled'}, 409))
+  )
+  const view = mount('grampsjs-companion-guest-claim', {
+    appState: reviewer,
+    claim: reviewerGuestClaim(card),
+  })
+  await view.updateComplete
+  view.renderRoot.querySelector('#reject').click()
+  await shown(view, 'This account was turned on outside the queue.')
+  await shown(view, 'Refresh')
+})

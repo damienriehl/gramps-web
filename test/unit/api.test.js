@@ -584,6 +584,7 @@ describe('apiGetTokens error handling', () => {
 
   it.each([
     [401, {error: {type: 'ambiguous_credentials'}}],
+    [401, {error: {type: 'account_disabled'}}],
     [403, {error: {type: 'invalid_credentials'}}],
     [403, null],
   ])(

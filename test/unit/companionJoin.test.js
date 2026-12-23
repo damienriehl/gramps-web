@@ -108,6 +108,26 @@ it.each([
   expect(app._joinLink).toBeNull()
 })
 
+it.each([
+  '?fbclid=IwAR0-synthetic_value',
+  '?fbclid=a&utm_source=facebook&utm_medium=social&mibextid=x',
+  '?token=wrong&join=no&%F0%9F%8E%84=1&&=',
+  '?',
+])('ignores and removes unknown query parameters: %s', search => {
+  for (const [path, mode, bearer] of [
+    ['/join', 'request', token],
+    ['/join/verify', 'verify', verification],
+  ]) {
+    window.history.replaceState(null, '', `${path}${search}#${bearer}`)
+    const app = rootApp()
+    GrampsJs.prototype._loadPage.call(app, path)
+    expect(app._joinLink).toEqual({mode, token: bearer})
+    expect(window.location.search + window.location.hash).toBe('')
+    expect(window.location.pathname).toBe(path)
+    expect(window.location.href).not.toContain('?')
+  }
+})
+
 it('reads the token again after a reload without using storage', () => {
   window.history.replaceState(null, '', `/join/verify#${verification}`)
   GrampsJs.prototype._loadPage.call(rootApp(), '/join/verify')
@@ -134,8 +154,13 @@ it.each(['', 'synthetic-invalid'])(
   async bearer => {
     const {view, fetch, link} = open('request', {bearer})
     await shown(view, 'Access is by invitation.')
-    expect(view.renderRoot.querySelector('main').textContent.trim()).toBe(
-      'Access is by invitation.'
+    expect(
+      view.renderRoot
+        .querySelector('main')
+        .textContent.trim()
+        .replace(/\s+/g, ' ')
+    ).toBe(
+      'Access is by invitation. If this link came from the family group, ask a family admin for a new one.'
     )
     expect(view.hasAttribute('link')).toBe(false)
     expect(link.token).toBe(bearer)
