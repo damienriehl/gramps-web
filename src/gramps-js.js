@@ -1,3 +1,4 @@
+import './storageFallback.js'
 import {GrampsJs} from './GrampsJs.js'
 import './config.js'
 
