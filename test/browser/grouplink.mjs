@@ -35,7 +35,9 @@ const server = createServer(async (request, response) => {
   )
   response.end(content || (await readFile(join(root, 'index.html'))))
 })
-await new Promise(done => server.listen(0, '127.0.0.1', done))
+await new Promise(_resolve => {
+  server.listen(0, '127.0.0.1', _resolve)
+})
 const origin = `http://127.0.0.1:${server.address().port}`
 
 const group = 'G'.repeat(43)
