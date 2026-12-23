@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.15` and can be
+repository root. The image version defaults to `26.12.0-family.16` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -28,6 +28,8 @@ docker build -f Dockerfile.family --build-arg GIT_REVISION="$(git rev-parse HEAD
 `family.14` also carries clearer suggestion and disagreement forms.
 
 `family.15` also carries the step-by-step first sign-in and named parent suggestions; it needs companion rc3.8.
+
+`family.16` also carries the corrected first visit; it needs companion rc3.9.
 
 The image overlays nine patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
