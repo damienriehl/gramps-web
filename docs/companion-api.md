@@ -1,36 +1,24 @@
 # Companion API integration
 
-## First sign-in write-ins
+## First sign-in introductions
 
-In the form, the description always starts with the selected person's name.
-For example, if Judith Rowan is the signed-in relative's mother, the form
-confirms “Judith Rowan is my mother.”
+When a relative cannot find themselves, the form reads back the named person's
+relationship to the relative. For example, “Judith Rowan is my mother.”
 
-The existing `POST /companion/api/me/identity/write-in` endpoint uses the
-opposite point of view. `person` is the handle of the selected record.
-`name` is the signed-in person's name. `relation` describes the signed-in
-person **relative to the selected person**. The frontend converts the choice
-before sending the request.
+The frontend sends that direction to `POST /companion/api/me/introductions`.
+The body contains the named person's handle as `relative`, the chosen value as
+`relation`, the applicant's `name`, and nullable `birth_year` and `note`.
+Each account can have one open introduction. The server returns the introduction
+with 201 when it creates one and 200 when it replaces the open one.
 
-| Selected person is my… | API relation | Proposed change |
-| --- | --- | --- |
-| Mother or Father | `child` | Add the signed-in person as the selected person's child |
-| Son or Daughter | `parent` | Add the signed-in person as the selected person's parent |
-| Husband or Wife | `spouse` | Add the signed-in person as the selected person's spouse |
-| Brother or Sister | `sibling` | Add the signed-in person to the selected person's parental family |
-| Other relative | `other` | Send a relationship report for review |
+My suggestions reads the latest introduction from `GET /companion/api/me`.
+The reviewer queue returns an introduction in the `introduction` field of a
+Relatives item. The reviewer can pass `{"person":null}` to
+`POST /companion/api/introductions/<id>/done`, or pass a selected person's
+handle to verify the account's link and close the message. The same route
+accepts legacy `report-…` IDs. Neither action edits family tree records.
 
-For example, choosing Mother sends
-`{"person":"fixture-judith","relation":"child","name":"Morgan Rowan"}`.
-The backend constructs a birth suggestion with Judith as the parent and Morgan
-as the proposed child. The semantics of existing requests and stored suggestions
-are unchanged.
-
-The server's optional `role` on a `parent` write-in specifies a parent slot for
-the signed-in person. Choosing Son or Daughter tells us the selected person's
-relationship, so the frontend omits `role` and the server chooses an available
-slot. If the server requires shared-family confirmation, the frontend shows the
-affected people and resubmits the confirmed draft with its `placement_token`.
+The earlier write-in route remains part of the server API for older clients.
 
 ## Invitations and sign-in
 
