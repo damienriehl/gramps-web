@@ -19,6 +19,7 @@ import {
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsCompanionFamily.js'
+import './GrampsjsCompanionIntroduction.js'
 
 const checkMarks = {
   ok: ['✓', 'OK'],
@@ -261,6 +262,12 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
               </dd>`
           : ''}
       </dl>
+      ${this.appState.permissions?.canEdit
+        ? html`<grampsjs-companion-introduction
+            .appState=${this.appState}
+            .entry=${report}
+          ></grampsjs-companion-introduction>`
+        : nothing}
     `
   }
 

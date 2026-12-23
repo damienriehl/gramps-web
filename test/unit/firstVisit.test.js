@@ -197,8 +197,10 @@ it('does five retries for a refresh after a 401, including an interval beyond th
   expect(await refreshing).toMatchObject({status: 429})
 })
 
-it('reads back the relationship before submitting the inverse expected by the journal', async () => {
-  const fetch = vi.fn(() => reply({item: item({kind: 'birth'})}, 201))
+it('reads back the relationship before sending a plain introduction', async () => {
+  const fetch = vi.fn(() =>
+    reply({introduction: {id: 'intro-2', state: 'open'}}, 201)
+  )
   vi.stubGlobal('fetch', fetch)
   const view = mount('grampsjs-view-identity', {
     active: true,
@@ -241,14 +243,17 @@ it('reads back the relationship before submitting the inverse expected by the jo
   expect(root.textContent).toContain('Judith Rowan is my mother.')
   root.querySelector('#confirm-relationship').click()
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/introductions')
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
-    person: relative.handle,
-    relation: 'child',
+    relative: relative.handle,
+    relation: 'mother',
     name: 'Morgan Rowan',
+    birth_year: null,
+    note: null,
   })
   await vi.waitFor(() =>
     expect(root.textContent).toContain(
-      'Thank you. Your suggestion was sent. The tree changes when two relatives agree, or when an admin accepts it.'
+      "Thank you. We'll add you to the tree. You can look around now."
     )
   )
 })

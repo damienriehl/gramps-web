@@ -18,6 +18,7 @@ import {
 import '../components/GrampsjsCompanionItem.js'
 import '../components/GrampsjsCompanionRoles.js'
 import '../components/GrampsjsCompanionClaim.js'
+import '../components/GrampsjsCompanionIntroduction.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
 const views = {
@@ -268,6 +269,13 @@ class GrampsjsViewReview extends GrampsjsView {
   }
 
   _renderSelected(item) {
+    if (item.kind === 'introduction') {
+      return html`<grampsjs-companion-introduction
+        .appState=${this.appState}
+        .entry=${item.introduction}
+        @companion:introduction-done=${this._claimUpdated}
+      ></grampsjs-companion-introduction>`
+    }
     if (item.kind === 'identity') {
       return html`<grampsjs-companion-claim
         .appState=${this.appState}
@@ -291,6 +299,7 @@ class GrampsjsViewReview extends GrampsjsView {
       .itemId=${item.id}
       .report=${isReport(item)}
       .hideHeading=${true}
+      @companion:introduction-done=${this._claimUpdated}
       @companion:item-updated=${() => this._loadQueue()}
       @companion:item-conflict=${() => this._loadQueue()}
       @companion:discussion-changed=${() => this._loadQueue()}
@@ -349,6 +358,8 @@ class GrampsjsViewReview extends GrampsjsView {
                 <h2 tabindex="-1">
                   ${isReport(selected)
                     ? this._('Relationship report')
+                    : selected.kind === 'introduction'
+                    ? this._('Introduction')
                     : selected.person?.name ?? this._('Unknown')}
                 </h2>
                 ${this._renderSelected(selected)}
@@ -382,6 +393,7 @@ class GrampsjsViewReview extends GrampsjsView {
   }
 
   _renderRow(item) {
+    const {introduction} = item
     const report = isReport(item)
     const translate = this._.bind(this)
     const proposal = companionParentProposal(item, translate)
@@ -402,25 +414,36 @@ class GrampsjsViewReview extends GrampsjsView {
         >
           <md-focus-ring inward></md-focus-ring>
           <strong>
-            ${report && !item.person?.name
-              ? ''
-              : html`${item.person?.name ?? this._('Unknown')} ·`}
-            ${proposal ||
-            translate(
-              companionKind(report ? 'relationship_report' : item.kind)
-            )}
+            ${introduction
+              ? html`${introduction.name} · ${this._('Introduction')}`
+              : html`${report && !item.person?.name
+                  ? ''
+                  : html`${item.person?.name ?? this._('Unknown')} ·`}
+                ${proposal ||
+                translate(
+                  companionKind(report ? 'relationship_report' : item.kind)
+                )}`}
           </strong>
-          ${renderCompanionState(item, this._.bind(this))}
+          ${renderCompanionState(introduction ?? item, translate)}
           ${item.open_disagreements > 0
             ? html`<span class="disagreement-badge"
                 >${this._('Disagreement (%s)', item.open_disagreements)}</span
               >`
             : ''}
-          ${proposal ? '' : html`<span>${item.proposed}</span>`}
+          ${introduction
+            ? html`<span>${introduction.relative.name}</span>`
+            : proposal
+            ? ''
+            : html`<span>${item.proposed}</span>`}
           ${renderCompanionParentImpact(item, translate)}
           <span class="row-meta"
-            >${companionAuthorName(item.author ?? item, this._.bind(this))} ·
-            <time datetime=${item.created_at}>${age}</time></span
+            >${introduction
+              ? ''
+              : html`${companionAuthorName(
+                  item.author ?? item,
+                  this._.bind(this)
+                )}
+                · `} <time datetime=${item.created_at}>${age}</time></span
           >
           ${!report && item.kind !== 'identity' && item.agreements
             ? html`<span class="row-meta"

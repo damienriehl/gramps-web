@@ -4,6 +4,7 @@ import '@material/web/button/outlined-button.js'
 import {apiGetTokens, rateLimitBusy, rateLimitWaiting} from '../api.js'
 import {inspectInvitation, redeemInvitation} from '../companionApi.js'
 import {companionStyles} from '../companionDisplay.js'
+import {CompanionStepHistory} from '../companionStepHistory.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
@@ -37,6 +38,12 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
     this._step = 'loading'
     this._busy = false
     this._error = ''
+    this._history = new CompanionStepHistory(this, step => {
+      if (!['welcome', 'password', 'confirm-decline'].includes(this._step))
+        return
+      this._error = ''
+      this._step = step ?? 'welcome'
+    })
   }
 
   disconnectedCallback() {
@@ -133,10 +140,7 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
             <md-filled-button
               id="yes"
               ?disabled=${this._busy}
-              @click=${() => {
-                this._error = ''
-                this._step = 'password'
-              }}
+              @click=${() => this._history.push('password')}
               >${this._person
                 ? this._('Yes')
                 : this._('Continue')}</md-filled-button
@@ -144,10 +148,7 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
             <md-outlined-button
               id="no"
               ?disabled=${this._busy}
-              @click=${() => {
-                this._error = ''
-                this._step = 'confirm-decline'
-              }}
+              @click=${() => this._history.push('confirm-decline')}
               >${this._person
                 ? this._("No, that's not me")
                 : this._('Decline invitation')}</md-outlined-button
@@ -173,10 +174,7 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
             </md-filled-button>
             <md-outlined-button
               ?disabled=${this._busy}
-              @click=${() => {
-                this._error = ''
-                this._step = 'welcome'
-              }}
+              @click=${() => this._history.back()}
             >
               ${this._('Go back')}
             </md-outlined-button>
@@ -340,7 +338,8 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
         this._step =
           result.errorType === 'rate_limited' ? 'sign-in-busy' : 'sign-in'
       } else {
-        this._step = 'loading'
+        this._step = 'used'
+        this._person = null
         fireEvent(this, 'invite:signed-in')
       }
     } catch (error) {

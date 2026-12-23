@@ -383,8 +383,14 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         fireEvent(window, 'db:changed')
       }
       const changedState = previous.state !== item.state
+      const decidingVote =
+        changedState && action === 'agree' && item.state === 'validated'
       const message = this._(
-        changedState ? companionStateLabel(item) : 'Saved.'
+        decidingVote
+          ? 'Two relatives agree. The tree has been updated.'
+          : changedState
+          ? companionStateLabel(item)
+          : 'Saved.'
       )
       if (!this.externalSuccess) {
         this._success = message

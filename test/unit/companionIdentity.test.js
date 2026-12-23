@@ -112,7 +112,7 @@ it('steps from name search to a relative only when requested, with Skip for now 
   expect(root.querySelector('#search-heading')).toBeNull()
   const heading = root.querySelector('#write-in-heading')
   expect(heading?.textContent.trim()).toBe(
-    'Who in the tree are you related to?'
+    "No problem. Tell us how you fit in, and we'll add you."
   )
   expect(root.activeElement).toBe(heading)
   expect(root.querySelector('#leave').textContent.trim()).toBe('Skip for now')
@@ -136,7 +136,8 @@ it('steps from name search to a relative only when requested, with Skip for now 
     [...root.querySelectorAll('form input:not([type=radio])')].map(
       input => input.name
     )
-  ).toEqual(['name', 'born', 'source'])
+  ).toEqual(['name', 'born'])
+  expect(root.querySelector('textarea[name=note]').textContent.trim()).toBe('')
   root.querySelector('#back-to-relative').click()
   await vi.waitFor(() => expect(root.activeElement).toBe(heading))
   root.querySelector('#back-to-search').click()
@@ -208,100 +209,35 @@ async function chooseRelative(view) {
   await view.updateComplete
 }
 
-async function submitWriteIn(view, relation, born = '', source = '') {
-  const form = await openWriteIn(view)
-  chooseRelationship(form, relation)
-  form.elements.name.value = '  Reed Finch  '
-  form.elements.born.value = born
-  form.elements.source.value = source
-  form.requestSubmit()
-  await view.updateComplete
-  view.renderRoot.querySelector('#confirm-relationship').click()
-}
-
-it.each(['1978', ''])('posts a write-in with birth year %j', async born => {
-  const fetch = vi.fn(() => reply({item: item()}, 201))
-  vi.stubGlobal('fetch', fetch)
-  const view = mount('grampsjs-view-identity', {
-    active: true,
-    appState: {...state, identity},
-  })
-  await submitWriteIn(view, 'wife', born)
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-  expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/identity/write-in')
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
-    person: 'P1',
-    relation: 'spouse',
-    name: 'Reed Finch',
-    ...(born ? {born: 1978} : {}),
-  })
-})
-
-it('forwards the optional source text on an identity write-in', async () => {
-  const fetch = vi.fn(() => reply({item: item()}, 201))
-  vi.stubGlobal('fetch', fetch)
-  const view = mount('grampsjs-view-identity', {
-    active: true,
-    appState: {...state, identity},
-  })
-  await submitWriteIn(view, 'wife', '', '  Family register  ')
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-  expect(JSON.parse(fetch.mock.calls[0][1].body).source).toBe('Family register')
-})
-
-it('shows an other relationship write-in as pending after submission', async () => {
-  const fetch = vi.fn(() => reply({report}, 201))
-  vi.stubGlobal('fetch', fetch)
-  const view = mount('grampsjs-view-identity', {
-    active: true,
-    appState: {...state, identity},
-  })
-  const app = {
-    appState: view.appState,
-    _identityRequest: 0,
-    _identityKey: GrampsJs.prototype._identityKey,
-    _updateAppState(change) {
-      this.appState = {...this.appState, ...change}
-      view.appState = this.appState
-    },
+it.each(['1978', ''])(
+  'includes the nullable birth year and note for %j',
+  async born => {
+    const introduction = {id: 'intro-17', state: 'open'}
+    const fetch = vi.fn(() => reply({introduction}, 201))
+    vi.stubGlobal('fetch', fetch)
+    const view = mount('grampsjs-view-identity', {
+      active: true,
+      appState: {...state, identity},
+    })
+    const form = await openWriteIn(view)
+    chooseRelationship(form, 'wife')
+    form.elements.name.value = '  Reed Finch  '
+    form.elements.born.value = born
+    form.elements.note.value = '   '
+    form.requestSubmit()
+    await view.updateComplete
+    view.renderRoot.querySelector('#confirm-relationship').click()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/introductions')
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      relative: 'P1',
+      relation: 'wife',
+      name: 'Reed Finch',
+      birth_year: born ? 1978 : null,
+      note: null,
+    })
   }
-  view.addEventListener(
-    'identity:submitted',
-    GrampsJs.prototype._identitySubmitted.bind(app)
-  )
-  await submitWriteIn(view, 'other')
-  await vi.waitFor(() => {
-    expect(view.renderRoot.textContent).toContain(reportPendingMessage)
-    expect(view.renderRoot.querySelector('#leave').textContent).toContain(
-      'Browse the tree'
-    )
-    expect(view.renderRoot.querySelector('[role="alert"]')).toBeNull()
-  })
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
-    relation: 'other',
-  })
-})
-
-it('shows the focused tree-updated confirmation on an immediately applied write-in', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => reply({item: item({state: 'applied'})}, 201))
-  )
-  const view = mount('grampsjs-view-identity', {
-    active: true,
-    appState: {...state, identity},
-  })
-  await submitWriteIn(view, 'wife')
-  const root = view.renderRoot
-  await vi.waitFor(() => {
-    const message = root.querySelector('#identity-confirmation')
-    expect(message?.textContent.trim()).toBe(
-      'Thank you. The tree has been updated.'
-    )
-    expect(root.activeElement).toBe(message)
-    expect(root.textContent).not.toContain('It is waiting for confirmation')
-  })
-})
+)
 
 it('shows an open relationship report as pending after loading identity', async () => {
   vi.stubGlobal(
@@ -343,7 +279,7 @@ it('offers identity once, lets the user skip, and keeps the account menu link', 
   }
   await GrampsJs.prototype._loadIdentity.call(app, true)
   expect(app._handleNav).toHaveBeenCalledWith({
-    detail: {path: 'identity', replace: true},
+    detail: {path: 'identity'},
   })
   const view = mount('grampsjs-view-identity', {
     active: true,
@@ -374,6 +310,16 @@ it.each([
   ['a verified link', {required: false, verified_link: true}, false],
   ['a legacy verified link', {verified_link: true}, false],
   ['a legacy pending claim', {claim}, false],
+  [
+    'an open introduction',
+    {required: true, introduction: {id: 'intro-5', state: 'open'}},
+    false,
+  ],
+  [
+    'a done introduction',
+    {required: true, introduction: {id: 'intro-5', state: 'done'}},
+    false,
+  ],
 ])(
   'handles the automatic identity prompt for %s',
   async (_account, status, redirects) => {
@@ -391,7 +337,7 @@ it.each([
     await GrampsJs.prototype._loadIdentity.call(app, true)
     if (redirects) {
       expect(app._handleNav).toHaveBeenCalledExactlyOnceWith({
-        detail: {path: 'identity', replace: true},
+        detail: {path: 'identity'},
       })
     } else {
       expect(app._handleNav).not.toHaveBeenCalled()
@@ -417,9 +363,7 @@ it('shows a saved write-in as pending only while its suggestion is open', async 
       this.appState = {...this.appState, ...change}
     },
   }
-  GrampsJs.prototype._identitySubmitted.call(app, {
-    detail: {writeInId: 'synthetic'},
-  })
+  localStorage.setItem(app._identityKey(), 'write-in:synthetic')
   await GrampsJs.prototype._loadIdentity.call(app)
   expect(app.appState.identity.writeInPending).toBe(true)
   proposalState = 'validated-needs-review'
@@ -624,112 +568,75 @@ it('shows a checked first-sign-in parent choice and focuses missing fields only 
   const styles = view.constructor.styles.map(style => style.cssText).join('')
   expect(styles).toContain(':has(input:checked)')
   expect(styles).toContain(':has(input:focus-visible)')
-  form.elements.source.value = 'Synthetic register'
+  form.elements.note.value = 'Synthetic register'
   form.requestSubmit()
   await view.updateComplete
   expect(error()).toBe('Enter your name.')
   expect(form.elements.name.getAttribute('aria-invalid')).toBe('true')
   expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
-  expect(form.elements.source.value).toBe('Synthetic register')
+  expect(form.elements.note.value).toBe('Synthetic register')
   expect(fetch).not.toHaveBeenCalled()
 })
 
-it.each([{children: ['Lark Finch', 'Cedar Finch']}, {children: []}])(
-  'keeps the inverse relationship, birth year and source through first-sign-in family confirmation for $children',
-  async ({children}) => {
-    const placement = {
-      family: 'Fparent',
-      slot: 'father',
-      children: ['Lark Finch'],
-      token: 'synthetic-write-in-placement-1',
-    }
-    const fresh = {
-      ...placement,
-      children,
-      token: 'synthetic-write-in-placement-2',
-    }
-    const fetch = vi
-      .fn()
-      .mockImplementationOnce(() =>
-        reply({error: 'invalid_input', placement}, 422)
+it('keeps the introduction draft across a failed send and permits correction and retry', async () => {
+  const introduction = {id: 'intro-19', state: 'open'}
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      reply(
+        {error: 'invalid_input', field: 'note', message: 'Check the note.'},
+        422
       )
-      .mockImplementationOnce(() =>
-        reply({error: 'conflict', placement: fresh}, 409)
-      )
-      .mockImplementationOnce(() => reply({item: item({kind: 'parent'})}, 201))
-    vi.stubGlobal('fetch', fetch)
-    const view = mount('grampsjs-view-identity', {
-      active: true,
-      appState: {...state, identity},
-    })
-    const form = await openWriteIn(view)
-    const root = view.renderRoot
-    chooseRelationship(form, 'son')
-    form.elements.name.value = 'Reed Finch'
-    form.elements.born.value = '1930'
-    form.elements.source.value = '  Synthetic register  '
-    form.requestSubmit()
-    await view.updateComplete
-    root.querySelector('#confirm-relationship').click()
-    await vi.waitFor(() => {
-      expect(root.querySelector('#shared-family h3')?.textContent.trim()).toBe(
-        'Is this also their parent?'
-      )
-    })
-    const names = () =>
-      [...root.querySelectorAll('#shared-family ul li')].map(li =>
-        li.textContent.trim()
-      )
-    expect(names()).toEqual(['Lark Finch'])
-    expect(root.querySelector('#confirm-family').textContent.trim()).toBe(
-      'Yes, send suggestion'
     )
-    expect(
-      root
-        .querySelector('#relationship-confirmation')
-        .closest('section')
-        .querySelector('md-text-button')
-        .textContent.trim()
-    ).toBe('Cancel')
-    root.querySelector('#confirm-family').click()
-    await vi.waitFor(() => expect(names()).toEqual(children))
-    expect(root.querySelector('#shared-family').textContent).toContain('Father')
-    expect(fetch).toHaveBeenCalledTimes(2)
-    root.querySelector('#confirm-family').click()
-    await vi.waitFor(() =>
-      expect(root.textContent).toContain('It is waiting for confirmation')
-    )
-    const body = {
-      person: 'P1',
-      relation: 'parent',
-      name: 'Reed Finch',
-      born: 1930,
-      source: 'Synthetic register',
-    }
-    expect(
-      fetch.mock.calls.map(([url, options]) => [url, JSON.parse(options.body)])
-    ).toEqual(
-      [
-        body,
-        {...body, placement_token: placement.token},
-        {...body, placement_token: fresh.token},
-      ].map(payload => ['/companion/api/me/identity/write-in', payload])
-    )
-  }
-)
-
-it('sends the spouse birth year and optional source together', async () => {
-  const fetch = vi.fn(() => reply({item: item()}, 201))
+    .mockImplementationOnce(() => reply({introduction}, 201))
   vi.stubGlobal('fetch', fetch)
   const view = mount('grampsjs-view-identity', {
     active: true,
     appState: {...state, identity},
   })
-  await submitWriteIn(view, 'husband', '1930', 'Synthetic register')
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({
-    relation: 'spouse',
-    born: 1930,
-    source: 'Synthetic register',
+  const form = await openWriteIn(view)
+  const root = view.renderRoot
+  chooseRelationship(form, 'son')
+  form.elements.name.value = 'Reed Finch'
+  form.elements.born.value = '1930'
+  form.elements.note.value = '  Synthetic register  '
+  form.requestSubmit()
+  await view.updateComplete
+  root.querySelector('#confirm-relationship').click()
+  await vi.waitFor(() => {
+    const error = root.querySelector('[role=alert]')
+    expect(error?.textContent.trim()).toBe('Check the note. (note)')
+    expect(root.activeElement).toBe(error)
   })
+  expect(
+    root.querySelector('#relationship-confirmation').textContent.trim()
+  ).toBe('Aster Finch is my son.')
+  root.querySelector('#change-relationship').click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('#relationship-confirmation')).toBeNull()
+  )
+  expect(form.elements.name.value).toBe('Reed Finch')
+  expect(form.elements.born.value).toBe('1930')
+  expect(form.elements.note.value).toBe('  Synthetic register  ')
+  form.elements.note.value = '  Reunion record  '
+  form.requestSubmit()
+  await view.updateComplete
+  root.querySelector('#confirm-relationship').click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('#identity-result')?.textContent).toContain(
+      "Thank you. We'll add you to the tree."
+    )
+  )
+  const body = {
+    relative: 'P1',
+    relation: 'son',
+    name: 'Reed Finch',
+    birth_year: 1930,
+  }
+  expect(
+    fetch.mock.calls.map(([url, options]) => [url, JSON.parse(options.body)])
+  ).toEqual([
+    ['/companion/api/me/introductions', {...body, note: 'Synthetic register'}],
+    ['/companion/api/me/introductions', {...body, note: 'Reunion record'}],
+  ])
 })

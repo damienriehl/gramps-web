@@ -1139,11 +1139,12 @@ export class GrampsJs extends LitElement {
     const person = await fetchLinkedPerson(getInitialAppState()).catch(
       () => null
     )
-    window.location.replace(
-      person?.gramps_id
-        ? `/person/${encodeURIComponent(person.gramps_id)}`
-        : '/'
-    )
+    if (person?.gramps_id) {
+      window.location.replace(`/person/${encodeURIComponent(person.gramps_id)}`)
+    } else {
+      // Keep the invitation as a same-site history entry across the reload.
+      window.location.assign('/')
+    }
   }
 
   _identityKey() {
@@ -1158,12 +1159,13 @@ export class GrampsJs extends LitElement {
     if (!key) return
     const isCurrent = () =>
       request === this._identityRequest && key === this._identityKey()
-    let identity
-    try {
-      identity = await companionRequest(this.appState.auth, '/me/identity')
-    } catch {
-      identity = null
-    }
+    const {auth} = this.appState
+    const [identity, profile] = await Promise.all([
+      companionRequest(auth, '/me/identity').catch(() => null),
+      companionRequest(auth, '/me').catch(() => null),
+    ])
+    const introduction = profile?.introduction
+
     if (!isCurrent()) return
     const remembered = localStorage.getItem(key)
     const eligible = identity?.verified_link === false && !identity.claim
@@ -1192,11 +1194,12 @@ export class GrampsJs extends LitElement {
     if (
       offer &&
       requiresIdentity &&
+      !introduction &&
       !remembered &&
       !['identity', 'invite', 'login'].includes(this.appState.path?.page)
     ) {
       localStorage.setItem(key, 'seen')
-      this._handleNav({detail: {path: 'identity', replace: true}})
+      this._handleNav({detail: {path: 'identity'}})
     } else if (
       eligible &&
       this.appState.path?.page === 'identity' &&
@@ -1207,24 +1210,22 @@ export class GrampsJs extends LitElement {
     this._updateAppState({
       identity: identity && {
         ...identity,
+        introduction,
         writeInPending,
         writeInState,
       },
     })
   }
 
-  _identitySubmitted({detail: {claim, report, writeInId, writeInState}}) {
+  _identitySubmitted({detail: {claim, introduction}}) {
     const key = this._identityKey()
     if (!key) return
     this._identityRequest += 1
-    if (writeInId) localStorage.setItem(key, `write-in:${writeInId}`)
     this._updateAppState({
       identity: {
         ...this.appState.identity,
-        claim,
-        report,
-        writeInPending: !!writeInId,
-        writeInState,
+        ...(claim && {claim}),
+        ...(introduction && {introduction}),
       },
     })
   }

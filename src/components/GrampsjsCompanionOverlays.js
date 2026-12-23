@@ -9,6 +9,7 @@ import {
   companionParentProposal,
   companionStyles,
   focusCompanionMessage,
+  isFirstSignInEvidence,
   renderCompanionParentImpact,
   renderCompanionState,
 } from '../companionDisplay.js'
@@ -155,7 +156,10 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
           )}
         </p>
         ${renderCompanionParentImpact(item, translate)}
-        ${canVote && item.source
+        ${canVote &&
+        item.source &&
+        (this.appState.permissions.canEdit ||
+          !isFirstSignInEvidence(item.source))
           ? html`<p>${translate('How they know: %s', item.source)}</p>`
           : ''}
         ${conflict

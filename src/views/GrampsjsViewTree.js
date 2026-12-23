@@ -136,6 +136,17 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           --grampsjs-icon-button-disabled-opacity: 1;
         }
 
+        #button-home {
+          --md-icon-button-state-layer-height: 44px;
+          --md-icon-button-state-layer-width: 44px;
+          --grampsjs-icon-button-color: var(--md-sys-color-on-surface);
+        }
+
+        #select-home-person {
+          --md-filled-tonal-button-container-height: 44px;
+          min-inline-size: 44px;
+        }
+
         #chart {
           height: calc(var(--grampsjs-content-height) - 85px);
           margin-left: -40px;
@@ -583,11 +594,15 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   renderControls() {
+    const homeIsYou =
+      this.settings.homePerson &&
+      this.settings.homePerson === this.appState.linkedPerson?.gramps_id
+    const homeLabel = this._(homeIsYou ? 'You' : 'Main person')
     return html`
       <md-icon-button
         @click=${this._backToHomePerson}
         ?disabled=${this.grampsId === this.settings.homePerson}
-        aria-label="${this._('Home Person')}"
+        aria-label="${homeLabel}"
         id="button-home"
         ><grampsjs-icon
           path="${mdiHomeAccount}"
@@ -595,7 +610,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         ></grampsjs-icon
       ></md-icon-button>
       <grampsjs-tooltip for="button-home" .appState="${this.appState}"
-        >${this._('Home Person')}</grampsjs-tooltip
+        >${homeLabel}</grampsjs-tooltip
       >
       <md-icon-button
         @click=${this._prevPerson}
@@ -929,7 +944,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     return html`
       <div class="with-margin">
         <p>
-          ${this._('No Home Person set.')}
+          ${this._('No main person set.')}
           <a href="/">${this._('Home')}</a>
         </p>
         ${hasPeople ? this._renderHomePersonPicker() : ''}
@@ -948,7 +963,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           path="${mdiPencil}"
           color="currentColor"
         ></grampsjs-icon>
-        ${this._('Set _Home Person')}
+        ${this._('Set main person')}
       </md-filled-tonal-button>
       <grampsjs-form-select-object
         @select-object:changed="${this._handleHomePerson}"

@@ -8,6 +8,8 @@
     <script type="module">
       import '../../src/components/GrampsjsCompanionSuggest.js'
       import '../../src/components/GrampsjsCompanionActions.js'
+      import '../../src/components/GrampsjsCompanionIntroduction.js'
+      import '../../src/components/GrampsjsInvite.js'
       import '../../src/views/GrampsjsViewIdentity.js'
       import {applyScheme} from '../../src/theme.js'
 
@@ -230,6 +232,11 @@
           'The relationship choice has no visible keyboard focus'
         )
         const form = root.querySelector('form')
+        for (const field of ['name', 'born', 'note']) {
+          assertTarget(form.elements[field])
+          const fieldStyle = getComputedStyle(form.elements[field])
+          assertContrast(fieldStyle.color, fieldStyle.backgroundColor)
+        }
         form.elements.name.value = 'Morgan Finch'
         form.requestSubmit()
         await view.updateComplete
@@ -266,6 +273,121 @@
           'Back did not return to name search'
         )
         view.remove()
+      }
+
+      async function checkInvitationBack() {
+        const fetchBefore = window.fetch
+        window.fetch = async () =>
+          new Response(
+            JSON.stringify({
+              person: {name: 'Aster Finch'},
+            })
+          )
+        try {
+          const invite = await mount('grampsjs-invite', {
+            token: 'fixture invite',
+          })
+          const root = invite.shadowRoot
+          if (!root.querySelector('#yes')) {
+            await new Promise((resolve, reject) => {
+              const ready = new MutationObserver(() => {
+                if (root.querySelector('#yes')) {
+                  ready.disconnect()
+                  clearTimeout(timeout)
+                  resolve()
+                }
+              })
+              const timeout = setTimeout(() => {
+                ready.disconnect()
+                reject(new Error('Invitation did not load'))
+              }, 2000)
+              ready.observe(root, {childList: true, subtree: true})
+            })
+          }
+          const address = location.href
+          for (const [button, heading] of [
+            ['#yes', 'Set your password'],
+            [
+              '#no',
+              "Not you? We'll tell the family this link reached the wrong person.",
+            ],
+          ]) {
+            const initial = root.querySelector(button)
+            await initial.updateComplete
+            assertTarget(initial.shadowRoot.querySelector('button'))
+            clickMaterial(initial)
+            await invite.updateComplete
+            assert(
+              root.querySelector('h1').textContent.trim() === heading,
+              'Wrong invitation step'
+            )
+            await back(invite)
+            assert(
+              root.querySelector('h1').textContent.trim() === 'Is this you?',
+              'Invitation Back left the welcome screen'
+            )
+            assert(
+              location.href === address,
+              'Invitation Back changed the site URL'
+            )
+          }
+          invite.remove()
+        } finally {
+          window.fetch = fetchBefore
+        }
+      }
+
+      async function checkIntroductionReview() {
+        const card = await mount('grampsjs-companion-introduction', {
+          appState: {
+            ...appState,
+            apiGet: async () => ({data: {gramps_id: 'I1001'}}),
+            permissions: {canEdit: true},
+          },
+          entry: {
+            id: 'intro-1',
+            relative: {handle: person.handle, name: 'Aster Finch'},
+            relation: 'mother',
+            name: 'Reed Finch',
+            birth_year: 1980,
+            note: 'Reunion record.',
+            state: 'open',
+          },
+        })
+        const root = card.shadowRoot
+        const surface = getComputedStyle(document.body).backgroundColor
+        for (const id of ['#link-person', '#mark-done']) {
+          const control = root.querySelector(id)
+          await control.updateComplete
+          assertTarget(control.shadowRoot.querySelector('button'))
+          assertContrast(
+            getComputedStyle(control.shadowRoot.querySelector('.label')).color,
+            id === '#link-person'
+              ? getComputedStyle(
+                  control.shadowRoot.querySelector('.background')
+                ).backgroundColor
+              : surface
+          )
+        }
+        const relativeLink = root.querySelector('[href="/person/I1001"]')
+        assertTarget(relativeLink)
+        assertContrast(getComputedStyle(relativeLink).color, surface)
+        relativeLink.focus()
+        assert(
+          getComputedStyle(relativeLink).outlineWidth === '2px',
+          'Relative link has no visible focus'
+        )
+        clickMaterial(root.querySelector('#link-person'))
+        await card.updateComplete
+        assert(
+          root.activeElement === root.querySelector('#link-heading'),
+          'Link picker has no focus announcement'
+        )
+        assert(
+          root.querySelector('#confirm-link').disabled,
+          'Link can be confirmed without a person'
+        )
+        card.remove()
       }
 
       async function checkSiblingAdvice() {
@@ -309,6 +431,8 @@
           applyScheme(undefined, undefined, theme)
           await checkSuggestion()
           await checkFirstSignIn()
+          await checkInvitationBack()
+          await checkIntroductionReview()
           await checkSiblingAdvice()
         }
         document.body.dataset.result = 'pass'

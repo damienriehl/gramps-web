@@ -83,6 +83,7 @@ test('shows the author their rejected and parked suggestions and authorized acti
     ])
   ).toEqual([
     ['/companion/api/me/items', 'GET', undefined],
+    ['/companion/api/me', 'GET', undefined],
     [
       '/companion/api/items/parked/detail',
       'POST',

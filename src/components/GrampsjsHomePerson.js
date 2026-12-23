@@ -37,6 +37,13 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
         .content md-icon-button {
           flex: none;
           --grampsjs-icon-button-color: var(--grampsjs-text-secondary-color);
+          --md-icon-button-state-layer-height: 44px;
+          --md-icon-button-state-layer-width: 44px;
+        }
+
+        md-text-button {
+          --md-text-button-container-height: 44px;
+          min-inline-size: 44px;
         }
       `,
     ]
@@ -58,8 +65,12 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
+    const homeIsYou =
+      !this.homePersonMissing &&
+      this.homePersonGrampsId &&
+      this.homePersonGrampsId === this.appState.linkedPerson?.gramps_id
     return html`
-      <h3>${this._('Home Person')}</h3>
+      <h3>${this._(homeIsYou ? 'You' : 'Main person')}</h3>
 
       ${this.homePersonGrampsId && !this.homePersonMissing
         ? html`
@@ -77,7 +88,7 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
               </grampsjs-search-result-list>
               <md-icon-button
                 id="btn-edit-home-person"
-                aria-label="${this._('Set _Home Person')}"
+                aria-label="${this._('Set main person')}"
                 @click="${this._handleEditClick}"
               >
                 <grampsjs-icon
@@ -90,12 +101,12 @@ export class GrampsjsHomePerson extends GrampsjsAppStateMixin(LitElement) {
               <grampsjs-tooltip
                 for="btn-edit-home-person"
                 .appState="${this.appState}"
-                >${this._('Set _Home Person')}</grampsjs-tooltip
+                >${this._('Set main person')}</grampsjs-tooltip
               >
             </div>
           `
         : html` <md-text-button trailing-icon @click="${this._handleEditClick}">
-            ${this._('Set _Home Person')}
+            ${this._('Set main person')}
             <svg viewBox="0 0 24 24" slot="icon">
               <path d="${mdiPencil}" />
             </svg>

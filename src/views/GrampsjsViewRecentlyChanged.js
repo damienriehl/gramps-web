@@ -1,19 +1,27 @@
 import {html} from 'lit'
 
+import {isFirstSignInEvidence} from '../companionDisplay.js'
+
 import {GrampsjsConnectedComponent} from '../components/GrampsjsConnectedComponent.js'
 import '../components/GrampsjsSearchResultList.js'
 import {primaryObjectTypes} from '../util.js'
 
 export class GrampsjsViewRecentlyChanged extends GrampsjsConnectedComponent {
   renderContent() {
+    const results = (this._data?.data ?? []).filter(
+      ({object_type: type, object}) =>
+        this.appState.permissions?.canEdit ||
+        type !== 'note' ||
+        !isFirstSignInEvidence(object?.text?.string)
+    )
     return html` <h3>${this._('Recently changed objects')}</h3>
-      ${this._data?.data === undefined || this._data?.data?.length === 0
+      ${!results.length
         ? html` <p>${this._('None')}.</p> `
         : html`
             <grampsjs-search-result-list
               linked
               large
-              .data="${this._data.data}"
+              .data="${results}"
               .appState="${this.appState}"
               showTags
               date

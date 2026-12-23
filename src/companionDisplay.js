@@ -18,6 +18,8 @@ const states = {
   tentative: '1 relative agrees. One more is needed.',
   'validated-needs-review': 'Agreed, waiting for an admin',
   validated: 'Validated',
+  open: 'Waiting for an admin',
+  done: 'Done',
   applied: 'Applied',
   rejected: 'Rejected',
   unapplicable: 'Cannot apply due to an invalid name',
@@ -33,6 +35,10 @@ const errors = {
   409: 'This suggestion changed. Review it before trying again.',
   422: 'Check the information you entered.',
 }
+
+export const isFirstSignInEvidence = text =>
+  typeof text === 'string' &&
+  text.trimStart().startsWith('First sign-in self-match')
 
 export const isOpenCompanionState = state =>
   ['pending', 'tentative', 'validated-needs-review'].includes(state)

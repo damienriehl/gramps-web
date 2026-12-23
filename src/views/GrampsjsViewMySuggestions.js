@@ -3,6 +3,7 @@ import {repeat} from 'lit/directives/repeat.js'
 import '@material/web/button/text-button.js'
 
 import {companionRequest} from '../companionApi.js'
+import {introductionRelationships} from '../companionIntroduction.js'
 import {
   companionErrorMessage,
   companionKind,
@@ -22,6 +23,7 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
   static get properties() {
     return {
       _items: {state: true},
+      _introduction: {state: true},
       _fetchError: {state: true},
       _conflict: {state: true},
     }
@@ -73,6 +75,7 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
           changed.get('appState')?.auth !== this.appState.auth))
     ) {
       this._items = []
+      this._introduction = null
       this._conflict = null
       this._load()
     }
@@ -83,8 +86,15 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
     this.loading = true
     this._fetchError = ''
     try {
-      const {items} = await companionRequest(this.appState.auth, '/me/items')
-      if (request === this._request) this._items = items
+      const {auth} = this.appState
+      const [{items}, {introduction}] = await Promise.all([
+        companionRequest(auth, '/me/items'),
+        companionRequest(auth, '/me'),
+      ])
+      if (request === this._request) {
+        this._items = items
+        this._introduction = introduction
+      }
     } catch (error) {
       if (request === this._request) {
         this._fetchError = companionErrorMessage(error, this._.bind(this))
@@ -113,7 +123,7 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
         >
       `
     }
-    if (!this._items.length) {
+    if (!this._items.length && !this._introduction) {
       return html`<p role="status">
         ${this._(this.loading ? 'Loading…' : 'You have no suggestions yet.')}
       </p>`
@@ -122,12 +132,25 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
       class="suggestions"
       aria-label=${this._('My suggestions')}
     >
+      ${this._introduction ? this._renderIntroduction(this._introduction) : ''}
       ${repeat(
         this._items,
         item => item.id,
         item => this._renderItem(item)
       )}
     </section>`
+  }
+
+  _renderIntroduction({relative, relation, state}) {
+    return html`<article>
+      <h2>
+        ${this._(
+          introductionRelationships[relation]?.own,
+          relative?.name ?? this._('Unknown')
+        )}
+      </h2>
+      ${renderCompanionState({state}, this._.bind(this))}
+    </article>`
   }
 
   _renderItem(item) {
