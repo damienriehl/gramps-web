@@ -89,6 +89,12 @@ export function doLogout(detail) {
   fireEvent(window, 'user:loggedout', detail)
 }
 
+// A saved login on this device, including one another tab just stored.
+export function hasSavedSession() {
+  const {accessToken, refreshToken} = readAuthSession()
+  return Boolean(accessToken || refreshToken)
+}
+
 export function getSessionAccessToken() {
   return tabAuth ? tabAuth.accessToken : readAuthSession().accessToken ?? null
 }

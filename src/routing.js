@@ -16,6 +16,19 @@ export const LOADING_STATE_DB_SCHEMA_MISMATCH = 4
 export const LOADING_STATE_NO_TREE = 5
 export const LOADING_STATE_READY = 10
 
+// The sign-up step named by the group link or the link in the email. A copied
+// link can end in a slash.
+export function joinMode(path) {
+  switch (path.replace(/\/$/, '')) {
+    case '/join':
+      return 'request'
+    case '/join/verify':
+      return 'verify'
+    default:
+      return null
+  }
+}
+
 // Decide which pre-ready view (if any) to show for a given loading state.
 //
 // Pure: no `this`, no window, no rendering. Returns an object describing the
@@ -34,6 +47,7 @@ export function selectPreReadyView(
 ) {
   // Invitation links also work when another account is already signed in.
   if (page === 'invite') return {view: 'invite'}
+  if (page === 'join') return {view: 'join'}
   switch (loadingState) {
     case LOADING_STATE_INITIAL:
       return {view: 'initial'}

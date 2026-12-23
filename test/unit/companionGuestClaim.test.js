@@ -1,0 +1,479 @@
+import {afterEach, expect, it, vi} from 'vitest'
+import {GrampsJs} from '../../src/GrampsJs.js'
+import {appState, mount, reply} from './companionFixtures.js'
+
+const anchor = {
+  choice_id: 'opaque-choice',
+  name: 'Aster Finch',
+  handle: 'do-not-show',
+}
+const status = {id: 'claim-one', version: 1, state: 'open'}
+const card = {
+  ...status,
+  user_id: 'synthetic-uuid',
+  kind: 'guest_claim',
+  name: 'Rowan Finch',
+  actions: ['confirm', 'reject'],
+  note: '<img src=x onerror=synthetic>',
+  anchor: {name: anchor.name, handle: 'ancestor'},
+}
+const guest = {
+  ...appState,
+  permissions: {canViewPrivate: false},
+  identity: {verified_link: false},
+}
+const reviewer = {
+  ...appState,
+  permissions: {canViewPrivate: true, canEdit: true},
+}
+const shown = (view, text) =>
+  vi.waitFor(() => expect(view.renderRoot.textContent).toContain(text))
+const body = (fetch, index) => JSON.parse(fetch.mock.calls[index][1].body)
+
+afterEach(() => {
+  document.body.replaceChildren()
+  localStorage.clear()
+  vi.unstubAllGlobals()
+  window.history.replaceState(null, '', '/')
+})
+
+it('Guest identity reads and stores only own status and does not interrupt browsing', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() =>
+      reply({
+        ...guest.identity,
+        guest_claim: {...status, intro: 'private answer'},
+        candidates: [{name: 'private match'}],
+        required: true,
+        report: {id: 'private-report'},
+      })
+    )
+  )
+  const app = {
+    appState: {...guest, path: {page: 'home'}},
+    _identityKey: () => 'synthetic-guest',
+    _identityRequest: 0,
+    _loadGuestIdentity: GrampsJs.prototype._loadGuestIdentity,
+    _handleNav: vi.fn(),
+    _updateAppState(patch) {
+      Object.assign(this.appState, patch)
+    },
+  }
+  await GrampsJs.prototype._loadIdentity.call(app, true)
+  expect(app._handleNav).not.toHaveBeenCalled()
+  expect(app.appState.identity).toEqual({
+    verified_link: false,
+    guest_claim: status,
+  })
+})
+
+it('mounts only the Guest form even when legacy candidates appear in the response', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({anchors: [anchor, null, {choice_id: 'missing-name'}]}))
+  )
+  const view = mount('grampsjs-view-identity', {
+    active: true,
+    appState: {
+      ...guest,
+      identity: {...guest.identity, candidates: [{name: 'Private Person'}]},
+    },
+  })
+  await view.updateComplete
+  const child = view.renderRoot.querySelector('grampsjs-guest-identity')
+  await shown(child, 'Choose a deceased ancestor')
+  expect(child.renderRoot.textContent).toContain(anchor.name)
+  expect(child.renderRoot.innerHTML).not.toContain(anchor.handle)
+  expect(child.renderRoot.querySelectorAll('option')).toHaveLength(2)
+  expect(view.renderRoot.textContent).not.toContain('Private Person')
+  expect(
+    view.renderRoot.querySelector('grampsjs-form-select-object')
+  ).toBeNull()
+  const leave = vi.fn()
+  view.addEventListener('identity:done', leave)
+  child.renderRoot.querySelector('#leave').click()
+  expect(leave).toHaveBeenCalledOnce()
+})
+
+it.each(['ancestor', 'write-in', 'saved intro'])(
+  'submits the %s claim once and allows withdrawal',
+  async kind => {
+    const empty = kind === 'write-in'
+    const fetch = vi.fn(url => {
+      if (url.endsWith('/anchors'))
+        return reply({anchors: empty ? [] : [anchor]})
+      if (url.endsWith('/withdraw'))
+        return reply({...status, version: 2, state: 'withdrawn'})
+      return reply(status, 201)
+    })
+    vi.stubGlobal('fetch', fetch)
+    const identity = {
+      ...guest.identity,
+      guest_claim: {...status, state: 'draft'},
+    }
+    const view = mount('grampsjs-guest-identity', {
+      appState: {...guest, identity},
+    })
+    await shown(
+      view,
+      empty ? 'Write how you fit in instead.' : 'Choose a deceased ancestor'
+    )
+    const form = view.renderRoot.querySelector('form')
+    const {name, note, choice, use_intro: useIntro} = form.elements
+    expect(useIntro.checked).toBe(false)
+    name.value = 'Rowan Finch'
+    if (kind === 'ancestor') choice.value = anchor.choice_id
+    if (empty) note.value = 'A synthetic relative'
+    if (kind === 'saved intro') {
+      note.value = 'Do not include this'
+      useIntro.checked = true
+      useIntro.dispatchEvent(new Event('change', {bubbles: true}))
+      await view.updateComplete
+      expect(note.disabled).toBe(true)
+    }
+    form.requestSubmit()
+    form.requestSubmit()
+    await shown(view, 'Waiting for review')
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(body(fetch, 1)).toEqual({
+      name: 'Rowan Finch',
+      use_intro: kind === 'saved intro',
+      ...(kind === 'ancestor' ? {choice_id: anchor.choice_id} : {}),
+      ...(empty ? {note: 'A synthetic relative'} : {}),
+    })
+    expect(view.renderRoot.querySelector('form')).toBeNull()
+    view.renderRoot.querySelector('#withdraw').click()
+    await shown(view, 'Request withdrawn')
+    expect(body(fetch, 2)).toEqual({version: 1})
+    expect(view.renderRoot.querySelector('form')).toBeTruthy()
+  }
+)
+
+it.each([
+  ['open', 'Waiting for review', false, true],
+  ['approving', 'Waiting for review', false, false],
+  ['withdrawn', 'Request withdrawn', true, false],
+  [
+    'rejected',
+    "We couldn't confirm your request. You can try again.",
+    true,
+    false,
+  ],
+  [
+    'confirmed',
+    'Identity confirmed. Sign in again for Member access.',
+    false,
+    false,
+  ],
+  ['draft', 'Submit for review', true, false],
+])('shows Guest claim state %s', async (state, copy, form, withdraw) => {
+  const fetch = vi.fn(() => reply({anchors: []}))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-guest-identity', {
+    appState: {
+      ...guest,
+      identity: {...guest.identity, guest_claim: {...status, state}},
+    },
+  })
+  await shown(view, copy)
+  expect(Boolean(view.renderRoot.querySelector('form'))).toBe(form)
+  expect(Boolean(view.renderRoot.querySelector('#withdraw'))).toBe(withdraw)
+  if (!form) expect(fetch).not.toHaveBeenCalled()
+})
+
+it('keeps write-in available during anchor failure and validates the claim', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/anchors')
+      ? reply({message: 'private failure'}, 503)
+      : reply({message: 'record exists'}, 422)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-guest-identity', {appState: guest})
+  await shown(view, 'Service unavailable. Try later.')
+  const form = view.renderRoot.querySelector('form')
+  form.requestSubmit()
+  await shown(view, 'Enter your name (up to 100 characters).')
+  form.elements.name.value = 'Rowan Finch'
+  form.elements.note.value = '🌳'.repeat(501)
+  form.requestSubmit()
+  await shown(view, 'Use 500 characters or fewer.')
+  form.elements.note.value = 'invalid record'
+  form.requestSubmit()
+  await shown(
+    view,
+    "We couldn't submit this request. Review your entry or write it in."
+  )
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(view.renderRoot.textContent).not.toContain('private failure')
+  expect(view.renderRoot.textContent).not.toContain('record exists')
+})
+
+it.each([
+  [401, 'Please sign in again.'],
+  [403, "This action isn't available."],
+  [409, 'This request changed. Refresh.'],
+  [413, 'Shorten your entry.'],
+])('shows a safe withdrawal error for status %s', async (code, copy) => {
+  const fetch = vi.fn(() => reply({message: 'private failure'}, code))
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-guest-identity', {
+    appState: {...guest, identity: {...guest.identity, guest_claim: status}},
+  })
+  await shown(view, 'Waiting for review')
+  view.renderRoot.querySelector('#withdraw').click()
+  await shown(view, copy)
+  expect(view.renderRoot.textContent).not.toContain('private failure')
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+async function openCard(fetch, app = reviewer) {
+  vi.stubGlobal('fetch', fetch)
+  const queue = mount('grampsjs-view-review', {active: true, appState: app})
+  await shown(queue, card.name)
+  queue.renderRoot.querySelector('.queue-row').click()
+  await vi.waitFor(() =>
+    expect(
+      queue.renderRoot.querySelector('grampsjs-companion-guest-claim')
+    ).toBeTruthy()
+  )
+  const view = queue.renderRoot.querySelector('grampsjs-companion-guest-claim')
+  await shown(view, 'Private answer (unverified)')
+  return {queue, view}
+}
+
+function choose(view, handle) {
+  view.renderRoot.querySelector('grampsjs-form-select-object').dispatchEvent(
+    new CustomEvent('select-object:changed', {
+      detail: {objects: [{object: {handle, _name: 'Synthetic person'}}]},
+    })
+  )
+}
+
+function reviewerFetch(decision) {
+  return vi.fn(url => {
+    if (url.endsWith('/me')) return reply({role: 3})
+    if (url.includes('/queue?'))
+      return reply({items: [card], counts: {relatives: 1}})
+    return decision(url)
+  })
+}
+
+it.each(['confirm', 'reject'])(
+  'lets a reviewer %s without preselecting the ancestor',
+  async action => {
+    const fetch = reviewerFetch(() =>
+      reply({
+        ...status,
+        version: 2,
+        state: action === 'confirm' ? 'confirmed' : 'rejected',
+      })
+    )
+    const {queue, view} = await openCard(fetch)
+    const root = view.renderRoot
+    expect(root.textContent).toContain('Ancestor only')
+    expect(root.textContent).toContain(anchor.name)
+    expect(root.textContent).toContain(card.note)
+    expect(root.querySelector('img')).toBeNull()
+    expect(root.querySelector('#confirm').disabled).toBe(true)
+    choose(view, 'ancestor')
+    await view.updateComplete
+    expect(root.querySelector('#confirm').disabled).toBe(true)
+    if (action === 'confirm') {
+      choose(view, 'actual-person')
+      await view.updateComplete
+      expect(root.querySelector('#confirm').disabled).toBe(false)
+    }
+    const button = root.querySelector(`#${action}`)
+    button.click()
+    button.click()
+    await vi.waitFor(() => {
+      const decisions = fetch.mock.calls.filter(([url]) =>
+        url.endsWith(`/claim-one/${action}`)
+      )
+      expect(decisions).toHaveLength(1)
+      expect(JSON.parse(decisions[0][1].body)).toEqual({
+        version: 1,
+        user_id: card.user_id,
+        ...(action === 'confirm' ? {person: 'actual-person'} : {}),
+      })
+      expect(
+        queue.renderRoot.querySelector('grampsjs-companion-guest-claim')
+      ).toBeNull()
+    })
+  }
+)
+
+it.each([
+  [409, 'This request changed. Refresh.'],
+  [403, "This action isn't available."],
+  [503, 'Service unavailable. Try later.'],
+])('handles reviewer decision status %s without replay', async (code, copy) => {
+  const fetch = reviewerFetch(() =>
+    reply({message: 'raw private detail'}, code)
+  )
+  const {view} = await openCard(fetch)
+  view.renderRoot.querySelector('#reject').click()
+  await shown(view, copy)
+  expect(view.renderRoot.textContent).not.toContain('raw private detail')
+  expect(
+    fetch.mock.calls.filter(([url]) => url.endsWith('/reject'))
+  ).toHaveLength(1)
+  if (code === 409)
+    expect(view.renderRoot.querySelector('#reject').disabled).toBe(true)
+})
+
+it('does not show decided Guest cards or show any to a Member', async () => {
+  const fetch = vi.fn(url => {
+    if (url.endsWith('/me')) return reply({role: 3})
+    const decided = url.includes('view=finished') ? {state: 'confirmed'} : {}
+    return reply({items: [{...card, ...decided}], counts: {relatives: 1}})
+  })
+  vi.stubGlobal('fetch', fetch)
+  const member = mount('grampsjs-view-review', {
+    active: true,
+    appState: {
+      ...reviewer,
+      permissions: {canViewPrivate: true, canEdit: false},
+    },
+  })
+  await shown(member, 'You do not have access to the review queue.')
+  expect(fetch).not.toHaveBeenCalled()
+  const queue = mount('grampsjs-view-review', {
+    active: true,
+    appState: reviewer,
+  })
+  await shown(queue, card.name)
+  queue.renderRoot.querySelector('[data-view="finished"]').click()
+  await shown(queue, 'No changes in this view.')
+  expect(queue.renderRoot.textContent).not.toContain(card.name)
+})
+
+it('shows a fresh-sign-in message when a Guest role token is stale', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({error: 'scoped_token'}, 403))
+  )
+  const app = {
+    appState: {...guest, path: {page: 'identity'}},
+    _identityKey: () => 'synthetic-guest',
+    _identityRequest: 0,
+    _loadGuestIdentity: GrampsJs.prototype._loadGuestIdentity,
+    _updateAppState(patch) {
+      Object.assign(this.appState, patch)
+    },
+  }
+  await GrampsJs.prototype._loadIdentity.call(app)
+  const view = mount('grampsjs-guest-identity', {appState: app.appState})
+  await shown(view, 'Please sign in again.')
+  expect(view.renderRoot.querySelector('form')).toBeNull()
+})
+
+it('lets only the original reviewer resume an approving claim when the server offers it', async () => {
+  const fetch = vi.fn(url => {
+    if (url.endsWith('/me')) return reply({role: 4})
+    if (url.includes('/queue?'))
+      return reply({
+        items: [
+          {
+            ...card,
+            anchor: null,
+            state: 'approving',
+            actions: ['confirm'],
+            version: 2,
+          },
+        ],
+      })
+    return reply({...status, state: 'confirmed', version: 3})
+  })
+  const {view} = await openCard(fetch)
+  await shown(view, 'Updating access…')
+  expect(view.renderRoot.querySelector('#reject')).toBeNull()
+  choose(view, 'actual-person')
+  await view.updateComplete
+  view.renderRoot.querySelector('#confirm').click()
+  await vi.waitFor(() =>
+    expect(
+      fetch.mock.calls.find(([url]) => url.endsWith('/confirm'))
+    ).toBeTruthy()
+  )
+  expect(
+    JSON.parse(
+      fetch.mock.calls.find(([url]) => url.endsWith('/confirm'))[1].body
+    )
+  ).toEqual({
+    version: 2,
+    user_id: card.user_id,
+    person: 'actual-person',
+  })
+})
+
+it('shows reviewer-only roster flags without forwarding them to a general item request', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/me')
+      ? reply({role: 3})
+      : reply({
+          items: [
+            {kind: 'guest_claim', id: 'malformed'},
+            {
+              id: 'roster-review-1',
+              kind: 'roster_review',
+              user_id: 'synthetic-account',
+            },
+          ],
+        })
+  )
+  vi.stubGlobal('fetch', fetch)
+  const queue = mount('grampsjs-view-review', {
+    active: true,
+    appState: reviewer,
+  })
+  await shown(queue, 'Roster match needs review')
+  expect(queue.renderRoot.querySelectorAll('.queue-row')).toHaveLength(1)
+  queue.renderRoot.querySelector('.queue-row').click()
+  await shown(queue, 'Guest account ID')
+  expect(queue.renderRoot.textContent).toContain('synthetic-account')
+  expect(queue.renderRoot.querySelector('grampsjs-companion-item')).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('keeps optional matching in the Guest account menu after a failed identity read', async () => {
+  const menu = mount('grampsjs-settings-menu', {
+    appState: {...guest, identity: null, frontendConfig: {}},
+  })
+  await menu.updateComplete
+  expect(menu.renderRoot.querySelector('[href="/identity"]')).toBeTruthy()
+})
+
+it.each([true, false])(
+  'explains a reviewer card when account_waiting is %s',
+  async waiting => {
+    const fetch = vi.fn(url =>
+      url.endsWith('/me')
+        ? reply({role: 3})
+        : reply({items: [{...card, account_waiting: waiting}]})
+    )
+    const {queue, view} = await openCard(fetch)
+    const {textContent} = view.renderRoot
+    expect(textContent.includes('cannot sign in until you confirm them.')).toBe(
+      waiting
+    )
+    expect(textContent).toContain(
+      waiting
+        ? "Select the person's own record."
+        : "Select the applicant's own record."
+    )
+    expect(queue.renderRoot.querySelector('.queue-row').textContent).toContain(
+      waiting
+        ? 'New sign-up. Waiting for you to confirm.'
+        : 'Guest identity claim'
+    )
+    expect(view.renderRoot.querySelector('#confirm').textContent).toContain(
+      'Confirm and grant Member access'
+    )
+    expect(view.renderRoot.querySelector('#confirm').disabled).toBe(true)
+    expect(view.renderRoot.querySelector('#reject').textContent).toContain(
+      'Reject'
+    )
+  }
+)

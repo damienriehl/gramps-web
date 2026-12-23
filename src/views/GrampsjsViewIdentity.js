@@ -12,10 +12,12 @@ import {
   renderCompanionState,
 } from '../companionDisplay.js'
 import {introductionRelationships} from '../companionIntroduction.js'
+import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionStepHistory} from '../companionStepHistory.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {fireEvent, objectDescription} from '../util.js'
 import '../components/GrampsjsFormSelectObject.js'
+import '../components/GrampsjsGuestIdentity.js'
 import '../components/GrampsjsIcon.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
@@ -186,6 +188,11 @@ class GrampsjsViewIdentity extends GrampsjsView {
   }
 
   renderContent() {
+    if (isGuestIdentity(this.appState)) {
+      return html`<grampsjs-guest-identity
+        .appState=${this.appState}
+      ></grampsjs-guest-identity>`
+    }
     const {identity} = this.appState
     const introduction = this._introduction ?? identity?.introduction
     const openIntroduction = introduction?.state === 'open'

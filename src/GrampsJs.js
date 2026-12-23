@@ -1,6 +1,7 @@
 import '@material/web/progress/linear-progress.js'
 import './dialogBackdrop.js'
 import '@material/web/button/filled-button.js'
+import '@material/web/button/text-button.js'
 import {mdiLogout} from '@mdi/js'
 import {LitElement, css, html} from 'lit'
 import {installMediaQueryWatcher} from 'pwa-helpers/media-query.js'
@@ -36,6 +37,7 @@ import {
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
 import {isOpenCompanionState} from './companionDisplay.js'
+import {guestClaimStatus, isGuestIdentity} from './companionJoin.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {
@@ -47,6 +49,7 @@ import {
   LOADING_STATE_NO_TREE,
   LOADING_STATE_READY,
   selectPreReadyView,
+  joinMode,
   treeFromPath,
   OBJECT_PAGES,
   PAGE_TITLES,
@@ -60,6 +63,7 @@ import './components/GrampsjsFirstRun.js'
 import './components/GrampsjsIcon.js'
 import './components/GrampsjsFormRegister.js'
 import './components/GrampsjsInvite.js'
+import './components/GrampsjsJoin.js'
 import './components/GrampsjsLogin.js'
 import {
   DRAWER_EXPANDED,
@@ -223,6 +227,22 @@ export class GrampsJs extends LitElement {
           display: block;
           width: 20%;
           text-align: center;
+        }
+
+        .guest-offer {
+          box-sizing: border-box;
+          max-width: 36rem;
+          margin: 1rem auto;
+          padding: 1rem;
+          border-block-start: 2px solid var(--md-sys-color-outline-variant);
+        }
+
+        .guest-offer p {
+          margin-block: 0 0.5rem;
+        }
+
+        .guest-offer md-text-button {
+          --md-text-button-container-height: 44px;
         }
 
         .shortcut-content section {
@@ -564,6 +584,12 @@ export class GrampsJs extends LitElement {
           .token=${this._invitationToken}
           @invite:signed-in=${this._finishInvitationLogin}
         ></grampsjs-invite>`
+      case 'join':
+        return html`<grampsjs-join
+          .appState=${this.appState}
+          .link=${this._joinLink}
+          @join:signed-in=${this._finishInvitationLogin}
+        ></grampsjs-join>`
       case 'login':
         return this._renderLogin()
       case 'firstrun':
@@ -630,6 +656,7 @@ export class GrampsJs extends LitElement {
           ></grampsjs-app-bar>
 
           <main>
+            ${this._renderGuestOffer()}
             <grampsjs-tab-bar .appState="${this.appState}"></grampsjs-tab-bar>
             <grampsjs-dna-tab-bar
               .appState="${this.appState}"
@@ -749,7 +776,10 @@ export class GrampsJs extends LitElement {
       return
     }
 
-    if (!this._sessionExpired && window.location.pathname !== '/invite') {
+    if (
+      !this._sessionExpired &&
+      !['invite', 'join'].includes(window.location.pathname.split('/')[1])
+    ) {
       if (this.appState.auth.refreshToken) {
         this.loadingState = LOADING_STATE_READY
         this.progress = true
@@ -803,6 +833,11 @@ export class GrampsJs extends LitElement {
       if (event?.type === 'click') {
         window.scrollTo(0, 0)
       }
+    })
+    // Another sign-up link opened in this tab changes only the fragment.
+    window.addEventListener('hashchange', () => {
+      const {pathname, hash} = window.location
+      if (hash && joinMode(pathname)) this._loadPage(pathname)
     })
     installMediaQueryWatcher('(max-width: 991px)', matches => {
       if (matches) this._setScreenSize('small')
@@ -1099,6 +1134,7 @@ export class GrampsJs extends LitElement {
     } else if (path !== '/invite') {
       this._invitationToken = ''
     }
+    this._joinLink = this._readJoinLink(path)
     if (path !== '/identity' && this.appState?.path?.page === 'identity') {
       this._identityController?.abort()
     }
@@ -1142,6 +1178,25 @@ export class GrampsJs extends LitElement {
     this._closeDrawer()
   }
 
+  // Take a sign-up token out of the address bar at once. The history entry
+  // keeps it, so a reload in an in-app browser that has no storage still works.
+  // eslint-disable-next-line class-methods-use-this
+  _readJoinLink(path) {
+    const mode = joinMode(path)
+    if (!mode) return null
+    const {pathname, hash, search} = window.location
+    if (pathname !== path) return {mode, token: ''}
+    const token = hash.slice(1)
+    if (hash || search) {
+      window.history.replaceState(
+        {...window.history.state, ...(token && {join: {token}})},
+        '',
+        path
+      )
+    }
+    return {mode, token: window.history.state?.join?.token ?? ''}
+  }
+
   async _finishInvitationLogin() {
     this._invitationToken = ''
     // Resolve the new account's own person even if this device already has
@@ -1162,6 +1217,63 @@ export class GrampsJs extends LitElement {
     return sub ? `grampsjs:identity:${JSON.stringify([tree, sub])}` : null
   }
 
+  _renderGuestOffer() {
+    const {identity, path} = this.appState
+    if (
+      path.page !== 'home' ||
+      !isGuestIdentity(this.appState) ||
+      identity?.verified_link !== false ||
+      (identity.guest_claim && identity.guest_claim.state !== 'draft')
+    )
+      return ''
+    const key = this._identityKey()
+    if (!key || localStorage.getItem(key)) return ''
+    return html`<aside
+      class="guest-offer"
+      aria-label=${this._('Find yourself in the tree')}
+    >
+      <p>${this._('You can browse deceased relatives now.')}</p>
+      <md-text-button href="/identity"
+        >${this._('Find yourself in the tree')}</md-text-button
+      >
+      <md-text-button
+        @click=${() => {
+          localStorage.setItem(key, 'seen')
+          this.requestUpdate()
+        }}
+        >${this._('Browse now')}</md-text-button
+      >
+    </aside>`
+  }
+
+  // A Guest came through the group link and only needs their own claim status.
+  // Discard the fields that serve matching for Members.
+  async _loadGuestIdentity(auth, key, signal, isCurrent) {
+    let identity
+    try {
+      const {verified_link: verified, guest_claim: claim} =
+        await companionRequest(auth, '/me/identity', {signal})
+      identity = {
+        verified_link: verified,
+        guest_claim: claim == null ? null : guestClaimStatus(claim) ?? {},
+      }
+    } catch (error) {
+      identity =
+        error.status === 401 || error.code === 'scoped_token'
+          ? {signInRequired: true}
+          : null
+    }
+    if (!isCurrent()) return
+    if (
+      identity?.verified_link === false &&
+      this.appState.path?.page === 'identity' &&
+      !localStorage.getItem(key)
+    ) {
+      localStorage.setItem(key, 'seen')
+    }
+    this._updateAppState({identity})
+  }
+
   async _loadIdentity(offer = false) {
     const request = ++this._identityRequest
     const key = this._identityKey()
@@ -1176,6 +1288,10 @@ export class GrampsJs extends LitElement {
       request === this._identityRequest &&
       key === this._identityKey()
     const {auth} = this.appState
+    if (isGuestIdentity(this.appState)) {
+      await this._loadGuestIdentity(auth, key, signal, isCurrent)
+      return
+    }
     const profile = await companionRequest(auth, '/me', {signal}).catch(
       () => null
     )
@@ -1220,7 +1336,9 @@ export class GrampsJs extends LitElement {
       requiresIdentity &&
       !introduction &&
       !remembered &&
-      !['identity', 'invite', 'login'].includes(this.appState.path?.page)
+      !['identity', 'invite', 'join', 'login'].includes(
+        this.appState.path?.page
+      )
     ) {
       localStorage.setItem(key, 'seen')
       this._handleNav({detail: {path: 'identity'}})
@@ -1271,6 +1389,10 @@ export class GrampsJs extends LitElement {
     }
     if (page === 'invite') {
       document.title = this._('Welcome to the family tree')
+      return
+    }
+    if (page === 'join') {
+      document.title = this._('Join the family tree')
       return
     }
     if (page === 'login' || this.loadingState === LOADING_STATE_UNAUTHORIZED) {

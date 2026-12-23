@@ -1,0 +1,583 @@
+import {afterEach, expect, it, vi} from 'vitest'
+import english from '../../lang/en.json'
+import {GrampsJs} from '../../src/GrampsJs.js'
+import {__APIHOST__} from '../../src/api.js'
+import {resendDelay} from '../../src/companionJoin.js'
+import {
+  LOADING_STATE_INITIAL,
+  LOADING_STATE_READY,
+  LOADING_STATE_UNAUTHORIZED,
+  selectPreReadyView,
+} from '../../src/routing.js'
+import {ensureStorage, storageIsTemporary} from '../../src/storageFallback.js'
+import {mount, reply} from './companionFixtures.js'
+
+const token = 'A'.repeat(43)
+const verification = 'B'.repeat(43)
+const password = 'Synthetic-password'
+const requestFields = {
+  display_name: 'Aster Finch',
+  email: 'aster@example.test',
+  intro: 'A synthetic introduction.',
+  website: '',
+}
+const AUTH_SESSION_KEY = 'grampsjs_auth_session'
+const saved = () => JSON.parse(localStorage.getItem(AUTH_SESSION_KEY))
+const session = {
+  access_token: 'synthetic-access',
+  refresh_token: 'synthetic-refresh',
+}
+const body = (fetch, index) => JSON.parse(fetch.mock.calls[index][1].body)
+const shown = (view, copy) =>
+  vi.waitFor(() => expect(view.renderRoot.textContent).toContain(copy))
+const getForm = view => view.renderRoot.querySelector('form')
+
+afterEach(() => {
+  document.body.replaceChildren()
+  localStorage.clear()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  window.history.replaceState(null, '', '/')
+})
+
+function open(mode, options = {}) {
+  const {
+    bearer = mode === 'verify' ? verification : token,
+    fetch = vi.fn(),
+    history = {},
+  } = options
+  window.history.replaceState(
+    {join: {token: bearer, ...history}},
+    '',
+    mode === 'verify' ? '/join/verify' : '/join'
+  )
+  vi.stubGlobal('fetch', fetch)
+  const link = {mode, token: bearer}
+  const view = mount('grampsjs-join', {link})
+  return {view, link, fetch}
+}
+
+function fill(form, fields) {
+  Object.entries(fields).forEach(([key, value]) => {
+    form.elements[key].value = value
+  })
+}
+
+it.each([
+  LOADING_STATE_INITIAL,
+  LOADING_STATE_READY,
+  LOADING_STATE_UNAUTHORIZED,
+])('routes join before login redirects in loading state %s', state => {
+  expect(
+    selectPreReadyView(state, {
+      page: 'join',
+      frontendConfig: {loginRedirect: '/external-login'},
+    })
+  ).toEqual({view: 'join'})
+})
+
+function rootApp() {
+  return {
+    _disableEditMode: vi.fn(),
+    _closeDrawer: vi.fn(),
+    _readJoinLink: GrampsJs.prototype._readJoinLink,
+    _updateAppState(state) {
+      Object.assign(this, state)
+    },
+  }
+}
+
+it.each([
+  ['/join', 'request'],
+  ['/join/', 'request'],
+  ['/join/verify', 'verify'],
+])('takes the token for %s out of the address bar', (path, mode) => {
+  // Facebook adds its own query parameter to outgoing links.
+  window.history.replaceState(null, '', `${path}?fbclid=synthetic#${token}`)
+  const app = rootApp()
+  const load = GrampsJs.prototype._loadPage.bind(app)
+  load(path)
+  expect(app._joinLink).toEqual({mode, token})
+  expect(window.location.href).not.toContain(token)
+  expect(
+    window.location.pathname + window.location.search + window.location.hash
+  ).toBe(path)
+  expect(JSON.stringify(app.path)).not.toContain(token)
+  expect(JSON.stringify({...localStorage})).not.toContain(token)
+  load('/')
+  expect(app._joinLink).toBeNull()
+})
+
+it('reads the token again after a reload without using storage', () => {
+  window.history.replaceState(null, '', `/join/verify#${verification}`)
+  GrampsJs.prototype._loadPage.call(rootApp(), '/join/verify')
+  const reloaded = rootApp()
+  GrampsJs.prototype._loadPage.call(reloaded, '/join/verify')
+  expect(reloaded._joinLink).toEqual({mode: 'verify', token: verification})
+  expect(localStorage).toHaveLength(0)
+})
+
+it('replaces a remembered token when a new link opens', () => {
+  window.history.replaceState(
+    {join: {token, sent: true}},
+    '',
+    `/join#${'C'.repeat(43)}`
+  )
+  const app = rootApp()
+  GrampsJs.prototype._loadPage.call(app, '/join')
+  expect(app._joinLink.token).toBe('C'.repeat(43))
+  expect(window.history.state.join).toEqual({token: 'C'.repeat(43)})
+})
+
+it.each(['', 'synthetic-invalid'])(
+  'shows only the invitation message for %j',
+  async bearer => {
+    const {view, fetch, link} = open('request', {bearer})
+    await shown(view, 'Access is by invitation.')
+    expect(view.renderRoot.querySelector('main').textContent.trim()).toBe(
+      'Access is by invitation.'
+    )
+    expect(view.hasAttribute('link')).toBe(false)
+    expect(link.token).toBe(bearer)
+    expect(fetch).not.toHaveBeenCalled()
+  }
+)
+
+it.each(['request', 'verify'])(
+  'shows a generic unavailable state for a refused %s link',
+  async mode => {
+    const fetch = vi.fn(() => reply({message: 'private detail'}, 410))
+    const {view} = open(mode, {fetch})
+    await shown(
+      view,
+      mode === 'request'
+        ? 'Access is by invitation.'
+        : "This link can't be used."
+    )
+    expect(view.renderRoot.textContent).not.toContain('private detail')
+    expect(fetch.mock.calls[0][0]).toBe(
+      `/companion/api/join/${mode === 'verify' ? 'verify/' : ''}inspect`
+    )
+  }
+)
+
+it('shows a checking state and ignores a result for a replaced token', async () => {
+  let release
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          release = resolve
+        })
+    )
+    .mockImplementationOnce(() => reply({available: true}))
+  const {view} = open('request', {fetch})
+  await shown(view, 'Checking your link…')
+  view.link = {mode: 'verify', token: verification}
+  await shown(view, 'Set your password')
+  release(await reply({error: 'join_unavailable'}, 410))
+  await vi.waitFor(() => expect(getForm(view).elements.password).toBeTruthy())
+})
+
+it('renders the offline inspection error and allows a manual retry', async () => {
+  const fetch = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError('offline'))
+    .mockImplementationOnce(() => reply({available: true}))
+  const {view} = open('request', {fetch})
+  await shown(view, 'Please reconnect and try again.')
+  view.renderRoot.querySelector('md-filled-button').click()
+  await shown(view, 'Join the family tree')
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('validates inline, submits once with Enter, and permits resend only after ten minutes', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      reply({available: true, private: 'discard me'})
+    )
+    .mockImplementation(() => reply({status: 'check_email'}, 202))
+  const {view} = open('request', {fetch})
+  await shown(view, 'Join the family tree')
+  const form = getForm(view)
+  expect(view.renderRoot.activeElement?.tagName).toBe('H1')
+  expect(form.elements.website.type).toBe('hidden')
+  expect(form.elements.email.autocomplete).toBe('email')
+  fill(form, {display_name: ' ', email: 'broken', intro: '🌳'.repeat(501)})
+  form.elements.intro.dispatchEvent(new Event('input', {bubbles: true}))
+  form.requestSubmit()
+  await shown(view, '501 of 500 characters')
+  expect(view.renderRoot.textContent).toContain(
+    'Enter your name (up to 100 characters).'
+  )
+  expect(view.renderRoot.textContent).toContain('Enter a valid email address.')
+  expect(view.renderRoot.textContent).toContain('Use 500 characters or fewer.')
+  expect(fetch).toHaveBeenCalledTimes(1)
+
+  fill(form, requestFields)
+  vi.spyOn(view, '_sendRequest')
+  const schedule = vi.spyOn(globalThis, 'setTimeout')
+  form.elements.email.dispatchEvent(
+    new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})
+  )
+  form.requestSubmit()
+  await shown(view, 'Check your email.')
+  expect(view._sendRequest).toHaveBeenCalledOnce()
+  expect(view.renderRoot.querySelector('#resend')).toBeNull()
+  expect(view.renderRoot.textContent).toContain(
+    'If you can join, a link will arrive shortly.'
+  )
+  expect(view.renderRoot.textContent).toContain(requestFields.email)
+  expect(window.history.state.join).toEqual({token, sent: true})
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/join/inspect',
+    '/companion/api/join/request',
+  ])
+  expect(body(fetch, 0)).toEqual({token})
+  expect(body(fetch, 1)).toEqual({token, ...requestFields})
+  for (const [, options] of fetch.mock.calls) {
+    expect(options).toMatchObject({
+      method: 'POST',
+      redirect: 'error',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      credentials: 'omit',
+    })
+    expect(options.headers.Authorization).toBeUndefined()
+  }
+  const [onDelay] = schedule.mock.calls.find(
+    ([, delay]) => delay === resendDelay
+  )
+  onDelay()
+  await view.updateComplete
+  view.renderRoot.querySelector('#resend').click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  expect(body(fetch, 2)).toEqual(body(fetch, 1))
+  await vi.waitFor(() =>
+    expect(view.renderRoot.querySelector('#resend')).toBeNull()
+  )
+})
+
+it.each([
+  [422, {field: 'email'}, 'Enter a valid email address.'],
+  [429, {error: 'try_later'}, 'Too many attempts. Please try later.'],
+  [
+    429,
+    {error: 'mail_limit'},
+    "We've reached today's email limit. Please try tomorrow.",
+  ],
+  [403, {}, "This action isn't available."],
+  [413, {}, 'Shorten your entry.'],
+  [503, {}, 'Service unavailable. Try later.'],
+  [410, {}, 'Access is by invitation.'],
+])(
+  'shows a local message for sign-up status %s %j',
+  async (status, payload, message) => {
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() => reply({available: true}))
+      .mockImplementationOnce(() =>
+        reply({...payload, message: 'raw server text'}, status)
+      )
+    const {view} = open('request', {fetch})
+    await shown(view, 'Join the family tree')
+    fill(getForm(view), requestFields)
+    getForm(view).requestSubmit()
+    await shown(view, message)
+    expect(view.renderRoot.textContent).not.toContain('raw server text')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  }
+)
+
+it('blocks verification when an account is already signed in', async () => {
+  localStorage.setItem('refresh_token', 'another-session')
+  const {view, fetch} = open('verify')
+  await shown(view, "You're already signed in.")
+  expect(fetch).not.toHaveBeenCalled()
+  expect(getForm(view)).toBeNull()
+})
+
+it('allows a refused password to be changed, then signs in once', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({available: true}))
+    .mockImplementationOnce(() => reply({message: 'internal'}, 422))
+    .mockImplementationOnce(() =>
+      reply({username: 'join-synthetic', status: 'member'})
+    )
+    .mockImplementationOnce(() => reply(session))
+  const {view, link} = open('verify', {fetch})
+  await shown(view, 'Set your password')
+  const form = getForm(view)
+  expect(form.elements.password.autocomplete).toBe('new-password')
+  fill(form, {password: 'short', confirmation: 'short'})
+  form.requestSubmit()
+  await vi.waitFor(() =>
+    expect(
+      view.renderRoot.querySelector('#password-error').textContent
+    ).toContain('Use at least 8 characters.')
+  )
+  fill(form, {password, confirmation: 'other'})
+  form.requestSubmit()
+  await shown(view, 'Passwords do not match.')
+  expect(fetch).toHaveBeenCalledTimes(1)
+  fill(form, {confirmation: password})
+  form.requestSubmit()
+  await shown(view, 'Choose a different password.')
+  const signedIn = vi.fn()
+  view.addEventListener('join:signed-in', signedIn)
+  fill(form, {password: `${password}2`, confirmation: `${password}2`})
+  form.requestSubmit()
+  form.requestSubmit()
+  await shown(view, 'Your account is ready.')
+  expect(signedIn).toHaveBeenCalledOnce()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/join/verify/inspect',
+    '/companion/api/join/verify/redeem',
+    '/companion/api/join/verify/redeem',
+    `${__APIHOST__}/api/token/`,
+  ])
+  expect(body(fetch, 2)).toEqual({
+    token: verification,
+    password: `${password}2`,
+  })
+  expect(body(fetch, 3)).toEqual({
+    username: 'join-synthetic',
+    password: `${password}2`,
+  })
+  expect(link.token).toBe('')
+  expect(window.history.state.join).toBeUndefined()
+  expect(saved().accessToken).toBe(session.access_token)
+})
+
+it.each([
+  [
+    'fall back',
+    () => reply({}, 401),
+    'Sign in with your email address and the password you just chose.',
+  ],
+  ['spent token', null, "This link can't be used."],
+])(
+  'shows the verification outcome for %s',
+  async (_case, loginResponse, message) => {
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() => reply({available: true}))
+      .mockImplementationOnce(() =>
+        loginResponse
+          ? reply({username: 'join-synthetic', status: 'member'})
+          : reply({}, 410)
+      )
+    if (loginResponse) fetch.mockImplementationOnce(loginResponse)
+    const {view, link} = open('verify', {fetch})
+    await shown(view, 'Set your password')
+    fill(getForm(view), {password, confirmation: password})
+    getForm(view).requestSubmit()
+    await shown(view, message)
+    expect(link.token).toBe('')
+    expect(getForm(view)).toBeNull()
+    expect(window.history.state.join).toBeUndefined()
+    expect(view.renderRoot.textContent).not.toContain('join-synthetic')
+    expect(
+      view.renderRoot.querySelector('md-filled-button').getAttribute('href')
+    ).toBe('/login?signin=1')
+  }
+)
+
+it.each(['another account', 'navigation'])(
+  'never stores late sign-in tokens after %s',
+  async reason => {
+    let release
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() => reply({available: true}))
+      .mockImplementationOnce(() =>
+        reply({username: 'join-synthetic', status: 'member'})
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            release = resolve
+          })
+      )
+    const {view} = open('verify', {fetch})
+    const signedIn = vi.fn()
+    view.addEventListener('join:signed-in', signedIn)
+    await shown(view, 'Set your password')
+    fill(getForm(view), {password, confirmation: password})
+    getForm(view).requestSubmit()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    if (reason === 'navigation') {
+      view.remove()
+    } else {
+      localStorage.setItem('access_token', 'another-session')
+    }
+    release(await reply(session))
+    if (reason === 'another account')
+      await shown(view, "You're already signed in.")
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(signedIn).not.toHaveBeenCalled()
+    expect(saved()).toBeNull()
+  }
+)
+
+const recognized =
+  "If we recognize your email address, you're in right away. Otherwise a family admin will confirm you first."
+
+it.each([true, false])(
+  'explains the review step when approval_required is %s',
+  async approval => {
+    const fetch = vi.fn(() =>
+      reply({available: true, approval_required: approval})
+    )
+    const {view} = open('request', {fetch})
+    await shown(view, 'Join the family tree')
+    const {textContent} = view.renderRoot
+    const label = view.renderRoot.querySelector('label[for="intro"]')
+    expect(label.textContent).toContain(
+      approval ? 'How do you fit into the family?' : 'Who are you in the tree?'
+    )
+    expect(label.textContent).toContain('(optional)')
+    expect(textContent.includes(recognized)).toBe(approval)
+    expect(
+      textContent.includes(
+        "For example: your parents' or grandparents' names. Only the family admins can read it."
+      )
+    ).toBe(approval)
+    expect(view.renderRoot.querySelector('select')).toBeNull()
+    expect(fetch).toHaveBeenCalledOnce()
+  }
+)
+
+it('shows the wait for an admin without attempting to sign in', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({available: true}))
+    .mockImplementationOnce(() =>
+      reply({username: 'join-synthetic', status: 'pending'})
+    )
+  const {view, link} = open('verify', {fetch})
+  const signedIn = vi.fn()
+  view.addEventListener('join:signed-in', signedIn)
+  await shown(view, 'Set your password')
+  fill(getForm(view), {password, confirmation: password})
+  getForm(view).requestSubmit()
+  await shown(view, 'Your email is confirmed.')
+  expect(view.renderRoot.textContent).toContain(
+    "A family admin will confirm you next. We'll email you when your account is ready."
+  )
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/join/verify/inspect',
+    '/companion/api/join/verify/redeem',
+  ])
+  expect(signedIn).not.toHaveBeenCalled()
+  expect(localStorage).toHaveLength(0)
+  expect(link.token).toBe('')
+  expect(window.history.state.join).toBeUndefined()
+})
+
+it('signs a Guest in like a Member', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({available: true}))
+    .mockImplementationOnce(() =>
+      reply({username: 'join-synthetic', status: 'guest'})
+    )
+    .mockImplementationOnce(() => reply(session))
+  const {view} = open('verify', {fetch})
+  const signedIn = vi.fn()
+  view.addEventListener('join:signed-in', signedIn)
+  await shown(view, 'Set your password')
+  fill(getForm(view), {password, confirmation: password})
+  getForm(view).requestSubmit()
+  await vi.waitFor(() => expect(signedIn).toHaveBeenCalledOnce())
+})
+
+it('does not sign in on an unknown sign-up status', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({available: true}))
+    .mockImplementationOnce(() =>
+      reply({username: 'join-synthetic', status: 'synthetic'})
+    )
+  const {view} = open('verify', {fetch})
+  await shown(view, 'Set your password')
+  fill(getForm(view), {password, confirmation: password})
+  getForm(view).requestSubmit()
+  await shown(view, 'Service unavailable. Try later.')
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('returns to a filled form to correct the email address', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({available: true}))
+    .mockImplementation(() => reply({status: 'check_email'}, 202))
+  const {view} = open('request', {fetch})
+  await shown(view, 'Join the family tree')
+  fill(getForm(view), requestFields)
+  getForm(view).requestSubmit()
+  await shown(view, 'Check your email.')
+  view.renderRoot.querySelector('#change-email').click()
+  await shown(view, 'Join the family tree')
+  expect(window.history.state.join.sent).toBe(false)
+  const {elements} = getForm(view)
+  expect(elements.display_name.value).toBe(requestFields.display_name)
+  expect(elements.intro.value).toBe(requestFields.intro)
+  elements.email.value = 'corrected@example.test'
+  getForm(view).requestSubmit()
+  await shown(view, 'corrected@example.test')
+  expect(body(fetch, 2).email).toBe('corrected@example.test')
+})
+
+it('stays on the email step after a reload', async () => {
+  const fetch = vi.fn(() => reply({available: true, approval_required: true}))
+  const {view} = open('request', {fetch, history: {sent: true}})
+  await shown(view, 'Check your email.')
+  expect(view.renderRoot.querySelector('#resend')).toBeNull()
+  view.renderRoot.querySelector('#change-email').click()
+  await shown(view, recognized)
+})
+
+it('finishes sign-up in a browser that blocks storage', async () => {
+  const original = Object.getOwnPropertyDescriptor(window, 'localStorage')
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('blocked', 'SecurityError')
+    },
+  })
+  try {
+    ensureStorage()
+    expect(storageIsTemporary()).toBe(true)
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() => reply({available: true}))
+      .mockImplementationOnce(() =>
+        reply({username: 'join-synthetic', status: 'member'})
+      )
+    const {view} = open('verify', {fetch})
+    await shown(view, 'Set your password')
+    fill(getForm(view), {password, confirmation: password})
+    getForm(view).requestSubmit()
+    await shown(view, "This browser can't keep you signed in.")
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    if (original) Object.defineProperty(window, 'localStorage', original)
+    else delete window.localStorage
+  }
+})
+
+it.each([
+  recognized,
+  'How do you fit into the family?',
+  "For example: your parents' or grandparents' names. Only the family admins can read it.",
+  "A family admin will confirm you next. We'll email you when your account is ready.",
+  "Select the person's own record.",
+])('has a translatable string for %s', copy => {
+  expect(english[copy]).toBe(copy)
+})

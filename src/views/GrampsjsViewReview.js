@@ -4,6 +4,7 @@ import '@material/web/button/text-button.js'
 import '@material/web/focus/md-focus-ring.js'
 
 import {companionRequest} from '../companionApi.js'
+import {reviewerGuestClaim} from '../companionJoin.js'
 import {CompanionStepHistory} from '../companionStepHistory.js'
 import {
   companionAuthorName,
@@ -18,6 +19,7 @@ import {
 import '../components/GrampsjsCompanionItem.js'
 import '../components/GrampsjsCompanionRoles.js'
 import '../components/GrampsjsCompanionClaim.js'
+import '../components/GrampsjsCompanionGuestClaim.js'
 import '../components/GrampsjsCompanionIntroduction.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
@@ -30,6 +32,21 @@ const views = {
 
 const isReport = item =>
   item.type === 'report' || item.kind === 'relationship_report'
+
+// Sign-up cards carry private text and no person, so keep only known fields
+// and never pass one to the general item panel.
+function queueItem(item) {
+  if (item?.kind === 'guest_claim') {
+    const claim = reviewerGuestClaim(item)
+    return claim ? [{id: `guest:${claim.id}`, guestClaim: claim}] : []
+  }
+  if (item?.kind === 'roster_review') {
+    return typeof item.user_id === 'string'
+      ? [{id: item.id, rosterReview: item.user_id}]
+      : []
+  }
+  return [item]
+}
 
 class GrampsjsViewReview extends GrampsjsView {
   static get properties() {
@@ -208,7 +225,7 @@ class GrampsjsViewReview extends GrampsjsView {
         `/queue?view=${this._view}`
       )
       if (request !== this._request) return
-      this._items = data.items
+      this._items = data.items.flatMap(queueItem)
       this._counts = data.counts
       if (focusFeedback && !this._items.length) {
         focusCompanionMessage(this, '#empty-queue')
@@ -268,7 +285,28 @@ class GrampsjsViewReview extends GrampsjsView {
     this._loadQueue()
   }
 
+  _heading(item) {
+    if (item.rosterReview) return this._('Roster match needs review')
+    if (item.guestClaim) return item.guestClaim.name
+    if (isReport(item)) return this._('Relationship report')
+    if (item.kind === 'introduction') return this._('Introduction')
+    return item.person?.name ?? this._('Unknown')
+  }
+
   _renderSelected(item) {
+    if (item.rosterReview) {
+      return html`<dl>
+        <dt>${this._('Guest account ID')}</dt>
+        <dd>${item.rosterReview}</dd>
+      </dl>`
+    }
+    if (item.guestClaim) {
+      return html`<grampsjs-companion-guest-claim
+        .appState=${this.appState}
+        .claim=${item.guestClaim}
+        @companion:guest-claim-refresh=${this._claimUpdated}
+      ></grampsjs-companion-guest-claim>`
+    }
     if (item.kind === 'introduction') {
       return html`<grampsjs-companion-introduction
         .appState=${this.appState}
@@ -355,13 +393,7 @@ class GrampsjsViewReview extends GrampsjsView {
                 <md-text-button class="back" @click=${this._back}
                   >${this._('Back to queue')}</md-text-button
                 >
-                <h2 tabindex="-1">
-                  ${isReport(selected)
-                    ? this._('Relationship report')
-                    : selected.kind === 'introduction'
-                    ? this._('Introduction')
-                    : selected.person?.name ?? this._('Unknown')}
-                </h2>
+                <h2 tabindex="-1">${this._heading(selected)}</h2>
                 ${this._renderSelected(selected)}
               `
             : html`<p>${this._('Select a change to review.')}</p>`}
@@ -392,7 +424,33 @@ class GrampsjsViewReview extends GrampsjsView {
     </ul>`
   }
 
+  _renderSignUpRow(item) {
+    const claim = item.guestClaim
+    return html`<li>
+      <button
+        class="queue-row"
+        type="button"
+        value=${item.id}
+        aria-pressed=${this._selected?.id === item.id}
+        @click=${() => this._openItem(item)}
+      >
+        <md-focus-ring inward></md-focus-ring>
+        <strong>${this._heading(item)}</strong>
+        ${claim
+          ? html`<span class="row-meta"
+              >${this._(
+                claim.accountWaiting
+                  ? 'New sign-up. Waiting for you to confirm.'
+                  : 'Guest identity claim'
+              )}</span
+            >`
+          : ''}
+      </button>
+    </li>`
+  }
+
   _renderRow(item) {
+    if (item.guestClaim || item.rosterReview) return this._renderSignUpRow(item)
     const {introduction} = item
     const report = isReport(item)
     const translate = this._.bind(this)

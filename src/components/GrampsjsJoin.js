@@ -1,0 +1,649 @@
+import {LitElement, css, html, nothing} from 'lit'
+import '@material/web/button/filled-button.js'
+import '@material/web/button/outlined-button.js'
+import '@material/web/button/text-button.js'
+import {
+  apiGetTokens,
+  hasSavedSession,
+  rateLimitBusy,
+  rateLimitWaiting,
+} from '../api.js'
+import {
+  CompanionError,
+  inspectJoin,
+  redeemJoin,
+  requestJoin,
+} from '../companionApi.js'
+import {companionStyles, focusCompanionMessage} from '../companionDisplay.js'
+import {
+  joinErrorMessage,
+  joinTextLimit,
+  joinTokenPattern,
+  minimumPasswordLength,
+  resendDelay,
+  textLength,
+  validJoinName,
+  validJoinText,
+} from '../companionJoin.js'
+import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {storageIsTemporary} from '../storageFallback.js'
+import {fireEvent} from '../util.js'
+
+const fieldMessages = {
+  display_name: 'Enter your name (up to 100 characters).',
+  email: 'Enter a valid email address.',
+  intro: 'Use 500 characters or fewer.',
+  password: 'Choose a different password.',
+}
+
+class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
+  static get styles() {
+    return [
+      companionStyles,
+      companionOnboardingStyles,
+      css`
+        p {
+          line-height: 1.5;
+        }
+
+        .hint {
+          margin: 0;
+        }
+
+        .count {
+          font-size: 0.875em;
+        }
+
+        textarea {
+          resize: vertical;
+        }
+
+        [aria-invalid='true'] {
+          border-color: var(--md-sys-color-error);
+        }
+
+        .field [role='alert'] {
+          color: var(--md-sys-color-error);
+        }
+      `,
+    ]
+  }
+
+  static get properties() {
+    return {
+      link: {attribute: false},
+      _step: {state: true},
+      _busy: {state: true},
+      _waiting: {state: true},
+      _error: {state: true},
+      _invalid: {state: true},
+      _count: {state: true},
+      _canResend: {state: true},
+      _approval: {state: true},
+    }
+  }
+
+  constructor() {
+    super()
+    this._step = 'checking'
+    this._busy = false
+    this._error = ''
+    this._invalid = {}
+    this._count = 0
+  }
+
+  disconnectedCallback() {
+    this._request?.abort()
+    clearTimeout(this._resendTimer)
+    super.disconnectedCallback()
+  }
+
+  updated(changed) {
+    if (changed.has('link')) this._inspect()
+    if (changed.has('_step') && this._step !== 'checking') {
+      this.renderRoot.querySelector('h1')?.focus()
+    }
+  }
+
+  _startRequest() {
+    this._request?.abort()
+    const request = new AbortController()
+    this._request = request
+    this._busy = true
+    this._waiting = false
+    this._error = ''
+    this._invalid = {}
+    return {
+      signal: request.signal,
+      onRetry: () => {
+        if (!request.signal.aborted) this._waiting = true
+      },
+    }
+  }
+
+  _finishRequest({signal}) {
+    if (!signal.aborted) {
+      this._busy = false
+      this._waiting = false
+    }
+  }
+
+  // The token is spent or refused. Drop every copy, including the one that
+  // the history entry keeps for a reload.
+  _forgetToken() {
+    const {state} = window.history
+    if (state?.join && state.join.token === this.link?.token) {
+      window.history.replaceState({...state, join: undefined}, '')
+    }
+    this.link.token = ''
+    this._fields = undefined
+    clearTimeout(this._resendTimer)
+  }
+
+  _remember(sent) {
+    const {state} = window.history
+    if (state?.join) {
+      window.history.replaceState({...state, join: {...state.join, sent}}, '')
+    }
+  }
+
+  // Never replace the account that someone else left signed in here.
+  _isSignedIn() {
+    if (!hasSavedSession()) return false
+    this._step = 'signed-in'
+    return true
+  }
+
+  async _inspect() {
+    const options = this._startRequest()
+    clearTimeout(this._resendTimer)
+    this._step = 'checking'
+    this._fields = undefined
+    this._count = 0
+    const {link} = this
+    try {
+      if (this._isSignedIn()) return
+      if (!joinTokenPattern.test(link?.token ?? '')) {
+        this._step = 'unavailable'
+        return
+      }
+      const data = await inspectJoin(link.mode, link.token, options)
+      if (options.signal.aborted || this._isSignedIn()) return
+      if (data.available !== true) throw new CompanionError(410)
+      this._approval = data.approval_required === true
+      this._canResend = false
+      this._step =
+        link.mode === 'request' && window.history.state?.join?.sent
+          ? 'email'
+          : link.mode
+    } catch (error) {
+      if (options.signal.aborted) return
+      if (error.status === 410) {
+        this._forgetToken()
+        this._step = 'unavailable'
+      } else {
+        this._error = this._(joinErrorMessage(error))
+        this._step = 'retry'
+      }
+    } finally {
+      this._finishRequest(options)
+    }
+  }
+
+  render() {
+    return html`<main class="onboarding">
+      <div aria-busy=${this._busy}>${this._renderStep()}</div>
+      ${this._error
+        ? html`<p id="join-error" role="alert" tabindex="-1">${this._error}</p>`
+        : nothing}
+      <p role="status">${this._renderProgress()}</p>
+    </main>`
+  }
+
+  _renderProgress() {
+    if (this._waiting) return this._(rateLimitWaiting)
+    if (!this._busy) return nothing
+    return this._(
+      {verify: 'Setting up your account…', checking: 'Checking your link…'}[
+        this._step
+      ] ?? 'Requesting a link…'
+    )
+  }
+
+  _renderStep() {
+    switch (this._step) {
+      case 'request':
+        return this._renderRequest()
+      case 'verify':
+        return this._renderPassword()
+      case 'email':
+        return this._renderCheckEmail()
+      case 'pending':
+        return html`
+          <h1 tabindex="-1">${this._('Your email is confirmed.')}</h1>
+          <p>
+            ${this._(
+              "A family admin will confirm you next. We'll email you when your account is ready."
+            )}
+          </p>
+        `
+      case 'signed-in':
+        return html`
+          <h1 tabindex="-1">${this._("You're already signed in.")}</h1>
+          <p>
+            ${this._(
+              'To join with a different account, sign out and reopen the link.'
+            )}
+          </p>
+          <md-filled-button href="/" target="_self"
+            >${this._('Browse the tree')}</md-filled-button
+          >
+        `
+      case 'ready':
+        return html`<h1 tabindex="-1">${this._('Your account is ready.')}</h1>`
+      case 'other-browser':
+        return html`
+          <h1 tabindex="-1">${this._('Your account is ready.')}</h1>
+          <p>
+            ${this._(
+              "This browser can't keep you signed in. Open the family site in Safari or Chrome, and sign in with your email address and the password you just chose."
+            )}
+          </p>
+        `
+      case 'sign-in':
+      case 'sign-in-busy':
+        return html`
+          <h1 tabindex="-1">${this._('Your account is ready.')}</h1>
+          <p>
+            ${this._(
+              this._step === 'sign-in-busy'
+                ? rateLimitBusy
+                : 'Sign in with your email address and the password you just chose.'
+            )}
+          </p>
+          ${this._renderSignIn()}
+        `
+      case 'retry':
+        return html`
+          <h1 tabindex="-1">${this._("We couldn't check your link.")}</h1>
+          <md-filled-button @click=${this._inspect}
+            >${this._('Try again')}</md-filled-button
+          >
+        `
+      case 'unavailable':
+        return this.link?.mode === 'verify'
+          ? html`
+              <h1 tabindex="-1">${this._("This link can't be used.")}</h1>
+              <p>
+                ${this._(
+                  'Sign in if you already finished, or reopen the family invitation. If a family admin still has to confirm you, wait for our email.'
+                )}
+              </p>
+              ${this._renderSignIn()}
+            `
+          : html`<h1 tabindex="-1">${this._('Access is by invitation.')}</h1>`
+      default:
+        return nothing
+    }
+  }
+
+  _renderSignIn() {
+    return html`<md-filled-button href="/login?signin=1" target="_self"
+      >${this._('Sign in')}</md-filled-button
+    >`
+  }
+
+  _renderCheckEmail() {
+    return html`
+      <h1 tabindex="-1">${this._('Check your email.')}</h1>
+      <p>
+        ${this._(
+          'If you can join, a link will arrive shortly. Check spam or use your personal invitation.'
+        )}
+      </p>
+      <p>${this._('You can open the link on any phone or computer.')}</p>
+      ${this._fields
+        ? html`<p>
+            ${this._('Email address you entered:')}
+            <strong>${this._fields.email}</strong>
+          </p>`
+        : nothing}
+      <div class="actions">
+        ${this._canResend
+          ? html`<md-filled-button
+              id="resend"
+              ?disabled=${this._busy}
+              @click=${() => this._sendRequest(this._fields)}
+              >${this._('Send again')}</md-filled-button
+            >`
+          : nothing}
+        <md-outlined-button
+          id="change-email"
+          ?disabled=${this._busy}
+          @click=${this._changeEmail}
+          >${this._('Use a different email address')}</md-outlined-button
+        >
+      </div>
+      <p>
+        ${this._('Already registered?')}
+        <md-text-button href="/login?signin=1" target="_self"
+          >${this._('Sign in')}</md-text-button
+        >
+      </p>
+    `
+  }
+
+  _renderRequest() {
+    const {display_name: name = '', email = '', intro = ''} = this._fields ?? {}
+    return html`
+      <h1 tabindex="-1">${this._('Join the family tree')}</h1>
+      ${this._approval
+        ? html`<p>
+            ${this._(
+              "If we recognize your email address, you're in right away. Otherwise a family admin will confirm you first."
+            )}
+          </p>`
+        : nothing}
+      <form
+        novalidate
+        @submit=${this._submitRequest}
+        @keydown=${this._handleFormKeydown}
+      >
+        <div class="fields">
+          <div class="field">
+            <label for="display_name">${this._('Your name')}</label>
+            <input
+              id="display_name"
+              name="display_name"
+              autocomplete="name"
+              required
+              .value=${name}
+              ?disabled=${this._busy}
+              aria-invalid=${!!this._invalid.display_name}
+              aria-describedby="display_name-error"
+            />
+            ${this._fieldError('display_name')}
+          </div>
+          <div class="field">
+            <label for="email">${this._('Email')}</label>
+            <input
+              id="email"
+              name="email"
+              type="email"
+              inputmode="email"
+              autocomplete="email"
+              autocapitalize="none"
+              spellcheck="false"
+              required
+              .value=${email}
+              ?disabled=${this._busy}
+              aria-invalid=${!!this._invalid.email}
+              aria-describedby="email-error"
+            />
+            ${this._fieldError('email')}
+          </div>
+          <div class="field">
+            <label for="intro"
+              >${this._(
+                this._approval
+                  ? 'How do you fit into the family?'
+                  : 'Who are you in the tree?'
+              )}
+              ${this._('(optional)')}</label
+            >
+            <p class="hint" id="intro-hint">
+              ${this._(
+                this._approval
+                  ? "For example: your parents' or grandparents' names. Only the family admins can read it."
+                  : 'Only reviewers can read your answer.'
+              )}
+            </p>
+            <textarea
+              id="intro"
+              name="intro"
+              rows="3"
+              .value=${intro}
+              ?disabled=${this._busy}
+              aria-invalid=${!!this._invalid.intro}
+              aria-describedby="intro-hint intro-count intro-error"
+              @input=${event => {
+                this._count = textLength(event.target.value)
+              }}
+            ></textarea>
+            <p class="hint count" id="intro-count">
+              ${this._('%s of %s characters', this._count, joinTextLimit)}
+            </p>
+            ${this._fieldError('intro')}
+          </div>
+        </div>
+        <input type="hidden" name="website" value="" />
+        <div class="actions">
+          <md-filled-button type="submit" ?disabled=${this._busy}
+            >${this._('Email me a link')}</md-filled-button
+          >
+        </div>
+      </form>
+    `
+  }
+
+  _renderPassword() {
+    return html`
+      <h1 tabindex="-1">${this._('Set your password')}</h1>
+      <p>
+        ${this._("You'll sign in with your email address and this password.")}
+      </p>
+      <form
+        novalidate
+        @submit=${this._submitPassword}
+        @keydown=${this._handleFormKeydown}
+      >
+        <div class="fields">
+          <div class="field">
+            <label for="password">${this._('Password')}</label>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              required
+              autocomplete="new-password"
+              ?disabled=${this._busy}
+              aria-invalid=${!!this._invalid.password}
+              aria-describedby="password-minimum password-error"
+            />
+            <small id="password-minimum"
+              >${this._('Use at least 8 characters.')}</small
+            >
+            ${this._fieldError('password')}
+          </div>
+          <div class="field">
+            <label for="confirmation">${this._('Confirm Password')}</label>
+            <input
+              id="confirmation"
+              name="confirmation"
+              type="password"
+              required
+              autocomplete="new-password"
+              ?disabled=${this._busy}
+              aria-invalid=${!!this._invalid.confirmation}
+              aria-describedby="confirmation-error"
+            />
+            ${this._fieldError('confirmation')}
+          </div>
+        </div>
+        <div class="actions">
+          <md-filled-button type="submit" ?disabled=${this._busy}
+            >${this._('Create my account')}</md-filled-button
+          >
+        </div>
+      </form>
+      <p>${this._("Didn't request this? Close this page.")}</p>
+    `
+  }
+
+  _fieldError(field) {
+    const error = this._invalid[field]
+    return html`<span id="${field}-error" ?hidden=${!error} role="alert"
+      >${error ? this._(error) : nothing}</span
+    >`
+  }
+
+  async _showInvalid(invalid) {
+    this._invalid = invalid
+    // A field stays disabled, and cannot take focus, until the request ends.
+    this._busy = false
+    await this.updateComplete
+    this.renderRoot.getElementById(Object.keys(invalid)[0])?.focus()
+  }
+
+  _handleFormKeydown(event) {
+    if (
+      event.key === 'Enter' &&
+      !event.isComposing &&
+      event.target.tagName === 'INPUT'
+    ) {
+      event.preventDefault()
+      event.currentTarget.requestSubmit()
+    }
+  }
+
+  _changeEmail() {
+    clearTimeout(this._resendTimer)
+    this._remember(false)
+    this._error = ''
+    this._count = textLength(this._fields?.intro ?? '')
+    this._step = 'request'
+  }
+
+  _submitRequest(event) {
+    event.preventDefault()
+    if (this._busy) return
+    const fields = event.currentTarget.elements
+    const displayName = fields.display_name.value.trim()
+    const email = fields.email.value.trim()
+    const intro = fields.intro.value
+    const invalid = {}
+    if (!validJoinName(displayName))
+      invalid.display_name = fieldMessages.display_name
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || textLength(email) > 254) {
+      invalid.email = fieldMessages.email
+    }
+    if (!validJoinText(intro)) invalid.intro = fieldMessages.intro
+    if (Object.keys(invalid).length) {
+      this._error = ''
+      this._showInvalid(invalid)
+      return
+    }
+    this._sendRequest({
+      display_name: displayName,
+      email,
+      ...(intro.trim() ? {intro} : {}),
+      website: fields.website.value,
+    })
+  }
+
+  async _sendRequest(fields) {
+    if (this._busy || !fields || this._isSignedIn()) return
+    const {token} = this.link
+    const options = this._startRequest()
+    try {
+      const data = await requestJoin(token, fields, options)
+      if (options.signal.aborted) return
+      if (data.status !== 'check_email') throw new CompanionError(503)
+      this._fields = fields
+      this._canResend = false
+      this._remember(true)
+      clearTimeout(this._resendTimer)
+      this._resendTimer = setTimeout(() => {
+        this._canResend = true
+      }, resendDelay)
+      if (this._step === 'email') focusCompanionMessage(this, 'h1')
+      this._step = 'email'
+    } catch (error) {
+      if (!options.signal.aborted) this._handleError(error)
+    } finally {
+      this._finishRequest(options)
+    }
+  }
+
+  _submitPassword(event) {
+    event.preventDefault()
+    if (this._busy) return
+    const {password, confirmation} = event.currentTarget.elements
+    const length = textLength(password.value)
+    this._error = ''
+    if (length < minimumPasswordLength) {
+      this._showInvalid({password: 'Use at least 8 characters.'})
+    } else if (length > 1024) {
+      this._showInvalid({password: fieldMessages.password})
+    } else if (password.value !== confirmation.value) {
+      this._showInvalid({confirmation: 'Passwords do not match.'})
+    } else {
+      this._redeem(password.value)
+    }
+  }
+
+  async _redeem(password) {
+    if (this._busy || this._isSignedIn()) return
+    const {token} = this.link
+    const options = this._startRequest()
+    try {
+      const {username, status} = await redeemJoin(token, password, options)
+      if (options.signal.aborted) return
+      if (status === 'pending') {
+        // The account stays closed until an admin confirms this person.
+        this._forgetToken()
+        this._step = 'pending'
+        return
+      }
+      if (!['member', 'guest'].includes(status) || !username) {
+        throw new CompanionError(503)
+      }
+      this._forgetToken()
+      await this._signIn(username, password, options)
+    } catch (error) {
+      if (!options.signal.aborted) this._handleError(error)
+    } finally {
+      this._finishRequest(options)
+    }
+  }
+
+  async _signIn(username, password, options) {
+    // Opening the tree reloads the page and loses a session held in memory.
+    if (storageIsTemporary()) {
+      this._step = 'other-browser'
+      return
+    }
+    if (this._isSignedIn()) return
+    const result = await apiGetTokens(username, password, undefined, options)
+    if (options.signal.aborted) return
+    if (!('error' in result)) {
+      this._step = 'ready'
+      fireEvent(this, 'join:signed-in')
+    } else if (!this._isSignedIn()) {
+      this._step =
+        result.errorType === 'rate_limited' ? 'sign-in-busy' : 'sign-in'
+    }
+  }
+
+  _handleError(error) {
+    if (error.status === 410) {
+      this._forgetToken()
+      this._step = 'unavailable'
+    } else if (error.status === 422 && this._step === 'verify') {
+      this._showInvalid({password: fieldMessages.password})
+    } else if (
+      error.status === 422 &&
+      this._step === 'request' &&
+      Object.hasOwn(fieldMessages, error.field) &&
+      error.field !== 'password'
+    ) {
+      this._showInvalid({[error.field]: fieldMessages[error.field]})
+    } else {
+      this._error = this._(joinErrorMessage(error))
+      focusCompanionMessage(this, '#join-error')
+    }
+  }
+}
+
+customElements.define('grampsjs-join', GrampsjsJoin)

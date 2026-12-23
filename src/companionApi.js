@@ -54,26 +54,54 @@ export function redeemInvitation(token, isMe, password, options) {
   )
 }
 
-async function requestInvitation(action, body, options = {}) {
+function requestInvitation(action, body, options = {}) {
+  return requestWithLink(`/invitations/${action}`, body, options)
+}
+
+export function inspectJoin(mode, token, options) {
+  const path = mode === 'verify' ? '/join/verify/inspect' : '/join/inspect'
+  return requestWithLink(path, {token}, {...options, once: true})
+}
+
+export function requestJoin(token, fields, options) {
+  return requestWithLink(
+    '/join/request',
+    {token, ...fields},
+    {...options, once: true}
+  )
+}
+
+export function redeemJoin(token, password, options) {
+  return requestWithLink(
+    '/join/verify/redeem',
+    {token, password},
+    {...options, once: true}
+  )
+}
+
+// These requests carry a link token in the body and no account credentials.
+// Sign-up limits last for hours, so `once` reports a 429 instead of waiting.
+async function requestWithLink(path, body, options = {}) {
   const session = captureTabSession()
   const {signal, cleanup} = combineAbortSignals(session.signal, options.signal)
   const json = JSON.stringify(body)
   try {
-    const response = await retryRateLimited(
-      () => {
-        session.check()
-        return fetch(`/companion/api/invitations/${action}`, {
-          method: 'POST',
-          signal,
-          headers: {'Content-Type': 'application/json'},
-          body: json,
-          redirect: 'error',
-          cache: 'no-store',
-          referrerPolicy: 'no-referrer',
-        })
-      },
-      {signal, onRetry: options.onRetry}
-    )
+    const send = () => {
+      session.check()
+      return fetch(`/companion/api${path}`, {
+        method: 'POST',
+        signal,
+        headers: {'Content-Type': 'application/json'},
+        body: json,
+        redirect: 'error',
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+        ...(options.once ? {credentials: 'omit'} : {}),
+      })
+    }
+    const response = options.once
+      ? await send()
+      : await retryRateLimited(send, {signal, onRetry: options.onRetry})
     const data = await response.json().catch(() => null)
     signal?.throwIfAborted()
     session.check()
