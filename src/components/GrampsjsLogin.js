@@ -210,7 +210,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       oidcConfig: {type: Object},
       _loggingIn: {type: Boolean},
       _waiting: {state: true},
-      _rateLimitError: {state: true},
+      _notice: {state: true},
       _oidcProvider: {type: String},
       _registrationEnabled: {type: Boolean},
     }
@@ -374,8 +374,10 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
                 ${this._waiting
                   ? html`<p role="status">${this._(rateLimitWaiting)}</p>`
                   : ''}
-                ${this._rateLimitError
-                  ? html`<p role="alert">${this._(rateLimitBusy)}</p>`
+                ${this._notice
+                  ? html`<p id="sign-in-notice" role="alert">
+                      ${this._(this._notice)}
+                    </p>`
                   : ''}
                 <p class="forgot-password">
                   <md-text-button
@@ -494,7 +496,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     }
 
     this._loggingIn = true
-    this._rateLimitError = false
+    this._notice = ''
     apiGetTokens(username, password, undefined, {
       onRetry: () => {
         this._waiting = true
@@ -503,22 +505,22 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       this._waiting = false
       if ('error' in res) {
         this._loggingIn = false
-        if (res.errorType === 'rate_limited') {
-          this._rateLimitError = true
-          return
+        const notices = {
+          rate_limited: rateLimitBusy,
+          // The password was right, so this tells nobody else about the account.
+          account_disabled:
+            'Your account is waiting for a family admin to confirm you.',
         }
-        const messages = {
-          account_disabled: () =>
-            this._(
-              'Your account is waiting for a family admin to confirm you.'
-            ),
-          ambiguous_credentials: () =>
-            this._(
-              "More than one person uses this email and password. Use '%s' to set a different password for one of you.",
-              this._('Lost password?')
-            ),
-        }
-        this._showError(messages[res.errorType]?.() ?? res.error)
+        this._notice = notices[res.errorType] ?? ''
+        if (this._notice) return
+        const message =
+          res.errorType === 'ambiguous_credentials'
+            ? this._(
+                "More than one person uses this email and password. Use '%s' to set a different password for one of you.",
+                this._('Lost password?')
+              )
+            : res.error
+        this._showError(message)
       } else {
         document.location.href = '/'
       }

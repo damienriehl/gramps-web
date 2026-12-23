@@ -163,29 +163,35 @@ it('quotes the lost-password link in the error for ambiguous credentials', async
 
 it('tells a waiting person to expect a family admin, once the password was right', async () => {
   const form = await openForm()
+  const notice = () =>
+    form.querySelector('#sign-in-notice')?.textContent.trim() ?? ''
   const onError = vi.fn()
   form
     .getRootNode()
     .host.addEventListener('grampsjs:error', event =>
       onError(event.detail.message)
     )
-  // The API reports a wrong password for the same account as invalid_credentials.
-  for (const [type, message] of [
-    ['invalid_credentials', 'Wrong username or password'],
-    [
-      'account_disabled',
-      'Your account is waiting for a family admin to confirm you.',
-    ],
-  ]) {
-    // eslint-disable-next-line no-await-in-loop
+  const submit = async type => {
     fetchMock.mockResolvedValueOnce(await reply({error: {type}}, 403))
     form.elements.username.value = email
     form.elements.password.value = password
     form.requestSubmit()
-    // eslint-disable-next-line no-await-in-loop
-    await vi.waitFor(() => expect(onError).toHaveBeenLastCalledWith(message))
   }
-  expect(onError).toHaveBeenCalledTimes(2)
+  await submit('account_disabled')
+  await vi.waitFor(() =>
+    expect(notice()).toBe(
+      'Your account is waiting for a family admin to confirm you.'
+    )
+  )
+  expect(onError).not.toHaveBeenCalled()
+  // The API reports a wrong password for the same account as invalid_credentials.
+  await submit('invalid_credentials')
+  await vi.waitFor(() =>
+    expect(onError).toHaveBeenCalledExactlyOnceWith(
+      'Wrong username or password'
+    )
+  )
+  expect(notice()).toBe('')
 })
 
 it('registers the sign-in, reset, and invitation copy in the English catalog', () => {
