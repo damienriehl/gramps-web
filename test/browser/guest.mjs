@@ -211,6 +211,9 @@ function api(path, url, claims, body) {
     case '/me':
       return [{role: account.role, verified_link: true, introduction: null}]
     case '/me/identity':
+      // As the companion does for a token that names an earlier role
+      if (claims.permissions.length !== permissions[account.role].length)
+        return [{error: 'scoped_token'}, 403]
       return [
         account.role
           ? {required: false, verified_link: true, claim: null}

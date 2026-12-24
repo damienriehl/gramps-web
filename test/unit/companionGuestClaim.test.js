@@ -415,6 +415,7 @@ it('shows a fresh-sign-in message when a Guest role token is stale', async () =>
     appState: {...guest, path: {page: 'identity'}},
     _identityKey: () => 'synthetic-guest',
     _identityRequest: 0,
+    _handleRefresh: vi.fn(async () => {}),
     _loadGuestIdentity: GrampsJs.prototype._loadGuestIdentity,
     _setGuestIdentity: GrampsJs.prototype._setGuestIdentity,
     _updateAppState(patch) {

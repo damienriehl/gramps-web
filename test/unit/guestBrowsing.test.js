@@ -5,6 +5,7 @@ import '../../src/components/GrampsjsSettingsMenu.js'
 import '../../src/views/GrampsjsViewDashboard.js'
 import '../../src/views/GrampsjsViewPerson.js'
 import {Auth} from '../../src/api.js'
+import {GrampsJs} from '../../src/GrampsJs.js'
 import {isGuestPage} from '../../src/routing.js'
 import {
   isFreshResponse,
@@ -146,6 +147,31 @@ it.each([
     expect(failed).toHaveBeenCalledTimes(calm ? 0 : 1)
   }
 )
+
+it('refreshes a token that names an earlier role, and only once', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({error: 'scoped_token'}, 403))
+  )
+  const app = {
+    appState: {...guest, identity: {guest_claim: {state: 'open'}}},
+    _setGuestIdentity: vi.fn(),
+    _handleRefresh: vi.fn(async () => {}),
+  }
+  const load = () =>
+    GrampsJs.prototype._loadGuestIdentity.call(
+      app,
+      guest.auth,
+      'key',
+      undefined,
+      () => true
+    )
+  await load()
+  await load()
+  expect(app._handleRefresh).toHaveBeenCalledOnce()
+  expect(app._handleRefresh).toHaveBeenCalledWith(true)
+  expect(app._setGuestIdentity).toHaveBeenLastCalledWith({signInRequired: true})
+})
 
 const token = claims => `x.${btoa(JSON.stringify(claims))}.x`
 const member = {sub: 'one', tree: 'tree', permissions: ['ViewPrivate']}

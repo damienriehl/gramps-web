@@ -1285,6 +1285,7 @@ export class GrampsJs extends LitElement {
   // Discard the fields that serve matching for Members.
   async _loadGuestIdentity(auth, key, signal, isCurrent) {
     let identity
+    let behind = false
     try {
       const {verified_link: verified, guest_claim: claim} =
         await companionRequest(auth, '/me/identity', {signal})
@@ -1293,10 +1294,9 @@ export class GrampsJs extends LitElement {
         guest_claim: claim == null ? null : guestClaimStatus(claim) ?? {},
       }
     } catch (error) {
-      identity =
-        error.status === 401 || error.code === 'scoped_token'
-          ? {signInRequired: true}
-          : null
+      // The companion refuses a token that names an earlier role.
+      behind = error.code === 'scoped_token'
+      identity = error.status === 401 || behind ? {signInRequired: true} : null
     }
     if (!isCurrent()) return
     if (
@@ -1310,7 +1310,8 @@ export class GrampsJs extends LitElement {
     // The account is a Member already, and only this token is behind.
     if (
       !this._confirmationChecked &&
-      (identity?.verified_link === true ||
+      (behind ||
+        identity?.verified_link === true ||
         identity?.guest_claim?.state === 'confirmed')
     ) {
       this._confirmationChecked = true
