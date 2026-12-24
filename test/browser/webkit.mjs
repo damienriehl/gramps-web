@@ -408,22 +408,19 @@ await part('photos', async () => {
   await shoot(page, 'photos-3-pinched')
   check(after.zoom > 1.5, 'pinch enlarges the picture', after.zoom)
   check(after.handle === before.handle, 'pinch stays on the same picture')
-  const scrolled = await page.evaluate(() => {
-    const start = window.scrollY
-    window.scrollBy(0, 200)
-    return window.scrollY - start
-  })
-  record(
-    scrolled ? 'note' : 'ok',
-    'page behind the open picture scrolls',
-    `${scrolled} px`
+  // iOS 16 and later do not scroll such a page by touch.
+  check(
+    await page.evaluate(
+      () => getComputedStyle(document.documentElement).overflow === 'hidden'
+    ),
+    'the page behind the open picture stays still'
   )
   await page.goBack()
   await sleep(1000)
-  record('info', 'Back with an open picture', {
-    stays: page.url() === address,
-    open: await lightboxZoom(page),
-  })
+  check(
+    page.url() === address && !(await lightboxZoom(page)),
+    'Back closes the picture and stays on the page'
+  )
   await shoot(page, 'photos-4-back')
   await page.goto('/media/O0008')
   await settle(page)
@@ -437,13 +434,15 @@ await part('photos', async () => {
       await pinch(scan, await scan.boundingBox(), 40, 120)
     await sleep(1500)
     await shoot(page, 'photos-7-scan-zoomed')
-    record('info', 'scan zoom', {
-      zoom: (await lightboxZoom(page))?.zoom,
-      pixels: await page
-        .locator('.zoom-wrapper img')
-        .first()
-        .evaluate(img => [img.naturalWidth, img.naturalHeight]),
-    })
+    const pixels = await page
+      .locator('.zoom-wrapper img')
+      .first()
+      .evaluate(img => [img.naturalWidth, img.naturalHeight, img.src])
+    check(
+      /thumbnail\/(4000|6000)\?/.test(pixels[2]),
+      'a zoomed scan loads more pixels',
+      pixels.slice(0, 2)
+    )
   }
   record('info', 'photo problems', page.problems)
 })
@@ -955,7 +954,6 @@ await part('sweep', async () => {
     if (look === 'text200')
       await page.addInitScript(() => {
         addEventListener('DOMContentLoaded', () => {
-          document.documentElement.style.fontSize = '200%'
           document.documentElement.style.webkitTextSizeAdjust = '200%'
         })
       })

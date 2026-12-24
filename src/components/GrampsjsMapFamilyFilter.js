@@ -241,6 +241,9 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
           .scopes {
             display: flex;
             flex: 1 1 100%;
+            /* large text takes a second line */
+            flex-wrap: wrap;
+            border-radius: 22px;
           }
 
           .scope {
