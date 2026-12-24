@@ -1,27 +1,76 @@
 import {precacheAndRoute} from 'workbox-precaching'
 import {registerRoute, NavigationRoute} from 'workbox-routing'
-import {CacheFirst, NetworkFirst} from 'workbox-strategies'
+import {CacheFirst, NetworkFirst, NetworkOnly} from 'workbox-strategies'
 import {CacheableResponsePlugin} from 'workbox-cacheable-response'
 import {ExpirationPlugin} from 'workbox-expiration'
+import {
+  isFreshResponse,
+  MEDIA_CACHE_SECONDS,
+  mediaCacheKey,
+  mediaReader,
+  stampResponse,
+} from './mediaCache.js'
 
 // Skip waiting immediately so the new SW activates without user interaction.
 // clients.claim() fires controllerchange on all open tabs → PwaUpdateAvailable
 // reloads them, recovering any tab stuck on a broken page.
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', event =>
-  event.waitUntil(self.clients.claim())
+  event.waitUntil(
+    Promise.all([
+      self.clients.claim(),
+      // These held pictures without naming their reader.
+      caches.delete('gramps-thumbnails-v1'),
+      caches.delete('gramps-tiles-v1'),
+    ])
+  )
 )
 
-const MEDIA_CACHES_TO_CLEAR = ['gramps-thumbnails-v1', 'gramps-tiles-v1']
+const THUMBNAIL_CACHE = 'gramps-thumbnails-v2'
+const TILE_CACHE = 'gramps-tiles-v2'
+const READER_CACHE = 'gramps-media-reader-v1'
+
+// The picture caches hold one reader's pictures at a time. The page asks to
+// clear them at sign-in, sign-out and a change of role. The worker also clears
+// them when a request shows another reader, in case that message got lost.
+let currentReader
+// Counts the clearings. A picture requested before one is not stored after it.
+let clearings = 0
+let readerTurn = Promise.resolve()
+
+function clearMedia() {
+  clearings += 1
+  currentReader = undefined
+  return Promise.all(
+    [THUMBNAIL_CACHE, TILE_CACHE, READER_CACHE].map(name => caches.delete(name))
+  )
+}
+
+async function setReader(reader) {
+  if (reader === currentReader) return
+  const stored = await (await caches.open(READER_CACHE)).match('/reader')
+  if ((await stored?.text()) !== reader) {
+    await clearMedia()
+    const cache = await caches.open(READER_CACHE)
+    await cache.put('/reader', new Response(reader))
+  }
+  currentReader = reader
+}
+
+// One at a time, so that a slow check cannot undo a later one
+function takeTurn(step) {
+  const turn = readerTurn.then(step)
+  readerTurn = turn.catch(() => {})
+  return turn
+}
 
 self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting()
   }
   if (event.data && event.data.type === 'CLEAR_MEDIA_CACHES') {
-    event.waitUntil(
-      Promise.all(MEDIA_CACHES_TO_CLEAR.map(c => caches.delete(c)))
-    )
+    clearings += 1
+    event.waitUntil(takeTurn(clearMedia))
   }
 })
 
@@ -65,14 +114,9 @@ registerRoute(
   })
 )
 
-// Cache thumbnails: strip `jwt` from cache key (token rotation), strip `checksum`
-// before fetching (backend rejects it; kept in cache key for invalidation).
-const thumbnailPlugin = {
-  cacheKeyWillBeUsed: async ({request}) => {
-    const url = new URL(request.url)
-    url.searchParams.delete('jwt')
-    return url.toString()
-  },
+// The backend rejects `checksum` for a thumbnail. It stays in the cache key, so
+// a changed file is fetched again.
+const withoutChecksum = {
   requestWillFetch: async ({request}) => {
     const url = new URL(request.url)
     url.searchParams.delete('checksum')
@@ -80,61 +124,77 @@ const thumbnailPlugin = {
   },
 }
 
-const thumbnailCacheStrategy = new CacheFirst({
-  cacheName: 'gramps-thumbnails-v1',
-  plugins: [
-    thumbnailPlugin,
-    new CacheableResponsePlugin({statuses: [200]}),
-    new ExpirationPlugin({maxEntries: 1000, maxAgeSeconds: 30 * 24 * 60 * 60}),
-  ],
-})
+const readerPlugin = {
+  handlerWillStart: async ({state}) => {
+    state.clearings = clearings
+  },
+  cacheKeyWillBeUsed: async ({request}) => mediaCacheKey(request),
+  cachedResponseWillBeUsed: async ({cachedResponse}) =>
+    isFreshResponse(cachedResponse) ? cachedResponse : null,
+  cacheWillUpdate: async ({request, response, state}) =>
+    response.status === 200 &&
+    state.clearings === clearings &&
+    mediaReader(request) === currentReader
+      ? stampResponse(response)
+      : null,
+}
 
-registerRoute(
-  ({url}) => url.pathname.match(/\/api\/media\/[^/]+\/thumbnail\//),
-  thumbnailCacheStrategy
-)
+// Keep pictures out of the browser's HTTP cache, which outlives a sign-out.
+const fetchOptions = {cache: 'no-store'}
+
+// Store a picture only for a reader who may see private records. Others, such
+// as a Guest, get each one from the server.
+function mediaHandler(cacheName, maxEntries, plugins = []) {
+  const stored = new CacheFirst({
+    cacheName,
+    fetchOptions,
+    plugins: [
+      ...plugins,
+      readerPlugin,
+      new ExpirationPlugin({maxEntries, maxAgeSeconds: MEDIA_CACHE_SECONDS}),
+    ],
+  })
+  const direct = new NetworkOnly({fetchOptions, plugins})
+  return async ({event, request, url, params}) => {
+    const reader = mediaReader(request)
+    const ready = await takeTurn(() => setReader(reader)).then(
+      () => true,
+      () => false
+    )
+    const strategy = ready && reader ? stored : direct
+    return strategy.handle({event, request, url, params})
+  }
+}
 
 registerRoute(
   ({url}) =>
-    url.pathname.match(/\/api\/media\/[^/]+\/cropped\/.+\/thumbnail\//),
-  thumbnailCacheStrategy
+    url.pathname.match(/\/api\/media\/[^/]+\/(cropped\/.+\/)?thumbnail\//),
+  mediaHandler(THUMBNAIL_CACHE, 1000, [withoutChecksum])
 )
 
-// Cache raster overlay tiles: strip `jwt` from cache key so token rotation
-// doesn't cause cache misses. The actual fetch uses an Authorization header
-// injected by MapLibre's transformRequest, so no jwt param reaches the SW.
-const tileCacheStrategy = new CacheFirst({
-  cacheName: 'gramps-tiles-v1',
-  plugins: [
-    {
-      cacheKeyWillBeUsed: async ({request}) => {
-        const url = new URL(request.url)
-        url.searchParams.delete('jwt')
-        return url.toString()
-      },
-    },
-    new CacheableResponsePlugin({statuses: [200]}),
-    new ExpirationPlugin({
-      maxEntries: 5000,
-      maxAgeSeconds: 30 * 24 * 60 * 60,
-    }),
-  ],
-})
+// Full pictures have no cache here. For a Guest, keep them out of the HTTP
+// cache too. A range request, as for a video, passes through: the worker cannot
+// repeat its header.
+registerRoute(
+  ({url, request}) =>
+    /\/api\/media\/[^/]+\/(file$|cropped\/)/.test(url.pathname) &&
+    request.mode !== 'navigate' &&
+    !request.headers.has('range') &&
+    !mediaReader(request),
+  new NetworkOnly({fetchOptions})
+)
+
+const handleTile = mediaHandler(TILE_CACHE, 5000)
 
 // MapLibre aborts in-flight tile requests when they scroll out of view
-// (pan/zoom before they finish). Strategy.handle() rethrows that AbortError,
+// (pan/zoom before they finish). The strategy rethrows that AbortError,
 // which otherwise surfaces as a "ServiceWorker intercepted the request and
 // encountered an unexpected error" console error. Swallow only that case.
 registerRoute(
   ({url}) => url.pathname.match(/\/api\/media\/[^/]+\/tile\//),
-  async ({event, request, url: reqUrl, params}) => {
+  async options => {
     try {
-      return await tileCacheStrategy.handle({
-        event,
-        request,
-        url: reqUrl,
-        params,
-      })
+      return await handleTile(options)
     } catch (err) {
       if (err?.name === 'AbortError') {
         return new Response(null, {
