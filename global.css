@@ -206,6 +206,9 @@ body {
 }
 
 :root[data-theme='light'] {
+  /* dark enough to read on white */
+  --grampsjs-alert-warn-font-color: #8a5300;
+  --grampsjs-alert-success-font-color: #2e7d32;
   --grampsjs-top-app-bar-background-color: var(--md-sys-color-surface);
   --grampsjs-top-app-bar-font-color: var(--md-sys-color-on-surface);
   --grampsjs-body-font-color: rgba(0, 0, 0, 0.8);

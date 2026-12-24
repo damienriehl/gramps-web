@@ -5,6 +5,7 @@ import '../../src/components/GrampsjsMemberHome.js'
 import '../../src/components/GrampsjsPerson.js'
 import '../../src/components/GrampsjsSnackbar.js'
 import '../../src/views/GrampsjsViewExport.js'
+import '../../src/views/GrampsjsViewFamily.js'
 import '../../src/views/GrampsjsViewHelp.js'
 import '../../src/views/GrampsjsViewRecentBlogPosts.js'
 import '../../src/views/GrampsjsViewSearch.js'
@@ -440,5 +441,34 @@ it('tells relatives what a search result is, and editors its ID', async () => {
     expect(
       list.renderRoot.querySelector('[slot=supporting-text]').textContent.trim()
     ).toBe(text)
+  }
+})
+
+it('names a family by its people in the app bar, for relatives', async () => {
+  const data = {
+    gramps_id: 'F1',
+    backlinks: {},
+    extended: {},
+    profile: {
+      father: {name_given: 'Otto', name_surname: 'Finch'},
+      mother: {name_given: 'Euphemia', name_surname: 'Birch'},
+    },
+  }
+  for (const [permissions, title] of [
+    [{canViewPrivate: true}, 'Otto Finch & Euphemia Birch'],
+    [admin, ''],
+  ]) {
+    const titles = []
+    const view = document.createElement('grampsjs-view-family')
+    view.addEventListener('page-title:changed', e => titles.push(e.detail))
+    Object.assign(view, {
+      active: true,
+      grampsId: 'F1',
+      appState: state({permissions, apiGet: async () => ({data: [data]})}),
+    })
+    document.body.append(view)
+    await vi.waitFor(() =>
+      expect(titles.at(-1)).toEqual({page: 'family', pageId: 'F1', title})
+    )
   }
 })
