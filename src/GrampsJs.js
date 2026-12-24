@@ -11,6 +11,7 @@ import {
   getTreeConfig,
   getTreeId,
   isAuthStorageEvent,
+  claimLocalUserData,
   clearMediaCaches,
   cleanOldDrafts,
   getTreeName,
@@ -1919,6 +1920,7 @@ export class GrampsJs extends LitElement {
   _noteRole() {
     const {auth} = this.appState
     if (!auth?.claims?.sub) return
+    claimLocalUserData(auth.accessToken)
     const key = this._guestKey
     const guest = isGuestIdentity(this.appState)
     if (!guest && localStorage.getItem(key)) {

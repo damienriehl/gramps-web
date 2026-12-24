@@ -42,6 +42,7 @@ export class GrampsjsViewRecentObject extends GrampsjsView {
     window.addEventListener('object:loaded', this._boundHandleEvent)
     this._boundStorageHandler = this._handleStorage.bind(this)
     window.addEventListener('storage', this._boundStorageHandler)
+    window.addEventListener('local-data:cleared', this._boundStorageHandler)
     this._handleStorage()
   }
 

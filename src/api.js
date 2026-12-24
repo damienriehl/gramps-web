@@ -68,7 +68,54 @@ export function isAuthStorageEvent(event) {
   )
 }
 
+// What one person leaves behind while using the tree: record IDs, names in
+// searches and drafts, and conversations. The next person on a shared device,
+// or the same person as a Guest, must not find it.
+const LOCAL_DATA_KEYS = [
+  'recentObjects',
+  'bookmarks',
+  'chatMessages',
+  'chatMessageHistoryRaw',
+  'chatTaskId',
+  'grampsjs_editor_drafts',
+  'grampsjs_map_viewport',
+  'grampsjs_saved_filters',
+]
+const LOCAL_DATA_OWNER_KEY = 'grampsjs_local_data_owner'
+
+export function clearLocalUserData() {
+  LOCAL_DATA_KEYS.forEach(key => localStorage.removeItem(key))
+  localStorage.removeItem(LOCAL_DATA_OWNER_KEY)
+  // The home person sits among display settings, which may stay.
+  try {
+    const settings = JSON.parse(localStorage.getItem('grampsjs_settings_tree'))
+    Object.values(settings ?? {}).forEach(tree => delete tree.homePerson)
+    if (settings) {
+      localStorage.setItem('grampsjs_settings_tree', JSON.stringify(settings))
+    }
+  } catch {
+    localStorage.removeItem('grampsjs_settings_tree')
+  }
+  fireEvent(window, 'local-data:cleared')
+}
+
+// Keep the local data only for the account and the view of the tree that it
+// belongs to. A session that began before owners were recorded keeps its data;
+// a new sign-in does not.
+export function claimLocalUserData(accessToken, {signIn = false} = {}) {
+  const {sub, permissions} = tokenClaims(accessToken)
+  if (!sub) return
+  const seesPrivate =
+    Array.isArray(permissions) && permissions.includes('ViewPrivate')
+  const owner = JSON.stringify([sub, seesPrivate])
+  const previous = localStorage.getItem(LOCAL_DATA_OWNER_KEY)
+  if (previous === owner) return
+  if (previous !== null || signIn) clearLocalUserData()
+  localStorage.setItem(LOCAL_DATA_OWNER_KEY, owner)
+}
+
 export function storeAuthSession(data) {
+  claimLocalUserData(data.access_token, {signIn: true})
   localStorage.setItem(
     AUTH_SESSION_KEY,
     JSON.stringify({
@@ -340,6 +387,8 @@ export function getRecentObjects() {
 }
 
 export function setRecentObjects(data) {
+  // A page that is still open after sign-out must not write its list back.
+  if (!getSessionAccessToken()) return
   const tree = getTreeId()
   const objectData = tree ? {[tree]: data} : data
   const stringData = JSON.stringify(objectData)
@@ -1351,6 +1400,7 @@ export class Auth {
     const {idToken} = readAuthSession()
     clearAuthSession()
     this.invalidate()
+    clearLocalUserData()
     const signedOutIdentity = sessionIdentity(readAuthSession())
 
     // Resolve the logout URL before firing `user:loggedout`: the login view it
