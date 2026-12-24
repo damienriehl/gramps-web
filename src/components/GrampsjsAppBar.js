@@ -493,13 +493,17 @@ class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
             ?labelled="${!this._small}"
           ></grampsjs-add-menu>`
         : ''}
-      <grampsjs-notification-menu
-        .appState="${this.appState}"
-        id="button-notifications"
-      ></grampsjs-notification-menu>
-      <grampsjs-tooltip for="button-notifications" .appState="${this.appState}"
-        >${this._('Notifications')}</grampsjs-tooltip
-      >
+      ${canOpenPage(this.appState, 'notifications')
+        ? html`<grampsjs-notification-menu
+              .appState="${this.appState}"
+              id="button-notifications"
+            ></grampsjs-notification-menu>
+            <grampsjs-tooltip
+              for="button-notifications"
+              .appState="${this.appState}"
+              >${this._('Notifications')}</grampsjs-tooltip
+            >`
+        : ''}
       <grampsjs-settings-menu
         .appState="${this.appState}"
         id="button-settings"

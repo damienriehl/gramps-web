@@ -2,6 +2,7 @@ import {afterEach, expect, it, vi} from 'vitest'
 import '../../src/components/GrampsjsGuestBar.js'
 import '../../src/components/GrampsjsMainMenu.js'
 import '../../src/components/GrampsjsSettingsMenu.js'
+import '../../src/components/GrampsjsAppBar.js'
 import '../../src/components/GrampsjsCitation.js'
 import '../../src/components/GrampsjsEvent.js'
 import '../../src/components/GrampsjsNoteContent.js'
@@ -124,6 +125,22 @@ it('shows a Guest names without a link to a page they cannot open', async () => 
     expect(note.renderRoot.querySelectorAll('a')).toHaveLength(linked ? 2 : 1)
   }
 })
+
+it.each([
+  [guest, false],
+  [{...guest, permissions: {canViewPrivate: true}}, true],
+])(
+  'shows the notifications only with a page for them',
+  async (state, shown) => {
+    const bar = mount('grampsjs-app-bar', {
+      appState: {...state, settings: {}, screenSize: 'small'},
+    })
+    await bar.updateComplete
+    expect(Boolean(bar.renderRoot.querySelector('#button-notifications'))).toBe(
+      shown
+    )
+  }
+)
 
 it('lets a Guest change only their password', async () => {
   vi.stubGlobal(
