@@ -11,6 +11,8 @@ const kinds = {
   correction: 'Correction',
   identity: 'Identity claim',
   relationship_report: 'Relationship report',
+  photo_report: 'Photo report',
+  place_report: 'Place to match',
 }
 
 const states = {
@@ -57,6 +59,12 @@ export const renderAwaitingNotice = (item, translate) =>
 
 export const companionKind = kind => kinds[kind] ?? 'Change'
 
+export const photoProblems = {
+  wrong_person: 'Wrong person',
+  wrong_caption: 'Wrong caption',
+  hide: 'Please hide this photo',
+}
+
 export const parentRoles = {father: 'Father', mother: 'Mother'}
 
 const parentSuggestions = {
@@ -86,7 +94,7 @@ export const suggestionConfirmation = (applied, translate) =>
   translate(
     applied
       ? 'Thank you. The tree has been updated.'
-      : 'Thank you. Your suggestion was sent. The tree changes when two relatives agree, or when an admin accepts it.'
+      : 'Thank you. Your suggestion was sent. The tree changes when one other relative agrees, or when an admin accepts it.'
   )
 
 function childName({name, birth_year: year}, translate) {
@@ -184,7 +192,15 @@ export function companionErrorMessage(error, translate) {
   return fallback
 }
 
-export const companionStateLabel = item => states[item.state] ?? 'Unknown'
+// One agreement from before one was enough leaves the item open. The next one
+// applies it.
+const hasEnoughAgreements = ({state, agreements}) =>
+  state === 'tentative' && agreements?.count >= agreements?.needed
+
+export const companionStateLabel = item =>
+  hasEnoughAgreements(item)
+    ? 'A relative agreed earlier. One more Agree puts it in the tree.'
+    : states[item.state] ?? 'Unknown'
 
 export function renderCompanionState(item, translate) {
   return html`<span class="companion-state" data-state=${item.state}>
@@ -199,6 +215,47 @@ export function renderParkNotice(parked, translate) {
     ${translate('Parked until %s', parked.until)} · ${parked.reason}
   </p>`
 }
+
+// One-click choices with a 44 px target and readable selected text.
+export const choiceChipStyles = css`
+  md-filter-chip {
+    --choice-text: var(--md-sys-color-on-surface);
+    --choice-selected-text: var(--md-sys-color-on-primary-container);
+    --md-filter-chip-container-height: 44px;
+    --md-filter-chip-label-text-color: var(--choice-text);
+    --md-filter-chip-focus-label-text-color: var(--choice-text);
+    --md-filter-chip-hover-label-text-color: var(--choice-text);
+    --md-filter-chip-pressed-label-text-color: var(--choice-text);
+    --md-filter-chip-selected-container-color: var(
+      --md-sys-color-primary-container
+    );
+    --md-filter-chip-selected-label-text-color: var(--choice-selected-text);
+    --md-filter-chip-selected-focus-label-text-color: var(
+      --choice-selected-text
+    );
+    --md-filter-chip-selected-hover-label-text-color: var(
+      --choice-selected-text
+    );
+    --md-filter-chip-selected-pressed-label-text-color: var(
+      --choice-selected-text
+    );
+    --md-filter-chip-selected-leading-icon-color: var(--choice-selected-text);
+    --md-filter-chip-selected-focus-leading-icon-color: var(
+      --choice-selected-text
+    );
+    --md-filter-chip-selected-hover-leading-icon-color: var(
+      --choice-selected-text
+    );
+    --md-filter-chip-selected-pressed-leading-icon-color: var(
+      --choice-selected-text
+    );
+    max-inline-size: 100%;
+  }
+  md-filter-chip::part(focus-ring) {
+    --md-focus-ring-color: var(--companion-accent);
+    --md-focus-ring-width: 3px;
+  }
+`
 
 export const companionStyles = css`
   :host {

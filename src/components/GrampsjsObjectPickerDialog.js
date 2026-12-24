@@ -1,6 +1,7 @@
 import {html, css, LitElement} from 'lit'
 
 import '@material/web/dialog/dialog.js'
+import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/tabs/tabs.js'
 import '@material/web/tabs/primary-tab.js'
@@ -75,6 +76,12 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
           --md-filled-text-field-focus-active-indicator-color: transparent;
           width: 100%;
           margin-bottom: 8px;
+        }
+
+        .use-text {
+          width: 100%;
+          margin-bottom: 8px;
+          --md-outlined-button-container-height: 44px;
         }
 
         /* --- mobile tab bar (default) --- */
@@ -175,6 +182,7 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
       objectType: {type: String},
       excludeHandles: {type: Array},
       filter: {attribute: false},
+      allowText: {type: Boolean},
       _data: {type: Array},
       _mode: {type: String},
       _query: {type: String},
@@ -190,6 +198,7 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
     this.objectType = ''
     this.excludeHandles = []
     this.filter = null
+    this.allowText = false
     this._data = []
     this._mode = 'changed'
     this._query = ''
@@ -219,6 +228,17 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
             ></grampsjs-icon>
           </md-filled-text-field>
 
+          ${this.allowText && this._query.trim()
+            ? html`<md-outlined-button
+                id="use-text"
+                class="use-text"
+                @click="${this._handleUseText}"
+                >${this._(
+                  'Use “%s” as written',
+                  this._query.trim()
+                )}</md-outlined-button
+              >`
+            : ''}
           ${this._renderTabBar()}
 
           <div class="dialog-body">
@@ -576,6 +596,14 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
     if (e.detail.loading) return
     this._close()
     fireEvent(this, 'select-object:selected', e.detail)
+  }
+
+  // The words themselves are the selection when no listed object matches.
+  _handleUseText() {
+    const text = this._query.trim()
+    if (!text) return
+    this._close()
+    fireEvent(this, 'select-object:selected', {text})
   }
 
   _handleCancel() {

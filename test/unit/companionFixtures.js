@@ -1,3 +1,5 @@
+import {vi} from 'vitest'
+
 export const appState = {
   auth: {getValidAccessToken: async () => 'synthetic-token'},
   i18n: {strings: {}, lang: 'en'},
@@ -43,5 +45,18 @@ export function reply(data, status = 200) {
       status,
       headers: {'Content-Type': 'application/json'},
     })
+  )
+}
+
+// The suggestion form asks what sending would do. Answer that question here,
+// so that a test's own mock sees only the requests that it is about.
+export function stubCompanion(
+  handler,
+  outcome = () => ({outcome: 'votes', needed: 1})
+) {
+  vi.stubGlobal('fetch', (url, options) =>
+    String(url).endsWith('/items/outcome')
+      ? reply(outcome(JSON.parse(options.body)))
+      : handler(url, options)
   )
 }

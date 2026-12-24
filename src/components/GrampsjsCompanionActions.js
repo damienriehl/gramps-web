@@ -187,6 +187,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderPrompt() {
+    if (this._prompt === 'accept') return this._renderNameSplit()
     const {name, label} = prompts[this._prompt]
     return html`
       <form @submit=${this._submit}>
@@ -219,6 +220,64 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         </div>
       </form>
     `
+  }
+
+  // The relative typed the whole name in one field. Only a person can tell
+  // which words are the surname.
+  _renderNameSplit() {
+    const {first_name: given, surname} = this.item.name_split
+    return html`
+      <form @submit=${this._submitNameSplit}>
+        <p id="split-hint">
+          ${this._(
+            'This name came in one field. Check the given name(s) and the birth surname.'
+          )}
+        </p>
+        <md-outlined-text-field
+          name="given"
+          label=${this._('Given name(s)')}
+          .value=${given}
+          ?disabled=${this._busy}
+        ></md-outlined-text-field>
+        <md-outlined-text-field
+          name="surname"
+          label=${this._('Surname')}
+          .value=${surname}
+          ?disabled=${this._busy}
+        ></md-outlined-text-field>
+        <div class="form-actions">
+          <md-filled-button type="submit" ?disabled=${this._busy}>
+            ${this._(labels.accept)}
+          </md-filled-button>
+          <md-text-button ?disabled=${this._busy} @click=${this._cancel}>
+            ${this._('Cancel')}
+          </md-text-button>
+        </div>
+      </form>
+    `
+  }
+
+  _submitNameSplit(event) {
+    event.preventDefault()
+    if (this._busy) return
+    const read = name =>
+      event.currentTarget.querySelector(`[name="${name}"]`).value.trim()
+    const name = {first_name: read('given'), surname: read('surname')}
+    if (!name.first_name && !name.surname) {
+      this._error = this._('Enter a given name or surname.')
+      focusCompanionMessage(this, '#action-error')
+      return
+    }
+    if (this.parentPlacement) {
+      this._prompt = ''
+      this._placement = {
+        placement: this.parentPlacement,
+        revision: this.item.revision,
+        name,
+      }
+    } else {
+      this._act('accept', {name})
+    }
   }
 
   /* eslint-disable lit-a11y/no-autofocus -- Material uses this to focus Cancel when the user opens the dialog. */
@@ -304,7 +363,10 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     if (this._busy) return
     if (this._placement) {
       if (this._placement.revision === this.item.revision)
-        this._act('accept', {placement_token: this._placement.placement.token})
+        this._act('accept', {
+          placement_token: this._placement.placement.token,
+          ...(this._placement.name && {name: this._placement.name}),
+        })
       return
     }
     const action = this._confirmation
@@ -320,6 +382,10 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     this._success = null
     if (action === 'reverse' || action === 'undo') {
       this._confirmation = action
+    } else if (action === 'accept' && this.item.name_split) {
+      this._prompt = action
+      await this.updateComplete
+      this.renderRoot.querySelector('form md-outlined-text-field')?.focus()
     } else if (action === 'accept' && this.parentPlacement) {
       this._placement = {
         placement: this.parentPlacement,
@@ -387,7 +453,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         changedState && action === 'agree' && item.state === 'validated'
       const message = this._(
         decidingVote
-          ? 'Two relatives agree. The tree has been updated.'
+          ? 'Thank you. The tree has been updated.'
           : changedState
           ? companionStateLabel(item)
           : 'Saved.'
@@ -415,6 +481,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
             revision: error.item?.revision ?? previous.revision,
             stale,
             votesRestarted,
+            name: fields?.name,
           }
         : null
       if (error.status === 409 && error.item) {

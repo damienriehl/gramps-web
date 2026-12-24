@@ -347,7 +347,7 @@ it('announces the tree update after the deciding Agree vote', async () => {
   await vi.waitFor(() =>
     expect(
       actions.renderRoot.querySelector('[role=status]')?.textContent.trim()
-    ).toBe('Two relatives agree. The tree has been updated.')
+    ).toBe('Thank you. The tree has been updated.')
   )
 })
 

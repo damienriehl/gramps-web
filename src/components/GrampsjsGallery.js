@@ -11,6 +11,7 @@ import {
 } from '@mdi/js'
 
 import {reorderableStyles, sharedStyles} from '../SharedStyles.js'
+import './GrampsjsCompanionPhotoReport.js'
 import './GrampsjsImg.js'
 import './GrampsjsIcon.js'
 import '../views/GrampsjsViewMediaLightbox.js'
@@ -158,6 +159,7 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
       firstTileLabel: {type: String},
       // endpoint of the object the gallery belongs to, e.g. 'people'
       linkedTo: {type: String},
+      linkedHandle: {type: String},
       _lightboxSelected: {type: Number},
     }
   }
@@ -169,6 +171,7 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     this.edit = false
     this.firstTileLabel = ''
     this.linkedTo = ''
+    this.linkedHandle = ''
     this.dialogContent = ''
     this._lightboxSelected = 0
     this._dragReorder = new DragReorderController(this, {
@@ -223,6 +226,13 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
               </md-icon-button>
             </div>
           `
+        : ''}
+      ${!this.edit && this.linkedTo === 'people'
+        ? html`<grampsjs-companion-photo-report
+            .appState=${this.appState}
+            .media=${this.media}
+            person=${this.linkedHandle}
+          ></grampsjs-companion-photo-report>`
         : ''}
 
       <grampsjs-view-media-lightbox

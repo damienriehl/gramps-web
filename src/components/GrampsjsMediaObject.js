@@ -10,6 +10,7 @@ import {
   mdiTextRecognition,
 } from '@mdi/js'
 import {GrampsjsObject} from './GrampsjsObject.js'
+import './GrampsjsCompanionPhotoReport.js'
 import './GrampsjsImg.js'
 import {isPlayableMime} from './GrampsjsMediaPlayer.js'
 import './GrampsjsEditableTitle.js'
@@ -188,6 +189,12 @@ export class GrampsjsMediaObject extends GrampsjsObject {
         ? this._renderImageEdit()
         : this._renderImageNoEdit()}
       ${this._ocr ? this._renderOcr() : ''}
+      ${this.edit || this.preview || !this.data?.mime?.startsWith('image')
+        ? ''
+        : html`<grampsjs-companion-photo-report
+            .appState=${this.appState}
+            .media=${[this.data]}
+          ></grampsjs-companion-photo-report>`}
       ${this.preview
         ? ''
         : html`<grampsjs-view-media-lightbox
