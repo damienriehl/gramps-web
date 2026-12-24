@@ -261,7 +261,7 @@ try {
       await page.goto(`/join?fbclid=synthetic#${group}`)
       await heading(form, 'Join the family tree')
       assert.equal(page.url(), `${origin}/join`)
-      await form.getByText('Otherwise a family admin will confirm').waitFor()
+      await form.getByText('We check that everyone here is family').waitFor()
       await shoot(page, '2-form', form)
       await page.reload()
       await heading(form, 'Join the family tree')
