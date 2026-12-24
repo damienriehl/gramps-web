@@ -71,6 +71,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
       initialQuery: {type: String},
       iconPath: {type: String},
       allowNew: {type: Boolean},
+      allowText: {type: Boolean},
       filter: {attribute: false},
       _newObjectDialogOpen: {type: Boolean, state: true},
       _creatingObject: {type: Boolean, state: true},
@@ -88,6 +89,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
     this.initialQuery = ''
     this.iconPath = mdiLinkPlus
     this.allowNew = false
+    this.allowText = false
     this.filter = null
     this._newObjectDialogOpen = false
     this._creatingObject = false
@@ -138,6 +140,7 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
         objectType="${this.objectType}"
         .excludeHandles="${this._handleList()}"
         .filter="${this.filter}"
+        ?allowText="${this.allowText}"
         .appState="${this.appState}"
         @select-object:selected="${this._handleSelected}"
       ></grampsjs-object-picker-dialog>

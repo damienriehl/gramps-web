@@ -843,6 +843,7 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
             ? this._('Profile picture')
             : ''}
           linkedTo="${this._objectEndpoint}"
+          linkedHandle="${this.data?.handle ?? ''}"
           ?edit="${this.edit}"
         ></grampsjs-gallery>`
       case 'metadata':

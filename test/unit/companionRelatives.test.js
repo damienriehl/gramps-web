@@ -1,0 +1,500 @@
+import {afterEach, describe, expect, it, vi} from 'vitest'
+
+import '../../src/components/GrampsjsCompanionSuggest.js'
+import '../../src/components/GrampsjsCompanionPhotoReport.js'
+import '../../src/components/GrampsjsCompanionOverlays.js'
+import '../../src/components/GrampsjsGallery.js'
+import '../../src/components/GrampsjsObjectPickerDialog.js'
+import '../../src/views/GrampsjsViewMySuggestions.js'
+import '../../src/views/GrampsjsViewReview.js'
+import {
+  appState,
+  item,
+  mount,
+  reply,
+  stubCompanion,
+} from './companionFixtures.js'
+
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+const person = (overrides = {}) => ({
+  handle: 'P1',
+  gramps_id: 'I1',
+  gender: 0,
+  profile: {name_given: 'Aster', name_surname: 'Finch', families: []},
+  ...overrides,
+})
+
+const couple = {
+  handle: 'F1',
+  gramps_id: 'F0001',
+  mother: {handle: 'P1', name_given: 'Aster', name_surname: 'Finch'},
+  father: {handle: 'P2', name_given: 'Marcus', name_surname: 'Testerman'},
+}
+
+async function openForm(kind, target = person(), outcome = undefined) {
+  const posts = []
+  stubCompanion((url, options) => {
+    posts.push([url, JSON.parse(options.body)])
+    return reply({item: item({mine: true}), applied: false}, 201)
+  }, outcome)
+  const form = mount('grampsjs-companion-suggest', {person: target})
+  await form.updateComplete
+  const root = form.renderRoot
+  root.querySelector('#suggest').click()
+  await form.updateComplete
+  root.querySelector(`[data-kind=${kind}]`).click()
+  await form.updateComplete
+  const type = async (name, value) => {
+    const field = root.querySelector(`[name=${name}]`)
+    field.value = value
+    field.dispatchEvent(new Event('input', {bubbles: true}))
+    field.dispatchEvent(new Event('change', {bubbles: true}))
+    await form.updateComplete
+  }
+  const choose = async (name, value) => {
+    root.querySelector(`[data-choice="${name}"][data-value="${value}"]`).click()
+    await form.updateComplete
+  }
+  const send = async () => {
+    root.querySelector('form').requestSubmit()
+    await form.updateComplete
+  }
+  const text = selector =>
+    root.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim()
+  return {form, root, posts, type, choose, send, text}
+}
+
+describe('adding a child', () => {
+  it('offers a child on a page without any family', async () => {
+    const {root, posts, type, send} = await openForm('birth')
+    expect(root.querySelector('[data-kind=birth]').label).toBe('Add a child')
+    expect(
+      [...root.querySelectorAll('[data-choice=family]')].map(chip => chip.label)
+    ).toEqual(['One parent only', 'Add other parent'])
+    await type('given', 'Wren')
+    await type('surname', 'Finch')
+    await type('source', 'I am her aunt')
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0][1]).toEqual({
+      kind: 'birth',
+      person: 'P1',
+      field: 'children',
+      value: {},
+      new_person: {name: {first_name: 'Wren', surname: 'Finch'}},
+      source: 'I am her aunt',
+    })
+  })
+
+  it('adds the other parent and offers the father’s surname for the child', async () => {
+    const {root, posts, type, choose, send, text} = await openForm('birth')
+    await choose('family', 'new-parent')
+    expect(root.querySelector('[data-other-role=father]').selected).toBe(true)
+    await type('given', 'Wren')
+    await type('source', 'I am her aunt')
+    await send()
+    expect(text('#suggestion-error')).toBe('Enter the other parent’s name.')
+    await type('otherGiven', 'Marcus')
+    await type('otherSurname', 'Testerman')
+    expect(root.querySelector('[name=surname]').value).toBe('Testerman')
+    await type('surname', 'Finch-Testerman')
+    await type('otherSurname', 'Testermann')
+    expect(root.querySelector('[name=surname]').value).toBe('Finch-Testerman')
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0][1]).toMatchObject({
+      new_person: {name: {first_name: 'Wren', surname: 'Finch-Testerman'}},
+      other_parent: {
+        name: {first_name: 'Marcus', surname: 'Testermann'},
+        gender: 1,
+      },
+    })
+    expect(posts[0][1]).not.toHaveProperty('family')
+  })
+
+  it('prefills the surname of the father in the chosen family', async () => {
+    const {root, posts, type, choose, send} = await openForm(
+      'birth',
+      person({profile: {families: [couple]}})
+    )
+    const choices = [...root.querySelectorAll('[data-choice=family]')]
+    expect(choices.map(chip => chip.label)).toEqual([
+      'Marcus Testerman',
+      'One parent only',
+      'Add other parent',
+    ])
+    expect(root.querySelector('[name=surname]').value).toBe('Testerman')
+    await choose('family', 'one-parent')
+    expect(root.querySelector('[name=surname]').value).toBe('')
+    await choose('family', 'F1')
+    await type('given', 'Wren')
+    await type('source', 'Birth record')
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0][1]).toMatchObject({
+      family: 'F1',
+      new_person: {name: {first_name: 'Wren', surname: 'Testerman'}},
+    })
+  })
+})
+
+describe('typed dates', () => {
+  it('shows the meaning before sending', async () => {
+    const {type, text} = await openForm('death')
+    expect(text('#date-reading')).toBeUndefined()
+    await type('date', 'June 14 2019')
+    expect(text('#date-reading')).toBe('We read this as: June 14, 2019.')
+    await type('date', '6/7/2019')
+    expect(text('#date-reading')).toBe(
+      'We read this as: June 7, 2019. The month comes first. If that is wrong, write the month as a word.'
+    )
+  })
+
+  it('refuses a date that does not exist and offers no way around it', async () => {
+    const {root, posts, type, send, text} = await openForm('death')
+    await type('source', 'Obituary')
+    await type('date', 'June 31, 2019')
+    await send()
+    expect(text('#suggestion-error')).toBe(
+      'This date does not exist. Check the day, the month and the year.'
+    )
+    expect(root.querySelector('#as-written')).toBeNull()
+    expect(posts).toHaveLength(0)
+  })
+
+  it('keeps unreadable words only after Save as written', async () => {
+    const {form, root, posts, type, send, text} = await openForm('death')
+    await type('source', 'Aunt Ruth told me')
+    await type('date', 'the winter after the war')
+    await send()
+    expect(posts).toHaveLength(0)
+    expect(text('#suggestion-error')).toContain('We cannot read this date.')
+    root.querySelector('#as-written').click()
+    await form.updateComplete
+    expect(text('#date-reading')).toContain('We keep your words.')
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0][1].value).toEqual({
+      date: {text: 'the winter after the war', as_written: true},
+    })
+  })
+})
+
+describe('what happens next', () => {
+  it.each([
+    [
+      {outcome: 'applied', needed: 1},
+      'This is added right away.',
+      'Save to the tree',
+    ],
+    [
+      {outcome: 'votes', needed: 1},
+      'One other relative needs to agree, or an admin accepts it.',
+      'Send suggestion',
+    ],
+    [
+      {outcome: 'votes', needed: 2},
+      '2 other relatives need to agree, or an admin accepts it.',
+      'Send suggestion',
+    ],
+  ])('says before sending what %o means', async (answer, sentence, button) => {
+    const drafts = []
+    const {text} = await openForm('death', person(), draft => {
+      drafts.push(draft)
+      return answer
+    })
+    await vi.waitFor(() => expect(text('#outcome')).toBe(sentence))
+    expect(text('md-filled-button[type=submit]')).toBe(button)
+    expect(drafts.at(-1)).toEqual({kind: 'death', person: 'P1'})
+  })
+
+  it('asks again when the chosen place is not listed', async () => {
+    const {form, root, posts, type, send, text} = await openForm(
+      'death',
+      person(),
+      () => ({outcome: 'applied', needed: 1})
+    )
+    const picker = root.querySelector('[data-picker=place]')
+    expect(picker.allowText).toBe(true)
+    picker.dispatchEvent(
+      new CustomEvent('select-object:changed', {
+        detail: {objects: [{text: 'Quillby Township'}]},
+      })
+    )
+    await form.updateComplete
+    expect(root.textContent).toContain(
+      '“Quillby Township” (not in the place list)'
+    )
+    await vi.waitFor(() =>
+      expect(text('#outcome')).toBe(
+        'This is added right away. An admin will check the place.'
+      )
+    )
+    await type('source', 'Obituary')
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts[0][1].value).toEqual({place: {text: 'Quillby Township'}})
+  })
+})
+
+it('offers the typed words in a picker that accepts text', async () => {
+  const state = {...appState, apiGet: vi.fn(async () => ({data: []}))}
+  const picker = mount('grampsjs-object-picker-dialog', {
+    appState: state,
+    objectType: 'place',
+  })
+  picker.open('Quillby Township')
+  await picker.updateComplete
+  expect(picker.renderRoot.querySelector('#use-text')).toBeNull()
+  picker.allowText = true
+  await picker.updateComplete
+  const selected = vi.fn()
+  picker.addEventListener('select-object:selected', selected)
+  const button = picker.renderRoot.querySelector('#use-text')
+  expect(button.textContent.trim()).toBe('Use “Quillby Township” as written')
+  button.click()
+  expect(selected.mock.calls[0][0].detail).toEqual({text: 'Quillby Township'})
+})
+
+describe('photo reports', () => {
+  const photos = [
+    {handle: 'M1', gramps_id: 'O1', desc: 'Picnic', mime: 'image/jpeg'},
+    {handle: 'M2', gramps_id: 'O2', desc: 'Wedding', mime: 'image/jpeg'},
+  ]
+
+  it('sends the chosen photo, the problem and the words', async () => {
+    const posts = []
+    stubCompanion((url, options) => {
+      posts.push([url, JSON.parse(options.body)])
+      return reply({item: {}}, 201)
+    })
+    const report = mount('grampsjs-companion-photo-report', {
+      media: photos,
+      person: 'P1',
+    })
+    await report.updateComplete
+    const root = report.renderRoot
+    const alert = () => root.querySelector('[role=alert]')?.textContent.trim()
+    root.querySelector('#report-photo').click()
+    await report.updateComplete
+    const send = async () => {
+      root.querySelector('form').requestSubmit()
+      await report.updateComplete
+    }
+    await send()
+    expect(alert()).toBe('Choose the photo.')
+    root.querySelector('button[value=M2]').click()
+    await report.updateComplete
+    await send()
+    expect(alert()).toBe('Choose what is wrong.')
+    root.querySelector('[data-problem=wrong_person]').click()
+    await report.updateComplete
+    root.querySelector('[name=note]').value = ' This is her sister. '
+    await send()
+    await vi.waitFor(() =>
+      expect(root.querySelector('#report-sent')?.textContent).toContain(
+        'An admin will look at it.'
+      )
+    )
+    expect(posts).toEqual([
+      [
+        '/companion/api/content-reports',
+        {
+          media: 'M2',
+          person: 'P1',
+          problem: 'wrong_person',
+          note: 'This is her sister.',
+        },
+      ],
+    ])
+  })
+
+  it('appears in a person’s gallery for Members only', async () => {
+    const gallery = mount('grampsjs-gallery', {
+      appState: {...appState, apiGet: vi.fn(async () => ({data: {}}))},
+      media: photos,
+      mediaRef: [{}, {}],
+      linkedTo: 'people',
+      linkedHandle: 'P1',
+    })
+    await gallery.updateComplete
+    const report = () =>
+      gallery.renderRoot.querySelector('grampsjs-companion-photo-report')
+    await report().updateComplete
+    expect(report().renderRoot.querySelector('#report-photo')).toBeTruthy()
+    report().appState = {...appState, permissions: {canViewPrivate: false}}
+    await report().updateComplete
+    expect(report().renderRoot.querySelector('#report-photo')).toBeNull()
+    gallery.linkedTo = 'places'
+    await gallery.updateComplete
+    expect(report()).toBeNull()
+  })
+
+  const photoReport = overrides => ({
+    ...item({
+      id: 'content-7',
+      kind: 'photo_report',
+      field: 'photo',
+      current: '',
+      proposed: 'Wrong person · This is her sister.',
+      person: {handle: 'P1', gramps_id: 'I1', name: 'Aster Finch', years: ''},
+      agreements: {count: 0, needed: 0, names: [], mine: false},
+    }),
+    type: 'content_report',
+    content_report: {
+      kind: 'photo',
+      problem: 'wrong_person',
+      note: 'This is her sister.',
+      media: {
+        handle: 'M1',
+        gramps_id: 'O1',
+        title: 'Picnic',
+        mime: 'image/jpeg',
+        checksum: '',
+      },
+    },
+    ...overrides,
+  })
+
+  it('shows a reviewer the picture and closes the report with an answer', async () => {
+    let open = true
+    const posts = []
+    stubCompanion((url, options) => {
+      if (url.endsWith('/me')) return reply({role: 3})
+      if (options.method === 'POST') {
+        posts.push([url, JSON.parse(options.body)])
+        open = false
+        return reply({item: photoReport({state: 'done', actions: []})})
+      }
+      return reply({
+        items: open ? [photoReport({actions: ['done']})] : [],
+        counts: {relatives: 1, candidates: 0, parked: 0, finished: 0},
+      })
+    })
+    const view = mount('grampsjs-view-review', {
+      active: true,
+      appState: {...appState, permissions: {canEdit: true}},
+    })
+    await vi.waitFor(() =>
+      expect(view.renderRoot.querySelector('.queue-row')).toBeTruthy()
+    )
+    const row = view.renderRoot.querySelector('.queue-row')
+    expect(row.textContent).toContain('Photo report')
+    expect(row.textContent).not.toContain('agreements')
+    row.click()
+    const panel = () =>
+      view.renderRoot.querySelector('grampsjs-companion-content-report')
+        ?.renderRoot
+    await vi.waitFor(() => expect(panel()?.querySelector('form')).toBeTruthy())
+    expect(panel().querySelector('grampsjs-img').handle).toBe('M1')
+    expect(panel().querySelector('a[href="/media/O1"]')).toBeTruthy()
+    expect(panel().querySelector('a[href="/person/I1"]')).toBeTruthy()
+    panel().querySelector('[name=answer]').value = 'Fixed, thank you.'
+    panel().querySelector('form').requestSubmit()
+    await vi.waitFor(() =>
+      expect(view.renderRoot.querySelector('.queue-row')).toBeNull()
+    )
+    expect(posts).toEqual([
+      [
+        '/companion/api/content-reports/content-7/done',
+        {answer: 'Fixed, thank you.'},
+      ],
+    ])
+  })
+
+  it('lists own reports and withdraws one', async () => {
+    stubCompanion((url, options) =>
+      options.method === 'POST'
+        ? reply({
+            item: photoReport({state: 'withdrawn', actions: [], mine: true}),
+          })
+        : reply({items: [], reports: [photoReport({actions: ['withdraw']})]})
+    )
+    const view = mount('grampsjs-view-my-suggestions', {active: true})
+    const root = view.renderRoot
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-withdraw]')).toBeTruthy()
+    )
+    expect(root.textContent).toContain('Waiting for an admin')
+    root.querySelector('[data-withdraw]').click()
+    await vi.waitFor(() => expect(root.textContent).toContain('Withdrawn'))
+    expect(root.querySelector('[data-withdraw]')).toBeNull()
+  })
+})
+
+it('undoes an own change from My suggestions after the same confirmation', async () => {
+  const applied = item({state: 'applied', mine: true, actions: ['undo']})
+  const posts = []
+  stubCompanion((url, options) => {
+    if (options.method !== 'POST') return reply({items: [applied]})
+    posts.push(url)
+    return reply({item: {...applied, state: 'reversed', actions: []}})
+  })
+  const view = mount('grampsjs-view-my-suggestions', {active: true})
+  const actions = () =>
+    view.renderRoot.querySelector('grampsjs-companion-actions')?.renderRoot
+  await vi.waitFor(() =>
+    expect(actions()?.querySelector('[data-action=undo]')).toBeTruthy()
+  )
+  actions().querySelector('[data-action=undo]').click()
+  await vi.waitFor(() =>
+    expect(actions().querySelector('md-dialog')?.textContent).toContain(
+      'Undo this change to Aster Finch?'
+    )
+  )
+  expect(posts).toEqual([])
+  actions().querySelector('.form-actions md-text-button:last-child').click()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain('Reversed')
+  )
+  expect(posts).toEqual(['/companion/api/items/synthetic/reverse'])
+})
+
+it('asks the reviewer to split a one-field name before Accept', async () => {
+  const posts = []
+  stubCompanion((url, options) => {
+    posts.push(JSON.parse(options.body))
+    return reply({item: item({state: 'validated', revision: 4})})
+  })
+  const actions = mount('grampsjs-companion-actions', {
+    item: item({
+      kind: 'marriage',
+      actions: ['accept'],
+      name_split: {first_name: 'Marcus Lee', surname: 'Testerman'},
+    }),
+  })
+  await actions.updateComplete
+  const root = actions.renderRoot
+  root.querySelector('[data-action=accept]').click()
+  await vi.waitFor(() => expect(root.querySelector('form')).toBeTruthy())
+  expect(posts).toEqual([])
+  expect(root.querySelector('[name=given]').value).toBe('Marcus Lee')
+  root.querySelector('[name=given]').value = 'Marcus'
+  root.querySelector('[name=surname]').value = 'Lee Testerman'
+  root.querySelector('form').requestSubmit()
+  await vi.waitFor(() =>
+    expect(posts).toEqual([
+      {name: {first_name: 'Marcus', surname: 'Lee Testerman'}, revision: 3},
+    ])
+  )
+})
+
+it('explains an item whose one agreement came before one was enough', async () => {
+  const actions = mount('grampsjs-companion-overlays', {
+    items: [
+      item({
+        state: 'tentative',
+        actions: ['agree', 'take_back'],
+        agreements: {count: 1, needed: 1, names: ['lark'], mine: true},
+      }),
+    ],
+  })
+  await actions.updateComplete
+  expect(actions.renderRoot.textContent).toContain(
+    'A relative agreed earlier. One more Agree puts it in the tree.'
+  )
+})

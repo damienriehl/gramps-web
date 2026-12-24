@@ -77,6 +77,30 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
           margin-bottom: 8px;
         }
 
+        .use-text {
+          width: 100%;
+          min-height: 44px;
+          margin-bottom: 8px;
+          padding: 8px 16px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 22px;
+          background: transparent;
+          color: var(--md-sys-color-primary);
+          font: inherit;
+          font-weight: 500;
+          overflow-wrap: anywhere;
+          cursor: pointer;
+        }
+
+        .use-text:hover {
+          background: var(--md-sys-color-surface-container-highest);
+        }
+
+        .use-text:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: 2px;
+        }
+
         /* --- mobile tab bar (default) --- */
         .tab-bar {
           margin-bottom: 8px;
@@ -175,6 +199,7 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
       objectType: {type: String},
       excludeHandles: {type: Array},
       filter: {attribute: false},
+      allowText: {type: Boolean},
       _data: {type: Array},
       _mode: {type: String},
       _query: {type: String},
@@ -190,6 +215,7 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
     this.objectType = ''
     this.excludeHandles = []
     this.filter = null
+    this.allowText = false
     this._data = []
     this._mode = 'changed'
     this._query = ''
@@ -219,6 +245,16 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
             ></grampsjs-icon>
           </md-filled-text-field>
 
+          ${this.allowText && this._query.trim()
+            ? html`<button
+                type="button"
+                id="use-text"
+                class="use-text"
+                @click="${this._handleUseText}"
+              >
+                ${this._('Use “%s” as written', this._query.trim())}
+              </button>`
+            : ''}
           ${this._renderTabBar()}
 
           <div class="dialog-body">
@@ -576,6 +612,14 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
     if (e.detail.loading) return
     this._close()
     fireEvent(this, 'select-object:selected', e.detail)
+  }
+
+  // The words themselves are the selection when no listed object matches.
+  _handleUseText() {
+    const text = this._query.trim()
+    if (!text) return
+    this._close()
+    fireEvent(this, 'select-object:selected', {text})
   }
 
   _handleCancel() {

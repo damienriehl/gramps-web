@@ -21,6 +21,7 @@ import '../components/GrampsjsCompanionRoles.js'
 import '../components/GrampsjsCompanionClaim.js'
 import '../components/GrampsjsCompanionGuestClaim.js'
 import '../components/GrampsjsCompanionIntroduction.js'
+import '../components/GrampsjsCompanionContentReport.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
 const views = {
@@ -32,6 +33,8 @@ const views = {
 
 const isReport = item =>
   item.type === 'report' || item.kind === 'relationship_report'
+
+const isContentReport = item => item.type === 'content_report'
 
 // Sign-up cards carry private text and no person, so keep only known fields
 // and never pass one to the general item panel.
@@ -296,10 +299,22 @@ class GrampsjsViewReview extends GrampsjsView {
     if (item.guestClaim) return item.guestClaim.name
     if (isReport(item)) return this._('Relationship report')
     if (item.kind === 'introduction') return this._('Introduction')
+    if (isContentReport(item)) return this._reportSubject(item)
     return item.person?.name ?? this._('Unknown')
   }
 
+  _reportSubject({person, content_report: {media}}) {
+    return person?.name || media?.title || this._('Photo')
+  }
+
   _renderSelected(item) {
+    if (isContentReport(item)) {
+      return html`<grampsjs-companion-content-report
+        .appState=${this.appState}
+        .item=${item}
+        @companion:content-report-done=${this._claimUpdated}
+      ></grampsjs-companion-content-report>`
+    }
     if (item.rosterReview) {
       return html`<dl>
         <dt>${this._('Guest account ID')}</dt>
@@ -486,7 +501,10 @@ class GrampsjsViewReview extends GrampsjsView {
               ? html`${introduction.name} · ${this._('Introduction')}`
               : html`${report && !item.person?.name
                   ? ''
-                  : html`${item.person?.name ?? this._('Unknown')} ·`}
+                  : html`${isContentReport(item)
+                      ? this._reportSubject(item)
+                      : item.person?.name ?? this._('Unknown')}
+                    ·`}
                 ${proposal ||
                 translate(
                   companionKind(report ? 'relationship_report' : item.kind)
@@ -513,7 +531,10 @@ class GrampsjsViewReview extends GrampsjsView {
                 )}
                 · `} <time datetime=${item.created_at}>${age}</time></span
           >
-          ${!report && item.kind !== 'identity' && item.agreements
+          ${!report &&
+          !isContentReport(item) &&
+          item.kind !== 'identity' &&
+          item.agreements
             ? html`<span class="row-meta"
                 >${this._(
                   '%s of %s agreements',

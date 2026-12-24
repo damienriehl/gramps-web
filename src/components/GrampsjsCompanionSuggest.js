@@ -12,6 +12,7 @@ import '@material/web/textfield/outlined-text-field.js'
 import {CompanionError, companionRequest} from '../companionApi.js'
 import {
   canSuggestCompanionChange,
+  choiceChipStyles,
   companionErrorMessage,
   companionPlacement,
   companionStyles,
@@ -23,18 +24,39 @@ import {
   suggestionConfirmation,
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {readFamilyDate} from '../familyDates.js'
 import {personProfileName} from '../personName.js'
 import {fireEvent, makeHandle, objectDescription} from '../util.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsFormSelectObject.js'
 
 const kindLabels = {
-  birth: 'Birth',
+  birth: 'Add a child',
   death: 'Death',
   marriage: 'Marriage',
   correction: 'Correction',
   parent: 'Add a parent',
 }
+// How a child's other parent is named without a family that the tree has.
+const ONE_PARENT = 'one-parent'
+const NEW_PARENT = 'new-parent'
+
+const dateRefusals = {
+  impossible:
+    'This date does not exist. Check the day, the month and the year.',
+  future: 'This date has not come yet. Check the year.',
+  unreadable:
+    'We cannot read this date. Write it like June 14, 2019 or about 1932.',
+}
+
+const outcomes = {
+  applied: 'This is added right away.',
+  votes: 'One other relative needs to agree, or an admin accepts it.',
+  manyVotes: '%s other relatives need to agree, or an admin accepts it.',
+  unknown:
+    'Some changes are added right away. Others wait until one other relative agrees or an admin accepts them.',
+}
+
 const factLabels = {birth: 'Birth', death: 'Death', marriage: 'Marriage'}
 
 class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
@@ -56,12 +78,20 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       _result: {state: true},
       _confirmation: {state: true},
       _actionSuccess: {state: true},
+      _otherRole: {state: true},
+      _otherSurname: {state: true},
+      _childSurname: {state: true},
+      _date: {state: true},
+      _dateChecked: {state: true},
+      _dateAsWritten: {state: true},
+      _outcome: {state: true},
     }
   }
 
   static get styles() {
     return [
       companionStyles,
+      choiceChipStyles,
       css`
         :host {
           display: block;
@@ -69,7 +99,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         }
         form {
           display: grid;
-          gap: 10px;
+          grid-template-columns: minmax(0, 1fr);
+          /* A field's label sits on its border, so the gap grows with the text. */
+          gap: 0.75rem;
           margin-block: 8px;
           padding: 12px;
           max-width: 42rem;
@@ -82,47 +114,6 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           flex-wrap: wrap;
           gap: 6px;
           align-items: center;
-        }
-        md-filter-chip {
-          --choice-text: var(--md-sys-color-on-surface);
-          --choice-selected-text: var(--md-sys-color-on-primary-container);
-          --md-filter-chip-container-height: 44px;
-          --md-filter-chip-label-text-color: var(--choice-text);
-          --md-filter-chip-focus-label-text-color: var(--choice-text);
-          --md-filter-chip-hover-label-text-color: var(--choice-text);
-          --md-filter-chip-pressed-label-text-color: var(--choice-text);
-          --md-filter-chip-selected-container-color: var(
-            --md-sys-color-primary-container
-          );
-          --md-filter-chip-selected-label-text-color: var(
-            --choice-selected-text
-          );
-          --md-filter-chip-selected-focus-label-text-color: var(
-            --choice-selected-text
-          );
-          --md-filter-chip-selected-hover-label-text-color: var(
-            --choice-selected-text
-          );
-          --md-filter-chip-selected-pressed-label-text-color: var(
-            --choice-selected-text
-          );
-          --md-filter-chip-selected-leading-icon-color: var(
-            --choice-selected-text
-          );
-          --md-filter-chip-selected-focus-leading-icon-color: var(
-            --choice-selected-text
-          );
-          --md-filter-chip-selected-hover-leading-icon-color: var(
-            --choice-selected-text
-          );
-          --md-filter-chip-selected-pressed-leading-icon-color: var(
-            --choice-selected-text
-          );
-          max-inline-size: 100%;
-        }
-        md-filter-chip::part(focus-ring) {
-          --md-focus-ring-color: var(--companion-accent);
-          --md-focus-ring-width: 3px;
         }
         .choice-field {
           display: grid;
@@ -138,8 +129,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           min-height: 44px;
         }
         md-checkbox {
-          width: 44px;
-          height: 44px;
+          margin: 13px;
         }
         md-outlined-select,
         md-outlined-text-field {
@@ -158,6 +148,52 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           color: var(--md-sys-color-error);
           margin: 0;
         }
+        .names {
+          display: grid;
+          grid-template-columns: repeat(
+            auto-fit,
+            minmax(min(100%, 14rem), 1fr)
+          );
+          gap: 0.75rem;
+        }
+        .hint,
+        .reading,
+        .outcome {
+          margin: 0;
+        }
+        .hint {
+          color: var(--md-sys-color-on-surface-variant);
+          font-size: 0.875em;
+        }
+        .reading {
+          padding-inline-start: 10px;
+          border-inline-start: 3px solid var(--companion-accent);
+        }
+        .reading.refused {
+          border-inline-start-color: var(--md-sys-color-error);
+        }
+        .reading md-filter-chip {
+          margin-block-start: 6px;
+        }
+        .outcome {
+          padding: 10px 12px;
+          border: 1px solid var(--companion-border);
+          border-radius: 6px;
+          background: var(--md-sys-color-surface);
+        }
+        fieldset {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0.75rem;
+          margin: 0;
+          padding: 0;
+          border: 0;
+          min-width: 0;
+        }
+        legend {
+          padding: 0;
+          margin-block-end: 6px;
+        }
       `,
     ]
   }
@@ -174,6 +210,72 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
     this._result = null
     this._pendingSubmissions = new Map()
+    this._outcome = 'unknown'
+    this._resetFields()
+  }
+
+  _resetFields() {
+    this._place = null
+    this._spouse = null
+    this._family = null
+    this._otherRole = undefined
+    this._otherSurname = ''
+    this._childSurname = null
+    this._clearDate()
+  }
+
+  _clearDate() {
+    this._date = ''
+    this._dateChecked = false
+    this._dateAsWritten = false
+  }
+
+  updated(changed) {
+    super.updated?.(changed)
+    this._loadOutcome()
+  }
+
+  // Ask what sending would do as soon as the choices settle it, because the
+  // answer depends on who is asking and on everybody the change touches.
+  async _loadOutcome() {
+    const draft =
+      this._open &&
+      this.person?.handle &&
+      canSuggestCompanionChange(this.appState)
+        ? this._outcomeDraft()
+        : null
+    const key = draft && JSON.stringify(draft)
+    if (key === this._outcomeKey) return
+    this._outcomeKey = key
+    this._outcome = 'unknown'
+    if (!draft) return
+    try {
+      const {outcome, needed} = await companionRequest(
+        this.appState.auth,
+        '/items/outcome',
+        {method: 'POST', body: draft}
+      )
+      if (key !== this._outcomeKey) return
+      this._votesNeeded = needed ?? 1
+      if (['applied', 'votes'].includes(outcome)) this._outcome = outcome
+    } catch {
+      // The general sentence stays. Sending does not depend on this answer.
+    }
+  }
+
+  _outcomeDraft() {
+    const marriage =
+      this._kind === 'correction' && this._target.startsWith('marriage.')
+    const spouse = this._kind === 'marriage' && this._spouse?.handle
+    const family = marriage && this._selectedFamily(this._marriages)
+    return {
+      kind: this._kind,
+      person: this.person.handle,
+      ...(this._kind === 'correction' && {field: this._target}),
+      ...(family && {family}),
+      ...(spouse && {spouse}),
+      ...(this._place?.text && {place_text: true}),
+    }
   }
 
   get _families() {
@@ -253,15 +355,14 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderForm() {
-    const options = Object.entries(kindLabels).filter(
-      ([kind]) => kind !== 'birth' || this._families.length
-    )
+    const options = Object.entries(kindLabels)
     return html`
       <form
         id="suggestion-form"
         novalidate
         @submit=${this._submit}
-        @input=${this._draftChanged}
+        @input=${this._onInput}
+        @change=${this._onChange}
       >
         <div class="controls" role="group" aria-label=${this._('Change type')}>
           ${options.map(
@@ -299,6 +400,14 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
               )}
             </div>`
           : ''}
+        <p class="outcome" id="outcome" role="status">
+          ${this._outcome === 'votes' && this._votesNeeded > 1
+            ? this._(outcomes.manyVotes, this._votesNeeded)
+            : this._(outcomes[this._outcome])}
+          ${this._place?.text && this._outcome === 'applied'
+            ? this._('An admin will check the place.')
+            : ''}
+        </p>
         <div class="controls">
           ${this._placement
             ? html`<md-filled-button
@@ -310,7 +419,11 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
                 >${this._('Yes, send suggestion')}</md-filled-button
               >`
             : html`<md-filled-button type="submit" ?disabled=${this._busy}
-                >${this._('Send suggestion')}</md-filled-button
+                >${this._(
+                  this._outcome === 'applied'
+                    ? 'Save to the tree'
+                    : 'Send suggestion'
+                )}</md-filled-button
               >`}
           <md-text-button
             type="button"
@@ -334,7 +447,23 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       ${this._kind === 'birth' ? this._renderChild() : ''}
       ${this._kind === 'marriage' ? this._renderSpouse() : ''}
       ${this._renderDate(false)}
-      ${this._renderPicker('place', 'Select an existing place', this._place)}
+      ${this._renderPicker('place', 'Add a place', this._place)}
+    `
+  }
+
+  // Both names go to the tree. A page, a list and the search need the surname.
+  _renderNames(given, surname, {value, lead} = {}) {
+    return html`
+      ${lead ? html`<p class="lead">${this._(lead)}</p>` : ''}
+      <div class="names">
+        ${this._textField(given, 'Given name(s)', true)}
+        ${this._textField(surname, 'Surname', false, '', value)}
+      </div>
+      <p class="hint">
+        ${this._(
+          'Use the surname from birth. For a woman, use her birth surname.'
+        )}
+      </p>
     `
   }
 
@@ -363,25 +492,96 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           ></md-filter-chip>`
         )}
       </div>
-      ${this._textField('newPerson', 'Parent’s name', true)}
+      ${this._renderNames('given', 'surname')}
     `
+  }
+
+  _partner(family) {
+    return [family.father, family.mother].find(
+      profile => profile?.handle && profile.handle !== this.person.handle
+    )
+  }
+
+  // Every family of this person, then a child with one known parent, and a
+  // child whose other parent is new to the tree.
+  get _otherParentOptions() {
+    const options = this._families.map(family => [
+      family.handle,
+      this._partner(family)
+        ? this._familyLabel(family)
+        : this._('One parent only'),
+    ])
+    if (this._families.every(family => this._partner(family)))
+      options.push([ONE_PARENT, this._('One parent only')])
+    options.push([NEW_PARENT, this._('Add other parent')])
+    return options
+  }
+
+  get _childFamily() {
+    const options = this._otherParentOptions.map(([key]) => key)
+    return options.includes(this._family) ? this._family : options[0]
+  }
+
+  // The other parent fills the opposite role unless the relative says so.
+  get _newParentRole() {
+    return this._otherRole ?? {0: 'father', 1: 'mother'}[this.person.gender]
+  }
+
+  // A child usually has the father's surname. It stays editable.
+  get _fatherSurname() {
+    if (this.person.gender === 1)
+      return this.person.profile?.name_surname?.trim() ?? ''
+    if (this._childFamily === NEW_PARENT)
+      return this._newParentRole === 'father' ? this._otherSurname.trim() : ''
+    const family = this._families.find(
+      ({handle}) => handle === this._childFamily
+    )
+    return family?.father?.name_surname?.trim() ?? ''
+  }
+
+  _renderRoleChips(selected, onChange) {
+    return Object.entries(parentRoles).map(
+      ([role, label]) => html`<md-filter-chip
+        data-other-role=${role}
+        label=${this._(label)}
+        .selected=${selected === role}
+        ?disabled=${this._busy}
+        @click=${event => {
+          event.preventDefault()
+          if (selected === role) return
+          onChange(role)
+          this._draftChanged()
+        }}
+      ></md-filter-chip>`
+    )
   }
 
   _renderChild() {
     return html`
       ${this._select(
         'family',
-        'Family',
-        this._families.map(family => [
-          family.handle,
-          this._familyLabel(family),
-        ]),
-        this._selectedFamily(this._families),
+        'Who is the other parent?',
+        this._otherParentOptions,
+        this._childFamily,
         value => {
           this._family = value
         }
       )}
-      ${this._textField('newPerson', 'Child’s name', true)}
+      ${this._childFamily === NEW_PARENT
+        ? html`<fieldset>
+            <legend class="lead">${this._('Other parent')}</legend>
+            <div class="controls">
+              ${this._renderRoleChips(this._newParentRole, role => {
+                this._otherRole = role
+              })}
+            </div>
+            ${this._renderNames('otherGiven', 'otherSurname')}
+          </fieldset>`
+        : ''}
+      ${this._renderNames('given', 'surname', {
+        lead: 'Child',
+        value: this._childSurname ?? this._fatherSurname,
+      })}
       <label class="adopted">
         <md-checkbox name="adopted" ?disabled=${this._busy}></md-checkbox>
         ${this._('Adopted')}
@@ -409,7 +609,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
             'Select an existing spouse',
             this._spouse
           )
-        : this._textField('newPerson', 'Spouse’s name', true)}
+        : this._renderNames('given', 'surname')}
     `
   }
 
@@ -437,6 +637,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           this._target = value
           this._place = null
           this._family = null
+          this._clearDate()
         }
       )}
       ${this._target.startsWith('marriage.')
@@ -460,31 +661,68 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   _renderCorrectionValue() {
     if (this._target.endsWith('.date')) return this._renderDate(true)
     if (this._target.endsWith('.place')) {
-      return this._renderPicker(
-        'place',
-        'Select an existing place',
-        this._place
-      )
+      return this._renderPicker('place', 'Add a place', this._place)
     }
     return html`
-      ${this._textField('firstName', 'Given name')}
-      ${this._textField('surname', 'Surname')}
+      <div class="names">
+        ${this._textField('firstName', 'Given name(s)')}
+        ${this._textField('surname', 'Surname')}
+      </div>
     `
   }
 
   _renderDate(required) {
-    return this._textField(
-      'date',
-      'Date',
-      required,
-      'Partial and qualified dates are accepted, such as about 1900.'
-    )
+    return html`
+      ${this._textField(
+        'date',
+        'Date',
+        required,
+        'For example: June 14, 2019, 6/14/2019, 2019, or about 1932.'
+      )}
+      ${this._renderDateReading()}
+    `
   }
 
-  _textField(name, label, required = false, hint = '') {
+  // Show what the tree would store before anything is sent. A complaint waits
+  // until the relative has finished typing.
+  _renderDateReading() {
+    const {status, shown, ambiguous} = readFamilyDate(this._date)
+    if (status === 'empty' || (status !== 'ok' && !this._dateChecked)) return ''
+    if (status === 'ok') {
+      return html`<p class="reading" id="date-reading" role="status">
+        ${this._('We read this as: %s.', shown)}
+        ${ambiguous
+          ? this._(
+              'The month comes first. If that is wrong, write the month as a word.'
+            )
+          : ''}
+      </p>`
+    }
+    return html`<div class="reading refused" id="date-reading" role="status">
+      ${this._dateAsWritten
+        ? this._('We keep your words. The tree cannot work out ages from them.')
+        : this._(dateRefusals[status])}
+      ${status === 'unreadable'
+        ? html`<md-filter-chip
+            id="as-written"
+            label=${this._('Save as written')}
+            .selected=${this._dateAsWritten}
+            ?disabled=${this._busy}
+            @click=${event => {
+              event.preventDefault()
+              this._dateAsWritten = !this._dateAsWritten
+              this._draftChanged()
+            }}
+          ></md-filter-chip>`
+        : ''}
+    </div>`
+  }
+
+  _textField(name, label, required = false, hint = '', value = undefined) {
     return html`<md-outlined-text-field
       name=${name}
       label=${this._(label)}
+      .value=${value ?? ''}
       supporting-text=${hint ? this._(hint) : ''}
       ?required=${required}
       ?error=${this._invalid === `[name="${name}"]`}
@@ -500,6 +738,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         .appState=${this.appState}
         .objects=${type === 'person' ? [{handle: this.person.handle}] : []}
         .label=${this._(label)}
+        ?allowText=${type === 'place'}
         ?disabled=${this._busy}
         @select-object:changed=${event => {
           const selected = event.detail.objects[0]
@@ -511,11 +750,13 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       ${selection
         ? html`
             <span
-              >${objectDescription(
-                type,
-                selection.object ?? {},
-                this.appState.i18n.strings
-              ) || selection.handle}</span
+              >${selection.text
+                ? this._('“%s” (not in the place list)', selection.text)
+                : objectDescription(
+                    type,
+                    selection.object ?? {},
+                    this.appState.i18n.strings
+                  ) || selection.handle}</span
             >
             <md-text-button
               type="button"
@@ -588,14 +829,12 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _familyLabel(family) {
-    const partner = [family.father, family.mother].find(
-      profile => profile && profile.handle !== this.person.handle
-    )
+    const partner = this._partner(family)
     return (
       [
         partner && personProfileName(partner),
         family.marriage?.date,
-        family.gramps_id,
+        !partner && family.gramps_id,
       ]
         .filter(Boolean)
         .join(' · ') || family.handle
@@ -629,10 +868,8 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   _clearDraft() {
     this._open = false
     this._error = ''
-    this._place = null
-    this._spouse = null
     this._parentRole = undefined
-    this._family = null
+    this._resetFields()
     this._invalid = null
     this._placement = null
   }
@@ -640,9 +877,24 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   _changeKind(kind) {
     this._kind = kind
     this._draftChanged()
-    this._family = null
-    this._place = null
-    this._spouse = null
+    this._resetFields()
+  }
+
+  _onInput(event) {
+    const {name, value} = event.target
+    if (name === 'date') {
+      this._date = value
+      this._dateAsWritten = false
+    } else if (this._kind === 'birth' && name === 'surname') {
+      this._childSurname = value
+    } else if (name === 'otherSurname') {
+      this._otherSurname = value
+    }
+    this._draftChanged()
+  }
+
+  _onChange(event) {
+    if (event.target.name === 'date') this._dateChecked = true
   }
 
   _draftChanged() {
@@ -675,24 +927,37 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       return null
     }
     const source = read('source')
-    const families =
-      this._kind === 'birth'
-        ? this._families
-        : this._kind === 'correction' && this._target.startsWith('marriage.')
-        ? this._marriages
-        : []
-    const family = this._selectedFamily(families)
-    const date = read('date')
-    const place = this._place?.handle
-    const name = read('newPerson')
+    const marriage =
+      this._kind === 'correction' && this._target.startsWith('marriage.')
+    const family = marriage ? this._selectedFamily(this._marriages) : null
+    const typedDate = read('date')
+    const {status: dateStatus} = readFamilyDate(typedDate)
+    const date =
+      dateStatus === 'unreadable'
+        ? {text: typedDate, as_written: true}
+        : typedDate
+    const place = this._place?.text
+      ? {text: this._place.text}
+      : this._place?.handle
+    const newName = (given = 'given', surname = 'surname') => {
+      const name = {first_name: read(given), surname: read(surname)}
+      return name.first_name || name.surname ? name : null
+    }
+    const name = newName()
     const body = {kind: this._kind, person: this.person.handle, source}
 
+    if (
+      dateRefusals[dateStatus] &&
+      !(dateStatus === 'unreadable' && this._dateAsWritten)
+    ) {
+      if (showMissing) this._dateChecked = true
+      return missing('[name="date"]', dateRefusals[dateStatus])
+    }
     if (family) body.family = family
     if (this._kind === 'parent') {
       if (!this._parentRole)
         return missing('[data-parent-role]', 'Choose Father or Mother.')
-      if (!name)
-        return missing('[name="newPerson"]', 'Enter the parent’s name.')
+      if (!name) return missing('[name="given"]', 'Enter the parent’s name.')
       body.field = 'parent'
       body.value = {}
       body.new_person = {name, gender: this._parentRole === 'father' ? 1 : 0}
@@ -717,9 +982,23 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     } else {
       body.value = {...(date && {date}), ...(place && {place})}
       if (this._kind === 'birth') {
-        if (!family) return missing('[data-kind]', 'Choose a family.')
-        if (!name)
-          return missing('[name="newPerson"]', 'Enter the child’s name.')
+        const other = newName('otherGiven', 'otherSurname')
+        if (this._childFamily === NEW_PARENT) {
+          if (!this._newParentRole)
+            return missing('[data-other-role]', 'Choose Father or Mother.')
+          if (!other)
+            return missing(
+              '[name="otherGiven"]',
+              'Enter the other parent’s name.'
+            )
+          body.other_parent = {
+            name: other,
+            gender: this._newParentRole === 'father' ? 1 : 0,
+          }
+        } else if (this._childFamily !== ONE_PARENT) {
+          body.family = this._childFamily
+        }
+        if (!name) return missing('[name="given"]', 'Enter the child’s name.')
         body.kind = form.querySelector('[name=adopted]').checked
           ? 'adoption'
           : 'birth'
@@ -729,7 +1008,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         body.field = 'spouse'
         if (this._spouseMode === 'new') {
           if (!name)
-            return missing('[name="newPerson"]', 'Enter the spouse’s name.')
+            return missing('[name="given"]', 'Enter the spouse’s name.')
           body.new_person = {name}
         } else if (
           this._spouse?.handle &&

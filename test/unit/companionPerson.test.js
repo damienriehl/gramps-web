@@ -1,7 +1,13 @@
 import {afterEach, expect, test, vi} from 'vitest'
 
 import '../../src/views/GrampsjsViewPerson.js'
-import {appState, item, mount, reply} from './companionFixtures.js'
+import {
+  appState,
+  item,
+  mount,
+  reply,
+  stubCompanion,
+} from './companionFixtures.js'
 
 const person = {
   handle: 'P1',
@@ -54,10 +60,7 @@ async function openPerson(canEdit = false, state = personState(canEdit)) {
 test.each([false, true])(
   'shows the suggest form only without EditObject (%s)',
   async canEdit => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => reply({items: []}))
-    )
+    stubCompanion(vi.fn(() => reply({items: []})))
     const {view, root} = await openPerson(canEdit)
     expect(!!root.querySelector('grampsjs-companion-suggest')).toBe(!canEdit)
     expect(!!view.shadowRoot.querySelector('md-fab')).toBe(canEdit)
@@ -70,10 +73,7 @@ test.each([
 ])(
   'reports the person name for the header with edit permission %s',
   async (canEdit, title) => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => reply({items: [], claims: []}))
-    )
+    stubCompanion(vi.fn(() => reply({items: [], claims: []})))
     const view = mount('grampsjs-view-person', {
       active: true,
       grampsId: 'I1',
@@ -95,7 +95,7 @@ test('renders an empty Member suggestion list and looks up claims only on reques
     '/companion/api/people/P1/claims': {claims: []},
   }
   const fetch = vi.fn(url => reply(endpoints[url], endpoints[url] ? 200 : 404))
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
   try {
     const {root} = await openPerson()
@@ -152,10 +152,7 @@ test.each([false, true])(
   'keeps a focused, announced submission confirmation until dismissed (applied=%s)',
   async applied => {
     const proposal = item({state: applied ? 'applied' : 'pending', mine: true})
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(() => reply({item: proposal, applied}, 201))
-    )
+    stubCompanion(vi.fn(() => reply({item: proposal, applied}, 201)))
     const component = mount('grampsjs-companion-suggest', {person})
     await component.updateComplete
     const root = component.renderRoot
@@ -171,7 +168,7 @@ test.each([false, true])(
         expect(message()?.textContent.trim()).toBe(
           applied
             ? 'Thank you. The tree has been updated.'
-            : 'Thank you. Your suggestion was sent. The tree changes when two relatives agree, or when an admin accepts it.'
+            : 'Thank you. Your suggestion was sent. The tree changes when one other relative agrees, or when an admin accepts it.'
         )
         expect(message().getAttribute('role')).toBe('status')
         expect(root.activeElement).toBe(message())
@@ -206,7 +203,7 @@ test.each([false, true])(
         return reply({item: proposal, applied}, 201)
       return reply({items: []})
     })
-    vi.stubGlobal('fetch', fetch)
+    stubCompanion(fetch)
     const {root} = await openPerson()
     const formRoot = await openForm(root, 'death')
     submit(formRoot, {date: 'about 1992', source: '  '})
@@ -258,8 +255,7 @@ test.each([false, true])(
 
 test('reuses the instant addition key after a lost response and renews it after confirmation', async () => {
   const posts = []
-  vi.stubGlobal(
-    'fetch',
+  stubCompanion(
     vi.fn((url, options) => {
       if (url !== '/companion/api/items' || options.method !== 'POST') {
         return reply({items: []})
@@ -287,7 +283,11 @@ test('reuses the instant addition key after a lost response and renews it after 
     return {root, form}
   }
   const first = await openKeyedForm()
-  const fields = {newPerson: 'Synthetic', source: 'Synthetic register'}
+  const fields = {
+    given: 'Synthetic',
+    surname: 'Finch',
+    source: 'Synthetic register',
+  }
   submit(first.form, fields)
   await vi.waitFor(() =>
     expect(first.form.querySelector('[role=alert]')).toBeTruthy()
@@ -322,7 +322,7 @@ test('allows one-tap agree and take back using the shown revision', async () => 
     if (options.method === 'GET') return reply({items: [first]})
     return reply({item: url.endsWith('/take-back') ? first : agreed})
   })
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const {root} = await openPerson()
   const action = name =>
     root
@@ -362,10 +362,7 @@ test('labels parent and partner suggestions on the person page', async () => {
     item({id: 'parent', kind: 'parent', field: 'parent'}),
     item({id: 'partner', kind: 'partner', field: 'spouse'}),
   ]
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => reply({items}))
-  )
+  stubCompanion(vi.fn(() => reply({items})))
   const {root} = await openPerson()
   await vi.waitFor(() => {
     const labels = [...root.querySelectorAll('grampsjs-companion-overlays')]
@@ -388,10 +385,7 @@ test('names the suggested mother and all affected children before Agree on the p
     ],
     actions: ['agree'],
   })
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => reply({items: [proposal]}))
-  )
+  stubCompanion(vi.fn(() => reply({items: [proposal]})))
   const {root} = await openPerson()
   await vi.waitFor(() => {
     const row = root
@@ -413,34 +407,34 @@ test('names the suggested mother and all affected children before Agree on the p
 test.each([
   [
     'birth',
-    {newPerson: 'Lake Finch', date: 'May 2024'},
+    {given: 'Lake', surname: 'Finch', date: 'May 2024'},
     {
       kind: 'birth',
       field: 'children',
       family: 'F1',
       value: {date: 'May 2024'},
-      new_person: {name: 'Lake Finch'},
+      new_person: {name: {first_name: 'Lake', surname: 'Finch'}},
     },
   ],
   [
     'adoption',
-    {newPerson: 'Lake Finch'},
+    {given: 'Lake', surname: 'Finch'},
     {
       kind: 'adoption',
       field: 'children',
       family: 'F1',
       value: {},
-      new_person: {name: 'Lake Finch'},
+      new_person: {name: {first_name: 'Lake', surname: 'Finch'}},
     },
   ],
   [
     'new spouse',
-    {newPerson: 'Juniper Reed'},
+    {given: 'Juniper', surname: 'Reed'},
     {
       kind: 'marriage',
       field: 'spouse',
       value: {},
-      new_person: {name: 'Juniper Reed'},
+      new_person: {name: {first_name: 'Juniper', surname: 'Reed'}},
     },
   ],
   [
@@ -480,7 +474,7 @@ test.each([
         ? reply({items: []})
         : reply({item: item({mine: true}), applied: false}, 201)
     )
-    vi.stubGlobal('fetch', fetch)
+    stubCompanion(fetch)
     const {root} = await openPerson()
     const form = await openForm(
       root,
@@ -528,8 +522,7 @@ test('an editor opens the full review panel from an inline parked item', async (
     actions: ['unpark', 'accept'],
     parked: {reason: 'Awaiting a record', until: '2027-01-18'},
   })
-  vi.stubGlobal(
-    'fetch',
+  stubCompanion(
     vi.fn(url =>
       url.endsWith('/items/synthetic')
         ? reply({item: parked, context: {rows: []}, checks: []})
@@ -551,10 +544,7 @@ test('an editor opens the full review panel from an inline parked item', async (
 })
 
 test('scrolls to and focuses an announced submission error', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => reply({error: 'forbidden'}, 403))
-  )
+  stubCompanion(vi.fn(() => reply({error: 'forbidden'}, 403)))
   const component = mount('grampsjs-companion-suggest', {person})
   await component.updateComplete
   const root = component.renderRoot
@@ -584,7 +574,7 @@ test('keeps the form input available after an unsuccessful request', async () =>
       ? reply({items: []})
       : Promise.reject(new TypeError('Request timed out'))
   )
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const {root} = await openPerson()
   const form = await openForm(root, 'death')
   submit(form, {date: 'about 1992', source: 'Family register'})
@@ -621,7 +611,7 @@ test('marks every change and parent choice with an accessible check and a large 
   const {suggest, root} = await openParentForm()
   const kinds = [...root.querySelectorAll('[data-kind]')]
   expect(kinds.map(chip => chip.label)).toEqual([
-    'Birth',
+    'Add a child',
     'Death',
     'Marriage',
     'Correction',
@@ -660,11 +650,11 @@ test('marks every change and parent choice with an accessible check and a large 
 
 test('validates the parent form on Send in field order and preserves the draft', async () => {
   const fetch = vi.fn()
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const {suggest, root} = await openParentForm()
   const form = root.querySelector('form')
   const role = root.querySelector('[data-parent-role=father]')
-  const name = root.querySelector('[name=newPerson]')
+  const name = root.querySelector('[name=given]')
   const source = root.querySelector('[name=source]')
   const error = () => form.querySelector('[role=alert]')?.textContent.trim()
   expect(form.textContent).toContain('Who is the missing parent?')
@@ -694,21 +684,21 @@ test('validates the parent form on Send in field order and preserves the draft',
   expect(error()).toBe('Enter the parent’s name.')
   expect(name.error).toBe(true)
   expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
-  name.value = 'Cedar Finch'
+  name.value = 'Cedar'
   name.dispatchEvent(new Event('input', {bubbles: true}))
   form.requestSubmit()
   await suggest.updateComplete
   expect(error()).toBe('Tell us how you know.')
   expect(source.error).toBe(true)
   expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
-  expect(name.value).toBe('Cedar Finch')
+  expect(name.value).toBe('Cedar')
   expect(fetch).not.toHaveBeenCalled()
 })
 
 test('uses visible choices for the spouse and the fact to correct', async () => {
   const {suggest, root} = await openParentForm()
   for (const [kind, group, value, field] of [
-    ['marriage', 'spouseMode', 'new', 'newPerson'],
+    ['marriage', 'spouseMode', 'new', 'given'],
     ['correction', 'target', 'birth.date', 'date'],
   ]) {
     root.querySelector(`[data-kind=${kind}]`).click()
@@ -736,12 +726,16 @@ test.each([
         ? reply({kind: 'parent', source: 'ready', would_apply: false})
         : reply({item: item({kind: 'parent'}), applied: false}, 201)
     )
-    vi.stubGlobal('fetch', fetch)
+    stubCompanion(fetch)
     const {suggest, root} = await openParentForm()
     root.querySelector(`[data-parent-role=${role}]`).click()
     await suggest.updateComplete
     expect(root.querySelector('#shared-family')).toBeNull()
-    submit(root, {newPerson: ' Finch Senior ', source: ' Birth register '})
+    submit(root, {
+      given: ' Finch ',
+      surname: ' Senior ',
+      source: ' Birth register ',
+    })
     await vi.waitFor(() =>
       expect(root.querySelector('#suggestion-state')?.textContent).toContain(
         'Pending suggestion'
@@ -752,7 +746,7 @@ test.each([
       person: 'P1',
       field: 'parent',
       value: {},
-      new_person: {name: 'Finch Senior', gender},
+      new_person: {name: {first_name: 'Finch', surname: 'Senior'}, gender},
       source: 'Birth register',
     }
     expect(
@@ -800,12 +794,12 @@ test.each([
         token ? 409 : 422
       )
     })
-    vi.stubGlobal('fetch', fetch)
+    stubCompanion(fetch)
     const {suggest, root} = await openParentForm()
     root.querySelector('[data-parent-role=father]').click()
     await suggest.updateComplete
     expect(root.querySelector('#shared-family')).toBeNull()
-    submit(root, {newPerson: 'Finch Senior', source: 'Birth register'})
+    submit(root, {given: 'Finch', surname: 'Senior', source: 'Birth register'})
     await vi.waitFor(() =>
       expect(root.querySelector('#shared-family h3')?.textContent.trim()).toBe(
         'Is this also their parent?'
@@ -833,7 +827,7 @@ test.each([
     ).toBe('Cancel')
     expect(fetch).toHaveBeenCalledOnce()
     expect(root.querySelector('#shared-family').textContent).toContain('Father')
-    expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
+    expect(root.querySelector('[name=surname]').value).toBe('Senior')
     root.querySelector('#confirm-family').click()
     await vi.waitFor(() => expect(names()).toEqual(children))
     expect(root.querySelector('.placement-guidance')).toBeNull()
@@ -860,11 +854,11 @@ test('shows a specific 422 and keeps the parent draft without asking to confirm 
   const fetch = vi.fn(() =>
     reply({error: 'invalid_input', field: 'value', message}, 422)
   )
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const {suggest, root} = await openParentForm()
   root.querySelector('[data-parent-role=mother]').click()
   await suggest.updateComplete
-  submit(root, {newPerson: 'Finch Senior', source: 'Birth register'})
+  submit(root, {given: 'Finch', surname: 'Senior', source: 'Birth register'})
   await vi.waitFor(() =>
     expect(root.querySelector('[role=alert]')?.textContent).toContain(message)
   )
@@ -873,7 +867,7 @@ test('shows a specific 422 and keeps the parent draft without asking to confirm 
   root.querySelector('[data-parent-role=father]').click()
   await suggest.updateComplete
   expect(root.querySelector('[role=alert]')).toBeNull()
-  expect(root.querySelector('[name=newPerson]').value).toBe('Finch Senior')
+  expect(root.querySelector('[name=surname]').value).toBe('Senior')
   expect(fetch).toHaveBeenCalledOnce()
 })
 
@@ -891,7 +885,7 @@ test('keeps a person suggestion visible after its agreement moves it to admin re
       ? reply({items: [initial]})
       : reply({claims: []})
   )
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const {root} = await openPerson()
   const overlay = [
     ...root.querySelectorAll('grampsjs-companion-overlays'),
@@ -935,7 +929,7 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
         })
       : reply({claims: []})
   )
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const {root} = await openPerson()
   const overlay = [
     ...root.querySelectorAll('grampsjs-companion-overlays'),
@@ -995,7 +989,7 @@ test('opens an empty disagreement form without duplicate labels and shows the li
       discussion: {can_post: true},
     })
   )
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const discussion = mount('grampsjs-companion-disagreements', {
     item: item({open_disagreements: 0}),
   })
@@ -1074,7 +1068,7 @@ test.each([
       }
       return reply({claims: []})
     })
-    vi.stubGlobal('fetch', fetch)
+    stubCompanion(fetch)
     const relative = {
       ...person,
       family_list: [],
@@ -1144,8 +1138,7 @@ test('keeps a marriage disagreement draft when a refresh removes the last family
     open_disagreements: 0,
   })
   const state = personState(false)
-  vi.stubGlobal(
-    'fetch',
+  stubCompanion(
     vi.fn(url => {
       if (url.endsWith('/people/P1/items')) return reply({items: [proposal]})
       if (url.endsWith('/items/synthetic'))
@@ -1194,10 +1187,7 @@ test('keeps a marriage disagreement draft when a refresh removes the last family
 })
 
 test('keeps both suggestion entry points off the Guest person page and standalone form', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => reply({items: [], claims: []}))
-  )
+  stubCompanion(vi.fn(() => reply({items: [], claims: []})))
   const guest = {
     ...personState(false),
     permissions: {canEdit: false, canViewPrivate: false},
@@ -1223,7 +1213,7 @@ test('loads only one companion read after the person content and aborts it when 
     )
     return new Promise(() => {})
   })
-  vi.stubGlobal('fetch', fetch)
+  stubCompanion(fetch)
   const view = mount('grampsjs-view-person', {
     active: true,
     grampsId: 'I1',
@@ -1250,7 +1240,7 @@ test('keeps the person visible, offers a manual retry, and backs off repeated fa
       .mockImplementationOnce(() => reply({}, 503))
       .mockImplementationOnce(() => reply({}, 503))
       .mockImplementation(() => reply({items: []}))
-    vi.stubGlobal('fetch', fetch)
+    stubCompanion(fetch)
     const view = mount('grampsjs-view-person', {
       active: true,
       grampsId: 'I1',
@@ -1297,10 +1287,7 @@ test('asks another relative to confirm a death that one entered alone', async ()
     awaiting_confirmation: true,
     actions: ['agree'],
   }
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => reply({items: [waiting]}))
-  )
+  stubCompanion(vi.fn(() => reply({items: [waiting]})))
   const {root} = await openPerson()
   let overlays
   await vi.waitFor(() => {
