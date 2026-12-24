@@ -305,6 +305,27 @@ test('shows the new revision and current value after a 409 and requires another 
   )
 })
 
+test('says what blocks an undo', async () => {
+  const message =
+    'A later change blocks this undo. Undo it first: correction for Aster (item 12). Then undo this item.'
+  const {panel, actionRoot} = await panelWith(['reverse'], () =>
+    reply(
+      {error: 'undo_later_change', message, item: item({actions: ['reverse']})},
+      409
+    )
+  )
+  actionRoot.querySelector('[data-action=reverse]').click()
+  await vi.waitFor(() =>
+    expect(actionRoot.querySelector('.form-actions')).toBeTruthy()
+  )
+  actionRoot.querySelector('.form-actions').lastElementChild.click()
+  await vi.waitFor(() => {
+    const alert = panel.shadowRoot.querySelector('.conflict[role=alert]')
+    expect(alert?.textContent.trim()).toBe(message)
+    expect(panel.shadowRoot.activeElement).toBe(alert)
+  })
+})
+
 test('marks the subject, replacement, proposed node and adoptive connection', async () => {
   const family = mount('grampsjs-companion-family', {
     context: {

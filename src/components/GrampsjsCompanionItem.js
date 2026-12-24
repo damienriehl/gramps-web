@@ -205,12 +205,17 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _updatedItem(event) {
-    const {item, acceptConflict, votesRestarted, placementConflict} =
-      event.detail
+    const {
+      item,
+      acceptConflict,
+      votesRestarted,
+      placementConflict,
+      undoMessage,
+    } = event.detail
     if (item.id !== this.itemId) return
     this._stale =
       event.type === 'companion:item-conflict'
-        ? {acceptConflict, votesRestarted, placementConflict}
+        ? {acceptConflict, votesRestarted, placementConflict, undoMessage}
         : null
     this._detail = this._stale ? {item} : {...this._detail, item}
     if (this._stale && !placementConflict)
@@ -303,7 +308,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                   role=${this._stale?.placementConflict ? nothing : 'alert'}
                   tabindex="-1"
                 >
-                  ${this._stale?.acceptConflict
+                  ${this._stale?.undoMessage
+                    ? this._stale.undoMessage
+                    : this._stale?.acceptConflict
                     ? this._(acceptConflictMessage) +
                       (this._stale.votesRestarted
                         ? ` ${this._(votesRestartMessage)}`

@@ -841,10 +841,13 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _undoConflict(event) {
     this._updateResult(event)
-    const {revision, current} = event.detail.item
-    this._error = `${this._('Revision %s', revision)} · ${current} · ${this._(
-      'Review the current value and decide again.'
-    )}`
+    const {item, undoMessage} = event.detail
+    const {revision, current} = item
+    this._error =
+      undoMessage ||
+      `${this._('Revision %s', revision)} · ${current} · ${this._(
+        'Review the current value and decide again.'
+      )}`
     focusCompanionMessage(this, '#suggestion-error')
   }
 }

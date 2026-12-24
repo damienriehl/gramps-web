@@ -424,6 +424,11 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
           acceptConflict: stale,
           votesRestarted,
           placementConflict: Boolean(placement),
+          // the service says what blocks an undo, and what to do first
+          undoMessage:
+            ['reverse', 'undo'].includes(action) && error.code !== 'conflict'
+              ? error.message
+              : undefined,
         })
       } else if (!placement) {
         this._error = companionErrorMessage(error, this._.bind(this))

@@ -147,11 +147,12 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
   }
 
   _updateItem(event) {
-    const {item} = event.detail
+    const {item, undoMessage} = event.detail
     this._items = this._items.map(previous =>
       previous.id === item.id ? item : previous
     )
-    this._conflict = event.type === 'companion:item-conflict' ? item : null
+    this._conflict =
+      event.type === 'companion:item-conflict' ? {...item, undoMessage} : null
     if (this._conflict) focusCompanionMessage(this, '#item-conflict')
   }
 
@@ -226,8 +227,9 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
           : ''}
         ${this._conflict?.id === item.id
           ? html`<p id="item-conflict" role="alert" tabindex="-1">
-              ${this._('Revision %s', item.revision)} · ${item.current} ·
-              ${this._('Review the current value and decide again.')}
+              ${this._conflict.undoMessage ||
+              html`${this._('Revision %s', item.revision)} · ${item.current} ·
+              ${this._('Review the current value and decide again.')}`}
             </p>`
           : ''}
         <grampsjs-companion-actions
