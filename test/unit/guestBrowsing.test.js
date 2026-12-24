@@ -11,6 +11,7 @@ import '../../src/views/GrampsjsViewPerson.js'
 import '../../src/views/GrampsjsViewSettingsUser.js'
 import {Auth} from '../../src/api.js'
 import {GrampsJs} from '../../src/GrampsJs.js'
+import {guestAnchors, rememberedStart} from '../../src/companionJoin.js'
 import {isGuestPage} from '../../src/routing.js'
 import {
   isFreshResponse,
@@ -323,4 +324,54 @@ it('saves a refreshed token to its own sign-in only', () => {
   auth.saveRefreshedToken()
   expect(saved()).toBe(token(old))
   localStorage.clear()
+})
+
+it('shows a couple’s children after a tap and keeps the pick for the form', async () => {
+  const anchors = [
+    {choice_id: 'aster', name: 'Aster Finch', gramps_id: 'I1', side: 'Finch'},
+    {choice_id: 'lark', name: 'Lark Holm', gramps_id: 'I3', side: 'Holm'},
+  ]
+  const branches = [
+    {
+      choice_id: 'cora',
+      name: 'Cora Finch',
+      gramps_id: 'I4',
+      parents: ['aster'],
+    },
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({anchors, branches}))
+  )
+  const home = mount('grampsjs-guest-home', {appState: guest})
+  const root = home.renderRoot
+  await vi.waitFor(() => expect(root.textContent).toContain('Lark Holm'))
+  expect(
+    [...root.querySelectorAll('h4')].map(node => node.textContent)
+  ).toEqual(['Finch', 'Holm'])
+  const [aster, lark] = root.querySelectorAll('md-filled-tonal-button')
+  expect(lark.href).toBe('/person/I3')
+  aster.click()
+  await home.updateComplete
+  const children = () => [
+    ...root.querySelectorAll('.children md-filled-tonal-button'),
+  ]
+  expect(children().map(({href, textContent}) => [href, textContent])).toEqual([
+    ['/person/I4', 'Cora Finch'],
+    ['/person/I1', 'Another child'],
+    ['/person/I1', "I'm not sure"],
+  ])
+  children()[1].addEventListener('click', event => event.preventDefault())
+  children()[1].click()
+  const kept = guestAnchors({anchors, branches})
+  expect(rememberedStart(guest.auth, kept)).toEqual({
+    choice: 'aster',
+    branch: 'other',
+  })
+  // A card that is gone leaves no pick behind.
+  expect(rememberedStart(guest.auth, kept.slice(1))).toBeNull()
+  aster.click()
+  await home.updateComplete
+  expect(children()).toEqual([])
+  sessionStorage.clear()
 })

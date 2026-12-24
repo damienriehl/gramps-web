@@ -1,6 +1,10 @@
 import {afterEach, expect, it, vi} from 'vitest'
 import {GrampsJs} from '../../src/GrampsJs.js'
-import {reviewerGuestClaim} from '../../src/companionJoin.js'
+import {
+  anchorsBySide,
+  guestAnchors,
+  reviewerGuestClaim,
+} from '../../src/companionJoin.js'
 import {appState, mount, reply} from './companionFixtures.js'
 
 const anchor = {
@@ -35,6 +39,7 @@ const body = (fetch, index) => JSON.parse(fetch.mock.calls[index][1].body)
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.clear()
+  sessionStorage.clear()
   vi.unstubAllGlobals()
   window.history.replaceState(null, '', '/')
 })
@@ -553,10 +558,13 @@ it('shows the verified email on both sign-up cards, and nothing when it is missi
 it('warns about another invitation and confirms only after a second choice', async () => {
   const warning =
     'This person already has an invitation sent to a different email address.'
-  const fetch = vi.fn((url, {body: sent} = {}) =>
+  const decide = vi.fn((url, {body: sent} = {}) =>
     JSON.parse(sent).override_invitation
       ? reply({...status, version: 2, state: 'confirmed'})
       : reply({error: 'person_invited', message: 'private detail'}, 409)
+  )
+  const fetch = vi.fn((url, options) =>
+    url.endsWith('/suggestions') ? reply({}, 503) : decide(url, options)
   )
   vi.stubGlobal('fetch', fetch)
   const view = mount('grampsjs-companion-guest-claim', {
@@ -591,7 +599,7 @@ it('warns about another invitation and confirms only after a second choice', asy
   await shown(view, warning)
   confirm().click()
   await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce())
-  expect(fetch.mock.calls.map((_, index) => body(fetch, index))).toEqual([
+  expect(decide.mock.calls.map((_, index) => body(decide, index))).toEqual([
     {version: 1, user_id: card.user_id, person: 'person-one'},
     {version: 1, user_id: card.user_id, person: 'person-two'},
     {
@@ -616,4 +624,249 @@ it('says when an account had been turned on outside the queue', async () => {
   view.renderRoot.querySelector('#reject').click()
   await shown(view, 'This account was turned on outside the queue.')
   await shown(view, 'Refresh')
+})
+
+const couple = {
+  anchors: [
+    {choice_id: 'aster', name: 'Aster Finch', gramps_id: 'I1', side: 'Finch'},
+    {choice_id: 'wren', name: 'Wren Finch', gramps_id: 'I2', side: 'Finch'},
+    {choice_id: 'lark', name: 'Lark Holm', gramps_id: 'I3'},
+  ],
+  branches: [
+    {
+      choice_id: 'cora',
+      name: 'Cora Finch',
+      gramps_id: 'I4',
+      parents: ['aster', 'wren'],
+    },
+  ],
+}
+const question = "Which of their children is your family's branch?"
+const cards = root =>
+  [...root.querySelectorAll('[name=branch]')].map(({value}) => value)
+
+it('groups ancestors by side and gives both parents the same children', () => {
+  const anchors = guestAnchors({
+    ...couple,
+    branches: [
+      ...couple.branches,
+      {choice_id: 'orphan', name: 'Nobody', parents: ['gone']},
+      {choice_id: 'cora', name: 'Twice', parents: ['lark']},
+      {choice_id: 'bare', name: 'Bare'},
+    ],
+  })
+  expect(anchors.map(({branches}) => branches.map(({name}) => name))).toEqual([
+    ['Cora Finch'],
+    ['Cora Finch'],
+    [],
+  ])
+  const sides = () => anchorsBySide(anchors).map(({side}) => side)
+  expect(sides()).toEqual(['Finch', 'Other ancestors'])
+  // An older server sends neither sides nor children.
+  const old = guestAnchors({anchors: [anchor]})
+  expect(old[0].branches).toEqual([])
+  expect(anchorsBySide(old).map(({side}) => side)).toEqual([''])
+  const many = Array.from({length: 50}, (_, index) => ({
+    choice_id: `n${index}`,
+    name: `Finch ${index}`,
+  }))
+  expect(guestAnchors({anchors: many})).toHaveLength(40)
+})
+
+it.each([
+  ['cora', {choice_id: 'cora'}],
+  ['other', {choice_id: 'wren', branch: 'other'}],
+  ['unsure', {choice_id: 'wren', branch: 'unsure'}],
+  [null, {choice_id: 'wren'}],
+])('sends the branch answer %s in two taps', async (pick, answer) => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/anchors') ? reply(couple) : reply(status, 201)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-guest-identity', {appState: guest})
+  await shown(view, 'Wren Finch')
+  const root = view.renderRoot
+  expect(root.textContent).not.toContain(question)
+  root.querySelector('[name=choice][value=wren]').click()
+  await shown(view, question)
+  expect(cards(root)).toEqual(['cora', 'other', 'unsure'])
+  expect(root.querySelector('label[for=note]').textContent).toBe(
+    "Your parents' names (optional)"
+  )
+  if (pick) root.querySelector(`[name=branch][value=${pick}]`).click()
+  root.querySelector('form').elements.name.value = 'Rowan Finch'
+  await view.updateComplete
+  root.querySelector('form').requestSubmit()
+  await shown(view, 'Change my answer')
+  expect(body(fetch, 1)).toEqual({
+    name: 'Rowan Finch',
+    ...answer,
+    use_intro: false,
+  })
+  // The same picks are there when the answer is changed.
+  root.querySelector('#change').click()
+  await shown(view, question)
+  expect(root.querySelector('[name=choice]:checked').value).toBe('wren')
+  expect(root.querySelector('[name=branch]:checked')?.value).toBe(
+    pick ?? undefined
+  )
+})
+
+it('drops the branch with its ancestor and asks nothing about one without children', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/anchors') ? reply(couple) : reply(status, 201)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-guest-identity', {appState: guest})
+  await shown(view, 'Wren Finch')
+  const root = view.renderRoot
+  root.querySelector('[value=wren]').click()
+  await shown(view, question)
+  root.querySelector('[value=other]').click()
+  root.querySelector('[value=lark]').click()
+  await view.updateComplete
+  expect(root.textContent).not.toContain(question)
+  root.querySelector('form').elements.name.value = 'Rowan Finch'
+  root.querySelector('form').requestSubmit()
+  await shown(view, 'Change my answer')
+  expect(body(fetch, 1)).toMatchObject({choice_id: 'lark'})
+  expect(body(fetch, 1)).not.toHaveProperty('branch')
+})
+
+const person = (handle, name, extra) => ({
+  handle,
+  name,
+  years: '1950–',
+  gramps_id: `I-${handle}`,
+  parents: ['Aster Finch', 'Wren Finch'],
+  ...extra,
+})
+const suggestions = {
+  suggestions: [
+    {person: person('listed', 'Rowan Finch'), reasons: ['name']},
+    {
+      person: person('second', 'Rowena Finch'),
+      reasons: ['similar_name', 'branch', 'made-up'],
+    },
+    {person: {name: 'No handle'}, reasons: []},
+  ],
+  relatives: [
+    {person: person('aster', 'Aster Finch'), relation: 'child'},
+    {person: person('wren', 'Wren Finch'), relation: 'spouse'},
+    {person: person('lark', 'Lark Finch'), relation: null},
+  ],
+}
+
+function reviewCard(claim, answer = () => reply(suggestions)) {
+  const fetch = vi.fn((url, options) =>
+    url.includes('/suggestions')
+      ? answer(url)
+      : reply({...status, version: 2, state: 'confirmed', options})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-companion-guest-claim', {
+    appState: reviewer,
+    claim: reviewerGuestClaim({...card, ...claim}),
+  })
+  return {fetch, view, root: view.renderRoot}
+}
+
+it('puts the expected person first and confirms after one click', async () => {
+  const {fetch, view, root} = reviewCard({
+    expected: {
+      person: person('listed', 'Rowan Finch'),
+      branch: 'Aster’s branch',
+      taken: false,
+    },
+  })
+  await shown(view, 'Rowena Finch')
+  const rows = [...root.querySelectorAll('.match')]
+  expect(rows).toHaveLength(2)
+  expect(rows[0].textContent).toContain('Expected: matches your list')
+  expect(rows[0].textContent).toContain('Aster’s branch')
+  expect(rows[1].textContent).toContain('Child of Aster Finch and Wren Finch')
+  expect(rows[1].querySelector('.reasons').textContent).toBe(
+    'Similar name · In the chosen branch'
+  )
+  // Nothing is picked for the reviewer.
+  expect(root.querySelector('[name=match]:checked')).toBeNull()
+  expect(root.querySelector('#confirm').disabled).toBe(true)
+  rows[0].querySelector('input').click()
+  await view.updateComplete
+  root.querySelector('#confirm').click()
+  await vi.waitFor(() =>
+    expect(body(fetch, fetch.mock.calls.length - 1).person).toBe('listed')
+  )
+})
+
+it('offers no choice of an expected person who already has an account', async () => {
+  const {view, root} = reviewCard({
+    expected: {person: person('listed', 'Rowan Finch'), taken: true},
+  })
+  await shown(view, 'This person already has an account.')
+  expect(root.querySelector('[value=listed]').disabled).toBe(true)
+})
+
+it('leads to a relative for somebody new, and looks again on request', async () => {
+  const {fetch, view, root} = reviewCard()
+  await shown(view, 'Not in the tree yet?')
+  const links = [...root.querySelectorAll('.add a')]
+  expect(
+    links.map(link => [link.getAttribute('href'), link.textContent])
+  ).toEqual([
+    ['/person/I-aster', 'Add as a child of Aster Finch 1950–'],
+    ['/person/I-wren', 'Add as the spouse of Wren Finch 1950–'],
+    ['/person/I-lark', 'View Lark Finch 1950–'],
+  ])
+  root.querySelector('#look-again').click()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  expect(fetch.mock.calls[1][0]).toMatch(/suggestions\?refresh=1$/)
+})
+
+it('keeps the search when no suggestion loads', async () => {
+  let fails = true
+  const {view, root} = reviewCard({}, () =>
+    fails ? reply({message: 'private'}, 503) : reply({suggestions: []})
+  )
+  await shown(view, 'Suggestions could not be loaded.')
+  expect(root.querySelector('grampsjs-form-select-object')).toBeTruthy()
+  expect(root.textContent).not.toContain('private')
+  fails = false
+  root.querySelector('md-text-button').click()
+  await shown(view, 'No likely match in the tree.')
+})
+
+it.each([
+  [{branch: 'other'}, 'Another child of Cora Finch'],
+  [{branch: 'unsure'}, 'Not sure which child of Cora Finch'],
+  [{}, 'Cora Finch, child of Aster Finch and Wren Finch'],
+])('tells the reviewer where the newcomer starts: %s', async (claim, line) => {
+  const {view, root} = reviewCard({
+    ...claim,
+    anchor: {
+      name: 'Cora Finch',
+      parents: claim.branch ? [] : ['Aster Finch', 'Wren Finch'],
+    },
+  })
+  await view.updateComplete
+  expect(root.querySelector('#start').textContent).toBe(line)
+})
+
+it('asks for the name again only when the server has none', async () => {
+  const fetch = vi.fn(url =>
+    url.endsWith('/anchors') ? reply(couple) : reply(status, 201)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-guest-identity', {
+    appState: {
+      ...guest,
+      identity: {...guest.identity, guest_claim: {...status, state: 'draft'}},
+    },
+  })
+  await shown(view, 'Leave this empty to keep the name you gave us.')
+  await shown(view, 'Lark Holm')
+  view.renderRoot.querySelector('[value=lark]').click()
+  view.renderRoot.querySelector('form').requestSubmit()
+  await shown(view, 'Change my answer')
+  expect(body(fetch, 1)).toEqual({choice_id: 'lark', use_intro: false})
 })
