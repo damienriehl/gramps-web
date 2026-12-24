@@ -10,8 +10,9 @@ class GrampsjsLightbox extends LitElement {
       css`
         :host {
           --grampsjs-lightbox-toolbar-height: 70px;
+          /* dvh, as Safari's toolbar covers the lower end of 100vh */
           --grampsjs-img-max-height: calc(
-            100vh - var(--grampsjs-lightbox-toolbar-height)
+            100dvh - var(--grampsjs-lightbox-toolbar-height)
           );
         }
 
@@ -21,7 +22,7 @@ class GrampsjsLightbox extends LitElement {
           left: 0;
           top: 0;
           right: 0;
-          min-height: 100vh;
+          min-height: 100dvh;
           width: 100vw;
           z-index: 10000;
           overflow: hidden;
@@ -44,7 +45,7 @@ class GrampsjsLightbox extends LitElement {
           position: absolute;
           box-sizing: border-box;
           width: 100%;
-          top: calc(100vh - var(--grampsjs-lightbox-toolbar-height));
+          top: calc(100dvh - var(--grampsjs-lightbox-toolbar-height));
           left: 0;
           background-color: var(--md-sys-color-surface);
           color: var(--md-sys-color-on-surface);
@@ -107,7 +108,7 @@ class GrampsjsLightbox extends LitElement {
 
         .arrow {
           position: fixed;
-          top: calc(50vh - 45px);
+          top: calc(50dvh - 45px);
         }
 
         .arrow-left {

@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <!-- The server puts the site's name in place of "Family tree" (its SITE_NAME
        setting) and the full address before the picture's. -->
   <meta name="description" content="A private site for our family. Sign in to see the tree, photos, and stories.">
@@ -38,6 +38,23 @@
   <gramps-js></gramps-js>
 
   <script type="module" src="./src/gramps-js.js"></script>
+  <!-- An old browser cannot read the module above and would show a blank page.
+       iOS 16.4 brought the last syntax it needs, regular expressions with
+       lookbehind among them. This script must run in any browser. -->
+  <script>
+    window.addEventListener('load', function () {
+      try {
+        new RegExp('(?<!a)b')
+      } catch (error) {
+        var note = document.createElement('p')
+        note.id = 'old-browser'
+        note.setAttribute('role', 'alert')
+        note.style.cssText = 'margin:0;padding:24px;font:18px/1.5 sans-serif'
+        note.textContent = 'This device needs an update to show the family tree. On an iPhone or iPad, open Settings, General, Software Update and install iOS 16.4 or later. If no update is offered, open your link on a newer phone or a computer.'
+        document.body.insertBefore(note, document.body.firstChild)
+      }
+    })
+  </script>
 </body>
 
 </html>
