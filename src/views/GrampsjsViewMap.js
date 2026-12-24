@@ -1176,12 +1176,25 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     return 'data' in result ? result.data : []
   }
 
+  // Before the first fit, the zoom level says nothing about the whole world, so
+  // it takes in the stories with the tag.
+  get _storyPlacesToFit() {
+    const isWorld = !this._personFilter && this._activeGroup?.kind === GROUP_ALL
+    if (this._stories || !isWorld) return this._storyPlaces
+    return this._storyPlaces.filter(({handle}) =>
+      [...this._storyHandlesByPlace.get(handle)].some(story =>
+        this._highlights.has(story)
+      )
+    )
+  }
+
   _fitShownPlaces() {
     if (
       !this._fitPending ||
       this._shownEventHandles === undefined ||
       this._placesRequest ||
       this._eventsRequest ||
+      this._highlightsRequest ||
       !this._mapEl?._map ||
       this._isMapHidden
     ) {
@@ -1189,7 +1202,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
     const places = [
       ...this._filteredPlaces.filter(place => this._hasCoords(place)),
-      ...(this._stories ? this._storyPlaces : []),
+      ...this._storyPlacesToFit,
     ]
     // An empty map stays where it is until other filters bring places back.
     if (places.length === 0) return
@@ -1760,15 +1773,20 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   // Only the stories need their tags, so one more request reads those.
   async _fetchHighlights(stories) {
+    this._highlightsRequest = null
     if (!stories.length) return
+    const request = {}
+    this._highlightsRequest = request
     const handles = stories.map(({handle}) => handle).join(',')
     const {data} = await this.appState.apiGet(
       `/api/events/?handles=${handles}&extend=tag_list`
     )
-    if (!Array.isArray(data)) return
+    if (request !== this._highlightsRequest) return
+    this._highlightsRequest = null
     this._highlights = new Set(
-      data.filter(isHighlight).map(({handle}) => handle)
+      (data ?? []).filter(isHighlight).map(({handle}) => handle)
     )
+    this._fitShownPlaces()
   }
 
   _getMinYear() {
