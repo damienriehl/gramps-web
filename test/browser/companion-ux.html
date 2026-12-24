@@ -238,7 +238,8 @@
           const fieldStyle = getComputedStyle(form.elements[field])
           assertContrast(fieldStyle.color, fieldStyle.backgroundColor)
         }
-        form.elements.name.value = 'Morgan Finch'
+        form.elements.name.value = 'Morgan'
+        form.elements.last_name.value = 'Finch'
         form.requestSubmit()
         await view.updateComplete
         const sentence = root.querySelector('#relationship-confirmation')
@@ -260,7 +261,8 @@
           'Back did not leave confirmation'
         )
         assert(
-          form.elements.name.value === 'Morgan Finch',
+          form.elements.name.value === 'Morgan' &&
+            form.elements.last_name.value === 'Finch',
           'Back dropped the draft'
         )
         await back(view)

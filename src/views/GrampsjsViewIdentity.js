@@ -15,6 +15,7 @@ import {introductionRelationships} from '../companionIntroduction.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionStepHistory} from '../companionStepHistory.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
+import {joinNames, renderOwnName, splitNames} from '../nameFields.js'
 import {fireEvent, objectDescription} from '../util.js'
 import '../components/GrampsjsFormSelectObject.js'
 import '../components/GrampsjsGuestIdentity.js'
@@ -125,7 +126,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
       _draft: {state: true},
       _relative: {state: true},
       _relation: {state: true},
-      _name: {state: true},
+      _names: {state: true},
       _note: {state: true},
       _birthYear: {state: true},
       _introduction: {state: true},
@@ -474,22 +475,12 @@ class GrampsjsViewIdentity extends GrampsjsView {
           `
         )}
       </fieldset>
-      <div class="field">
-        <label for="name">${this._('Your name')}</label>
-        <input
-          id="name"
-          name="name"
-          autocomplete="name"
-          required
-          maxlength="400"
-          .value=${this._name ?? ''}
-          @input=${event => {
-            this._name = event.target.value
-          }}
-          aria-invalid=${this._invalidInput === '#name'}
-          ?disabled=${this._busy}
-        />
-      </div>
+      ${renderOwnName(this._.bind(this), {
+        id: 'name',
+        names: this._names,
+        disabled: this._busy,
+        invalid: this._invalidInput === '#name',
+      })}
       <div class="field">
         <label for="born">${this._('Birth year (optional)')}</label>
         <input
@@ -566,17 +557,13 @@ class GrampsjsViewIdentity extends GrampsjsView {
 
   async _startIntroduction() {
     this._history.push('write-in')
-    if (this._name !== undefined) return
+    if (this._names) return
     const {auth, apiGet} = this.appState
     try {
       const profile = await apiGet?.('/api/users/-/', {background: true})
-      if (
-        this.isConnected &&
-        auth === this.appState.auth &&
-        this._name === undefined
-      ) {
+      if (this.isConnected && auth === this.appState.auth && !this._names) {
         const name = profile?.data?.full_name?.trim() ?? ''
-        this._name = [...name].slice(0, 200).join('')
+        this._names = splitNames([...name].slice(0, 200).join(''))
       }
     } catch {
       // The relative can enter their name if the profile is unavailable.
@@ -612,11 +599,12 @@ class GrampsjsViewIdentity extends GrampsjsView {
       this._showMissing('relation', 'Choose your relationship')
       return
     }
-    const name = form.elements.name.value.trim()
+    const names = [form.elements.name.value, form.elements.last_name.value]
+    const name = joinNames(...names)
     const note = form.elements.note.value.trim()
     const {born} = form.elements
-    if (!name) {
-      this._showMissing('#name', 'Enter your name.')
+    if (!names.every(part => part.trim())) {
+      this._showMissing('#name', 'Enter your first and last name.')
       return
     }
     if ([...name].length > 200) {
@@ -634,7 +622,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
       this._showMissing('#note', 'Enter a note of 1,000 characters or fewer.')
       return
     }
-    this._name = form.elements.name.value
+    this._names = names
     this._birthYear = born.value
     this._note = form.elements.note.value
     this._relation = selected

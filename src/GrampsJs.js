@@ -1143,8 +1143,8 @@ export class GrampsJs extends LitElement {
     })
     this._loadTreeConfig()
     this.appState.loadActiveTasks()
-    // The history endpoints require ViewPrivate.
-    if (this.appState.permissions.canViewPrivate) {
+    // Only the people who look after the tree may read its history.
+    if (this.appState.permissions.canEdit) {
       this._historyPoller.start()
     }
   }
@@ -1986,8 +1986,8 @@ export class GrampsJs extends LitElement {
     this._role = role
     if (!changed) return
     clearMediaCaches()
-    if (guest) this._historyPoller.stop()
-    else this._historyPoller.start()
+    if (this.appState.permissions.canEdit) this._historyPoller.start()
+    else this._historyPoller.stop()
     fireEvent(window, 'db:changed')
     this._loadIdentity(true)
   }

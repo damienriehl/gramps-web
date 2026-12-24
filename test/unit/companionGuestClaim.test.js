@@ -135,10 +135,11 @@ it.each(['ancestor', 'write-in'])(
       empty ? 'Write how you fit in instead.' : 'Choose a deceased ancestor'
     )
     const form = view.renderRoot.querySelector('form')
-    const {name, note, use_intro: useIntro} = form.elements
+    const {name, last_name: lastName, note, use_intro: useIntro} = form.elements
     // A draft has no answer to keep.
     expect(useIntro).toBeUndefined()
-    name.value = 'Rowan Finch'
+    name.value = 'Rowan'
+    lastName.value = 'Finch'
     if (kind === 'ancestor') form.querySelector('[name=choice]').click()
     if (empty) note.value = 'A synthetic relative'
     form.requestSubmit()
@@ -182,11 +183,13 @@ it.each([true, false])(
     await shown(view, anchor.name)
     const {
       name,
+      last_name: lastName,
       note,
       use_intro: useIntro,
     } = view.renderRoot.querySelector('form').elements
     expect([useIntro.checked, note.disabled]).toEqual([true, true])
-    name.value = 'Rowan Finch'
+    name.value = 'Rowan'
+    lastName.value = 'Finch'
     view.renderRoot.querySelector('[name=choice]').click()
     if (!keep) {
       useIntro.checked = false
@@ -199,7 +202,7 @@ it.each([true, false])(
       identity: {...identity, guest_claim: {...status}},
     }
     await view.updateComplete
-    expect(name.value).toBe('Rowan Finch')
+    expect(name.value).toBe('Rowan')
     view.renderRoot.querySelector('form').requestSubmit()
     await shown(view, "We'll email you.")
     expect(body(fetch, 1)).toEqual({
@@ -255,8 +258,9 @@ it('keeps write-in available during anchor failure and validates the claim', asy
   await shown(view, 'Service unavailable. Try later.')
   const form = view.renderRoot.querySelector('form')
   form.requestSubmit()
-  await shown(view, 'Enter your name (up to 100 characters).')
-  form.elements.name.value = 'Rowan Finch'
+  await shown(view, 'Enter your first and last name.')
+  form.elements.name.value = 'Rowan'
+  form.elements.last_name.value = 'Finch'
   form.elements.note.value = '🌳'.repeat(501)
   form.requestSubmit()
   await shown(view, 'Use 500 characters or fewer.')
@@ -698,7 +702,8 @@ it.each([
     "Your parents' names (optional)"
   )
   if (pick) root.querySelector(`[name=branch][value=${pick}]`).click()
-  root.querySelector('form').elements.name.value = 'Rowan Finch'
+  root.querySelector('form').elements.name.value = 'Rowan'
+  root.querySelector('form').elements.last_name.value = 'Finch'
   await view.updateComplete
   root.querySelector('form').requestSubmit()
   await shown(view, 'Change my answer')
@@ -730,7 +735,8 @@ it('drops the branch with its ancestor and asks nothing about one without childr
   root.querySelector('[value=lark]').click()
   await view.updateComplete
   expect(root.textContent).not.toContain(question)
-  root.querySelector('form').elements.name.value = 'Rowan Finch'
+  root.querySelector('form').elements.name.value = 'Rowan'
+  root.querySelector('form').elements.last_name.value = 'Finch'
   root.querySelector('form').requestSubmit()
   await shown(view, 'Change my answer')
   expect(body(fetch, 1)).toMatchObject({choice_id: 'lark'})
@@ -867,7 +873,7 @@ it('asks for the name again only when the server has none', async () => {
       identity: {...guest.identity, guest_claim: {...status, state: 'draft'}},
     },
   })
-  await shown(view, 'Leave this empty to keep the name you gave us.')
+  await shown(view, 'Leave both empty to keep the name you gave us.')
   await shown(view, 'Lark Holm')
   view.renderRoot.querySelector('[value=lark]').click()
   view.renderRoot.querySelector('form').requestSubmit()

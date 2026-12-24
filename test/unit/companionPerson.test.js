@@ -1240,7 +1240,10 @@ test('keeps the person visible, offers a manual retry, and backs off repeated fa
       .mockImplementationOnce(() => reply({}, 503))
       .mockImplementationOnce(() => reply({}, 503))
       .mockImplementation(() => reply({items: []}))
-    stubCompanion(fetch)
+    // the later look for claims is not part of this
+    vi.stubGlobal('fetch', (url, options) =>
+      url.endsWith('/claims') ? reply({claims: []}) : fetch(url, options)
+    )
     const view = mount('grampsjs-view-person', {
       active: true,
       grampsId: 'I1',

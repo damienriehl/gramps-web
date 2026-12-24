@@ -22,6 +22,7 @@ import {
 } from '../companionJoin.js'
 import {companionStyles} from '../companionDisplay.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
+import {joinNames, renderOwnName} from '../nameFields.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsIcon.js'
@@ -384,19 +385,16 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       >
         <div class="fields">
           <div class="field">
-            <label for="name">${this._('Your name')}</label>
-            <input
-              id="name"
-              name="name"
-              ?required=${!this._keepsName}
-              autocomplete="name"
-              ?disabled=${this._busy}
-              aria-invalid=${!!this._invalid.name}
-              aria-describedby="name-hint name-error"
-            />
+            ${renderOwnName(this._.bind(this), {
+              id: 'name',
+              disabled: this._busy,
+              invalid: this._invalid.name,
+              hint: 'name-hint name-error',
+              required: !this._keepsName,
+            })}
             ${this._keepsName
               ? html`<p class="hint" id="name-hint">
-                  ${this._('Leave this empty to keep the name you gave us.')}
+                  ${this._('Leave both empty to keep the name you gave us.')}
                 </p>`
               : nothing}
             ${this._fieldError('name')}
@@ -568,13 +566,17 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
     if (this._busy || this._stale || !this._canSubmit()) return
     this._error = ''
     const fields = event.currentTarget.elements
-    const name = fields.name.value.trim()
+    const names = [fields.name.value, fields.last_name.value]
+    const name = joinNames(...names)
     const {_choice: choice, _branch: branch} = this
     const useIntro = fields.use_intro?.checked ?? false
     const note = useIntro ? '' : fields.note.value
     const invalid = {}
-    if (!validJoinName(name) && (name || !this._keepsName))
-      invalid.name = 'Enter your name (up to 100 characters).'
+    if (
+      (name || !this._keepsName) &&
+      (!names.every(part => part.trim()) || !validJoinName(name))
+    )
+      invalid.name = 'Enter your first and last name.'
     if (!validJoinText(note)) invalid.note = 'Use 500 characters or fewer.'
     this._invalid = invalid
     if (Object.keys(invalid).length) {

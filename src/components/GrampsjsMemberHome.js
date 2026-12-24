@@ -262,7 +262,8 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _load() {
-    this._loadName().then(user => this._loadNews(user))
+    this._loadName()
+    this._loadNews()
     if (this._branchOf) this._loadBranch(this._branchOf)
   }
 
@@ -310,8 +311,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   }
 
   // A day of research fills many pages of the history but is a few lines of news
-  async _loadNews(user) {
-    const own = {id: this.appState.auth?.claims?.sub, name: user?.name}
+  async _loadNews() {
     const accounts = parseNewsAccounts(
       this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS]
     )
@@ -321,12 +321,12 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       // each page tells whether the next is needed
       // eslint-disable-next-line no-await-in-loop
       const more = await this._get(
-        `/api/transactions/history/?page=${page}&pagesize=${HISTORY_PAGE}&sort=-id`
+        `/api/news/?page=${page}&pagesize=${HISTORY_PAGE}`
       )
       if (!more) break
       transactions.push(...more)
       const complete = more.length < HISTORY_PAGE
-      news = treeNews(transactions, own, {accounts, complete})
+      news = treeNews(transactions, {accounts, complete})
       if (complete) break
       if (news.filter(({partial}) => !partial).length > NEWS_SHOWN) break
     }

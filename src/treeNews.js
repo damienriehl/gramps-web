@@ -1,7 +1,6 @@
-// Plain sentences about the latest changes to the tree, from its transaction
-// history. They say who and what kind of change, and name the person whose page
-// changed. The history also holds record numbers, source text and what relatives
-// answered; none of that comes along.
+// Plain sentences about the latest changes to the tree. They say who and what
+// kind of change, and name the person whose page changed. The server's news hold
+// nothing of what a record says or said.
 
 const ADDED = 0
 const DELETED = 2
@@ -29,31 +28,22 @@ export function parseNewsAccounts(setting) {
 
 const BULK = 20
 
-// Changes made for relatives, by the service that applies their suggestions
-const isApplied = description => /^ft-/.test(description ?? '')
-
-// `own` is the reader, as {id, name}. The server names the user of a transaction
-// by their ID or, in older versions, by their user name.
+// Who made a change, as the news name them
 export function newsAuthor(
-  transaction,
-  own = {},
+  {applied, own, user, changes},
   accounts = parseNewsAccounts()
 ) {
-  const {user} = transaction.connection ?? {}
-  if (isApplied(transaction.description)) return {}
+  // made for a relative, by the service that applies their suggestions
+  if (applied) return {}
   // an import from the command line has no user
-  if (!user && transaction.changes?.length >= BULK) {
+  if (!user && changes?.length >= BULK) {
     return {research: DEFAULT_NEWS_ACCOUNT_NAME}
   }
   const account = user?.name?.toLowerCase()
   if (accounts.has(account)) {
     return {research: accounts.get(account) || DEFAULT_NEWS_ACCOUNT_NAME}
   }
-  const isOwn =
-    user?.id != null
-      ? String(user.id) === String(own.id)
-      : !!user?.name && user.name === own.name
-  if (isOwn) return {own: true}
+  if (own) return {own: true}
   const name = user?.full_name?.trim()
   // a user name in place of a name says nothing to relatives
   return {name: name && name !== user.name ? name : undefined}
@@ -133,11 +123,7 @@ const dayOf = ({timestamp}) => new Date(timestamp * 1000).toDateString()
 // The news in the order of the history, newest first: what one author did of one
 // kind on one day is one piece of news. The history is read in pages; without
 // `complete`, there may be more of its oldest day than the counts say.
-export function treeNews(
-  transactions = [],
-  own = {},
-  {accounts, complete = true} = {}
-) {
+export function treeNews(transactions = [], {accounts, complete = true} = {}) {
   const groups = new Map()
   // people who are gone again, and those that an author added on a day
   const removed = new Set()
@@ -148,7 +134,7 @@ export function treeNews(
       transaction,
       what: newsKind(transaction.changes),
       day: dayOf(transaction),
-      author: newsAuthor(transaction, own, accounts),
+      author: newsAuthor(transaction, accounts),
     }))
     .filter(({what}) => what)
   for (const {what, day, author} of read) {

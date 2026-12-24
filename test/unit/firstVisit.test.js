@@ -236,7 +236,8 @@ it('reads back the relationship before sending a plain introduction', async () =
     'Other relative',
   ])
   form.querySelector('[value=mother]').click()
-  form.elements.name.value = 'Morgan Rowan'
+  form.elements.name.value = 'Morgan'
+  form.elements.last_name.value = 'Rowan'
   form.requestSubmit()
   await view.updateComplete
   expect(fetch).not.toHaveBeenCalled()

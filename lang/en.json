@@ -1,5 +1,4 @@
 {
-  "Leave this empty to keep the name you gave us.": "Leave this empty to keep the name you gave us.",
   "Other ancestors": "Other ancestors",
   "Ancestors": "Ancestors",
   "Another child": "Another child",
@@ -53,7 +52,6 @@
   "Email": "Email",
   "Only reviewers can read your answer.": "Only reviewers can read your answer.",
   "Email me a link": "Email me a link",
-  "Enter your name (up to 100 characters).": "Enter your name (up to 100 characters).",
   "Enter a valid email address.": "Enter a valid email address.",
   "Requesting a link…": "Requesting a link…",
   "Check your email.": "Check your email.",
@@ -174,7 +172,6 @@
   "Enter the child’s name.": "Enter the child’s name.",
   "Enter the spouse’s name.": "Enter the spouse’s name.",
   "Choose a spouse.": "Choose a spouse.",
-  "Enter your name.": "Enter your name.",
   "Enter a valid birth year.": "Enter a valid birth year.",
   "Disagreements (%s)": "Disagreements (%s)",
   "This comment does not stop the change. An admin will see it.": "This comment does not stop the change. An admin will see it.",
@@ -864,7 +861,6 @@
   "Connect yourself to a relative": "Connect yourself to a relative",
   "Choose a relative in the tree": "Choose a relative in the tree",
   "Choose your relationship": "Choose your relationship",
-  "Your name": "Your name",
   "Birth year (optional)": "Birth year (optional)",
   "Could not submit your match. Try again.": "Could not submit your match. Try again.",
   "Widow": "Widow",
@@ -1101,5 +1097,9 @@
   "Who shared this with them (unverified)": "Who shared this with them (unverified)",
   "Who shared this with you?": "Who shared this with you?",
   "You've been looking at a lot of pages. Please take a short break.": "You've been looking at a lot of pages. Please take a short break.",
-  "You've been looking at a lot of pages today. Please come back in a few hours.": "You've been looking at a lot of pages today. Please come back in a few hours."
+  "You've been looking at a lot of pages today. Please come back in a few hours.": "You've been looking at a lot of pages today. Please come back in a few hours.",
+  "Your first name": "Your first name",
+  "Your last name": "Your last name",
+  "Enter your first and last name.": "Enter your first and last name.",
+  "Leave both empty to keep the name you gave us.": "Leave both empty to keep the name you gave us."
 }

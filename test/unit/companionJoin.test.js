@@ -58,8 +58,12 @@ function open(mode, options = {}) {
   return {view, link, fetch}
 }
 
-function fill(form, fields) {
-  Object.entries(fields).forEach(([key, value]) => {
+function fill(form, {display_name: name, ...fields}) {
+  const [first, last = ''] = name?.split(' ') ?? []
+  Object.entries({
+    ...fields,
+    ...(name === undefined ? {} : {display_name: first, last_name: last}),
+  }).forEach(([key, value]) => {
     form.elements[key].value = value
   })
 }
@@ -235,7 +239,7 @@ it('validates inline, submits once with Enter, and permits resend only after ten
   form.requestSubmit()
   await shown(view, '501 of 500 characters')
   expect(view.renderRoot.textContent).toContain(
-    'Enter your name (up to 100 characters).'
+    'Enter your first and last name.'
   )
   expect(view.renderRoot.textContent).toContain('Enter a valid email address.')
   expect(view.renderRoot.textContent).toContain('Use 500 characters or fewer.')
@@ -550,7 +554,10 @@ it('returns to a filled form to correct the email address', async () => {
   await shown(view, 'Join the family tree')
   expect(window.history.state.join.sent).toBe(false)
   const {elements} = getForm(view)
-  expect(elements.display_name.value).toBe(requestFields.display_name)
+  expect([elements.display_name.value, elements.last_name.value]).toEqual([
+    'Aster',
+    'Finch',
+  ])
   expect(elements.intro.value).toBe(requestFields.intro)
   elements.email.value = 'corrected@example.test'
   getForm(view).requestSubmit()

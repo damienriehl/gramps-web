@@ -75,7 +75,8 @@ it.each([
     select(root)
     await view.updateComplete
     const form = root.querySelector('form')
-    await vi.waitFor(() => expect(form.elements.name.value).toBe('Reed Finch'))
+    await vi.waitFor(() => expect(form.elements.name.value).toBe('Reed'))
+    expect(form.elements.last_name.value).toBe('Finch')
     form.querySelector(`[value=${relation}]`).click()
     form.elements.born.value = '1980'
     form.elements.note.value = '  We met at the reunion.  '

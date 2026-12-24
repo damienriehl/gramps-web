@@ -12,10 +12,10 @@ const change = (name, type, handle = 'h') => ({
 const NOON = new Date(2026, 11, 24, 12).getTime() / 1000
 const DAY = 86400
 const transaction = (description, changes, user, more = {}) => ({
-  id: 1,
-  description,
+  applied: description.startsWith('ft-'),
+  own: user?.id === 'me' || user?.name === 'my-name',
   timestamp: NOON,
-  connection: {user},
+  user,
   changes,
   ...more,
 })
@@ -25,25 +25,22 @@ const sentences = (news, person = '') =>
   news.map(item => newsSentence(item, person, translate, 'en'))
 
 it('says who did what, without IDs, source text or answers', () => {
-  const news = treeNews(
-    [
-      transaction(
-        'ft-apply-00000000 How do you know? I was there',
-        [change('Citation', 0), change('Person', 1, 'p1')],
-        service
-      ),
-      transaction('Add person', [change('Person', 0, 'p2')], ada),
-      transaction('Add', [change('Media', 0), change('Person', 1, 'p3')], ada),
-      transaction('Edit', [change('Event', 1)], {id: 'me', full_name: 'Me'}),
-      transaction('Edit', [change('Family', 1)], {name: 'my-name'}),
-      transaction('Edit', [change('Event', 1)], {
-        id: 'u3',
-        name: 'reed_f',
-        full_name: 'reed_f',
-      }),
-    ],
-    {id: 'me', name: 'my-name'}
-  )
+  const news = treeNews([
+    transaction(
+      'ft-apply-00000000 How do you know? I was there',
+      [change('Citation', 0), change('Person', 1, 'p1')],
+      service
+    ),
+    transaction('Add person', [change('Person', 0, 'p2')], ada),
+    transaction('Add', [change('Media', 0), change('Person', 1, 'p3')], ada),
+    transaction('Edit', [change('Event', 1)], {id: 'me', full_name: 'Me'}),
+    transaction('Edit', [change('Family', 1)], {name: 'my-name'}),
+    transaction('Edit', [change('Event', 1)], {
+      id: 'u3',
+      name: 'reed_f',
+      full_name: 'reed_f',
+    }),
+  ])
   expect(sentences(news, 'Otto Birch')).toEqual([
     'A relative updated the page of Otto Birch.',
     'Ada Finch added Otto Birch to the tree.',
@@ -99,7 +96,6 @@ it('says "more than" about a day that it has not read in full', () => {
         })
       ),
     ],
-    {},
     {complete: false}
   )
   expect(sentences(news)).toEqual([
@@ -137,7 +133,6 @@ it('takes the accounts and their names from the setting', () => {
     sentences(
       treeNews(
         [transaction('Add', [change('Person', 0)], {name, full_name: name})],
-        {},
         {accounts}
       )
     )[0]

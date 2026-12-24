@@ -26,12 +26,13 @@ import {
   validJoinText,
 } from '../companionJoin.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
+import {joinNames, renderOwnName, splitNames} from '../nameFields.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {storageIsTemporary} from '../storageFallback.js'
 import {fireEvent} from '../util.js'
 
 const fieldMessages = {
-  display_name: 'Enter your name (up to 100 characters).',
+  display_name: 'Enter your first and last name.',
   email: 'Enter a valid email address.',
   intro: 'Use 500 characters or fewer.',
   shared_by: 'Use 100 characters or fewer.',
@@ -406,17 +407,13 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       >
         <div class="fields">
           <div class="field">
-            <label for="display_name">${this._('Your name')}</label>
-            <input
-              id="display_name"
-              name="display_name"
-              autocomplete="name"
-              required
-              .value=${name}
-              ?disabled=${this._busy}
-              aria-invalid=${!!this._invalid.display_name}
-              aria-describedby="display_name-error"
-            />
+            ${renderOwnName(this._.bind(this), {
+              id: 'display_name',
+              names: this._names ?? splitNames(name),
+              disabled: this._busy,
+              invalid: this._invalid.display_name,
+              hint: 'display_name-error',
+            })}
             ${this._fieldError('display_name')}
           </div>
           <div class="field">
@@ -594,12 +591,13 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     event.preventDefault()
     if (this._busy) return
     const fields = event.currentTarget.elements
-    const displayName = fields.display_name.value.trim()
+    const names = [fields.display_name.value, fields.last_name.value]
+    const displayName = joinNames(...names)
     const email = fields.email.value.trim()
     const intro = fields.intro.value
     const sharedBy = fields.shared_by.value.trim()
     const invalid = {}
-    if (!validJoinName(displayName))
+    if (!names.every(name => name.trim()) || !validJoinName(displayName))
       invalid.display_name = fieldMessages.display_name
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || textLength(email) > 254) {
       invalid.email = fieldMessages.email
@@ -612,6 +610,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       this._showInvalid(invalid)
       return
     }
+    this._names = names
     this._sendRequest({
       display_name: displayName,
       email,

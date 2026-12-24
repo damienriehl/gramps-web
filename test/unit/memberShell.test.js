@@ -136,13 +136,13 @@ describe('the home page of a Member', () => {
     if (url.startsWith('/api/users/-/')) {
       return {data: {name: 'ada_77', full_name: 'Ada Finch'}}
     }
-    if (url.startsWith('/api/transactions/')) {
+    if (url.startsWith('/api/news/')) {
       return {
         data: [
           {
-            description: 'ft-apply-1 private answer',
+            applied: true,
             timestamp: 1,
-            connection: {user: {name: 'service'}},
+            user: {name: 'service'},
             changes: [{obj_class: 'Person', trans_type: 1, obj_handle: 'g'}],
           },
         ],

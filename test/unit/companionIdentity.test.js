@@ -136,7 +136,7 @@ it('steps from name search to a relative only when requested, with Skip for now 
     [...root.querySelectorAll('form input:not([type=radio])')].map(
       input => input.name
     )
-  ).toEqual(['name', 'born'])
+  ).toEqual(['name', 'last_name', 'born'])
   expect(root.querySelector('textarea[name=note]').textContent.trim()).toBe('')
   root.querySelector('#back-to-relative').click()
   await vi.waitFor(() => expect(root.activeElement).toBe(heading))
@@ -221,7 +221,8 @@ it.each(['1978', ''])(
     })
     const form = await openWriteIn(view)
     chooseRelationship(form, 'wife')
-    form.elements.name.value = '  Reed Finch  '
+    form.elements.name.value = '  Reed '
+    form.elements.last_name.value = ' Finch  '
     form.elements.born.value = born
     form.elements.note.value = '   '
     form.requestSubmit()
@@ -581,7 +582,7 @@ it('shows a checked first-sign-in parent choice and focuses missing fields only 
   form.elements.note.value = 'Synthetic register'
   form.requestSubmit()
   await view.updateComplete
-  expect(error()).toBe('Enter your name.')
+  expect(error()).toBe('Enter your first and last name.')
   expect(form.elements.name.getAttribute('aria-invalid')).toBe('true')
   expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
   expect(form.elements.note.value).toBe('Synthetic register')
@@ -607,7 +608,8 @@ it('keeps the introduction draft across a failed send and permits correction and
   const form = await openWriteIn(view)
   const root = view.renderRoot
   chooseRelationship(form, 'son')
-  form.elements.name.value = 'Reed Finch'
+  form.elements.name.value = 'Reed'
+  form.elements.last_name.value = 'Finch'
   form.elements.born.value = '1930'
   form.elements.note.value = '  Synthetic register  '
   form.requestSubmit()
@@ -625,7 +627,8 @@ it('keeps the introduction draft across a failed send and permits correction and
   await vi.waitFor(() =>
     expect(root.querySelector('#relationship-confirmation')).toBeNull()
   )
-  expect(form.elements.name.value).toBe('Reed Finch')
+  expect(form.elements.name.value).toBe('Reed')
+  expect(form.elements.last_name.value).toBe('Finch')
   expect(form.elements.born.value).toBe('1930')
   expect(form.elements.note.value).toBe('  Synthetic register  ')
   form.elements.note.value = '  Reunion record  '

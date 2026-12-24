@@ -24,6 +24,12 @@ export const companionOnboardingStyles = css`
     gap: 16px;
   }
 
+  .names {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 16px;
+  }
+
   .actions {
     display: flex;
     flex-wrap: wrap;
