@@ -349,6 +349,28 @@ test('allows one-tap agree and take back using the shown revision', async () => 
   })
 })
 
+test.each([
+  ['unlinked', /linked your account to you in the tree/],
+  ['own_person', /another account of yours/],
+])('says why an Agree would not count (%s)', async (refusal, words) => {
+  const refused = item({
+    fact: 'birth',
+    field: 'birth',
+    author: {name: 'Reed Finch', role: 'relative'},
+    actions: [],
+    vote_refusal: refusal,
+  })
+  stubCompanion(vi.fn(() => reply({items: [refused]})))
+  const {root} = await openPerson()
+  await vi.waitFor(() => {
+    const actions = root
+      .querySelector('grampsjs-companion-overlays[data-fact=birth]')
+      ?.shadowRoot.querySelector('grampsjs-companion-actions')?.shadowRoot
+    expect(actions?.querySelector('.vote-refusal')?.textContent).toMatch(words)
+    expect(actions.querySelector('[data-action=agree]')).toBeNull()
+  })
+})
+
 function pick(root, name, value) {
   const option = root.querySelector(
     `[data-choice="${name}"][data-value="${value}"]`

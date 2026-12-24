@@ -87,7 +87,7 @@ it('asks before it pauses, and then offers to resume', async () => {
   await press(view, '[data-action="pause"]')
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(root.querySelector('.ask').textContent).toContain(
-    'People who already have an account can still sign in.'
+    'People who already have their sign-up email can still finish'
   )
   await press(view, '#cancel')
   expect(root.querySelector('.ask')).toBeNull()

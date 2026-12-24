@@ -1065,7 +1065,7 @@
   "Looks fine": "Looks fine",
   "Make a new link": "Make a new link",
   "New people can join with the link again.": "New people can join with the link again.",
-  "Nobody new can join until you resume it. People who already have an account can still sign in.": "Nobody new can join until you resume it. People who already have an account can still sign in.",
+  "No new sign-ups until you resume it. People who already have their sign-up email can still finish, and everybody with an account can sign in.": "No new sign-ups until you resume it. People who already have their sign-up email can still finish, and everybody with an account can sign in.",
   "Nobody new can join. Everybody else can still sign in.": "Nobody new can join. Everybody else can still sign in.",
   "Nobody new can join. Everybody who already joined can still sign in.": "Nobody new can join. Everybody who already joined can still sign in.",
   "Nothing is wrong with your link. Please try it again tomorrow.": "Nothing is wrong with your link. Please try it again tomorrow.",
@@ -1121,5 +1121,7 @@
   "You are changing this name: %s.": "You are changing this name: %s.",
   "Is this a married name? Add it as a married name, so the birth name stays.": "Is this a married name? Add it as a married name, so the birth name stays.",
   "Add as a married name": "Add as a married name",
-  "Enter the married surname.": "Enter the married surname."
+  "Enter the married surname.": "Enter the married surname.",
+  "Your Agree will count once an admin has linked your account to you in the tree. Until then, you can still disagree or suggest a change.": "Your Agree will count once an admin has linked your account to you in the tree. Until then, you can still disagree or suggest a change.",
+  "This suggestion came from another account of yours, so somebody else has to agree.": "This suggestion came from another account of yours, so somebody else has to agree."
 }

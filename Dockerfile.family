@@ -36,10 +36,11 @@
 # 44340cf: a Guest who reads very much is asked to take a short break
 # 31e5c71: the tree's history is for editors and above; Members read /api/news/, which holds no old or new value
 # 139eecf: the site's blue in e-mails and on the password page
+# aff22d7: reports need the export permission, and the export setting is read strictly
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=139eecf
+ARG API_PATCH_REV=aff22d7
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -47,7 +48,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=139eecfeab799fb55b6ad7515f4edcc67f206e4a
+ARG API_PATCH_REF=aff22d7b07349c15d20a48e2de8f99d43c23dc1c
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -86,7 +87,7 @@ COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_web
 
 ARG GIT_REVISION
 ARG FAMILY_VERSION=26.12.0-family.21
-ARG API_PATCH_REV=139eecf
+ARG API_PATCH_REV=aff22d7
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \

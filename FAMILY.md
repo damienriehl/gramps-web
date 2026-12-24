@@ -96,6 +96,10 @@ author, the kind of change and the record's handle, and no old or new value.
 
 `139eecf`: the site's blue in e-mails and on the password page.
 
+`aff22d7`: running a report needs the export permission, because a report can hold the whole
+tree. The list of reports stays open. `GRAMPSWEB_MEMBERS_CAN_EXPORT` takes true/yes/on/1 or
+false/no/off/0, and any other value stops the start.
+
 The app leaves import logs, record numbers and change stamps out of pages for
 everyone below editor (`src/technicalRecords.js`, `src/noteLines.js`). It changes
 no data: editors find them under "Technical details" and in edit mode.
@@ -111,7 +115,7 @@ under **Customization > Theme colors** take their place; **Reset** there brings
 the defaults back.
 
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `139eecf`), which is recorded in the OCI label
+`API_PATCH_REV` (default `aff22d7`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.
 
 ## Map filters

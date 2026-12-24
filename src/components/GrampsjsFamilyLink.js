@@ -31,7 +31,7 @@ const actions = {
   pause: {
     label: 'Pause the link',
     question:
-      'Nobody new can join until you resume it. People who already have an account can still sign in.',
+      'No new sign-ups until you resume it. People who already have their sign-up email can still finish, and everybody with an account can sign in.',
   },
   resume: {
     label: 'Resume the link',

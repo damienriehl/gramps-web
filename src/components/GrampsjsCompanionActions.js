@@ -21,6 +21,15 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsCompanionDisagreements.js'
 
+// Two people stand behind each change. This says why this account cannot be the
+// second one.
+const voteRefusals = {
+  unlinked:
+    'Your Agree will count once an admin has linked your account to you in the tree. Until then, you can still disagree or suggest a change.',
+  own_person:
+    'This suggestion came from another account of yours, so somebody else has to agree.',
+}
+
 const labels = {
   accept: 'Accept',
   reject: 'Reject',
@@ -138,7 +147,17 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     )
     const discussion =
       this.discussion && Number.isInteger(this.item?.open_disagreements)
-    if (!actions.length && !discussion && !this._error && !this._success)
+    // An admin can decide without a vote.
+    const refusal = actions.includes('accept')
+      ? undefined
+      : voteRefusals[this.item?.vote_refusal]
+    if (
+      !actions.length &&
+      !discussion &&
+      !refusal &&
+      !this._error &&
+      !this._success
+    )
       return ''
     const vote = actions.find(
       action => action === 'agree' || action === 'take_back'
@@ -168,6 +187,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
             ></grampsjs-companion-disagreements>`
           : ''}
       </div>
+      ${refusal ? html`<p class="vote-refusal">${this._(refusal)}</p>` : ''}
       ${actions.includes(this._prompt) ? this._renderPrompt() : ''}
       ${actions.includes(this._confirmation) ||
       (this._placement && actions.includes('accept'))

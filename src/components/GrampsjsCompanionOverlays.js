@@ -171,7 +171,9 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
             </p>`
           : ''}
         <div class="controls">
-          ${canVote || Number.isInteger(item.open_disagreements)
+          ${canVote ||
+          item.vote_refusal ||
+          Number.isInteger(item.open_disagreements)
             ? html`
                 <grampsjs-companion-actions
                   .item=${item}
