@@ -128,7 +128,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
   }
 
   renderContent() {
-    return this.active && this._data?.gramps_id === this.grampsId
+    return this.active &&
+      (this._missing || this._data?.gramps_id === this.grampsId)
       ? super.renderContent()
       : ''
   }

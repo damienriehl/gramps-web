@@ -3,6 +3,7 @@ import '../../src/components/GrampsjsGuestBar.js'
 import '../../src/components/GrampsjsMainMenu.js'
 import '../../src/components/GrampsjsSettingsMenu.js'
 import '../../src/views/GrampsjsViewDashboard.js'
+import '../../src/views/GrampsjsViewPerson.js'
 import {Auth} from '../../src/api.js'
 import {isGuestPage} from '../../src/routing.js'
 import {
@@ -110,6 +111,41 @@ it('gives a Guest a welcome, a search and the ancestors on offer', async () => {
   await home.updateComplete
   expect(fetch).toHaveBeenCalledOnce()
 })
+
+it('does not ask for ancestors before the app has read another address', async () => {
+  const fetch = vi.fn(() => reply({anchors: []}))
+  vi.stubGlobal('fetch', fetch)
+  window.history.replaceState(null, '', '/person/I1')
+  const home = mount('grampsjs-guest-home', {appState: guest})
+  await home.updateComplete
+  expect(fetch).not.toHaveBeenCalled()
+  window.history.replaceState(null, '', '/')
+  home.appState = {...guest}
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+})
+
+it.each([
+  [guest, true],
+  [{...guest, permissions: {canViewPrivate: true}}, false],
+])(
+  'tells a Guest calmly that a record is not available',
+  async (state, calm) => {
+    const failed = vi.fn()
+    const view = mount('grampsjs-view-person', {
+      active: true,
+      grampsId: 'I7',
+      appState: {...state, apiGet: async () => ({error: 'Not Found'})},
+    })
+    view.addEventListener('grampsjs:error', failed)
+    await view._updateData()
+    await view.updateComplete
+    await view.updateComplete
+    expect(
+      view.renderRoot.textContent.includes("This page isn't available.")
+    ).toBe(calm)
+    expect(failed).toHaveBeenCalledTimes(calm ? 0 : 1)
+  }
+)
 
 const token = claims => `x.${btoa(JSON.stringify(claims))}.x`
 const member = {sub: 'one', tree: 'tree', permissions: ['ViewPrivate']}

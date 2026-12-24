@@ -56,9 +56,10 @@ refresh, default-person preservation).
 contract and the patch documents the reset contract).
 `aee185e`: sign in and reset with an email address or username, including shared
 mailboxes. Reset links are bound to the address.
-`3deb4a8`: media responses to a Guest carry `private, no-store`. Other roles get
+`4ef1ab8`: media responses to a Guest carry `private, no-store`. Other roles get
 `private, max-age=86400` at most, by the role in the verified token.
+A private event or picture now reads exactly like a missing one.
 
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `3deb4a8`), which is recorded in the OCI label
+`API_PATCH_REV` (default `4ef1ab8`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.

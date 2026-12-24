@@ -15,6 +15,7 @@ import {
   changeParticipantRefs,
   toWritableObject,
 } from '../util.js'
+import {isGuestIdentity} from '../companionJoin.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
 
@@ -105,6 +106,12 @@ export class GrampsjsViewObject extends GrampsjsView {
     if (Object.keys(this._data).length === 0) {
       if (this.loading) {
         return html``
+      }
+      if (this._missing) {
+        return html`
+          <p role="status">${this._("This page isn't available.")}</p>
+          <p><a href="/">${this._('Browse the tree')}</a></p>
+        `
       }
       return html``
     }
@@ -248,8 +255,13 @@ export class GrampsjsViewObject extends GrampsjsView {
             this._handleObjectLoaded(this._data)
           }
         } else if ('error' in data) {
-          this.error = true
-          this._errorMessage = data.error
+          // The server refuses a private record as it refuses an unknown one.
+          this._missing =
+            data.error === 'Not Found' && isGuestIdentity(this.appState)
+          if (!this._missing) {
+            this.error = true
+            this._errorMessage = data.error
+          }
         }
       })
     }
@@ -263,6 +275,7 @@ export class GrampsjsViewObject extends GrampsjsView {
   }
 
   _clearData() {
+    this._missing = false
     this._data = {}
   }
 
