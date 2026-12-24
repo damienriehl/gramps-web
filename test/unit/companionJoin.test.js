@@ -605,3 +605,30 @@ it.each([
 ])('has a translatable string for %s', copy => {
   expect(english[copy]).toBe(copy)
 })
+
+it('invites relatives and sends who shared the link', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({available: true}))
+    .mockImplementationOnce(() => reply({status: 'check_email'}, 202))
+  const {view} = open('request', {fetch})
+  await shown(view, "Know a relative who isn't in the group?")
+  await shown(view, "They're welcome too.")
+  const form = getForm(view)
+  fill(form, {...requestFields, shared_by: ' Aunt Wren '})
+  form.requestSubmit()
+  await shown(view, 'Check your email.')
+  expect(body(fetch, 1)).toEqual({
+    token,
+    ...requestFields,
+    shared_by: 'Aunt Wren',
+  })
+})
+
+it('keeps the link when sign-up is paused', async () => {
+  const fetch = vi.fn(() => reply({error: 'join_paused'}, 503))
+  const {view, link} = open('request', {fetch})
+  await shown(view, 'Sign-up is taking a short break.')
+  await shown(view, 'Nothing is wrong with your link.')
+  expect(link.token).toBe(token)
+})

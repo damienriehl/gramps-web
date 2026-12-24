@@ -19,6 +19,7 @@ import {
   SessionExpiredError,
   TREE_CONFIG_PRIMARY_COLOR,
   TREE_CONFIG_SECONDARY_COLOR,
+  guestBreaks,
 } from './api.js'
 import './dayjs_locales.js'
 import {
@@ -1593,7 +1594,9 @@ export class GrampsJs extends LitElement {
   _handleError(e) {
     const {message, silent = false, source = 'api', detail = {}} = e.detail
     this.appState.addNotification({type: 'error', message, source, detail})
-    if (!silent) {
+    if (guestBreaks.includes(message)) {
+      this._showMessage(this._(message), {dismissible: true})
+    } else if (!silent) {
       this._showMessage(`${this._('Error')}: ${message}`, {
         action: {
           label: this._('Details'),
@@ -1762,7 +1765,9 @@ export class GrampsJs extends LitElement {
   }
 
   _showError(msg) {
-    this._showMessage(`${this._('Error')}: ${msg}`)
+    this._showMessage(
+      guestBreaks.includes(msg) ? this._(msg) : `${this._('Error')}: ${msg}`
+    )
   }
 
   _showMessage(message, options = {}) {

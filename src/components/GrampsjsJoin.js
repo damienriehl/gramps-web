@@ -34,6 +34,7 @@ const fieldMessages = {
   display_name: 'Enter your name (up to 100 characters).',
   email: 'Enter a valid email address.',
   intro: 'Use 500 characters or fewer.',
+  shared_by: 'Use 100 characters or fewer.',
   password: 'Choose a different password.',
 }
 
@@ -197,6 +198,8 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       if (error.status === 410) {
         this._forgetToken()
         this._step = 'unavailable'
+      } else if (error.code === 'join_paused') {
+        this._step = 'paused'
       } else {
         this._error = this._(joinErrorMessage(error))
         this._step = 'retry'
@@ -279,6 +282,21 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           </p>
           ${this._renderSignIn()}
         `
+      case 'paused':
+        return html`
+          <h1 tabindex="-1">${this._('Sign-up is taking a short break.')}</h1>
+          <p>
+            ${this._(
+              'Nothing is wrong with your link. Please try it again tomorrow.'
+            )}
+          </p>
+          <p class="registered">
+            ${this._('Already registered?')}
+            <md-text-button href="/login?signin=1" target="_self"
+              >${this._('Sign in')}</md-text-button
+            >
+          </p>
+        `
       case 'retry':
         return html`
           <h1 tabindex="-1">${this._("We couldn't check your link.")}</h1>
@@ -357,7 +375,12 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderRequest() {
-    const {display_name: name = '', email = '', intro = ''} = this._fields ?? {}
+    const {
+      display_name: name = '',
+      email = '',
+      intro = '',
+      shared_by: sharedBy = '',
+    } = this._fields ?? {}
     return html`
       <h1 tabindex="-1">${this._('Join the family tree')}</h1>
       ${this._approval
@@ -371,6 +394,11 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
               'You can look around right away. To see living relatives too, tell us how you fit into the family.'
             )}
           </p>`}
+      <p id="relatives-welcome">
+        ${this._(
+          "Know a relative who isn't in the group? They're welcome too. You can pass the invitation on to your children, parents, nieces and nephews."
+        )}
+      </p>
       <form
         novalidate
         @submit=${this._submitRequest}
@@ -441,6 +469,27 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
               ${this._('%s of %s characters', this._count, joinTextLimit)}
             </p>
             ${this._fieldError('intro')}
+          </div>
+          <div class="field">
+            <label for="shared_by"
+              >${this._('Who shared this with you?')}
+              ${this._('(optional)')}</label
+            >
+            <p class="hint" id="shared-by-hint">
+              ${this._(
+                'A name is enough. It helps the family admins recognize you.'
+              )}
+            </p>
+            <input
+              id="shared_by"
+              name="shared_by"
+              autocomplete="off"
+              .value=${sharedBy}
+              ?disabled=${this._busy}
+              aria-invalid=${!!this._invalid.shared_by}
+              aria-describedby="shared-by-hint shared_by-error"
+            />
+            ${this._fieldError('shared_by')}
           </div>
         </div>
         <input type="hidden" name="website" value="" />
@@ -548,6 +597,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     const displayName = fields.display_name.value.trim()
     const email = fields.email.value.trim()
     const intro = fields.intro.value
+    const sharedBy = fields.shared_by.value.trim()
     const invalid = {}
     if (!validJoinName(displayName))
       invalid.display_name = fieldMessages.display_name
@@ -555,6 +605,8 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       invalid.email = fieldMessages.email
     }
     if (!validJoinText(intro)) invalid.intro = fieldMessages.intro
+    if (sharedBy && !validJoinName(sharedBy))
+      invalid.shared_by = fieldMessages.shared_by
     if (Object.keys(invalid).length) {
       this._error = ''
       this._showInvalid(invalid)
@@ -564,6 +616,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       display_name: displayName,
       email,
       ...(intro.trim() ? {intro} : {}),
+      ...(sharedBy ? {shared_by: sharedBy} : {}),
       website: fields.website.value,
     })
   }
@@ -656,6 +709,8 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     if (error.status === 410) {
       this._forgetToken()
       this._step = 'unavailable'
+    } else if (error.code === 'join_paused') {
+      this._step = 'paused'
     } else if (error.status === 422 && this._step === 'verify') {
       this._showInvalid({password: fieldMessages.password})
     } else if (

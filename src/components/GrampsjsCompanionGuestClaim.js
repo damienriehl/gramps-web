@@ -232,6 +232,14 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
               <p class="private-text">${claim.text}</p>
             `
           : nothing}
+        ${claim.sharedBy
+          ? html`<p>
+              <strong
+                >${this._('Who shared this with them (unverified)')}</strong
+              ><br />
+              <span id="shared-by">${claim.sharedBy}</span>
+            </p>`
+          : nothing}
         ${claim.anchor
           ? html`<p>
               <strong>${this._('Ancestor only')}</strong><br /><span id="start"

@@ -252,6 +252,7 @@ export function reviewerGuestClaim(value) {
     verifiedEmail: verifiedEmail(value),
     name,
     text: typeof value.note === 'string' ? value.note : '',
+    sharedBy: typeof value.shared_by === 'string' ? value.shared_by : '',
     actions: Array.isArray(value.actions)
       ? value.actions.filter(action => ['confirm', 'reject'].includes(action))
       : [],

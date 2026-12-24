@@ -498,7 +498,11 @@ it('shows reviewer-only roster flags without forwarding them to a general item r
   await shown(queue, 'Guest account ID')
   expect(queue.renderRoot.textContent).toContain('synthetic-account')
   expect(queue.renderRoot.querySelector('grampsjs-companion-item')).toBeNull()
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual([
+    '/companion/api/link-watch',
+    '/companion/api/me',
+    '/companion/api/queue?view=relatives',
+  ])
 })
 
 it('keeps optional matching in the Guest account menu after a failed identity read', async () => {

@@ -1328,6 +1328,11 @@ function waitForPoll(ms, signal) {
 }
 
 export const rateLimitWaiting = 'One moment, please.'
+// What a visitor hears after reading very much. It is a request, not an error.
+export const guestBreaks = [
+  "You've been looking at a lot of pages. Please take a short break.",
+  "You've been looking at a lot of pages today. Please come back in a few hours.",
+]
 export const rateLimitBusy = 'The site is busy. Please try again in a minute.'
 
 export class RateLimitError extends Error {
