@@ -797,7 +797,7 @@ await part('refresh', async () => {
   const renewed = page.waitForResponse(/\/api\/token\/refresh\/$/)
   await page.reload()
   const status = (await renewed).status()
-  await page.getByText('Hazel Fern').first().waitFor()
+  await page.getByRole('heading', {name: 'Hazel Fern Heron'}).first().waitFor()
   check(
     status === 200 && !/login/.test(page.url()),
     `reload after ${minutes} minutes renews the session`,
@@ -838,7 +838,10 @@ await part('worker', async () => {
       old,
       now: await bundle(),
     })
-    await page.getByText('Hazel Fern').first().waitFor()
+    await page
+      .getByRole('heading', {name: 'Hazel Fern Heron'})
+      .first()
+      .waitFor()
     await shoot(page, 'worker-1-updated')
   }
   site.offline = true
@@ -858,7 +861,7 @@ await part('worker', async () => {
   site.offline = false
   await page.reload()
   await settle(page)
-  await page.getByText('Hazel Fern').first().waitFor()
+  await page.getByRole('heading', {name: 'Hazel Fern Heron'}).first().waitFor()
   await shoot(page, 'worker-3-online')
   record('ok', 'works again online', page.problems.slice(-3))
 })
