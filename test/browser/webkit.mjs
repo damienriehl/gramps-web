@@ -432,7 +432,22 @@ await part('photos', async () => {
   if (await scan.count()) {
     for (let n = 0; n < 3; n += 1)
       await pinch(scan, await scan.boundingBox(), 40, 120)
-    await sleep(1500)
+    // The server makes the larger picture on the first request.
+    await page
+      .waitForFunction(
+        () => {
+          const find = root =>
+            [...root.querySelectorAll('*')].some(node =>
+              node.localName === 'img'
+                ? /thumbnail\/(4000|6000)\?/.test(node.src)
+                : node.shadowRoot && find(node.shadowRoot)
+            )
+          return find(document)
+        },
+        null,
+        {timeout: 15000}
+      )
+      .catch(() => {})
     await shoot(page, 'photos-7-scan-zoomed')
     const pixels = await page
       .locator('.zoom-wrapper img')
