@@ -52,6 +52,11 @@ class GrampsjsFormEditName extends GrampsjsObjectForm {
         .data="${this.data}"
       >
       </grampsjs-form-name>
+      ${this.surnameRequired || this._hasName()
+        ? ''
+        : html`<p id="name-missing" class="alert" role="status">
+            ${this._('Enter a given name or surname.')}
+          </p>`}
       ${this.renderRefCitationsAndNotes()}
       ${this.primary ? '' : this.renderPrivate()}
     `
@@ -68,8 +73,16 @@ class GrampsjsFormEditName extends GrampsjsObjectForm {
     )
     this.isFormValid =
       (selectType === null || !!selectType.isValid()) &&
-      (!this.surnameRequired ||
-        !!this.data?.surname_list?.some(({surname}) => surname?.trim()))
+      (this.surnameRequired ? this._hasSurname() : this._hasName())
+  }
+
+  _hasSurname() {
+    return !!this.data?.surname_list?.some(({surname}) => surname?.trim())
+  }
+
+  // a name with neither part would leave the person without any name
+  _hasName() {
+    return !!this.data?.first_name?.trim() || this._hasSurname()
   }
 
   get isValid() {

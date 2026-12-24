@@ -2,6 +2,7 @@ import {describe, it, expect, vi, beforeEach, afterEach} from 'vitest'
 import {render} from 'lit'
 import {GrampsjsPerson} from '../../src/components/GrampsjsPerson.js'
 import '../../src/components/GrampsjsFormEditName.js'
+import '../../src/components/GrampsjsNames.js'
 
 const appState = {i18n: {strings: {}}, permissions: {canEdit: true}}
 const birthName = {
@@ -102,17 +103,63 @@ describe('name buttons beside the heading of a person', () => {
   })
 })
 
-describe('surname of a married name', () => {
-  const validity = (surname, surnameRequired) => {
+describe('a name before saving', () => {
+  const formWith = (data, surnameRequired = false) => {
     const form = document.createElement('grampsjs-form-edit-name')
+    form.appState = appState
     form.surnameRequired = surnameRequired
-    form.data = {surname_list: [{surname}]}
+    form.data = data
     form.attachShadow({mode: 'open'})
     form.checkFormValidity()
-    return form.isValid
+    return form
+  }
+  const validity = (surname, surnameRequired) =>
+    formWith({first_name: 'Wilma', surname_list: [{surname}]}, surnameRequired)
+      .isValid
+  const message = form => {
+    const content = document.createElement('div')
+    render(form.renderForm(), content, {host: form})
+    return content.querySelector('#name-missing')?.textContent.trim()
   }
 
-  it('is needed before saving, and stays optional for other names', () => {
+  it('needs a given name or a surname, and says so', () => {
+    for (const empty of [
+      {},
+      {first_name: '', surname_list: []},
+      {first_name: '  ', surname_list: [{surname: ' '}, {}]},
+    ]) {
+      const form = formWith(empty)
+      expect(form.isValid).toBe(false)
+      expect(message(form)).toBe('Enter a given name or surname.')
+    }
+    for (const enough of [
+      {first_name: 'Wilma'},
+      {first_name: '', surname_list: [{}, {surname: 'Finch'}]},
+    ]) {
+      const form = formWith(enough)
+      expect(form.isValid).toBe(true)
+      expect(message(form)).toBeUndefined()
+    }
+  })
+
+  it('is checked the same way in the names section', () => {
+    const names = document.createElement('grampsjs-names')
+    names.appState = appState
+    names.data = [birthName]
+    names._selectedIndex = 0
+    for (const open of ['_handleEdit', '_handleAdd']) {
+      names[open]()
+      const dialog = document.createElement('div')
+      render(names.dialogContent, dialog, {host: names})
+      const form = dialog.querySelector('grampsjs-form-edit-name')
+      form.data = {...form.data, first_name: '', surname_list: []}
+      form.attachShadow({mode: 'open'})
+      form.checkFormValidity()
+      expect(form.isValid).toBe(false)
+    }
+  })
+
+  it('needs a surname if it is a married name', () => {
     expect(validity(' ', true)).toBe(false)
     expect(validity('Sparrow', true)).toBe(true)
     expect(validity('', false)).toBe(true)
