@@ -53,7 +53,7 @@ describe('pageTitleParts', () => {
 
   it('leads from a media object to the media list', () => {
     expect(pageTitleParts({page: 'media', pageId: 'O0001'})[0]).toEqual({
-      title: 'Media',
+      title: 'Photos',
       href: '/medialist',
     })
   })

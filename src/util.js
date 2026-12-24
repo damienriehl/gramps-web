@@ -58,6 +58,9 @@ import './components/GrampsjsIcon.js'
 import {frontendLanguages} from './strings.js'
 import {getSymbols} from './symbols.js'
 import {familyProfileName, personName, personProfileName} from './personName.js'
+import {displayDate} from './displayDate.js'
+import {plainNoteText} from './legacyHtml.js'
+import {textWords} from './noteLines.js'
 
 dayjs.extend(relativeTime)
 
@@ -436,7 +439,10 @@ export const noteTypeStrings = {
 
 // First line of a note's text, shortened to 100 characters
 function noteFirstLine(note) {
-  const firstLine = note?.text?.string?.match(/[^\r\n]+/)?.[0]?.trim() || ''
+  const firstLine =
+    textWords(plainNoteText(note?.text?.string))
+      .match(/[^\r\n]+/)?.[0]
+      ?.trim() || ''
   return firstLine.length > 100 ? `${firstLine.slice(0, 100)}…` : firstLine
 }
 
@@ -494,7 +500,7 @@ export function objectDescription(type, obj, strings) {
 // Event profile as "<symbol> <date>, <place>"; empty without date and place
 function eventSummary(symbol, eventProfile) {
   const parts = [
-    eventProfile?.date,
+    displayDate(eventProfile?.date),
     eventProfile?.place_name || eventProfile?.place,
   ].filter(Boolean)
   return parts.length ? `${symbol} ${parts.join(', ')}` : ''
@@ -514,7 +520,7 @@ export function objectDetail(type, obj, strings, settings = {}) {
       return eventSummary(symbols.marriageSymbol, obj?.profile?.marriage)
     case 'event':
       return `
-    ${obj?.profile?.date || ''}${
+    ${displayDate(obj?.profile?.date) || ''}${
         obj?.profile?.place && obj?.profile?.date ? ', ' : ''
       }${obj?.profile?.place_name || obj?.profile?.place || ''}
     `

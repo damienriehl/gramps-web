@@ -16,6 +16,18 @@ import './GrampsjsTagChips.js'
 import {sharedStyles, listAvatarStyles} from '../SharedStyles.js'
 import {canOpenPage} from '../routing.js'
 
+const objectKinds = {
+  person: 'Person',
+  family: 'Family',
+  event: 'Event',
+  place: 'Place',
+  source: 'Source',
+  citation: 'Citation',
+  repository: 'Repository',
+  note: 'Note',
+  media: 'Media Object',
+}
+
 export class GrampsjsSearchResultList extends GrampsjsAppStateMixin(
   LitElement
 ) {
@@ -244,9 +256,15 @@ export class GrampsjsSearchResultList extends GrampsjsAppStateMixin(
     if (detail?.length) {
       return detail
     }
-    return obj.object_type === 'tag'
-      ? this._('Tag')
-      : obj.object?.gramps_id || '...'
+    return obj.object_type === 'tag' ? this._('Tag') : this._idOrKind(obj)
+  }
+
+  // An ID tells an editor which record this is. Others read what it is.
+  _idOrKind({object_type: type, object}) {
+    if (!object?.gramps_id) return '...'
+    return this.appState.permissions?.canEdit
+      ? object.gramps_id
+      : this._(objectKinds[type] ?? '')
   }
 
   clearSelection() {

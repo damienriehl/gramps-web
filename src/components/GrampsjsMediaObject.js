@@ -33,6 +33,7 @@ import '@material/web/iconbutton/icon-button.js'
 import '@material/web/dialog/dialog.js'
 import '@material/web/button/text-button.js'
 import '@material/web/button/filled-tonal-button.js'
+import {displayDate} from '../displayDate.js'
 
 export class GrampsjsMediaObject extends GrampsjsObject {
   static get styles() {
@@ -162,7 +163,7 @@ export class GrampsjsMediaObject extends GrampsjsObject {
           ? html`
               <div>
                 <dt>${this._('Date')}</dt>
-                <dd>${this.data.profile.date}</dd>
+                <dd>${displayDate(this.data.profile.date)}</dd>
               </div>
               ${this.edit
                 ? html`

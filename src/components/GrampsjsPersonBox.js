@@ -9,6 +9,7 @@ import {fireEvent} from '../util.js'
 import {personProfileName} from '../personName.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {getSymbols} from '../symbols.js'
+import {displayDate} from '../displayDate.js'
 
 export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
   static get styles() {
@@ -102,9 +103,9 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
     const person = this.personData || this._data?.data
     if (!person) return ''
     const fullName = personProfileName(person.profile, {unnamed: ''})
-    const birthDate = person.profile?.birth?.date || ''
+    const birthDate = displayDate(person.profile?.birth?.date) || ''
     const birthPlace = person.profile?.birth?.place_name || ''
-    const deathDate = person.profile?.death?.date || ''
+    const deathDate = displayDate(person.profile?.death?.date) || ''
     const deathPlace = person.profile?.death?.place_name || ''
     const {birthSymbol, deathSymbol} = getSymbols(this.appState.settings, s =>
       this._(s)

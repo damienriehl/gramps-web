@@ -18,6 +18,7 @@ import {
 import {isGuestIdentity} from '../companionJoin.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
+import {splitTechnical} from '../technicalRecords.js'
 
 const editTitle = {
   person: 'Edit Person',
@@ -86,6 +87,17 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   getUrl() {
     return ''
+  }
+
+  // The object as its page shows it, and the leftovers of other programs that it
+  // leaves out. Edit mode shows the whole object.
+  get _split() {
+    if (this.edit) return {data: this._data, technical: null}
+    if (this._splitData !== this._data) {
+      this._splitData = this._data
+      this._splitResult = splitTechnical(this._data)
+    }
+    return this._splitResult
   }
 
   // The object's toolbar, which the object element shows next to its heading

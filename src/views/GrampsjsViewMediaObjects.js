@@ -34,6 +34,7 @@ import '@material/web/select/filled-select'
 import '@material/web/select/select-option'
 import '@material/web/iconbutton/icon-button.js'
 import '@material/web/checkbox/checkbox.js'
+import {displayDate} from '../displayDate.js'
 
 export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   static get styles() {
@@ -404,7 +405,9 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
             ${renderPrivacyIcon(row.private, this.appState, {inline: false})}
           </div>
           ${row.profile?.date
-            ? html`<div class="media-list-meta">${row.profile.date}</div>`
+            ? html`<div class="media-list-meta">
+                ${displayDate(row.profile.date)}
+              </div>`
             : ''}
           <div class="media-list-meta">${row.gramps_id}</div>
           <div class="media-list-meta">

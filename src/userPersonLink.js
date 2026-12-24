@@ -1,3 +1,4 @@
+import {mainPictureIndex} from './pictures.js'
 import {apiVersionAtLeast} from './util.js'
 
 // Linking user accounts to people is new in API 3.27.0.
@@ -43,7 +44,8 @@ export function personHandleChange(before, after) {
 
 // The keys of the linked person of the signed-in user: the media list holds
 // their picture.
-export const LINKED_PERSON_KEYS = 'handle,gramps_id,media_list'
+export const LINKED_PERSON_KEYS =
+  'handle,gramps_id,media_list,extended&extend=media_list'
 
 // The person the signed-in user is linked to, or null.
 export async function fetchLinkedPerson(appState) {
@@ -53,5 +55,10 @@ export async function fetchLinkedPerson(appState) {
     return null
   }
   const people = await fetchLinkedPeople(appState, [handle], LINKED_PERSON_KEYS)
-  return people[handle] ?? null
+  const person = people[handle]
+  if (!person) return null
+  const {extended, media_list: refs, ...rest} = person
+  if (!refs) return rest
+  const main = refs[mainPictureIndex(refs, extended?.media)]
+  return {...rest, media_list: main ? [main] : []}
 }

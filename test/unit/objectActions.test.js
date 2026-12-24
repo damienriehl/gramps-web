@@ -31,9 +31,11 @@ describe('GrampsjsObjectActions privacy', () => {
     const el = await mount({data: {private: true}})
     expect($(el, '#privacy-status')).not.toBeNull()
     expect($(el, '#btn-private')).toBeNull()
-    expect($(el, 'grampsjs-tooltip').content).toBe('Record is private')
+    expect($(el, 'grampsjs-tooltip').content).toBe(
+      'Only signed-in family can see this'
+    )
     expect($(el, '#privacy-status').getAttribute('aria-label')).toBe(
-      'Record is private'
+      'Only signed-in family can see this'
     )
   })
 

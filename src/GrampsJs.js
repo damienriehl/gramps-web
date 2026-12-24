@@ -101,6 +101,8 @@ import {CONSENT_STORAGE_KEY, getConsent} from './plugins/install.js'
 const MINIMUM_API_VERSION = '3.24.0'
 // The pages that show the Guest bar
 const GUEST_BAR_PAGES = ['home', 'tree', 'person']
+// How long a page may take to get back to its length after Back
+const SCROLL_RETURN_TIMEOUT = 4000
 const SESSION_EXPIRED_KEY = 'grampsjs_session_expired'
 
 // Take a sign-up token out of the address bar at once. The history entry
@@ -183,6 +185,8 @@ export class GrampsJs extends LitElement {
     // a Guest was confirmed and just got full access
     this._upgraded = false
     this._metadataConfirmed = false
+    // where the reader was on each page, by its path
+    this._scrollPositions = new Map()
     this._handleStorage = this._handleStorage.bind(this)
     this._handlePageShow = this._handlePageShow.bind(this)
   }
@@ -386,7 +390,9 @@ export class GrampsJs extends LitElement {
     }
   }
 
+  // Lists only what the menu offers this reader
   _renderKeyboardShortcuts() {
+    const isEditor = !!this.appState.permissions?.canEdit
     return html`
       <md-dialog
         quick
@@ -409,7 +415,7 @@ export class GrampsJs extends LitElement {
                 <dd>${this._('Show this dialog')}</dd>
                 <dt><span>s</span></dt>
                 <dd>${this._('Search')}</dd>
-                ${this._isGuest
+                ${!isEditor
                   ? ''
                   : html`<dt><span>e</span></dt>
                       <dd>${this._('Edit')}</dd>`}
@@ -420,39 +426,41 @@ export class GrampsJs extends LitElement {
               <dl>
                 <dt><span>g</span> <span>h</span></dt>
                 <dd>${this._('Home')}</dd>
-                ${this._isGuest
+                ${!isEditor
                   ? ''
                   : html`<dt><span>g</span> <span>b</span></dt>
                       <dd>${this._('Blog')}</dd>`}
                 <dt><span>g</span> <span>c</span></dt>
-                <dd>${this._('Family Tree')}</dd>
+                <dd>${this._('Family tree')}</dd>
+                ${isEditor
+                  ? html`<dt><span>g</span> <span>t</span></dt>
+                      <dd>${this._('Timeline')}</dd>`
+                  : ''}
                 ${this._isGuest
                   ? ''
-                  : html`<dt><span>g</span> <span>t</span></dt>
-                      <dd>${this._('Timeline')}</dd>
-                      <dt><span>g</span> <span>m</span></dt>
-                      <dd>${this._('Map')}</dd>`}
-                ${this.appState.frontendConfig.hideDNALink || this._isGuest
+                  : html`<dt><span>g</span> <span>m</span></dt>
+                      <dd>${this._('Map')}</dd>
+                      <dt><span>g</span> <span>i</span></dt>
+                      <dd>${this._('Photos')}</dd>`}
+                ${this.appState.frontendConfig.hideDNALink || !isEditor
                   ? ''
                   : html`<dt><span>g</span> <span>d</span></dt>
                       <dd>${this._('DNA')}</dd>`}
-                ${this._isGuest
+                ${!isEditor
                   ? ''
                   : html`<dt><span>g</span> <span>l</span></dt>
-                      <dd>${this._('Lists')}</dd>
-                      <dt><span>g</span> <span>i</span></dt>
-                      <dd>${this._('Media')}</dd>`}
+                      <dd>${this._('Lists')}</dd>`}
                 ${this.canUseChat
                   ? html`<dt><span>g</span> <span>a</span></dt>
                       <dd>${this._('Assistant')}</dd>`
                   : ''}
-                ${this._isGuest
+                ${!isEditor
                   ? ''
                   : html`<dt><span>g</span> <span>r</span></dt>
                       <dd>${this._('History')}</dd>`}
                 <dt><span>g</span> <span>f</span></dt>
                 <dd>${this._('_Bookmarks')}</dd>
-                ${this._isGuest
+                ${!isEditor
                   ? ''
                   : html`<dt><span>g</span> <span>j</span></dt>
                       <dd>${this._('Tasks')}</dd>
@@ -462,7 +470,7 @@ export class GrampsJs extends LitElement {
                 <dd>${this._('Settings')}</dd>
               </dl>
             </div>
-            ${this._isGuest
+            ${!isEditor
               ? ''
               : html`<div>
                   <h4>${this._('New')}</h4>
@@ -859,7 +867,11 @@ export class GrampsJs extends LitElement {
   }
 
   firstUpdated() {
+    window.addEventListener('scroll', () => this._rememberScroll(), {
+      passive: true,
+    })
     installRouter((location, event) => {
+      if (event?.type === 'popstate') this._returnToScroll()
       this._loadPage(decodeURIComponent(location.pathname))
       // a link opens its page at the top; back and forward keep the
       // position the browser restores
@@ -895,6 +907,39 @@ export class GrampsJs extends LitElement {
       this._handleNotification.bind(this)
     )
     window.addEventListener('user:loggedout', this._handleLogout.bind(this))
+  }
+
+  // The browser restores the position of a page before its content is back, so
+  // the app remembers the position of each page itself
+  _rememberScroll() {
+    if (this._scrollTarget === undefined) {
+      this._scrollPositions.set(window.location.pathname, window.scrollY)
+    }
+  }
+
+  // Waits until the page is long enough again, or the reader moves it
+  _returnToScroll() {
+    this._stopScrolling?.()
+    const top = this._scrollPositions.get(window.location.pathname)
+    if (!top) return
+    this._scrollTarget = top
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown']
+    const started = Date.now()
+    const timer = setInterval(() => {
+      const room = document.documentElement.scrollHeight - window.innerHeight
+      if (room >= top - 1) window.scrollTo(0, top)
+      if (room >= top - 1 || Date.now() - started > SCROLL_RETURN_TIMEOUT) {
+        this._stopScrolling()
+      }
+    }, 50)
+    this._stopScrolling = () => {
+      clearInterval(timer)
+      this._scrollTarget = undefined
+      this._stopScrolling = undefined
+      events.forEach(name => window.removeEventListener(name, stop, true))
+    }
+    const stop = this._stopScrolling
+    events.forEach(name => window.addEventListener(name, stop, true))
   }
 
   async _loadFrontendStrings(lang) {
@@ -1440,7 +1485,7 @@ export class GrampsJs extends LitElement {
   _updateTitle() {
     const {page, pageId} = this.appState.path
     if (this._isPasswordReset()) {
-      document.title = this._('reset password')
+      document.title = this._('Reset password')
       return
     }
     if (page === 'invite') {
@@ -1455,7 +1500,7 @@ export class GrampsJs extends LitElement {
       document.title = signInHeading(this.appState, this._.bind(this))
       return
     }
-    const suffix = getTreeName(this.appState) || 'Gramps Web'
+    const suffix = getTreeName(this.appState)
     if (OBJECT_PAGES.has(page) && pageId) {
       document.title = `${
         pageTitleDetail(this.appState.path, this._pageTitle) || pageId

@@ -23,6 +23,7 @@ import {fireEvent} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {DragReorderController} from '../dragReorderController.js'
 import {renderIcon, renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
+import {distinctPictures} from '../pictures.js'
 
 // what a media link applies to, by the endpoint of the object it is on
 const mediaRefSentences = {
@@ -187,7 +188,25 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  // Out of edit mode, a file that is linked several times shows once
+  get _pictures() {
+    return this.edit
+      ? this.media.map((_, i) => ({index: i, all: [i]}))
+      : distinctPictures(this.media)
+  }
+
+  // Moves the lightbox to the next or the previous of the pictures shown
+  _step(offset) {
+    const pictures = this._pictures
+    const position = pictures.findIndex(({all}) =>
+      all.includes(this._lightboxSelected)
+    )
+    const next = pictures[position + offset]
+    if (next) this._lightboxSelected = next.index
+  }
+
   render() {
+    const pictures = this._pictures
     const firstTileIndex = this._firstTileIndex()
     return html`
       <div
@@ -195,8 +214,8 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
         @pointerdown="${this._dragReorder.handlePointerDown}"
         @dragstart="${this._dragReorder.handleDragStart}"
       >
-        ${this.media.map((mediaObj, i) =>
-          this._renderThumbnail(i, firstTileIndex)
+        ${this._pictures.map(picture =>
+          this._renderThumbnail(picture, firstTileIndex)
         )}
       </div>
 
@@ -232,8 +251,9 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
         @lightbox:right="${this._handleRight}"
         @rect:clicked="${this._handleRectClick}"
         handle="${this.media[this._lightboxSelected]?.handle}"
-        ?hideLeftArrow="${this._lightboxSelected === 0}"
-        ?hideRightArrow="${this._lightboxSelected === this.media.length - 1}"
+        ?hideLeftArrow="${pictures[0]?.index === this._lightboxSelected}"
+        ?hideRightArrow="${pictures[pictures.length - 1]?.index ===
+        this._lightboxSelected}"
         .appState="${this.appState}"
       ></grampsjs-view-media-lightbox>
 
@@ -254,7 +274,7 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     return target.from === 0 ? 1 : 0
   }
 
-  _renderThumbnail(i, firstTileIndex) {
+  _renderThumbnail({index: i, all}, firstTileIndex) {
     const {handle, mime, checksum} = this.media[i]
     const {rect} = this.mediaRef[i]
     const privacyIcon = renderPrivacyIcon(
@@ -285,9 +305,9 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
         ${this.edit
           ? ''
           : renderRefCounts(
-              refLists(this.mediaRef[i]),
+              refLists(this._mergedRef(all)),
               this._('Details'),
-              e => this._handleRefCountsClick(e, i),
+              e => this._handleRefCountsClick(e, i, all),
               ''
             )}
         ${this.edit
@@ -384,17 +404,13 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
 
   _handleLeft(event) {
     if (event.detail?.id === 'gallery-lightbox') {
-      if (this._lightboxSelected > 0) {
-        this._lightboxSelected -= 1
-      }
+      this._step(-1)
     }
   }
 
   _handleRight(event) {
     if (event.detail?.id === 'gallery-lightbox') {
-      if (this._lightboxSelected < this.media.length - 1) {
-        this._lightboxSelected += 1
-      }
+      this._step(1)
     }
   }
 
@@ -411,9 +427,20 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     fireEvent(this, 'edit:action', {action: 'delMediaRef', index})
   }
 
-  _handleRefCountsClick(e, index) {
+  // The citations, notes and attributes of all links to one file
+  _mergedRef(indices) {
+    const refs = indices.map(i => refListData(this.mediaRef[i]))
+    return Object.fromEntries(
+      Object.keys(refListData()).map(key => [
+        key,
+        [...new Set(refs.flatMap(ref => ref[key]))],
+      ])
+    )
+  }
+
+  _handleRefCountsClick(e, index, all = [index]) {
     e.stopPropagation()
-    const {citations, notes, attributes} = refLists(this.mediaRef[index])
+    const {citations, notes, attributes} = refLists(this._mergedRef(all))
     this.dialogContent = html`
       <grampsjs-ref-details
         .appState="${this.appState}"

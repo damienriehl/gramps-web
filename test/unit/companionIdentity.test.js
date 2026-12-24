@@ -385,7 +385,10 @@ it.each([200, 403])(
   async status => {
     const fetch = vi.fn(() => reply({claims: [claim]}, status))
     vi.stubGlobal('fetch', fetch)
-    const list = mount('grampsjs-companion-claims', {handle: 'P1'})
+    const list = mount('grampsjs-companion-claims', {
+      handle: 'P1',
+      appState: {...appState, permissions: {canEdit: true}},
+    })
     await list.updateComplete
     list.renderRoot.querySelector('md-text-button').click()
     await vi.waitFor(() =>
@@ -421,7 +424,10 @@ it('requires a rejection note and confirms the applicant and person shown on a p
     })
   })
   vi.stubGlobal('fetch', fetch)
-  const list = mount('grampsjs-companion-claims', {handle: 'P1'})
+  const list = mount('grampsjs-companion-claims', {
+    handle: 'P1',
+    appState: {...appState, permissions: {canEdit: true}},
+  })
   await list.updateComplete
   list.renderRoot.querySelector('md-text-button').click()
   await vi.waitFor(() =>

@@ -33,6 +33,8 @@ import './GrampsjsCompanionSuggest.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
 import {personProfileName} from '../personName.js'
 import {canOpenPage} from '../routing.js'
+import {displayDate} from '../displayDate.js'
+import {mainPictureIndex} from '../pictures.js'
 
 export class GrampsjsPerson extends GrampsjsObject {
   static get styles() {
@@ -153,6 +155,10 @@ export class GrampsjsPerson extends GrampsjsObject {
     this.companionUnavailable = false
     this._showFamilyEvents = false
     this._showRelatedEvents = false
+  }
+
+  _pictureIndex() {
+    return mainPictureIndex(this.data.media_list, this.data.extended?.media)
   }
 
   renderPicture() {
@@ -396,7 +402,7 @@ export class GrampsjsPerson extends GrampsjsObject {
     return html`
       <span class="event">
         <span class="sym">${birthSymbol}</span>
-        ${obj.date || ''} ${obj.place ? this._('in') : ''}
+        ${displayDate(obj.date) || ''} ${obj.place ? this._('in') : ''}
         ${obj.place_name || obj.place || ''}
       </span>
     `
@@ -411,20 +417,26 @@ export class GrampsjsPerson extends GrampsjsObject {
     return html`
       <span class="event">
         <span class="sym">${deathSymbol}</span>
-        ${obj.date || ''} ${obj.place ? this._('in') : ''}
+        ${displayDate(obj.date) || ''} ${obj.place ? this._('in') : ''}
         ${obj.place_name || obj.place || ''}
       </span>
     `
   }
 
   _renderRelation() {
-    if (!this.homePersonDetails.handle) {
-      // no home person set
+    const {handle} = this.homePersonDetails
+    if (!handle || handle === this.data.handle) {
+      // no home person set, or this is their own page
       return ''
     }
+    const isYou = handle === this.appState.linkedPerson?.handle
     return html`
       <dl>
-        <dt>${this._('Relationship to home person')}</dt>
+        <dt>
+          ${this._(
+            isYou ? 'Relationship to you' : 'Relationship to home person'
+          )}
+        </dt>
         <dd>
           <grampsjs-person-relationship
             person1="${this.homePersonDetails.handle}"

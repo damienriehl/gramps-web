@@ -5,6 +5,7 @@ import {objectIconPath, sexColor} from '../util.js'
 import {SYMBOL_SETS, SYMBOL_SET_DEFAULT} from '../symbols.js'
 import './GrampsjsImg.js'
 import './GrampsjsIcon.js'
+import {displayDate} from '../displayDate.js'
 
 export function renderPersonAvatar(extPerson, sex) {
   const handle = extPerson?.media_list?.[0]?.ref || ''
@@ -41,8 +42,8 @@ export function renderPersonDates(
     deathSymbol = SYMBOL_SETS[SYMBOL_SET_DEFAULT].deathSymbol,
   } = {}
 ) {
-  const birthStr = profile?.birth?.date || ''
-  const deathStr = profile?.death?.date || ''
+  const birthStr = displayDate(profile?.birth?.date) || ''
+  const deathStr = displayDate(profile?.death?.date) || ''
   const ageStr =
     showAge && profile?.death?.date && profile?.death?.age
       ? `(${profile.death.age})`

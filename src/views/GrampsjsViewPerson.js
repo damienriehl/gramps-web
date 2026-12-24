@@ -6,6 +6,7 @@ import {personName} from '../personName.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
 import '../components/GrampsjsPerson.js'
+import {isTechnicalType} from '../technicalRecords.js'
 
 export class GrampsjsViewPerson extends GrampsjsViewObject {
   static get properties() {
@@ -64,7 +65,9 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     this.appState.apiGet(url).then(result => {
       this._timelineLoading = false
       if ('data' in result) {
-        this._timelineData = result.data
+        this._timelineData = result.data.filter(
+          event => !isTechnicalType(event.type)
+        )
       } else if ('error' in result) {
         fireEvent(this, 'grampsjs:error', {message: result.error})
       }
@@ -137,7 +140,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
   renderElement() {
     return html`
       <grampsjs-person
-        .data=${this._data}
+        .data=${this._split.data}
+        .technical=${this._split.technical}
         .appState="${this.appState}"
         .actions="${this.renderActions()}"
         .homePersonDetails=${this.homePersonDetails}

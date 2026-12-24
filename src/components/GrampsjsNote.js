@@ -10,6 +10,7 @@ import './GrampsjsIcon.js'
 import './GrampsjsNoteContent.js'
 import './GrampsjsEditor.js'
 import './GrampsjsFormEditType.js'
+import {textToHtml} from '../legacyHtml.js'
 import {fetchInlineMedia} from '../inlineImages.js'
 
 export class GrampsjsNote extends GrampsjsObject {
@@ -70,7 +71,7 @@ export class GrampsjsNote extends GrampsjsObject {
             .appState="${this.appState}"
             .inlineMedia="${this._inlineMedia}"
             content="${this.data?.formatted?.html ||
-            this.data?.text?.string ||
+            textToHtml(this.data?.text?.string) ||
             'Error loading note'}"
           ></grampsjs-note-content>`}
     `

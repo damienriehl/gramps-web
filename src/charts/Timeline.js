@@ -3,6 +3,7 @@ import {scaleTime} from 'd3-scale'
 import {axisBottom} from 'd3-axis'
 import {zoom as d3zoom, zoomIdentity} from 'd3-zoom'
 import {categoricalColors, categoricalOther} from './palette.js'
+import {displayDate} from '../displayDate.js'
 
 const EVENT_TYPE_COLOR = {
   Birth: categoricalColors[0],
@@ -412,7 +413,7 @@ export function Timeline(
           .text(d.profile?.summary || '')
         select(this)
           .select('.detail-date')
-          .text(d.profile?.date || '')
+          .text(displayDate(d.profile?.date) || '')
       })
     requestAnimationFrame(() => repositionDetails(currentX))
   }

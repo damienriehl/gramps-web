@@ -14,6 +14,7 @@ import '../components/GrampsjsConnectedNote.js'
 import '../components/GrampsjsImg.js'
 import '../components/GrampsjsGetStarted.js'
 import '../components/GrampsjsGuestHome.js'
+import '../components/GrampsjsMemberHome.js'
 import {
   TREE_CONFIG_HOME_PAGE_NOTE,
   TREE_CONFIG_HOME_PAGE_IMAGE,
@@ -82,6 +83,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
            third stacked on the end side. The first column spans both rows,
            and the 1fr row lets the third column follow the second directly */
         .columns {
+          margin-top: 24px;
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
           grid-template-rows: auto 1fr;
@@ -160,8 +162,10 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           --md-list-item-container-color: transparent;
         }
 
-        /* a block that failed to load renders nothing; so does its panel */
-        .column > div:has(> [error]) {
+        /* a block that failed to load or has nothing to say renders nothing; so
+           does its panel */
+        .column > div:has(> [error]),
+        .column > div:has(> [empty]) {
           display: none;
         }
 
@@ -172,15 +176,11 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           margin: 1em 16px 0 16px;
         }
 
-        /* the header: the tree's name, with the welcome image the owner set
-           to its left and the welcome note below it */
+        /* the welcome image the owner set, with the welcome note beside it */
         .welcome {
           display: grid;
           grid-template-columns: auto minmax(0, 70ch);
-          grid-template-areas:
-            'image title'
-            'image note';
-          grid-template-rows: auto 1fr;
+          grid-template-areas: 'image note';
           column-gap: 24px;
           align-items: start;
           /* auto columns would stretch to fill the width */
@@ -190,14 +190,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
 
         .welcome.no-image {
           grid-template-columns: minmax(0, 70ch);
-          grid-template-areas:
-            'title'
-            'note';
-        }
-
-        .welcome h2 {
-          grid-area: title;
-          margin: 0 0 12px 0;
+          grid-template-areas: 'note';
         }
 
         .welcome-image {
@@ -205,47 +198,39 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           max-width: 100%;
         }
 
-        /* the negative margins cancel the outer paragraphs' margins, so the
-           text follows the title closely */
+        /* the negative margins cancel the outer paragraphs' margins */
         .welcome-note {
           grid-area: note;
           margin: -1.2em 0;
         }
 
-        /* narrow screens: the title first, the image below it */
+        /* narrow screens: the image first */
         @media screen and (max-width: 600px) {
           .welcome,
           .welcome.no-image {
             grid-template-columns: minmax(0, 1fr);
             grid-template-areas:
-              'title'
               'image'
               'note';
             grid-template-rows: auto;
             row-gap: 16px;
-          }
-
-          .welcome h2 {
-            margin-bottom: 0;
           }
         }
       `,
     ]
   }
 
-  // The tree's name, with the welcome image and note an owner can set for
-  // the home page
-  _renderWelcome(treeName) {
+  // The welcome image and note an owner can set for the home page
+  _renderWelcome() {
     const noteHandle =
       this.appState.treeConfig?.[TREE_CONFIG_HOME_PAGE_NOTE] ?? ''
     const imageHandle =
       this.appState.treeConfig?.[TREE_CONFIG_HOME_PAGE_IMAGE] ?? ''
-    if (!treeName && !noteHandle && !imageHandle) {
+    if (!noteHandle && !imageHandle) {
       return ''
     }
     return html`
-      <div class="welcome ${imageHandle ? '' : 'no-image'}">
-        ${treeName ? html`<h2>${treeName}</h2>` : ''}
+      <div slot="welcome" class="welcome ${imageHandle ? '' : 'no-image'}">
         ${imageHandle
           ? html`<div class="welcome-image">
               <grampsjs-img
@@ -320,77 +305,112 @@ export class GrampsjsViewDashboard extends GrampsjsView {
         .appState=${this.appState}
       ></grampsjs-guest-home>`
     }
-    const treeName = getTreeName(this.appState)
     return html`
       <div class="dashboard-container">
         <div class="dashboard">
-          ${this._renderWelcome(treeName)}
-          <div class="columns">
-            <div class="column first">
-              ${this._renderGetStarted()}
-              ${this.appState.dbInfo?.object_counts?.people ||
-              this.homePersonGrampsId
-                ? html`
-                    <div>
-                      <grampsjs-home-person
-                        id="homeperson"
-                        .appState="${this.appState}"
-                        .homePersonDetails=${this.homePersonDetails}
-                        .homePersonMissing=${this.homePersonMissing}
-                        .homePersonGrampsId=${this.homePersonGrampsId}
-                      >
-                      </grampsjs-home-person>
-                    </div>
-                  `
-                : ''}
-              ${this.appState.dbInfo?.object_counts?.events
-                ? html`
-                    <div>
-                      <grampsjs-view-anniversaries
-                        id="anniversaries"
-                        .appState="${this.appState}"
-                      >
-                      </grampsjs-view-anniversaries>
-                    </div>
-                  `
-                : ''}
-            </div>
-            <div class="column second">
-              ${this._treeIsEmpty
-                ? ''
-                : html`
-                    <div>
-                      <grampsjs-view-recently-changed
-                        id="recently-changed"
-                        .appState="${this.appState}"
-                      >
-                      </grampsjs-view-recently-changed>
-                    </div>
-                  `}
-            </div>
-            <div class="column third">
-              ${this._treeIsEmpty
-                ? ''
-                : html`
-                    <div>
-                      <grampsjs-view-recent-blog-posts
-                        id="recent-blog"
-                        .appState="${this.appState}"
-                      >
-                      </grampsjs-view-recent-blog-posts>
-                    </div>
-                    <div>
-                      <grampsjs-statistics
-                        .data="${this.dbInfo?.object_counts || {}}"
-                        id="statistics"
-                        .appState="${this.appState}"
-                      >
-                      </grampsjs-statistics>
-                    </div>
-                  `}
-              ${this._renderPluginCards()}
-            </div>
+          <grampsjs-member-home
+            .appState="${this.appState}"
+            .treeName="${getTreeName(this.appState)}"
+            >${this._renderWelcome()}</grampsjs-member-home
+          >
+          ${this.appState.permissions?.canEdit
+            ? this._renderEditorPanels()
+            : this._renderMemberPanels()}
+        </div>
+      </div>
+    `
+  }
+
+  _renderAnniversaries() {
+    return this.appState.dbInfo?.object_counts?.events
+      ? html`
+          <div>
+            <grampsjs-view-anniversaries
+              id="anniversaries"
+              .appState="${this.appState}"
+            >
+            </grampsjs-view-anniversaries>
           </div>
+        `
+      : ''
+  }
+
+  // The panel hides while there is no post
+  _renderBlog() {
+    return this._treeIsEmpty
+      ? ''
+      : html`
+          <div>
+            <grampsjs-view-recent-blog-posts
+              id="recent-blog"
+              .appState="${this.appState}"
+            >
+            </grampsjs-view-recent-blog-posts>
+          </div>
+        `
+  }
+
+  _renderMemberPanels() {
+    return html`
+      <div class="columns">
+        <div class="column first">${this._renderAnniversaries()}</div>
+        <div class="column second">
+          ${this._renderBlog()} ${this._renderPluginCards()}
+        </div>
+      </div>
+    `
+  }
+
+  _renderEditorPanels() {
+    return html`
+      <div class="columns">
+        <div class="column first">
+          ${this._renderGetStarted()}
+          ${this.appState.dbInfo?.object_counts?.people ||
+          this.homePersonGrampsId
+            ? html`
+                <div>
+                  <grampsjs-home-person
+                    id="homeperson"
+                    .appState="${this.appState}"
+                    .homePersonDetails=${this.homePersonDetails}
+                    .homePersonMissing=${this.homePersonMissing}
+                    .homePersonGrampsId=${this.homePersonGrampsId}
+                  >
+                  </grampsjs-home-person>
+                </div>
+              `
+            : ''}
+          ${this._renderAnniversaries()}
+        </div>
+        <div class="column second">
+          ${this._treeIsEmpty
+            ? ''
+            : html`
+                <div>
+                  <grampsjs-view-recently-changed
+                    id="recently-changed"
+                    .appState="${this.appState}"
+                  >
+                  </grampsjs-view-recently-changed>
+                </div>
+              `}
+        </div>
+        <div class="column third">
+          ${this._renderBlog()}
+          ${this._treeIsEmpty
+            ? ''
+            : html`
+                <div>
+                  <grampsjs-statistics
+                    .data="${this.dbInfo?.object_counts || {}}"
+                    id="statistics"
+                    .appState="${this.appState}"
+                  >
+                  </grampsjs-statistics>
+                </div>
+              `}
+          ${this._renderPluginCards()}
         </div>
       </div>
     `

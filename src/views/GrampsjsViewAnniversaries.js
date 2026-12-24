@@ -5,6 +5,7 @@ import '@material/web/list/list-item'
 import '../components/GrampsjsTimedelta.js'
 import {GrampsjsConnectedComponent} from '../components/GrampsjsConnectedComponent.js'
 import {eventTitleFromProfile} from '../util.js'
+import {displayDate} from '../displayDate.js'
 
 export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
   static get styles() {
@@ -98,7 +99,7 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
             timestamp="${timestamp}"
             locale="${this.appState.i18n.lang}"
           ></grampsjs-timedelta>
-          (${event.profile.date})${event?.profile?.place
+          (${displayDate(event.profile.date)})${event?.profile?.place
             ? html` · ${event.profile.place_name || event.profile.place}`
             : ''}
         </span>
