@@ -19,7 +19,7 @@ export class GrampsjsChildren extends GrampsjsEditableList {
       ...super.styles,
       css`
         md-list-item.highlight {
-          opacity: 0.6;
+          opacity: 0.85;
           pointer-events: none;
         }
       `,
