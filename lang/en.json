@@ -86,7 +86,6 @@
   "Please reconnect and try again.": "Please reconnect and try again.",
   "Shorten your entry.": "Shorten your entry.",
   "Service unavailable. Try later.": "Service unavailable. Try later.",
-  "Guest identity claim": "Guest identity claim",
   "Private answer (unverified)": "Private answer (unverified)",
   "Ancestor only": "Ancestor only",
   "%s of %s characters": "%s of %s characters",
@@ -1109,5 +1108,7 @@
   "Create an account": "Create an account",
   "This site has already been set up. Log in with an existing account.": "This site has already been set up. Log in with an existing account.",
   "%s to look at": "%s to look at",
-  "Joined today: %s": "Joined today: %s"
+  "Joined today: %s": "Joined today: %s",
+  "Visitor. Waiting to be confirmed.": "Visitor. Waiting to be confirmed.",
+  "Request to join": "Request to join"
 }

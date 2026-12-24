@@ -473,7 +473,7 @@ class GrampsjsViewReview extends GrampsjsView {
               >${this._(
                 claim.accountWaiting
                   ? 'New sign-up. Waiting for you to confirm.'
-                  : 'Guest identity claim'
+                  : 'Visitor. Waiting to be confirmed.'
               )}</span
             >`
           : ''}
@@ -541,7 +541,7 @@ class GrampsjsViewReview extends GrampsjsView {
           ${!report &&
           !isContentReport(item) &&
           item.kind !== 'identity' &&
-          item.agreements
+          item.agreements?.needed
             ? html`<span class="row-meta"
                 >${this._(
                   '%s of %s agreements',

@@ -538,7 +538,7 @@ it.each([true, false])(
     expect(queue.renderRoot.querySelector('.queue-row').textContent).toContain(
       waiting
         ? 'New sign-up. Waiting for you to confirm.'
-        : 'Guest identity claim'
+        : 'Visitor. Waiting to be confirmed.'
     )
     expect(view.renderRoot.querySelector('#confirm').textContent).toContain(
       'Confirm and grant Member access'

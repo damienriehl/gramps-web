@@ -210,7 +210,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
     const canReject = claim.state === 'open' && claim.actions.includes('reject')
     return html`
       <article
-        aria-label=${this._('Guest identity claim')}
+        aria-label=${this._('Request to join')}
         aria-busy=${!!this._busy}
       >
         ${claim.accountWaiting
