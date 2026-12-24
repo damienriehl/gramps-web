@@ -31,6 +31,7 @@ export const companionOnboardingStyles = css`
     block-size: 1px;
     padding: 0;
     border: 0;
+    font-size: 16px;
     opacity: 0;
     pointer-events: none;
   }

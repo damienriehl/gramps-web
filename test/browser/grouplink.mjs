@@ -14,6 +14,13 @@ const {[engine]: browserType} = await import(
   process.env.PLAYWRIGHT_MODULE ?? 'playwright'
 )
 
+// A person writes a first and a last name.
+async function fillName(form, name) {
+  const words = name.split(' ')
+  await form.getByLabel('Your last name').fill(words.pop())
+  await form.getByLabel('Your first name').fill(words.join(' '))
+}
+
 const types = {
   '.css': 'text/css',
   '.html': 'text/html',
@@ -197,7 +204,7 @@ async function checkFit(page, target) {
     const walk = node => {
       if (
         node.matches?.(
-          'input:not([type=hidden]), textarea, select, md-filled-button, md-outlined-button, md-text-button'
+          'input:not([type=hidden], [aria-hidden=true]), textarea, select, md-filled-button, md-outlined-button, md-text-button'
         )
       ) {
         const {width, height} = node.getBoundingClientRect()
@@ -263,7 +270,7 @@ try {
       await request.click()
       await form.getByText('Enter a valid email address.').waitFor()
       await shoot(page, '3-form-errors', form)
-      await form.getByLabel('Your name').fill(applicant)
+      await fillName(form, applicant)
       const email = form.getByLabel('Email', {exact: true})
       await email.fill('rowan@example.test')
       await form
@@ -395,7 +402,7 @@ try {
       })
       await guest.page.goto('/identity')
       const identity = guest.page.locator('grampsjs-guest-identity')
-      await identity.getByLabel('Your name').fill(applicant)
+      await fillName(identity, applicant)
       await identity
         .getByLabel('Tell reviewers how you fit in')
         .fill('My grandparents were Aster and Wren Finch.')
