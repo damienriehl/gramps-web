@@ -73,7 +73,8 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
           outline: none;
           background: none;
           font: inherit;
-          font-size: 15px;
+          /* Safari on iPhone zooms the page when a smaller input takes focus. */
+          font-size: 16px;
           color: var(--md-sys-color-on-surface);
         }
 

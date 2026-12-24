@@ -1,5 +1,6 @@
 // Some in-app browsers and strict privacy modes throw when a page reads
-// localStorage. Keep values in memory there, so relatives can still finish a
+// localStorage. Safari's "Block All Cookies" setting blocks sessionStorage as
+// well, which would leave the page blank. Keep values in memory there, so relatives can still finish a
 // sign-up. Signing in reloads the page and so needs a browser with storage.
 class MemoryStorage {
   #values = new Map()
@@ -33,23 +34,27 @@ let inMemory = false
 
 export const storageIsTemporary = () => inMemory
 
-export function ensureStorage() {
-  let missing
+function isMissing(name) {
   try {
     const probe = 'grampsjs_storage_probe'
-    missing = !window.localStorage
-    window.localStorage?.setItem(probe, '1')
-    window.localStorage?.removeItem(probe)
+    window[name]?.setItem(probe, '1')
+    window[name]?.removeItem(probe)
+    return !window[name]
   } catch (error) {
     // A full but readable store still holds the current session.
-    missing = error?.name !== 'QuotaExceededError'
+    return error?.name !== 'QuotaExceededError'
   }
-  if (missing) {
-    Object.defineProperty(window, 'localStorage', {
-      configurable: true,
-      value: new MemoryStorage(),
-    })
-    inMemory = true
+}
+
+export function ensureStorage() {
+  for (const name of ['localStorage', 'sessionStorage']) {
+    if (isMissing(name)) {
+      Object.defineProperty(window, name, {
+        configurable: true,
+        value: new MemoryStorage(),
+      })
+      if (name === 'localStorage') inMemory = true
+    }
   }
 }
 

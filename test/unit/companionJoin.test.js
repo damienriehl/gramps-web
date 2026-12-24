@@ -596,6 +596,24 @@ it('finishes sign-up in a browser that blocks storage', async () => {
   }
 })
 
+it('survives a browser that blocks session storage too', () => {
+  const original = Object.getOwnPropertyDescriptor(window, 'sessionStorage')
+  Object.defineProperty(window, 'sessionStorage', {
+    configurable: true,
+    get() {
+      throw new DOMException('blocked', 'SecurityError')
+    },
+  })
+  try {
+    ensureStorage()
+    sessionStorage.setItem('key', 'value')
+    expect(sessionStorage.getItem('key')).toBe('value')
+  } finally {
+    if (original) Object.defineProperty(window, 'sessionStorage', original)
+    else delete window.sessionStorage
+  }
+})
+
 it.each([
   recognized,
   'How do you fit into the family?',
