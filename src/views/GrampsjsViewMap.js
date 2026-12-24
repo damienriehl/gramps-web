@@ -505,28 +505,37 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       }))
   }
 
-  // The stories that show now. All of them at once would hide the few that a
-  // first look should find, so those come first for the whole world.
+  // The handles of the stories that show now, by place. With the Stories choice,
+  // that is every story of the people on the map. Without it, the whole world
+  // shows only those with the tag, and a closer look or a family shows the rest.
   get _shownStories() {
     const group = this._personFilter ? null : this._activeGroup
-    if (group?.kind !== GROUP_ALL || this._zoom >= STORY_ZOOM) {
-      return this._storyPlaces
+    if (
+      this._stories ||
+      group?.kind !== GROUP_ALL ||
+      this._zoom >= STORY_ZOOM
+    ) {
+      return this._storyHandlesByPlace
     }
-    return this._storyPlaces.filter(({handle}) =>
-      [...this._storyHandlesByPlace.get(handle)].some(story =>
-        this._highlights.has(story)
-      )
-    )
+    const shown = new Map()
+    this._storyHandlesByPlace.forEach((handles, place) => {
+      const tagged = [...handles].filter(story => this._highlights.has(story))
+      if (tagged.length) shown.set(place, new Set(tagged))
+    })
+    return shown
   }
 
+  get _shownStoryPlaces() {
+    const shown = this._shownStories
+    return this._storyPlaces.filter(({handle}) => shown.has(handle))
+  }
+
+  // One entry for each story, so that a pin can count those of one place.
   get _storiesForMap() {
-    if (!this._stories) return null
-    return this._shownStories.map(({handle, profile: {name, lat, long}}) => ({
-      handle,
-      name,
-      lat,
-      long,
-    }))
+    const shown = this._shownStories
+    return this._storyPlaces.flatMap(({handle, profile: {name, lat, long}}) =>
+      [...(shown.get(handle) ?? [])].map(() => ({handle, name, lat, long}))
+    )
   }
 
   renderContent() {
@@ -569,6 +578,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
             <grampsjs-map-places-layer
               .places="${this._placesForMap}"
               .stories="${this._storiesForMap}"
+              ?onlyStories="${this._stories}"
               .highlightedHandles="${this._highlightedHandles}"
             ></grampsjs-map-places-layer
           ></grampsjs-map>
@@ -638,26 +648,19 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   // Takes the map to the stories if none of them is in view.
   _handleStoriesToggle() {
     this._stories = !this._stories
-    const stories = this._shownStories
-    if (!this._stories || !this._storyPlaces.length) return
-    if (stories.length && this._viewport && this._showsAny(stories)) return
+    const stories = this._shownStoryPlaces
+    if (!this._stories || !stories.length) return
+    if (this._viewport && this._showsAny(stories)) return
     this._keepViewport = false
     this._fitPending = true
     this._fitShownPlaces()
   }
 
   _renderStoryHint() {
-    if (!this._stories || this._selection) return ''
-    const hidden = this._storyPlaces.length - this._shownStories.length
-    const text =
-      this._storyPlaces.length === 0
-        ? this._('No stories about these people yet.')
-        : hidden > 0
-        ? this._('Zoom in to see more stories')
-        : ''
-    return text
-      ? html`<div class="wikidata-hint" role="status">${text}</div>`
-      : ''
+    if (!this._stories || this._selection || this._storyPlaces.length) return ''
+    return html`<div class="wikidata-hint" role="status">
+      ${this._('No stories about these people yet.')}
+    </div>`
   }
 
   get _countLabel() {
@@ -734,7 +737,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   // Explains an empty map and offers the ways out.
   _renderEmpty() {
     if (this._shownCount?.places !== 0 || this._selection) return ''
-    if (this._stories && this._shownStories.length) return ''
+    if (this._storiesForMap.length) return ''
     if (this._dataPlaces.length === 0) return ''
     const everyone =
       !this._personFilter && this._activeGroup?.kind === GROUP_ALL
@@ -818,7 +821,13 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._showPlaceList(null, this._('Places'))
   }
 
-  _handleMapClusterClicked({detail: {handles}}) {
+  // Several stories can share one place, whose details tell them all.
+  _handleMapClusterClicked({detail}) {
+    const handles = [...new Set(detail.handles)]
+    if (handles.length === 1) {
+      this._handleMapMarkerClicked({detail: {handle: handles[0]}})
+      return
+    }
     this._showPlaceList(handles, this._('%s places here', handles.length))
   }
 
@@ -834,9 +843,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   _renderPlaceList({handles, name}) {
     const listed = handles && new Set(handles)
-    const all = this._stories
-      ? new Set([...this._filteredPlaces, ...this._shownStories])
-      : this._filteredPlaces
+    const all = new Set([...this._filteredPlaces, ...this._shownStoryPlaces])
     const places = [...all]
       .filter(
         place => this._hasCoords(place) && (!listed || listed.has(place.handle))
@@ -905,9 +912,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
           name="${selection.name}"
           .eventHandles="${this._eventHandlesByPlace.get(selection.handle) ??
           null}"
-          .storyHandles="${this._stories
-            ? this._storyHandlesByPlace.get(selection.handle) ?? EMPTY_HANDLES
-            : null}"
+          .storyHandles="${this._shownStories.get(selection.handle) ??
+          EMPTY_HANDLES}"
           .appState="${this.appState}"
         ></grampsjs-place-box>
       `

@@ -16,3 +16,12 @@ export function displayDate(date, lang = document.documentElement.lang) {
     return day ? `${name} ${Number(day)}, ${year}` : `${name} ${year}`
   })
 }
+
+// The same with short months, for the narrow cards of a chart
+export const shortDate = date =>
+  typeof date === 'string'
+    ? displayDate(date).replace(
+        new RegExp(`\\b(${MONTHS.join('|')})(?= \\d)`, 'g'),
+        month => month.slice(0, 3)
+      )
+    : date

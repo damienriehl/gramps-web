@@ -138,7 +138,7 @@ export function eventTitleFromProfile(eventProfile, date = true) {
     return ''
   }
   return date && eventProfile.date
-    ? `${eventProfile.summary} (${eventProfile.date})`
+    ? `${eventProfile.summary} (${displayDate(eventProfile.date)})`
     : eventProfile.summary
 }
 

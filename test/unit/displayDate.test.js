@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest'
-import {displayDate} from '../../src/displayDate.js'
+import {displayDate, shortDate} from '../../src/displayDate.js'
 
 it.each([
   ['1950-08-04', 'August 4, 1950'],
@@ -19,4 +19,11 @@ it('leaves dates alone in other languages', () => {
   for (const lang of ['de', 'en-GB', '']) {
     expect(displayDate('1950-08-04', lang)).toBe('1950-08-04')
   }
+})
+
+it('shortens the months for the cards of a chart', () => {
+  document.documentElement.lang = 'en'
+  expect(shortDate('2012-11-06')).toBe('Nov 6, 2012')
+  expect(shortDate('about 1905-05')).toBe('about May 1905')
+  expect(shortDate(undefined)).toBeUndefined()
 })

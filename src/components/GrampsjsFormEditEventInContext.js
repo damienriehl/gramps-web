@@ -11,6 +11,7 @@ null if nothing changed.
 */
 
 import {html, css} from 'lit'
+import {displayDate} from '../displayDate.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/progress/linear-progress.js'
 
@@ -194,7 +195,11 @@ class GrampsjsFormEditEventInContext extends GrampsjsNewEventMixin(
     const description = this.event?.description || ''
     return html`
       <p class="summary">
-        <span>${[profile.type, profile.date].filter(Boolean).join(' · ')}</span>
+        <span
+          >${[profile.type, displayDate(profile.date)]
+            .filter(Boolean)
+            .join(' · ')}</span
+        >
         ${place ? html`<span class="secondary">${place}</span>` : ''}
         ${description
           ? html`<span class="secondary">${description}</span>`

@@ -40,6 +40,7 @@ it('knows stories and reads them out', () => {
 const places = [
   {handle: 'farm', name: 'Farm', lat: '44', long: '-94'},
   {handle: 'wreck', name: 'Reef', lat: '40', long: '-20'},
+  {handle: 'mill', name: 'Mill', lat: '44', long: '-94'},
   {handle: 'town', name: 'Town', lat: '45', long: '-93'},
 ]
 const events = [
@@ -82,32 +83,67 @@ async function openMap(eventList = events) {
 }
 const pins = list => (list ?? []).map(({handle}) => handle)
 
-it('keeps stories apart from the pins and shows them on request', async () => {
+it('shows the tagged stories first, and all of them on request', async () => {
   const view = await openMap()
   await vi.waitFor(() => expect(view._highlights.has('ship')).toBe(true))
   view._setGroup({kind: 'all'})
   await view.updateComplete
-  // off: a place that only a story names is no pin
-  expect(pins(view._placesForMap)).toEqual(['town'])
-  expect(view._storiesForMap).toBeNull()
+  // a place that only a story names is no pin like the others
+  expect(pins(view._placesForMap)).toEqual(['mill', 'town'])
+  expect(pins(view._storiesForMap)).toEqual(['wreck'])
+  view._zoom = 9
+  expect(pins(view._storiesForMap)).toEqual(['farm', 'wreck'])
+  view._zoom = 2
   const button = view.renderRoot
     .querySelector('grampsjs-map-family-filter')
-    .renderRoot.querySelector('.stories')
+    .renderRoot.querySelector('button.stories')
   expect(button.getAttribute('aria-pressed')).toBe('false')
   button.click()
   await view.updateComplete
-  // the whole world shows the tagged one, a closer look shows all
-  expect(pins(view._storiesForMap)).toEqual(['wreck'])
-  expect(view.renderRoot.textContent).toContain('Zoom in to see more stories')
-  view._zoom = 9
-  await view.updateComplete
   expect(pins(view._storiesForMap)).toEqual(['farm', 'wreck'])
-  expect(pins(view._placesForMap)).toEqual(['town'])
-  // a family shows its own stories at any zoom
-  view._zoom = 2
+  expect(pins(view._placesForMap)).toEqual(['mill', 'town'])
+  // with a branch, only the stories of its people
   view._setGroup({kind: 'mine', person: 'me', scope: 'both'})
   await view.updateComplete
   expect(pins(view._storiesForMap)).toEqual(['farm'])
+})
+
+it('counts several stories at one spot and reaches each of them', async () => {
+  const view = await openMap([
+    ...events,
+    story('barn', 'farm'),
+    story('well', 'farm'),
+    story('chapel', 'mill'),
+  ])
+  view._setGroup({kind: 'all'})
+  view._handleStoriesToggle()
+  await view.updateComplete
+  const shown = view._storiesForMap
+  // three at the farm and one at a second place on the very same spot
+  const [{lat, long}] = shown
+  expect(
+    pins(shown.filter(entry => entry.lat === lat && entry.long === long))
+  ).toEqual(['farm', 'farm', 'farm', 'mill'])
+  const layer = document.createElement('grampsjs-map-places-layer')
+  layer.stories = shown
+  expect(layer._sources().stories.cluster).toBe(true)
+  expect(layer._sources().stories.data.features).toHaveLength(5)
+  // a star with stories of one place opens it, and it tells them all
+  view._handleMapClusterClicked({detail: {handles: ['farm', 'farm', 'farm']}})
+  await view.updateComplete
+  const box = view.renderRoot.querySelector('grampsjs-place-box')
+  expect(box.handle).toBe('farm')
+  expect([...box.storyHandles].sort()).toEqual(['barn', 'sod', 'well'])
+  // a star over two places lists both
+  view._handleMapClusterClicked({
+    detail: {handles: ['farm', 'farm', 'farm', 'mill']},
+  })
+  await view.updateComplete
+  expect(
+    [...view.renderRoot.querySelectorAll('.place-list md-list-item')].map(
+      item => item.textContent.trim()
+    )
+  ).toEqual(['Farm', 'Mill'])
 })
 
 it('has no button without stories', async () => {
@@ -115,7 +151,7 @@ it('has no button without stories', async () => {
   expect(
     view.renderRoot
       .querySelector('grampsjs-map-family-filter')
-      .renderRoot.querySelector('.stories')
+      .renderRoot.querySelector('button.stories')
   ).toBeNull()
 })
 

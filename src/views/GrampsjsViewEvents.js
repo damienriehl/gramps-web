@@ -7,6 +7,7 @@ import {
   privacyColumn,
   tagsColumn,
 } from './GrampsjsViewObjectsBase.js'
+import {displayDate} from '../displayDate.js'
 import {prettyTimeDiffTimestamp, filterCounts} from '../util.js'
 import {familyProfileName, personProfileName} from '../personName.js'
 import {
@@ -95,7 +96,7 @@ export class GrampsjsViewEvents extends GrampsjsViewObjectsBase {
     return {
       grampsId: row.gramps_id,
       type: row?.profile?.type,
-      date: row?.profile?.date,
+      date: displayDate(row?.profile?.date),
       place: row?.profile?.place_name || row?.profile?.place,
       participants: [...people, ...families].join(', '),
       description: row?.description,

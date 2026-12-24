@@ -7,6 +7,7 @@ import {
   privacyColumn,
   tagsColumn,
 } from './GrampsjsViewObjectsBase.js'
+import {displayDate} from '../displayDate.js'
 import {prettyTimeDiffTimestamp, personFilter, filterCounts} from '../util.js'
 import {
   associationsFilter,
@@ -62,8 +63,8 @@ export class GrampsjsViewPeople extends GrampsjsViewObjectsBase {
 
   // eslint-disable-next-line class-methods-use-this
   _formatRow(row) {
-    const birthDate = row?.profile?.birth?.date
-    const deathDate = row?.profile?.death?.date
+    const birthDate = displayDate(row?.profile?.birth?.date)
+    const deathDate = displayDate(row?.profile?.death?.date)
     const age = row?.profile?.death?.age ?? ''
     return {
       grampsId: row.gramps_id,

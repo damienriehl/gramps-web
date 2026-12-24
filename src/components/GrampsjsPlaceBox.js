@@ -9,7 +9,6 @@ import './GrampsjsIcon.js'
 import './GrampsjsMapStory.js'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {sharedStyles} from '../SharedStyles.js'
-import {isStory} from '../stories.js'
 import {mdiMapMarkerOff, mdiMapMarkerQuestionOutline} from '@mdi/js'
 
 // Someone who worked out where a lost village must have been says so in a note
@@ -99,7 +98,7 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
       name: {type: String},
       // the events that match the filters of the map, or null without filters
       eventHandles: {attribute: false},
-      // the stories on the map come first, or null while it shows none
+      // the stories that the map shows here come first; null without a map
       storyHandles: {attribute: false},
       _showAll: {state: true},
     }
@@ -139,8 +138,8 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
     const stories = all.filter(
       ({handle}) => this.storyHandles?.has(handle) ?? false
     )
-    // Without the stories on the map, one is an event like any other here.
-    const kept = all.map(event => !this.storyHandles || !isStory(event))
+    // A story that the map does not show is an event like any other here.
+    const kept = all.map(event => !stories.includes(event))
     const events = all.filter((_, index) => kept[index])
     const profiles = (place.profile?.references?.event ?? []).filter(
       (_, index) => kept[index]

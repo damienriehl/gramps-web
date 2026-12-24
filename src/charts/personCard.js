@@ -1,4 +1,5 @@
 import {local, select} from 'd3-selection'
+import {shortDate} from '../displayDate.js'
 import {chartNameDisplayFormat, fireEvent} from '../util.js'
 import {
   appendAddPersonButton,
@@ -89,12 +90,12 @@ export function appendPersonCard(
     },
     {
       show: p => p?.birth?.date,
-      text: p => `${birthSymbol} ${p.birth.date}`,
+      text: p => `${birthSymbol} ${shortDate(p.birth.date)}`,
       weight: 350,
     },
     {
       show: p => p?.death?.date,
-      text: p => `${deathSymbol} ${p.death.date}`,
+      text: p => `${deathSymbol} ${shortDate(p.death.date)}`,
       weight: 350,
     },
   ]

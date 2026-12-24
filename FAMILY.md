@@ -128,9 +128,11 @@ attributes.
 
 An event of the type `Story` or `Shipwreck` is a story. Its description is the title, its notes
 tell what happened, and the people who refer to it take part in it. The **Stories** button on the
-map shows them as blue stars above the other pins. It appears only if the tree has a story with a
-place. With a family filter, the map shows the stories of those people. For everyone, only stories
-with the tag `Map highlight` show until zoom level 7 (`STORY_ZOOM` in `src/stories.js`).
+map shows every one of them as a blue star, and the other pins fade. With a family filter, it shows
+the stories of those people. Stories close together share a star with their number. A click zooms
+in, or opens the stories of one spot. Without the button, the whole world shows only stories with
+the tag `Map highlight`. The others show from zoom level 7 (`STORY_ZOOM` in `src/stories.js`) or
+with a family filter. The button appears only if the tree has a story with a place.
 
 ## Zooming into a scan
 

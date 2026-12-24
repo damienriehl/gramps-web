@@ -9,6 +9,7 @@ const CLUSTER_LAYER_ID = 'places-cluster-layer'
 const HIGHLIGHT_LAYER_ID = 'places-highlighted-layer'
 const STORY_SOURCE_ID = 'stories'
 const STORY_LAYER_ID = 'stories-layer'
+const STORY_CLUSTER_LAYER_ID = 'stories-cluster-layer'
 const STORY_IMAGE_ID = 'story-star'
 
 // The layers that draw the tree's places and react to a click.
@@ -17,12 +18,15 @@ export const PLACE_LAYER_IDS = [
   CLUSTER_LAYER_ID,
   HIGHLIGHT_LAYER_ID,
   STORY_LAYER_ID,
+  STORY_CLUSTER_LAYER_ID,
 ]
 
 // Places closer than this many pixels share one circle with their number.
 // Those still together at the last zoom level are listed instead.
 const CLUSTER_RADIUS = 34
 const CLUSTER_MAX_ZOOM = 16
+// Stories at one spot share a star at every zoom, and its number says how many.
+const STORY_CLUSTER_MAX_ZOOM = 23
 
 const isPlainFont = font =>
   Array.isArray(font) &&
@@ -54,7 +58,7 @@ function drawStar(size = 72) {
   context.translate(size / 2, size / 2 + size * 0.03)
   context.beginPath()
   for (let i = 0; i < 10; i += 1) {
-    const radius = size * (i % 2 ? 0.2 : 0.43)
+    const radius = size * (i % 2 ? 0.24 : 0.43)
     const angle = (i * Math.PI) / 5 - Math.PI / 2
     context.lineTo(radius * Math.cos(angle), radius * Math.sin(angle))
   }
@@ -72,8 +76,10 @@ class GrampsjsMapPlacesLayer extends LitElement {
   static get properties() {
     return {
       places: {type: Array},
-      // places with a story, or null while the map shows none
+      // one entry with the place for each story
       stories: {type: Array},
+      // whether the user chose to see the stories, so that other pins fade
+      onlyStories: {type: Boolean},
       highlightedHandles: {type: Array},
     }
   }
@@ -81,7 +87,8 @@ class GrampsjsMapPlacesLayer extends LitElement {
   constructor() {
     super()
     this.places = []
-    this.stories = null
+    this.stories = []
+    this.onlyStories = false
     this.highlightedHandles = []
     this._map = null
     this._handlersAdded = false
@@ -126,23 +133,25 @@ class GrampsjsMapPlacesLayer extends LitElement {
       className: 'grampsjs-place-tooltip',
     })
     map.on('click', STORY_LAYER_ID, e => {
-      const handles = [
-        ...new Set((e.features ?? []).map(f => f.properties.handle)),
-      ]
-      if (handles.length === 0) return
+      const feature = e.features?.[0]
+      if (!feature) return
       e.originalEvent.stopPropagation()
-      if (handles.length === 1) {
-        fireEvent(this, 'map:marker-clicked', {handle: handles[0]})
-      } else {
-        fireEvent(this, 'map:cluster-clicked', {handles})
-      }
+      fireEvent(this, 'map:marker-clicked', {handle: feature.properties.handle})
     })
-    map.on('mouseenter', STORY_LAYER_ID, () => {
-      map.getCanvas().style.cursor = 'pointer'
+    map.on('click', STORY_CLUSTER_LAYER_ID, e => {
+      const feature = e.features?.[0]
+      if (!feature || e.originalEvent.cancelBubble) return
+      e.originalEvent.stopPropagation()
+      this._openCluster(feature, STORY_SOURCE_ID, map.getMaxZoom())
     })
-    map.on('mouseleave', STORY_LAYER_ID, () => {
-      map.getCanvas().style.cursor = ''
-    })
+    for (const id of [STORY_LAYER_ID, STORY_CLUSTER_LAYER_ID]) {
+      map.on('mouseenter', id, () => {
+        map.getCanvas().style.cursor = 'pointer'
+      })
+      map.on('mouseleave', id, () => {
+        map.getCanvas().style.cursor = ''
+      })
+    }
     map.on('click', POINT_LAYER_ID, e => {
       if (e.originalEvent.cancelBubble) return // a story on top took it
       const handles = [
@@ -185,12 +194,12 @@ class GrampsjsMapPlacesLayer extends LitElement {
   }
 
   // Zooms in until the circle splits, or lists its places if it never does.
-  async _openCluster(feature) {
-    const source = this._map.getSource(SOURCE_ID)
+  async _openCluster(feature, sourceId = SOURCE_ID, max = CLUSTER_MAX_ZOOM) {
+    const source = this._map.getSource(sourceId)
     const {cluster_id: id, point_count: count} = feature.properties
     try {
       const zoom = await source.getClusterExpansionZoom(id)
-      if (zoom <= CLUSTER_MAX_ZOOM) {
+      if (zoom <= max) {
         this._map.easeTo({center: feature.geometry.coordinates, zoom})
         return
       }
@@ -215,7 +224,9 @@ class GrampsjsMapPlacesLayer extends LitElement {
 
   updated(changed) {
     if (
-      ['places', 'stories', 'highlightedHandles'].some(key => changed.has(key))
+      ['places', 'stories', 'onlyStories', 'highlightedHandles'].some(key =>
+        changed.has(key)
+      )
     ) {
       this._updateSource()
     }
@@ -285,13 +296,17 @@ class GrampsjsMapPlacesLayer extends LitElement {
       [STORY_SOURCE_ID]: {
         type: 'geojson',
         data: this._buildGeoJSON(this.stories ?? []),
+        cluster: true,
+        clusterRadius: CLUSTER_RADIUS,
+        clusterMaxZoom: STORY_CLUSTER_MAX_ZOOM,
+        maxzoom: STORY_CLUSTER_MAX_ZOOM + 1,
       },
     }
   }
 
-  // Other places fade while one is highlighted, and below the stories.
+  // Other places fade while one is highlighted, and once stories are chosen.
   get _opacity() {
-    if (this.stories) return 0.35
+    if (this.onlyStories) return 0.35
     return this.highlightedHandles?.length > 0 ? 0.55 : 0.95
   }
 
@@ -365,11 +380,31 @@ class GrampsjsMapPlacesLayer extends LitElement {
         id: STORY_LAYER_ID,
         type: 'symbol',
         source: STORY_SOURCE_ID,
+        filter: ['!', ['has', 'point_count']],
         layout: {
           'icon-image': STORY_IMAGE_ID,
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
         },
+      },
+      {
+        id: STORY_CLUSTER_LAYER_ID,
+        type: 'symbol',
+        source: STORY_SOURCE_ID,
+        filter: ['has', 'point_count'],
+        layout: {
+          'icon-image': STORY_IMAGE_ID,
+          'icon-size': 1.5,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'text-field': ['get', 'point_count_abbreviated'],
+          'text-font': styleFont(styleLayers),
+          'text-size': 14,
+          'text-offset': [0, 0.1],
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        paint: {'text-color': '#ffffff'},
       },
     ]
   }
