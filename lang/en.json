@@ -886,5 +886,8 @@
   "You": "You",
   "Main person": "Main person",
   "Set main person": "Set main person",
-  "No main person set.": "No main person set."
+  "No main person set.": "No main person set.",
+  "Change recorded sex to %s?": "Change recorded sex to %s?",
+  "Change recorded sex": "Change recorded sex",
+  "Currently %s. Change it to:": "Currently %s. Change it to:"
 }
