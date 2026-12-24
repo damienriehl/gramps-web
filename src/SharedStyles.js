@@ -450,7 +450,7 @@ export const personListItemStyles = [
     span.date-col {
       display: inline-block;
       min-width: 12ch;
-      margin-inline-end: 0.5em;
+      margin-inline-end: 1em;
     }
   `,
 ]

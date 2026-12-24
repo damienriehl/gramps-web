@@ -11,11 +11,21 @@ import {listAvatarStyles, sharedStyles} from '../SharedStyles.js'
 import {renderIcon} from '../objectRender.js'
 import {personName} from '../personName.js'
 import {mainPictureIndex} from '../pictures.js'
-import {newsSentence, treeNews} from '../treeNews.js'
+import {firstName} from '../firstName.js'
+import {
+  TREE_CONFIG_NEWS_ACCOUNTS,
+  newsSentence,
+  parseNewsAccounts,
+  treeNews,
+} from '../treeNews.js'
+import '@material/web/button/text-button.js'
 import './GrampsjsIcon.js'
 import './GrampsjsTimedelta.js'
 
 const NEWS_SHOWN = 6
+// The history is read until there is a page of news, at most this far back
+const HISTORY_PAGE = 100
+const HISTORY_PAGES = 10
 const PLACES = [
   {href: '/search', label: 'Search', icon: mdiMagnify},
   {href: '/map', label: 'Map', icon: mdiMap},
@@ -37,6 +47,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       _grandparents: {state: true},
       _news: {state: true},
       _newsPeople: {state: true},
+      _allNews: {state: true},
     }
   }
 
@@ -178,6 +189,15 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
           overflow-wrap: anywhere;
         }
 
+        #news li:focus {
+          outline: none;
+        }
+
+        #more-news {
+          --md-text-button-container-height: 44px;
+          margin: 4px 0 0 -4px;
+        }
+
         .when {
           display: block;
           font-size: 14px;
@@ -213,6 +233,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     this._grandparents = []
     this._news = null
     this._newsPeople = {}
+    this._allNews = false
   }
 
   connectedCallback() {
@@ -288,26 +309,39 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     this._grandparents = grandparents
   }
 
-  // Some transactions change a thousand records, so only a page is read
+  // A day of research fills many pages of the history but is a few lines of news
   async _loadNews(user) {
-    const transactions = await this._get(
-      '/api/transactions/history/?page=1&pagesize=30&sort=-id'
+    const own = {id: this.appState.auth?.claims?.sub, name: user?.name}
+    const accounts = parseNewsAccounts(
+      this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS]
     )
-    if (!transactions) {
-      this._news = this._news ?? []
-      return
+    const transactions = []
+    let news = []
+    for (let page = 1; page <= HISTORY_PAGES; page += 1) {
+      // each page tells whether the next is needed
+      // eslint-disable-next-line no-await-in-loop
+      const more = await this._get(
+        `/api/transactions/history/?page=${page}&pagesize=${HISTORY_PAGE}&sort=-id`
+      )
+      if (!more) break
+      transactions.push(...more)
+      const complete = more.length < HISTORY_PAGE
+      news = treeNews(transactions, own, {accounts, complete})
+      if (complete) break
+      if (news.filter(({partial}) => !partial).length > NEWS_SHOWN) break
     }
-    const news = treeNews(transactions, {
-      id: this.appState.auth?.claims?.sub,
-      name: user?.name,
-    }).slice(0, NEWS_SHOWN)
-    const people = await this._people([
+    const handles = [
       ...new Set(news.map(({handle}) => handle).filter(Boolean)),
-    ])
+    ].slice(0, HISTORY_PAGE)
+    const people = await this._people(handles)
     this._newsPeople = Object.fromEntries(
       people.map(person => [person.handle, person])
     )
-    this._news = news
+    // nothing about a person whose page this reader cannot open
+    this._news = news.filter(
+      ({handle, kind}) =>
+        !handle || kind === 'photo' || handle in this._newsPeople
+    )
   }
 
   _renderPerson(person) {
@@ -351,41 +385,59 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   _renderNews() {
     if (!this._news) return nothing
     const translate = this._.bind(this)
+    const lang = this.appState.i18n.lang || 'en'
+    const shown = this._allNews ? this._news : this._news.slice(0, NEWS_SHOWN)
     return html`<section class="card" id="news" aria-labelledby="news-title">
       <h3 id="news-title">${this._('New in the tree')}</h3>
       ${this._news.length
         ? html`<ul>
-            ${this._news.map(item => {
-              const person = this._newsPeople[item.handle]
-              const content = html`${newsSentence(
-                  item,
-                  person && personName(person, {unnamed: ''}),
-                  translate
-                )}
-                <span class="when"
-                  ><grampsjs-timedelta
-                    timestamp="${item.timestamp}"
-                    locale="${this.appState.i18n.lang || 'en'}"
-                  ></grampsjs-timedelta
-                ></span>`
-              return html`<li>
-                ${person
-                  ? html`<a class="row" href="/person/${person.gramps_id}"
-                      >${content}</a
-                    >`
-                  : html`<div class="row">${content}</div>`}
-              </li>`
-            })}
-          </ul>`
+              ${shown.map(item => {
+                const person = this._newsPeople[item.handle]
+                const content = html`${newsSentence(
+                    item,
+                    person && personName(person, {unnamed: ''}),
+                    translate,
+                    lang
+                  )}
+                  <span class="when"
+                    ><grampsjs-timedelta
+                      timestamp="${item.timestamp}"
+                      locale="${lang}"
+                    ></grampsjs-timedelta
+                  ></span>`
+                return html`<li tabindex="-1">
+                  ${person
+                    ? html`<a class="row" href="/person/${person.gramps_id}"
+                        >${content}</a
+                      >`
+                    : html`<div class="row">${content}</div>`}
+                </li>`
+              })}
+            </ul>
+            ${shown.length < this._news.length
+              ? html`<md-text-button id="more-news" @click=${this._showAllNews}
+                  >${this._('See more')}</md-text-button
+                >`
+              : ''}`
         : html`<p>${this._('Nothing new yet.')}</p>`}
     </section>`
+  }
+
+  // The focus goes on to the first line that was hidden
+  async _showAllNews() {
+    this._allNews = true
+    await this.updateComplete
+    const next = this.renderRoot.querySelectorAll('#news li')[NEWS_SHOWN]
+    ;(next?.querySelector('a') ?? next)?.focus()
   }
 
   render() {
     return html`
       <h2>${this.treeName}</h2>
       <p class="greeting">
-        ${this._name ? this._('Hello, %s', this._name) : this._('Welcome')}
+        ${this._name
+          ? this._('Hello, %s', firstName(this._name))
+          : this._('Welcome')}
       </p>
       <slot name="welcome"></slot>
       <div class="cards">

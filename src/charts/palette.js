@@ -14,7 +14,7 @@ export const chartPalette = {
   shadow: 'var(--grampsjs-body-font-color-30)',
   // The background of the view
   background: 'var(--md-sys-color-surface)',
-  addButton: 'var(--mdc-theme-secondary, #0277bd)',
+  addButton: 'var(--mdc-theme-secondary, #1d4ed8)',
   addButtonIcon: '#ffffff',
   fanRoot: 'var(--grampsjs-color-shade-120)',
   fanNoValue: 'var(--grampsjs-color-shade-220)',
@@ -50,7 +50,7 @@ export const exportPalette = {
   triangle: '#a6a6a6',
   triangleHover: '#e6e6e6',
   shadow: '#b3b3b3',
-  addButton: '#0277bd',
+  addButton: '#1d4ed8',
   addButtonIcon: '#ffffff',
   fanRoot: '#787878',
   fanNoValue: '#dcdcdc',

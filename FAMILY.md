@@ -87,6 +87,16 @@ The app leaves import logs, record numbers and change stamps out of pages for
 everyone below editor (`src/technicalRecords.js`, `src/noteLines.js`). It changes
 no data: editors find them under "Technical details" and in edit mode.
 
+"New in the tree" on Home groups what one person did of one kind on one day.
+**Settings > Administration > Customization > Research accounts** (tree setting
+`frontend.newsAccounts`, default `companion-service`) lists the accounts of
+programs and researchers as `username = name`, separated by commas; without a
+name, the news says "Family research".
+
+The default colors are grays with one blue accent (`src/theme.js`). Colors saved
+under **Customization > Theme colors** take their place; **Reset** there brings
+the defaults back.
+
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
 `API_PATCH_REV` (default `62d2553`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.

@@ -53,3 +53,26 @@ export function getSymbols(settings, translate = value => value) {
 export function getSymbolSetLabel(symbolSet, translate) {
   return Object.values(getSymbols({symbolSet}, translate)).join(' ')
 }
+
+const WORDS = {
+  birthSymbol: 'Born',
+  deathSymbol: 'Died',
+  marriageSymbol: 'Married',
+  divorceSymbol: 'Divorced',
+}
+
+// The words for lists and pages; only charts are too narrow for them. Languages
+// that have no translation of a word yet keep the symbols, and so does a reader
+// who chose the abbreviations.
+export function getEventWords(settings, translate = value => value) {
+  if (settings?.symbolSet === SYMBOL_SET_TEXT) {
+    return getSymbols(settings, translate)
+  }
+  const words = Object.fromEntries(
+    Object.entries(WORDS).map(([key, word]) => [key, translate(word)])
+  )
+  const isEnglish = /^en\b/.test(document.documentElement.lang || 'en')
+  return isEnglish || words.birthSymbol !== WORDS.birthSymbol
+    ? words
+    : getSymbols(settings, translate)
+}

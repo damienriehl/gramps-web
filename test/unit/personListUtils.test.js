@@ -2,11 +2,11 @@ import {describe, it, expect} from 'vitest'
 import {renderPersonDates} from '../../src/components/personListUtils.js'
 
 describe('renderPersonDates', () => {
-  it('uses the default symbols when none are passed', () => {
+  it('uses the words when none are passed', () => {
     const profile = {birth: {date: '1990'}, death: {date: '2020'}}
     const result = renderPersonDates(profile)
-    expect(result.values).toContain('* 1990')
-    expect(result.values[1]).toContain('† 2020')
+    expect(result.values).toContain('Born 1990')
+    expect(result.values[1]).toContain('Died 2020')
   })
 
   it('uses custom symbols when passed', () => {

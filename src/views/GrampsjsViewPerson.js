@@ -98,25 +98,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     return isGuestIdentity(this.appState) ? null : this.appState.auth
   }
 
-  updated(changed) {
-    super.updated(changed)
-    if (
-      this.active &&
-      this._data?.gramps_id === this.grampsId &&
-      (changed.has('_data') || changed.has('active') || changed.has('appState'))
-    ) {
-      const title = !this.appState.permissions?.canEdit
-        ? personName(this._data, {unnamed: this._('Unknown')})
-        : ''
-      if (
-        !changed.has('active') &&
-        this._reportedTitle?.pageId === this.grampsId &&
-        this._reportedTitle?.title === title
-      )
-        return
-      this._reportedTitle = {page: 'person', pageId: this.grampsId, title}
-      fireEvent(this, 'page-title:changed', this._reportedTitle)
-    }
+  _pageTitle() {
+    return personName(this._data, {unnamed: this._('Unknown')})
   }
 
   _onCompanionItem(event) {

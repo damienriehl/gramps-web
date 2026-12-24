@@ -7,7 +7,7 @@ import {sharedStyles, personListItemStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {formatChartName} from '../charts/util.js'
 import {fireEvent, menuSelectionHandler} from '../util.js'
-import {getSymbols} from '../symbols.js'
+import {getEventWords} from '../symbols.js'
 import {renderPersonAvatar, renderPersonDates} from './personListUtils.js'
 
 // Returns the 'parents' or 'children', by `relation`, of the person with
@@ -57,7 +57,7 @@ class GrampsjsChartRelativesMenu extends GrampsjsAppStateMixin(LitElement) {
     if (this.relatives.length === 0) {
       return ''
     }
-    const symbols = getSymbols(this.appState.settings, s => this._(s))
+    const symbols = getEventWords(this.appState.settings, s => this._(s))
     return html`
       <md-menu
         positioning="fixed"
@@ -70,7 +70,7 @@ class GrampsjsChartRelativesMenu extends GrampsjsAppStateMixin(LitElement) {
         ${this.relatives.map(
           person => html`
             <md-menu-item data-gramps-id="${person.gramps_id}">
-              ${renderPersonAvatar(person, person.profile?.sex)}
+              ${renderPersonAvatar(person)}
               <div slot="headline">
                 ${formatChartName(person.profile, this.nameDisplayFormat)}
               </div>

@@ -56,7 +56,7 @@ import {
 import {renderIconSvg, ringsIconPath} from './icons.js'
 import './components/GrampsjsIcon.js'
 import {frontendLanguages} from './strings.js'
-import {getSymbols} from './symbols.js'
+import {getEventWords} from './symbols.js'
 import {familyProfileName, personName, personProfileName} from './personName.js'
 import {displayDate} from './displayDate.js'
 import {plainNoteText} from './legacyHtml.js'
@@ -507,7 +507,7 @@ function eventSummary(symbol, eventProfile) {
 }
 
 export function objectDetail(type, obj, strings, settings = {}) {
-  const symbols = getSymbols(settings, value => translate(strings, value))
+  const symbols = getEventWords(settings, value => translate(strings, value))
   switch (type) {
     case 'person':
       return [
@@ -515,7 +515,7 @@ export function objectDetail(type, obj, strings, settings = {}) {
         eventSummary(symbols.deathSymbol, obj?.profile?.death),
       ]
         .filter(Boolean)
-        .join(' ')
+        .join(' · ')
     case 'family':
       return eventSummary(symbols.marriageSymbol, obj?.profile?.marriage)
     case 'event':

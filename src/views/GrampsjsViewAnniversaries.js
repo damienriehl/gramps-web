@@ -32,13 +32,13 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
           height: 40px;
           width: 40px;
           border-radius: 50%;
-          background-color: var(--mdc-theme-primary);
-          opacity: 0.6;
-          color: var(--mdc-theme-on-primary);
+          background-color: var(--grampsjs-body-font-color-10);
+          color: var(--md-sys-color-on-surface);
           font-size: 15px;
-          line-height: 40px;
-          display: inline-block;
-          text-align: center;
+          line-height: 1;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
           font-family: var(--grampsjs-heading-font-family);
           font-weight: var(--grampsjs-font-weight-body);
         }

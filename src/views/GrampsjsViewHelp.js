@@ -7,6 +7,7 @@ import {fireEvent} from '../util.js'
 import '@material/web/button/filled-tonal-button.js'
 import {docUrl} from '../docs.js'
 import {lockMeaning} from '../objectRender.js'
+import {canOpenPage} from '../routing.js'
 
 export class GrampsjsViewHelp extends GrampsjsView {
   static get styles() {
@@ -17,6 +18,12 @@ export class GrampsjsViewHelp extends GrampsjsView {
           display: flex;
           flex-wrap: wrap;
           gap: 0.5em;
+        }
+
+        /* large text on a phone */
+        md-filled-tonal-button {
+          max-width: 100%;
+          box-sizing: border-box;
         }
 
         dl {
@@ -31,6 +38,15 @@ export class GrampsjsViewHelp extends GrampsjsView {
 
         dd {
           margin: 4px 0 24px;
+        }
+
+        .credits {
+          max-width: 40rem;
+          line-height: 1.5;
+        }
+
+        .credits a {
+          text-decoration: underline;
         }
       `,
     ]
@@ -64,7 +80,23 @@ export class GrampsjsViewHelp extends GrampsjsView {
         ([question, answer]) => html`<dt>${this._(question)}</dt>
           <dd>${this._(answer)}</dd>`
       )}
+      ${canOpenPage(this.appState, 'map')
+        ? html`<dt>${this._('About the maps')}</dt>
+            <dd class="credits">${this._renderMapCredits()}</dd>`
+        : ''}
     </dl>`
+  }
+
+  _renderMapCredits() {
+    const link = (href, name) =>
+      html`<a href="${href}" target="_blank" rel="noopener">${name}</a>`
+    return html`${this._('Place locations:')}
+    ${link('https://www.geonames.org/', 'GeoNames')} ${this._('and')}
+    ${link('https://www.kartverket.no/', 'Kartverket')}
+    (${link('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0')}).
+    ${this._('Maps:')} ${link('https://openfreemap.org/', 'OpenFreeMap')},
+    ${link('https://openmaptiles.org/', 'OpenMapTiles')},
+    ${link('https://www.openstreetmap.org/copyright', 'OpenStreetMap')}.`
   }
 
   renderContent() {
@@ -121,6 +153,11 @@ export class GrampsjsViewHelp extends GrampsjsView {
         >
           ${this._('Keyboard Shortcuts')}
         </md-filled-tonal-button>
+      </div>
+
+      <div>
+        <h3>${this._('About the maps')}</h3>
+        <p class="credits">${this._renderMapCredits()}</p>
       </div>
     `
   }

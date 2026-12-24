@@ -6,48 +6,96 @@
 const ADDED = 0
 const DELETED = 2
 
+// The tree setting that names the accounts of programs and researchers, such as
+// "companion-service = Family research, harvest"
+export const TREE_CONFIG_NEWS_ACCOUNTS = 'frontend.newsAccounts'
+export const DEFAULT_NEWS_ACCOUNTS = 'companion-service'
+export const DEFAULT_NEWS_ACCOUNT_NAME = 'Family research'
+
+// The setting as a map from the user name to the name in the news, which is
+// undefined for the default name
+export function parseNewsAccounts(setting) {
+  const text = setting?.trim() ? setting : DEFAULT_NEWS_ACCOUNTS
+  return new Map(
+    text
+      .split(/[,;\n]/)
+      .map(entry => {
+        const [account, ...name] = entry.split('=')
+        return [account.trim().toLowerCase(), name.join('=').trim()]
+      })
+      .filter(([account]) => account)
+  )
+}
+
+const BULK = 20
+
 // Changes made for relatives, by the service that applies their suggestions
 const isApplied = description => /^ft-/.test(description ?? '')
 
 // `own` is the reader, as {id, name}. The server names the user of a transaction
 // by their ID or, in older versions, by their user name.
-export function newsAuthor(transaction, own = {}) {
+export function newsAuthor(
+  transaction,
+  own = {},
+  accounts = parseNewsAccounts()
+) {
   const {user} = transaction.connection ?? {}
   if (isApplied(transaction.description)) return {}
+  // an import from the command line has no user
+  if (!user && transaction.changes?.length >= BULK) {
+    return {research: DEFAULT_NEWS_ACCOUNT_NAME}
+  }
+  const account = user?.name?.toLowerCase()
+  if (accounts.has(account)) {
+    return {research: accounts.get(account) || DEFAULT_NEWS_ACCOUNT_NAME}
+  }
   const isOwn =
     user?.id != null
       ? String(user.id) === String(own.id)
       : !!user?.name && user.name === own.name
   if (isOwn) return {own: true}
-  return {name: user?.full_name?.trim() || undefined}
+  const name = user?.full_name?.trim()
+  // a user name in place of a name says nothing to relatives
+  return {name: name && name !== user.name ? name : undefined}
 }
 
-// What a transaction did, from the most telling of its changes
-export function newsKind(changes = []) {
-  const has = (name, type) =>
-    changes.some(
-      ({obj_class: objClass, trans_type: transType}) =>
-        objClass === name && (type === undefined || transType === type)
+const handlesOf = (changes, name, type) =>
+  changes
+    .filter(
+      change =>
+        change.obj_class === name &&
+        (type === undefined || change.trans_type === type)
     )
-  const people = type =>
-    changes
-      .filter(
-        change =>
-          change.obj_class === 'Person' &&
-          (type === undefined || change.trans_type === type)
-      )
-      .map(change => change.obj_handle)
-  if (has('Person', ADDED)) return {kind: 'person', handles: people(ADDED)}
-  if (has('Person', DELETED)) return {kind: 'removed', handles: []}
-  if (has('Media', ADDED)) return {kind: 'photo', handles: people()}
-  if (has('Person')) return {kind: 'page', handles: people()}
-  if (has('Family')) return {kind: 'family', handles: []}
-  if (has('Event')) return {kind: 'event', handles: []}
-  if (has('Place')) return {kind: 'place', handles: []}
-  if (has('Note')) return {kind: 'note', handles: []}
-  if (has('Media')) return {kind: 'pictures', handles: []}
+    .map(change => change.obj_handle)
+
+// What a transaction did, from the most telling of its changes: the records that
+// count, and the people whose pages show it
+export function newsKind(changes = []) {
+  const find = (name, type) => handlesOf(changes, name, type)
+  const people = find('Person')
+  const added = find('Person', ADDED)
+  if (added.length) return {kind: 'person', records: added, people: added}
+  const removed = find('Person', DELETED)
+  if (removed.length) return {kind: 'removed', records: removed, people: []}
+  const photos = find('Media', ADDED)
+  if (photos.length) return {kind: 'photo', records: photos, people}
+  if (people.length) return {kind: 'page', records: people, people}
+  for (const [kind, ...names] of [
+    ['family', 'Family'],
+    ['event', 'Event'],
+    ['pictures', 'Media'],
+    ['place', 'Place'],
+    ['note', 'Note'],
+    ['source', 'Source', 'Citation', 'Repository'],
+  ]) {
+    const records = names.flatMap(name => find(name))
+    if (records.length) return {kind, records, people: []}
+  }
   return null
 }
+
+// News only when there is no other
+const QUIET = new Set(['place', 'note', 'source'])
 
 const SENTENCES = {
   person: '%s added %s to the tree.',
@@ -63,33 +111,108 @@ const PLAIN = {
   event: '%s updated an event.',
   place: '%s updated a place.',
   note: '%s updated a note.',
+  source: '%s updated a source.',
   pictures: '%s updated a picture.',
 }
-
-// The news in the order of the history, newest first. Repeats of the same news
-// show once, with the latest time.
-export function treeNews(transactions = [], own = {}) {
-  const news = []
-  const seen = new Set()
-  for (const transaction of transactions) {
-    const what = transaction.undo ? null : newsKind(transaction.changes)
-    if (what) {
-      const author = newsAuthor(transaction, own)
-      const [handle] = what.handles
-      const key = JSON.stringify([author, what.kind, handle])
-      if (!seen.has(key)) {
-        seen.add(key)
-        news.push({...what, author, handle, timestamp: transaction.timestamp})
-      }
-    }
-  }
-  return news
+const MANY = {
+  person: '%s added %s people.',
+  removed: '%s removed %s people.',
+  photo: '%s added %s photos.',
+  page: '%s updated the pages of %s people.',
+  family: '%s updated %s families.',
+  event: '%s updated %s events.',
+  place: '%s updated %s places.',
+  note: '%s updated %s notes.',
+  source: '%s updated %s sources.',
+  pictures: '%s updated %s pictures.',
 }
 
-export function newsSentence({kind, author}, personName, translate) {
+// The reader's day of a transaction
+const dayOf = ({timestamp}) => new Date(timestamp * 1000).toDateString()
+
+// The news in the order of the history, newest first: what one author did of one
+// kind on one day is one piece of news. The history is read in pages; without
+// `complete`, there may be more of its oldest day than the counts say.
+export function treeNews(
+  transactions = [],
+  own = {},
+  {accounts, complete = true} = {}
+) {
+  const groups = new Map()
+  // people who are gone again, and those that an author added on a day
+  const removed = new Set()
+  const added = new Set()
+  const read = transactions
+    .filter(({undo}) => !undo)
+    .map(transaction => ({
+      transaction,
+      what: newsKind(transaction.changes),
+      day: dayOf(transaction),
+      author: newsAuthor(transaction, own, accounts),
+    }))
+    .filter(({what}) => what)
+  for (const {what, day, author} of read) {
+    if (what.kind === 'removed') what.records.forEach(h => removed.add(h))
+    if (what.kind === 'person') {
+      what.records.forEach(h => added.add(JSON.stringify([author, day, h])))
+    }
+  }
+  const oldest = transactions.length ? dayOf(transactions.at(-1)) : ''
+  for (const {transaction, what, day, author} of read) {
+    const isTold = handle =>
+      ['person', 'page'].includes(what.kind) &&
+      (removed.has(handle) ||
+        (what.kind === 'page' &&
+          added.has(JSON.stringify([author, day, handle]))))
+    const records = what.records.filter(handle => !isTold(handle))
+    if (records.length) {
+      const key = JSON.stringify([author, what.kind, day])
+      if (!groups.has(key)) {
+        groups.set(key, {
+          kind: what.kind,
+          author,
+          timestamp: transaction.timestamp,
+          day,
+          records: new Set(),
+          people: new Set(),
+        })
+      }
+      const group = groups.get(key)
+      records.forEach(handle => group.records.add(handle))
+      what.people.forEach(handle => group.people.add(handle))
+    }
+  }
+  const news = [...groups.values()].map(({records, people, day, ...item}) => ({
+    ...item,
+    count: records.size,
+    // the one person it is about
+    handle: people.size === 1 ? [...people][0] : undefined,
+    partial: !complete && day === oldest,
+  }))
+  const telling = news.filter(({kind}) => !QUIET.has(kind))
+  return telling.length ? telling : news
+}
+
+export function newsSentence(
+  {kind, author, count = 1, partial},
+  personName,
+  translate,
+  lang
+) {
+  const isMany = count > 1
   const who = author.own
     ? translate('You')
-    : author.name || translate('A relative')
+    : author.research
+    ? translate(author.research)
+    : author.name || translate(isMany ? 'Relatives' : 'A relative')
+  if (isMany) {
+    const number = count.toLocaleString(lang)
+    return translate(
+      MANY[kind],
+      who,
+      partial ? translate('more than %s', number) : number
+    )
+  }
   return personName && SENTENCES[kind]
     ? translate(SENTENCES[kind], who, personName)
     : translate(PLAIN[kind], who)

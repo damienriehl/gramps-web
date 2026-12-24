@@ -12,7 +12,7 @@ import './GrampsjsFormEditFamily.js'
 import './GrampsjsFormNewPerson.js'
 import './GrampsjsFormPersonRef.js'
 import {GrampsjsObject} from './GrampsjsObject.js'
-import {getSymbols} from '../symbols.js'
+import {getEventWords} from '../symbols.js'
 import {displayDate} from '../displayDate.js'
 
 export class GrampsjsFamily extends GrampsjsObject {
@@ -90,7 +90,7 @@ export class GrampsjsFamily extends GrampsjsObject {
     const divorce = this.data?.profile?.divorce
     const hasMarriage = marriage?.date || marriage?.place
     const hasDivorce = divorce && Object.keys(divorce).length > 0
-    const {marriageSymbol, divorceSymbol} = getSymbols(
+    const {marriageSymbol, divorceSymbol} = getEventWords(
       this.appState.settings,
       s => this._(s)
     )
@@ -150,8 +150,9 @@ export class GrampsjsFamily extends GrampsjsObject {
     const hasProfile = Object.keys(profile ?? {}).length > 0
     const birthDate = displayDate(profile?.birth?.date) || ''
     const deathDate = displayDate(profile?.death?.date) || ''
-    const {birthSymbol, deathSymbol} = getSymbols(this.appState.settings, s =>
-      this._(s)
+    const {birthSymbol, deathSymbol} = getEventWords(
+      this.appState.settings,
+      s => this._(s)
     )
 
     return html`
@@ -172,7 +173,7 @@ export class GrampsjsFamily extends GrampsjsObject {
                             ? html`<span class="sym">${birthSymbol}</span>
                                 ${birthDate}`
                             : ''}
-                          ${birthDate && deathDate ? ' ' : ''}
+                          ${birthDate && deathDate ? ' · ' : ''}
                           ${deathDate
                             ? html`<span class="sym">${deathSymbol}</span>
                                 ${deathDate}`

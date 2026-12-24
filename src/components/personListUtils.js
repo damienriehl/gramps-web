@@ -1,18 +1,19 @@
 import {html} from 'lit'
 import {mdiAccount} from '@mdi/js'
 
-import {objectIconPath, sexColor} from '../util.js'
-import {SYMBOL_SETS, SYMBOL_SET_DEFAULT} from '../symbols.js'
+import {objectIconPath} from '../util.js'
+import {getEventWords} from '../symbols.js'
 import './GrampsjsImg.js'
 import './GrampsjsIcon.js'
 import {displayDate} from '../displayDate.js'
+import {mainPictureIndex} from '../pictures.js'
 
-export function renderPersonAvatar(extPerson, sex) {
-  const handle = extPerson?.media_list?.[0]?.ref || ''
-  const rect = extPerson?.media_list?.[0]?.rect || []
+export function renderPersonAvatar(extPerson) {
+  const refs = extPerson?.media_list ?? []
+  const {ref: handle = '', rect = []} =
+    refs[mainPictureIndex(refs, extPerson?.extended?.media)] ?? {}
   // box-shadow sits flush against the circular edge; works on both grampsjs-img and grampsjs-icon
-  const ringColor = sexColor[sex] ?? 'var(--color-unknown)'
-  const style = `box-shadow: 0 0 0 2px ${ringColor};`
+  const style = 'box-shadow: 0 0 0 1px var(--grampsjs-portrait-ring-color);'
   if (handle) {
     return html`<grampsjs-img
       handle="${handle}"
@@ -38,8 +39,8 @@ export function renderPersonDates(
   profile,
   {
     showAge = true,
-    birthSymbol = SYMBOL_SETS[SYMBOL_SET_DEFAULT].birthSymbol,
-    deathSymbol = SYMBOL_SETS[SYMBOL_SET_DEFAULT].deathSymbol,
+    birthSymbol = getEventWords().birthSymbol,
+    deathSymbol = getEventWords().deathSymbol,
   } = {}
 ) {
   const birthStr = displayDate(profile?.birth?.date) || ''

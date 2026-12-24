@@ -135,7 +135,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           padding: 0 10px 0 5px;
           display: flex;
           align-items: center;
-          --grampsjs-icon-button-color: var(--grampsjs-body-font-color-35);
+          --grampsjs-icon-button-color: var(--grampsjs-body-font-color-60);
           --grampsjs-icon-button-disabled-color: var(
             --grampsjs-body-font-color-10
           );
@@ -695,8 +695,8 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   // The selected person, with the avatar of person lists, their name in the
-  // chart's name display format and their Gramps ID, as a link to
-  // their page
+  // chart's name display format and, for editors, their Gramps ID, as a link
+  // to their page
   renderSelectedPerson() {
     const profile = this._selectedPerson?.profile
     if (!profile) {
@@ -709,12 +709,14 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         href="/${this._selectedPersonPath}"
         aria-label="${this._('Person Details')}: ${name}"
       >
-        <span class="avatar"
-          >${renderPersonAvatar(this._selectedPerson, profile.sex)}</span
-        >
+        <span class="avatar">${renderPersonAvatar(this._selectedPerson)}</span>
         <span class="text">
           <span class="name">${name}</span>
-          <span class="gramps-id">${this._selectedPerson.gramps_id}</span>
+          ${this.appState.permissions?.canEdit
+            ? html`<span class="gramps-id"
+                >${this._selectedPerson.gramps_id}</span
+              >`
+            : ''}
         </span>
         <grampsjs-icon
           class="chevron"

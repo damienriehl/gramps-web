@@ -3,7 +3,6 @@ import {keyed} from 'lit/directives/keyed.js'
 import '@material/web/button/filled-tonal-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
-import '@material/web/iconbutton/filled-tonal-icon-button.js'
 import '@material/web/menu/menu.js'
 import '@material/web/menu/menu-item.js'
 import '@material/web/chips/chip-set'
@@ -21,7 +20,7 @@ import {
 import {GrampsjsObject} from './GrampsjsObject.js'
 import {buttonColorStyles} from '../SharedStyles.js'
 import {canSuggestCompanionChange} from '../companionDisplay.js'
-import {getSymbols} from '../symbols.js'
+import {getEventWords} from '../symbols.js'
 import './GrampsjsImg.js'
 import './GrampsjsEditGender.js'
 import './GrampsjsPersonRelationship.js'
@@ -111,9 +110,53 @@ export class GrampsjsPerson extends GrampsjsObject {
           display: none;
         }
 
-        p.button-list.icon-only md-filled-tonal-icon-button {
-          --md-filled-tonal-icon-button-container-width: 48px;
-          --md-filled-tonal-icon-button-container-height: 48px;
+        /* phones: round buttons with a word under each */
+        p.button-list.icon-only {
+          gap: 16px 8px;
+          align-items: flex-start;
+          margin-inline-start: -16px;
+        }
+
+        .round-button {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 6px;
+          width: min-content;
+          min-width: 80px;
+          padding: 0;
+          border: 0;
+          background: none;
+          color: var(--md-sys-color-on-surface);
+          font: inherit;
+          font-size: 14px;
+          line-height: 1.3;
+          cursor: pointer;
+        }
+
+        .round-button .circle {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 48px;
+          height: 48px;
+          border-radius: 50%;
+          background: var(--grampsjs-tonal-color);
+          color: var(--grampsjs-on-tonal-color);
+        }
+
+        .round-button:hover .circle {
+          background: color-mix(
+            in srgb,
+            var(--md-sys-color-primary) 24%,
+            var(--md-sys-color-surface)
+          );
+        }
+
+        .round-button:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: 4px;
+          border-radius: 8px;
         }
 
         @container (min-width: 600px) {
@@ -398,7 +441,7 @@ export class GrampsjsPerson extends GrampsjsObject {
     if (obj === undefined || Object.keys(obj).length === 0) {
       return ''
     }
-    const {birthSymbol} = getSymbols(this.appState.settings, s => this._(s))
+    const {birthSymbol} = getEventWords(this.appState.settings, s => this._(s))
     return html`
       <span class="event">
         <span class="sym">${birthSymbol}</span>
@@ -413,7 +456,7 @@ export class GrampsjsPerson extends GrampsjsObject {
     if (obj === undefined || Object.keys(obj).length === 0) {
       return ''
     }
-    const {deathSymbol} = getSymbols(this.appState.settings, s => this._(s))
+    const {deathSymbol} = getEventWords(this.appState.settings, s => this._(s))
     return html`
       <span class="event">
         <span class="sym">${deathSymbol}</span>
@@ -453,13 +496,15 @@ export class GrampsjsPerson extends GrampsjsObject {
     return [
       {
         label: 'Show in tree',
+        short: 'Tree',
         path: mdiFamilyTree,
         handler: this._handleTreeButtonClick,
       },
-      ...(canOpenPage(this.appState, 'timeline')
+      ...(this.appState.permissions?.canEdit
         ? [
             {
               label: 'Show on timeline',
+              short: 'Timeline',
               path: mdiTimelineOutline,
               handler: this._handleTimelineButtonClick,
             },
@@ -469,6 +514,7 @@ export class GrampsjsPerson extends GrampsjsObject {
         ? [
             {
               label: 'Open in map',
+              short: 'Map',
               path: mdiMap,
               handler: this._handleMapButtonClick,
             },
@@ -483,12 +529,21 @@ export class GrampsjsPerson extends GrampsjsObject {
             },
           ]
         : []),
-      {
-        label: 'External Search',
-        path: mdiSearchWeb,
-        handler: this._handleExternalSearchClick,
-      },
+      // Its links send the name to other sites: only for people who have died
+      ...(this._hasDied()
+        ? [
+            {
+              label: 'Search the web',
+              path: mdiSearchWeb,
+              handler: this._handleExternalSearchClick,
+            },
+          ]
+        : []),
     ]
+  }
+
+  _hasDied() {
+    return Object.keys(this.data?.profile?.death ?? {}).length > 0
   }
 
   _renderButtons() {
@@ -511,16 +566,15 @@ export class GrampsjsPerson extends GrampsjsObject {
       <p class="button-list icon-only">
         ${buttons.map(
           btn => html`
-            <md-filled-tonal-icon-button
-              @click="${btn.handler}"
-              aria-label="${this._(btn.label)}"
-              title="${this._(btn.label)}"
-            >
-              <grampsjs-icon
-                path="${btn.path}"
-                color="var(--mdc-theme-primary)"
-              ></grampsjs-icon>
-            </md-filled-tonal-icon-button>
+            <button type="button" class="round-button" @click="${btn.handler}">
+              <span class="circle">
+                <grampsjs-icon
+                  path="${btn.path}"
+                  color="currentColor"
+                ></grampsjs-icon>
+              </span>
+              ${this._(btn.short ?? btn.label)}
+            </button>
           `
         )}
       </p>
@@ -576,7 +630,7 @@ export class GrampsjsPerson extends GrampsjsObject {
           @object:cancel=${this._handleCancelDialog}
           .appState="${this.appState}"
           .data=${data}
-          .dialogTitle=${this._('External Search')}
+          .dialogTitle=${this._('Search the web')}
           .hideSaveButton=${true}
         >
         </grampsjs-form-external-search>

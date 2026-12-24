@@ -354,18 +354,27 @@ class GrampsjsFormExternalSearch extends GrampsjsObjectForm {
     return html`
       <div class="header">
         <span>
-          ${this._('Search external services for matching records.')}
-          <grampsjs-help-button
-            path="user-guide/external-search/"
-            .appState="${this.appState}"
-          ></grampsjs-help-button>
+          ${this._(
+            "Each link opens another website in a new tab and sends it this person's name, and often their dates and birthplace."
+          )}
+          ${this.appState.permissions?.canEdit
+            ? html`<grampsjs-help-button
+                path="user-guide/external-search/"
+                .appState="${this.appState}"
+              ></grampsjs-help-button>`
+            : ''}
         </span>
-        <md-icon-button @click="${this._toggleEditMode}">
-          <grampsjs-icon
-            .path="${this.editMode ? mdiCogOff : mdiCog}"
-            color="var(--grampsjs-body-font-color-40)"
-          ></grampsjs-icon>
-        </md-icon-button>
+        ${this.appState.permissions?.canEdit
+          ? html`<md-icon-button
+              aria-label="${this._('Edit')}"
+              @click="${this._toggleEditMode}"
+            >
+              <grampsjs-icon
+                .path="${this.editMode ? mdiCogOff : mdiCog}"
+                color="var(--grampsjs-body-font-color-60)"
+              ></grampsjs-icon>
+            </md-icon-button>`
+          : ''}
       </div>
     `
   }

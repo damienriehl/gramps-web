@@ -8,7 +8,7 @@ import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {fireEvent} from '../util.js'
 import {personProfileName} from '../personName.js'
 import {sharedStyles} from '../SharedStyles.js'
-import {getSymbols} from '../symbols.js'
+import {getEventWords} from '../symbols.js'
 import {displayDate} from '../displayDate.js'
 
 export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
@@ -107,8 +107,9 @@ export class GrampsjsPersonBox extends GrampsjsConnectedComponent {
     const birthPlace = person.profile?.birth?.place_name || ''
     const deathDate = displayDate(person.profile?.death?.date) || ''
     const deathPlace = person.profile?.death?.place_name || ''
-    const {birthSymbol, deathSymbol} = getSymbols(this.appState.settings, s =>
-      this._(s)
+    const {birthSymbol, deathSymbol} = getEventWords(
+      this.appState.settings,
+      s => this._(s)
     )
     const events = this._events(person)
     return html`

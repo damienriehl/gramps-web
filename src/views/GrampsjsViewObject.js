@@ -18,6 +18,7 @@ import {
 import {isGuestIdentity} from '../companionJoin.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
+import {familyProfileName} from '../personName.js'
 import {splitTechnical} from '../technicalRecords.js'
 
 const editTitle = {
@@ -179,6 +180,51 @@ export class GrampsjsViewObject extends GrampsjsView {
       fireEvent(this, 'edit-mode:close-request')
     } else {
       this._activateEditMode()
+    }
+  }
+
+  // The name of the record for the app bar. Relatives see it in place of the
+  // Gramps ID, which stays where there is no name.
+  _pageTitle() {
+    const {profile, name, desc, title} = this._data ?? {}
+    switch (this._className) {
+      case 'family':
+        return familyProfileName(profile)
+      case 'event':
+        return profile?.type ?? ''
+      case 'place':
+        return profile?.name || title || ''
+      case 'media':
+        return desc || this._('Media Object')
+      case 'note':
+        return this._('Note')
+      case 'citation':
+        return this._('Citation')
+      default:
+        return title || (typeof name === 'string' ? name : '')
+    }
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    if (
+      this.active &&
+      this._data?.gramps_id === this.grampsId &&
+      (changed.has('_data') || changed.has('active') || changed.has('appState'))
+    ) {
+      const title = !this.appState.permissions?.canEdit ? this._pageTitle() : ''
+      if (
+        !changed.has('active') &&
+        this._reportedTitle?.pageId === this.grampsId &&
+        this._reportedTitle?.title === title
+      )
+        return
+      this._reportedTitle = {
+        page: this._className,
+        pageId: this.grampsId,
+        title,
+      }
+      fireEvent(this, 'page-title:changed', this._reportedTitle)
     }
   }
 

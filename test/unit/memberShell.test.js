@@ -181,7 +181,7 @@ describe('the home page of a Member', () => {
     )
     expect(root.querySelector('h2').textContent).toBe('Family tree')
     expect(root.querySelector('.greeting').textContent.trim()).toBe(
-      'Hello, Ada Finch'
+      'Hello, Ada'
     )
     expect(
       root.querySelector('#news li').textContent.replace(/\s+/g, ' ')
@@ -254,6 +254,37 @@ describe('the technical leftovers on a person page', () => {
   it('fold away for admins and are absent for relatives', async () => {
     expect((await page(admin)).open).toBe(false)
     expect(await page({canViewPrivate: true})).toBeNull()
+  })
+})
+
+describe('the buttons of a person page', () => {
+  const labels = async (permissions, death) => {
+    const person = mount('grampsjs-person', {
+      appState: state({permissions}),
+      data: {
+        handle: 'h',
+        gramps_id: 'I1',
+        profile: {birth: {date: '1950-08-04'}, death},
+        extended: {},
+        backlinks: {},
+      },
+    })
+    await person.updateComplete
+    expect(person.renderRoot.textContent).toContain('Born')
+    return [...person.renderRoot.querySelectorAll('.round-button')].map(b =>
+      b.textContent.trim()
+    )
+  }
+
+  it('have words, and send no name of a living person to other sites', async () => {
+    const member = {canViewPrivate: true}
+    expect(await labels(member, {})).toEqual(['Tree', 'Map'])
+    expect(await labels(admin, undefined)).toEqual(['Tree', 'Timeline', 'Map'])
+    expect(await labels(member, {date: '1999'})).toEqual([
+      'Tree',
+      'Map',
+      'Search the web',
+    ])
   })
 })
 
@@ -368,7 +399,10 @@ it('gives relatives answers instead of software manuals', async () => {
   const view = mount('grampsjs-view-help', {active: true, appState: state()})
   await view.updateComplete
   expect(view.renderRoot.textContent).toContain('Find someone')
-  expect(view.renderRoot.querySelector('a, [href]')).toBeNull()
+  expect(view.renderRoot.textContent.replace(/\s+/g, ' ')).toContain(
+    'Place locations: GeoNames and Kartverket (CC BY 4.0). Maps: OpenFreeMap, OpenMapTiles, OpenStreetMap.'
+  )
+  expect(view.renderRoot.innerHTML).not.toContain('grampsweb.org')
   const manuals = mount('grampsjs-view-help', {
     active: true,
     appState: state({permissions: admin}),
