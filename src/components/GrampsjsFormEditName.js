@@ -17,6 +17,8 @@ class GrampsjsFormEditName extends GrampsjsObjectForm {
       // the primary name has no privacy switch, since the person would
       // then show as "Private"
       primary: {type: Boolean},
+      // a married name without a surname says nothing
+      surnameRequired: {type: Boolean},
     }
   }
 
@@ -24,6 +26,7 @@ class GrampsjsFormEditName extends GrampsjsObjectForm {
     super()
     this.isFormValid = false
     this.primary = false
+    this.surnameRequired = false
   }
 
   renderForm() {
@@ -63,7 +66,10 @@ class GrampsjsFormEditName extends GrampsjsObjectForm {
     const selectType = this.shadowRoot.querySelector(
       'grampsjs-form-select-type'
     )
-    this.isFormValid = selectType === null ? true : selectType.isValid()
+    this.isFormValid =
+      (selectType === null || !!selectType.isValid()) &&
+      (!this.surnameRequired ||
+        !!this.data?.surname_list?.some(({surname}) => surname?.trim()))
   }
 
   get isValid() {

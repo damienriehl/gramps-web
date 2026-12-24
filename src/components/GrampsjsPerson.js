@@ -1,6 +1,7 @@
 import {html, css} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import '@material/web/button/filled-tonal-button.js'
+import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/iconbutton/filled-tonal-icon-button.js'
 import '@material/web/menu/menu.js'
@@ -14,6 +15,8 @@ import {
   mdiSearchWeb,
   mdiTimelineOutline,
   mdiMap,
+  mdiPencil,
+  mdiPlus,
 } from '@mdi/js'
 import {GrampsjsObject} from './GrampsjsObject.js'
 import {buttonColorStyles} from '../SharedStyles.js'
@@ -22,6 +25,7 @@ import {getSymbols} from '../symbols.js'
 import './GrampsjsImg.js'
 import './GrampsjsEditGender.js'
 import './GrampsjsPersonRelationship.js'
+import './GrampsjsFormEditName.js'
 import './GrampsjsFormExternalSearch.js'
 import {companionFact} from './GrampsjsCompanionOverlays.js'
 import './GrampsjsCompanionClaims.js'
@@ -71,6 +75,17 @@ export class GrampsjsPerson extends GrampsjsObject {
         .profile-picture-placeholder:focus-visible {
           outline: 2px solid var(--mdc-theme-secondary);
           outline-offset: 4px;
+        }
+
+        p.name-buttons {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 12px;
+          margin: 0 0 16px;
+        }
+
+        p.name-buttons md-outlined-button {
+          --md-outlined-button-container-height: 48px;
         }
 
         span.event {
@@ -212,6 +227,7 @@ export class GrampsjsPerson extends GrampsjsObject {
         ></grampsjs-edit-gender>
         ${this._displayName()}
       </h2>
+      ${this.edit && !this.preview ? this._renderNameButtons() : ''}
       ${this.companionEnabled && !this.edit && !this.preview
         ? html`<grampsjs-companion-claims
             .appState=${this.appState}
@@ -246,6 +262,91 @@ export class GrampsjsPerson extends GrampsjsObject {
         : ''}
       ${this.preview ? '' : this._renderButtons()}
     `
+  }
+
+  // The names section is far down the page and needs a row to be selected
+  // first, so the name can also be edited from the heading.
+  _renderNameButtons() {
+    return html`
+      <p class="name-buttons">
+        <md-outlined-button
+          id="edit-name"
+          class="edit"
+          @click="${this._handleEditName}"
+        >
+          ${this._('Edit name')}
+          <grampsjs-icon
+            path="${mdiPencil}"
+            color="currentColor"
+            slot="icon"
+          ></grampsjs-icon>
+        </md-outlined-button>
+        <md-outlined-button
+          id="add-married-name"
+          class="edit"
+          @click="${this._handleAddMarriedName}"
+        >
+          ${this._('Add married name')}
+          <grampsjs-icon
+            path="${mdiPlus}"
+            color="currentColor"
+            slot="icon"
+          ></grampsjs-icon>
+        </md-outlined-button>
+      </p>
+    `
+  }
+
+  _handleEditName() {
+    this.dialogContent = html`
+      <grampsjs-form-edit-name
+        id="name"
+        primary
+        .dialogTitle="${this._('Edit name')}"
+        .appState="${this.appState}"
+        .data="${this.data.primary_name}"
+        @object:save="${e =>
+          this._handleNameSave(e, 'updateName', {
+            index: 0,
+            name: e.detail.data,
+          })}"
+        @object:cancel="${this._handleCancelDialog}"
+      ></grampsjs-form-edit-name>
+    `
+  }
+
+  // The birth name stays the main name; the married name is an alternate one
+  _handleAddMarriedName() {
+    const name = {
+      _class: 'Name',
+      type: 'Married Name',
+      first_name: this.data.primary_name?.first_name ?? '',
+      surname_list: [{_class: 'Surname', surname: '', primary: true}],
+    }
+    this.dialogContent = html`
+      <grampsjs-form-edit-name
+        id="name"
+        surnameRequired
+        .dialogTitle="${this._('Add married name')}"
+        .appState="${this.appState}"
+        .data="${name}"
+        @object:save="${e => {
+          this._handleNameSave(e, 'addName', e.detail.data)
+          // the heading keeps the birth name: show where the new one goes
+          this.renderRoot
+            .querySelector('#section-names')
+            ?.scrollIntoView({behavior: 'smooth', block: 'start'})
+        }}"
+        @object:cancel="${this._handleCancelDialog}"
+      ></grampsjs-form-edit-name>
+    `
+  }
+
+  _handleNameSave(e, action, data) {
+    fireEvent(this, 'edit:action', {action, data})
+    e.preventDefault()
+    e.stopPropagation()
+    this.dialogContent = ''
   }
 
   _renderCompanionFact(fact) {
