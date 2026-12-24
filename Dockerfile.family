@@ -48,11 +48,12 @@ WORKDIR /apisrc/gramps_webapi
 RUN set -eu; \
     mkdir -p /api-overlay/api/access /api-overlay/api/resources /api-overlay/auth /api-overlay/locale /api-overlay/util; \
     cp app.py config.py /api-overlay/; \
-    cp api/__init__.py api/artifacts.py api/auth.py api/cache.py api/emails.py api/guest.py \
+    cp api/__init__.py api/artifacts.py api/auth.py api/cache.py api/emails.py api/guest.py api/guest_limits.py \
         api/media.py api/tasks.py api/util.py /api-overlay/api/; \
     cp api/access/db.py api/access/policy.py /api-overlay/api/access/; \
     cp api/resources/anniversaries.py api/resources/base.py api/resources/events.py \
         api/resources/export_media.py api/resources/exporters.py api/resources/face_detection.py \
+        api/resources/guest_reading.py \
         api/resources/history.py api/resources/metadata.py api/resources/reports.py api/resources/schemas.py \
         api/resources/search.py api/resources/tasks.py \
         api/resources/token.py api/resources/transactions.py api/resources/user.py /api-overlay/api/resources/; \

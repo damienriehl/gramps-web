@@ -21,6 +21,7 @@ import '../components/GrampsjsCompanionRoles.js'
 import '../components/GrampsjsCompanionClaim.js'
 import '../components/GrampsjsCompanionGuestClaim.js'
 import '../components/GrampsjsCompanionIntroduction.js'
+import '../components/GrampsjsFamilyLink.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
 const views = {
@@ -162,6 +163,7 @@ class GrampsjsViewReview extends GrampsjsView {
             border: 0;
             padding: 0;
           }
+          grampsjs-family-link.has-selection,
           .review.has-selection .inbox,
           .review:not(.has-selection) .selection {
             display: none;
@@ -363,6 +365,11 @@ class GrampsjsViewReview extends GrampsjsView {
     const selected =
       this._items.find(item => item.id === this._selected?.id) ?? this._selected
     return html`
+      <grampsjs-family-link
+        class=${this._selected ? 'has-selection' : ''}
+        .appState=${this.appState}
+        @family-link:queue-changed=${() => this._loadQueue()}
+      ></grampsjs-family-link>
       <div class="review ${this._selected ? 'has-selection' : ''}">
         <section class="inbox" aria-label=${this._('Review queue')}>
           <div class="filters" role="group" aria-label=${this._('Queue views')}>
