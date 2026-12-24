@@ -5,6 +5,8 @@ import '../../src/components/GrampsjsPlaceBox.js'
 import '../../src/components/GrampsjsEvents.js'
 import '../../src/components/GrampsjsMapFamilyFilter.js'
 import '../../src/views/GrampsjsViewMap.js'
+import '../../src/components/GrampsjsEvent.js'
+import {objectDescription} from '../../src/util.js'
 import {appState, mount} from './companionFixtures.js'
 
 vi.mock('../../src/components/GrampsjsMap.js', () => ({}))
@@ -35,6 +37,28 @@ it('knows stories and reads them out', () => {
   expect(
     storyParagraphs([{text: {string: 'One.\n\nTwo.'}}, {text: null}])
   ).toEqual(['One.', 'Two.'])
+})
+
+it('calls a story by its title', async () => {
+  const data = {
+    ...story('sod', 'farm'),
+    gramps_id: 'E1',
+    description: 'The kite field',
+    profile: {type: 'Story', summary: 'Story - Wren Finch'},
+    extended: {notes: [], media: [], citations: [], tags: [], backlinks: {}},
+    note_list: [],
+    media_list: [],
+    citation_list: [],
+    attribute_list: [],
+    tag_list: [],
+    backlinks: {},
+  }
+  expect(objectDescription('event', data, {})).toBe('The kite field')
+  const page = mount('grampsjs-event', {data, appState})
+  await page.updateComplete
+  const heading = page.renderRoot.querySelector('h2').textContent
+  expect(heading).toContain('The kite field')
+  expect(heading).not.toContain('Wren')
 })
 
 const places = [

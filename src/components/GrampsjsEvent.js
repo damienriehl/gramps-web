@@ -14,6 +14,7 @@ import {personProfileName} from '../personName.js'
 import './GrampsjsObjectLink.js'
 import {canOpenPage} from '../routing.js'
 import {displayDate} from '../displayDate.js'
+import {isStory} from '../stories.js'
 
 export class GrampsjsEvent extends GrampsjsObject {
   static get styles() {
@@ -58,7 +59,7 @@ export class GrampsjsEvent extends GrampsjsObject {
             `
           : ''}
       </h2>
-      ${this.data.description || this.edit
+      ${(this.data.description && !isStory(this.data)) || this.edit
         ? html` <dl>
             <div>
               <dt>${this._('Description')}</dt>
@@ -193,6 +194,8 @@ export class GrampsjsEvent extends GrampsjsObject {
   }
 
   _eventTitle() {
+    if (isStory(this.data) && this.data.description)
+      return this.data.description
     if (
       !this.data?.profile?.participants?.people?.length &&
       !this.data?.profile?.participants?.families?.length

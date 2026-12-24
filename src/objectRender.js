@@ -1,3 +1,4 @@
+import {isStory} from './stories.js'
 import {html} from 'lit'
 import {mdiLock, mdiLockOutline} from '@mdi/js'
 
@@ -50,7 +51,8 @@ export function showObject(type, obj, strings) {
           color="currentColor"
         ></grampsjs-icon>
         <a href="/${type}/${obj.gramps_id}"
-          >${eventTitleFromProfile(obj.profile || {}) ||
+          >${(isStory(obj) && obj.description) ||
+          eventTitleFromProfile(obj.profile || {}) ||
           (typeof obj.type === 'string'
             ? obj.type
             : obj.type?.string || eventTypeStrings[obj.type?.value] || type)}

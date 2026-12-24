@@ -59,6 +59,7 @@ import {frontendLanguages} from './strings.js'
 import {getEventWords} from './symbols.js'
 import {familyProfileName, personName, personProfileName} from './personName.js'
 import {displayDate} from './displayDate.js'
+import {isStory} from './stories.js'
 import {plainNoteText} from './legacyHtml.js'
 import {textWords} from './noteLines.js'
 
@@ -466,6 +467,7 @@ export function objectDescription(type, obj, strings) {
       return html`${familyProfileName(obj.profile) ||
       translate(strings, 'Family')}`
     case 'event':
+      if (isStory(obj) && obj.description) return obj.description
       return html`${eventTitleFromProfile(obj.profile || {}, false) ||
       translate(
         strings,
