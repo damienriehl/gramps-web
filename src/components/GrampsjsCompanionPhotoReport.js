@@ -41,9 +41,28 @@ class GrampsjsCompanionPhotoReport extends GrampsjsAppStateMixin(LitElement) {
           display: block;
           margin-block: 12px;
         }
+        /* A Material button cuts this sentence off at large text. */
+        #report-photo {
+          min-height: 44px;
+          max-width: 100%;
+          padding: 8px 20px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 22px;
+          background: transparent;
+          color: var(--md-sys-color-on-surface);
+          font: inherit;
+          font-size: 0.875rem;
+          font-weight: 500;
+          text-align: start;
+          cursor: pointer;
+        }
+        #report-photo:hover {
+          background: var(--companion-surface);
+        }
         form {
           display: grid;
-          gap: 12px;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0.75rem;
           max-width: 42rem;
           padding: 12px;
           border: 1px solid var(--companion-border);
@@ -129,13 +148,13 @@ class GrampsjsCompanionPhotoReport extends GrampsjsAppStateMixin(LitElement) {
     return html`
       ${this._open
         ? this._renderForm()
-        : html`<md-outlined-button id="report-photo" @click=${this._start}
-            >${this._(
+        : html`<button type="button" id="report-photo" @click=${this._start}>
+            ${this._(
               this.person
                 ? 'Something’s wrong with a photo'
                 : 'Something’s wrong with this photo'
-            )}</md-outlined-button
-          >`}
+            )}
+          </button>`}
       ${this._sent
         ? html`<p id="report-sent" role="status" tabindex="-1">
             ${this._(
@@ -195,7 +214,7 @@ class GrampsjsCompanionPhotoReport extends GrampsjsAppStateMixin(LitElement) {
         type="textarea"
         rows="2"
         maxlength="500"
-        label=${this._('What should we know? (optional)')}
+        label=${this._('Details (optional)')}
         ?disabled=${this._busy}
       ></md-outlined-text-field>
       <p>

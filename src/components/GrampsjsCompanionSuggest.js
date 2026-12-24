@@ -99,7 +99,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         }
         form {
           display: grid;
-          gap: 10px;
+          grid-template-columns: minmax(0, 1fr);
+          /* A field's label sits on its border, so the gap grows with the text. */
+          gap: 0.75rem;
           margin-block: 8px;
           padding: 12px;
           max-width: 42rem;
@@ -127,8 +129,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           min-height: 44px;
         }
         md-checkbox {
-          width: 44px;
-          height: 44px;
+          margin: 13px;
         }
         md-outlined-select,
         md-outlined-text-field {
@@ -153,7 +154,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
             auto-fit,
             minmax(min(100%, 14rem), 1fr)
           );
-          gap: 10px;
+          gap: 0.75rem;
         }
         .hint,
         .reading,
@@ -176,12 +177,14 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         }
         .outcome {
           padding: 10px 12px;
+          border: 1px solid var(--companion-border);
           border-radius: 6px;
-          background: var(--md-sys-color-surface-container-high);
+          background: var(--md-sys-color-surface);
         }
         fieldset {
           display: grid;
-          gap: 10px;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0.75rem;
           margin: 0;
           padding: 0;
           border: 0;
@@ -444,7 +447,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       ${this._kind === 'birth' ? this._renderChild() : ''}
       ${this._kind === 'marriage' ? this._renderSpouse() : ''}
       ${this._renderDate(false)}
-      ${this._renderPicker('place', 'Choose or type a place', this._place)}
+      ${this._renderPicker('place', 'Add a place', this._place)}
     `
   }
 
@@ -510,7 +513,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     ])
     if (this._families.every(family => this._partner(family)))
       options.push([ONE_PARENT, this._('One parent only')])
-    options.push([NEW_PARENT, this._('Add the other parent too')])
+    options.push([NEW_PARENT, this._('Add other parent')])
     return options
   }
 
@@ -557,7 +560,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return html`
       ${this._select(
         'family',
-        'Other parent',
+        'Who is the other parent?',
         this._otherParentOptions,
         this._childFamily,
         value => {
@@ -658,7 +661,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   _renderCorrectionValue() {
     if (this._target.endsWith('.date')) return this._renderDate(true)
     if (this._target.endsWith('.place')) {
-      return this._renderPicker('place', 'Choose or type a place', this._place)
+      return this._renderPicker('place', 'Add a place', this._place)
     }
     return html`
       <div class="names">

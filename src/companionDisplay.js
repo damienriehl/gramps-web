@@ -62,7 +62,7 @@ export const companionKind = kind => kinds[kind] ?? 'Change'
 export const photoProblems = {
   wrong_person: 'Wrong person',
   wrong_caption: 'Wrong caption',
-  hide: 'Please hide this photo',
+  hide: 'Please hide',
 }
 
 export const parentRoles = {father: 'Father', mother: 'Mother'}

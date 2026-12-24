@@ -1,7 +1,6 @@
 import {html, css, LitElement} from 'lit'
 
 import '@material/web/dialog/dialog.js'
-import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/tabs/tabs.js'
 import '@material/web/tabs/primary-tab.js'
@@ -80,8 +79,26 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
 
         .use-text {
           width: 100%;
+          min-height: 44px;
           margin-bottom: 8px;
-          --md-outlined-button-container-height: 44px;
+          padding: 8px 16px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 22px;
+          background: transparent;
+          color: var(--md-sys-color-primary);
+          font: inherit;
+          font-weight: 500;
+          overflow-wrap: anywhere;
+          cursor: pointer;
+        }
+
+        .use-text:hover {
+          background: var(--md-sys-color-surface-container-highest);
+        }
+
+        .use-text:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: 2px;
         }
 
         /* --- mobile tab bar (default) --- */
@@ -229,15 +246,14 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
           </md-filled-text-field>
 
           ${this.allowText && this._query.trim()
-            ? html`<md-outlined-button
+            ? html`<button
+                type="button"
                 id="use-text"
                 class="use-text"
                 @click="${this._handleUseText}"
-                >${this._(
-                  'Use “%s” as written',
-                  this._query.trim()
-                )}</md-outlined-button
-              >`
+              >
+                ${this._('Use “%s” as written', this._query.trim())}
+              </button>`
             : ''}
           ${this._renderTabBar()}
 

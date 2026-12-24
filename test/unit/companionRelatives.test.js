@@ -74,7 +74,7 @@ describe('adding a child', () => {
     expect(root.querySelector('[data-kind=birth]').label).toBe('Add a child')
     expect(
       [...root.querySelectorAll('[data-choice=family]')].map(chip => chip.label)
-    ).toEqual(['One parent only', 'Add the other parent too'])
+    ).toEqual(['One parent only', 'Add other parent'])
     await type('given', 'Wren')
     await type('surname', 'Finch')
     await type('source', 'I am her aunt')
@@ -125,7 +125,7 @@ describe('adding a child', () => {
     expect(choices.map(chip => chip.label)).toEqual([
       'Marcus Testerman',
       'One parent only',
-      'Add the other parent too',
+      'Add other parent',
     ])
     expect(root.querySelector('[name=surname]').value).toBe('Testerman')
     await choose('family', 'one-parent')

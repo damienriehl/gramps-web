@@ -52,7 +52,7 @@ class GrampsjsCompanionContentReport extends GrampsjsAppStateMixin(LitElement) {
           display: grid;
           gap: 8px;
         }
-        dd {
+        .words {
           white-space: pre-wrap;
         }
         .photo {
@@ -121,7 +121,7 @@ class GrampsjsCompanionContentReport extends GrampsjsAppStateMixin(LitElement) {
         ${media && note
           ? html`<div>
               <dt>${this._('Their words')}</dt>
-              <dd>${note}</dd>
+              <dd class="words">${note}</dd>
             </div>`
           : ''}
         ${media
@@ -149,7 +149,7 @@ class GrampsjsCompanionContentReport extends GrampsjsAppStateMixin(LitElement) {
         ${notes?.map(
           answer => html`<div>
             <dt>${answer.by}</dt>
-            <dd>${answer.text}</dd>
+            <dd class="words">${answer.text}</dd>
           </div>`
         )}
       </dl>
@@ -176,7 +176,7 @@ class GrampsjsCompanionContentReport extends GrampsjsAppStateMixin(LitElement) {
           ? html`<md-outlined-text-field
               name="answer"
               maxlength="500"
-              label=${this._('Answer to the relative (optional)')}
+              label=${this._('Answer (optional)')}
               ?disabled=${this._busy}
             ></md-outlined-text-field>`
           : ''}
