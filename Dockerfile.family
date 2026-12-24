@@ -25,10 +25,12 @@
 # family.17 also carries introductions for relatives who are not in the tree; it needs companion rc3.10.
 # family.18 also carries lighter person pages and an eight-character password minimum; it needs companion rc3.11.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
+# 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
+#          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=4ef1ab8
+ARG API_PATCH_REV=1dc360b
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -36,18 +38,21 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=4ef1ab8e4c08dacff8621fd397769199c8d92fbb
+ARG API_PATCH_REF=1dc360b032be797766e9f67a36fbbb03f2dd0afd
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
 WORKDIR /apisrc/gramps_webapi
 RUN set -eu; \
-    mkdir -p /api-overlay/api/resources /api-overlay/auth /api-overlay/locale /api-overlay/util; \
+    mkdir -p /api-overlay/api/access /api-overlay/api/resources /api-overlay/auth /api-overlay/locale /api-overlay/util; \
     cp app.py config.py /api-overlay/; \
-    cp api/__init__.py api/artifacts.py api/auth.py api/emails.py api/media.py api/tasks.py /api-overlay/api/; \
-    cp api/resources/events.py api/resources/face_detection.py \
-        api/resources/export_media.py api/resources/exporters.py api/resources/history.py \
-        api/resources/reports.py api/resources/schemas.py api/resources/tasks.py \
+    cp api/__init__.py api/artifacts.py api/auth.py api/cache.py api/emails.py api/guest.py \
+        api/media.py api/tasks.py api/util.py /api-overlay/api/; \
+    cp api/access/db.py api/access/policy.py /api-overlay/api/access/; \
+    cp api/resources/anniversaries.py api/resources/base.py api/resources/events.py \
+        api/resources/export_media.py api/resources/exporters.py api/resources/face_detection.py \
+        api/resources/history.py api/resources/metadata.py api/resources/reports.py api/resources/schemas.py \
+        api/resources/search.py api/resources/tasks.py \
         api/resources/token.py api/resources/transactions.py api/resources/user.py /api-overlay/api/resources/; \
     cp auth/__init__.py /api-overlay/auth/; \
     cp util/task_state.py /api-overlay/util/; \
@@ -68,7 +73,7 @@ COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_web
 
 ARG GIT_REVISION
 ARG FAMILY_VERSION=26.12.0-family.18
-ARG API_PATCH_REV=4ef1ab8
+ARG API_PATCH_REV=1dc360b
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \

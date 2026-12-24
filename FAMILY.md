@@ -60,6 +60,12 @@ mailboxes. Reset links are bound to the address.
 `private, max-age=86400` at most, by the role in the verified token.
 A private event or picture now reads exactly like a missing one.
 
+`1dc360b`: the API refuses a Guest every route that its Guest list does not name,
+and shows them a record only if a visible person leads to it. The app offers a
+Guest people, families, events, charts and a search for people. It hides the
+lists, map, timeline, places, sources, blog, exports, reports and history, shows
+place and source names as text, and lets a Guest change only their password.
+
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `4ef1ab8`), which is recorded in the OCI label
+`API_PATCH_REV` (default `1dc360b`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.

@@ -1,5 +1,5 @@
 import {companionRequest} from './companionApi.js'
-import {isOpenCompanionState} from './companionDisplay.js'
+import {awaitsConfirmation, isOpenCompanionState} from './companionDisplay.js'
 
 export class CompanionPersonItems {
   constructor(host) {
@@ -73,7 +73,7 @@ export class CompanionPersonItems {
     // An older in-flight read must not reset the revision just returned by a mutation.
     this._cancel()
     const previous = this.items.some(entry => entry.id === item.id)
-    const open = isOpenCompanionState(item.state)
+    const open = isOpenCompanionState(item.state) || awaitsConfirmation(item)
     if (this._drafts.has(item.id)) this._drafts.set(item.id, !open)
     this.items =
       open || this._drafts.has(item.id)

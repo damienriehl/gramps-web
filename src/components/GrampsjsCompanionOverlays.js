@@ -11,6 +11,7 @@ import {
   focusCompanionMessage,
   isFirstSignInEvidence,
   renderCompanionParentImpact,
+  renderAwaitingNotice,
   renderCompanionState,
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
@@ -156,6 +157,7 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
           )}
         </p>
         ${renderCompanionParentImpact(item, translate)}
+        ${renderAwaitingNotice(item, translate)}
         ${canVote &&
         item.source &&
         (this.appState.permissions.canEdit ||

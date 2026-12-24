@@ -161,9 +161,30 @@ async function picture(url, claims, response) {
   )
 }
 
+// What the API allows a Guest, as in gramps_webapi/api/guest.py
+const guestRoutes = [
+  /^\/api\/(metadata|translations(\/\w+)?|users\/-|trees\/-\/config|token\/refresh)\/?$/,
+  /^\/api\/(people|families|events|media|notes|citations|sources|repositories|places|tags)\/[^/]+$/,
+  /^\/api\/people\/[^/]+\/timeline$/,
+  /^\/api\/relations\/[^/]+\/[^/]+(\/paths|\/all)?$/,
+  /^\/api\/search\/$/,
+]
+const lookups = /^\/api\/(people|families|events|media|notes|citations)\/$/
+const refusedToGuest = (path, url) =>
+  path.startsWith('/api/') &&
+  !guestRoutes.some(route => route.test(path)) &&
+  !(
+    lookups.test(path) &&
+    (url.searchParams.get('gramps_id') ||
+      url.searchParams.get('handles') ||
+      (path === '/api/people/' && url.searchParams.get('rules')))
+  )
+
 function api(path, url, claims, body) {
   const {sub} = claims
   const account = accounts[sub]
+  if (!account.role && refusedToGuest(path, url))
+    return [{error: {message: 'Guests cannot use this'}}, 403]
   const found = people.find(({gramps_id: id, handle}) =>
     [url.searchParams.get('gramps_id'), path.split('/')[3]].some(
       key => key === id || key === handle
@@ -334,19 +355,8 @@ const waiting = 'Waiting for a family admin to confirm you.'
 const upgraded = 'You now have full access.'
 const guestPages = [
   '/',
-  '/blog',
   '/tree',
   '/tree/ancestor/I3',
-  '/timeline',
-  '/map',
-  '/people',
-  '/families',
-  '/events',
-  '/places',
-  '/sources',
-  '/notes',
-  '/medialist',
-  '/recent',
   '/bookmarks',
   '/person/I1',
   '/person/I3',
@@ -354,10 +364,27 @@ const guestPages = [
   '/search',
   '/settings/user',
   '/help',
-  '/notifications',
   '/identity',
 ]
 const closedPages = [
+  '/blog',
+  '/timeline',
+  '/map',
+  '/people',
+  '/families',
+  '/events',
+  '/places',
+  '/place/P1',
+  '/sources',
+  '/source/S1',
+  '/citations',
+  '/repositories',
+  '/notes',
+  '/tags',
+  '/medialist',
+  '/recent',
+  '/anniversaries',
+  '/notifications',
   '/review',
   '/my-suggestions',
   '/tasks',

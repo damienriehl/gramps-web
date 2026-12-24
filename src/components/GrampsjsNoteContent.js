@@ -8,6 +8,7 @@ import {IMAGE_PLACEHOLDER} from '../inlineImages.js'
 import {listStyles, renderLists} from './noteLists.js'
 import './GrampsjsIcon.js'
 import './GrampsjsMediaPlayer.js'
+import {canOpenPage} from '../routing.js'
 
 const NAVIGABLE = new Set([
   'person',
@@ -210,6 +211,7 @@ export class GrampsjsNoteContent extends LitElement {
       framed: {type: Boolean},
       columns: {type: Boolean},
       inlineMedia: {type: Object},
+      appState: {type: Object},
     }
   }
 
@@ -259,6 +261,11 @@ export class GrampsjsNoteContent extends LitElement {
     for (const a of container.querySelectorAll('a[href]')) {
       const parsed = _parseGrampsHref(a.getAttribute('href'))
       if (!parsed) continue
+      if (!canOpenPage(this.appState, parsed.objectType)) {
+        // keep the words of a link that this reader cannot follow
+        a.replaceWith(...a.childNodes)
+        continue
+      }
       a.addEventListener('click', e => {
         if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
           return

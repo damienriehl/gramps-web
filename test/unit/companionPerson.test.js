@@ -1287,3 +1287,32 @@ test('keeps the person visible, offers a manual retry, and backs off repeated fa
     vi.useRealTimers()
   }
 })
+
+test('asks another relative to confirm a death that one entered alone', async () => {
+  const waiting = {
+    ...item(1),
+    kind: 'death',
+    field: 'died',
+    state: 'applied',
+    awaiting_confirmation: true,
+    actions: ['agree'],
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({items: [waiting]}))
+  )
+  const {root} = await openPerson()
+  let overlays
+  await vi.waitFor(() => {
+    overlays = root.querySelector(
+      'grampsjs-companion-overlays[data-fact=death]'
+    )?.shadowRoot
+    expect(overlays?.querySelector('.awaiting-notice')).toBeTruthy()
+  })
+  expect(overlays.querySelector('.awaiting-notice').textContent.trim()).toBe(
+    'Guests see this after another relative agrees or an admin accepts it.'
+  )
+  const actions = overlays.querySelector('grampsjs-companion-actions')
+  await actions.updateComplete
+  expect(actions.shadowRoot.querySelector('[data-action=agree]')).toBeTruthy()
+})

@@ -156,28 +156,38 @@ export const PAGE_TITLES = {
   anniversaries: 'Anniversaries',
 }
 
-// Pages that a Guest cannot use, or that only serve people who edit the tree
-const GUEST_HIDDEN_PAGES = new Set([
-  'review',
-  'my-suggestions',
-  'dna-matches',
-  'dna-chromosome',
-  'ydna',
-  'chat',
-  'tasks',
-  'task',
-  'reports',
-  'report',
-  'import',
-  'export',
-  'revisions',
-  'revision',
-  'plugin',
+// The only pages a Guest can use. The API refuses them the data of the others,
+// so a new page starts out hidden.
+const GUEST_PAGES = new Set([
+  'home',
+  'person',
+  'family',
+  'event',
+  'media',
+  'note',
+  'citation',
+  'tree',
+  'search',
+  'bookmarks',
+  'identity',
+  'help',
+  'invite',
+  'join',
+  'login',
+  'register',
+  'firstrun',
 ])
 
 export function isGuestPage(page, pageId) {
   if (page === 'settings') return !pageId || pageId === 'user'
-  return !GUEST_HIDDEN_PAGES.has(page) && !page.startsWith('new_')
+  return !page || GUEST_PAGES.has(page)
+}
+
+// Whether this reader can follow a link to a page, such as a place's
+export function canOpenPage(appState, page, pageId) {
+  return (
+    appState?.permissions?.canViewPrivate !== false || isGuestPage(page, pageId)
+  )
 }
 
 // Pages listed under "Lists" in the main menu

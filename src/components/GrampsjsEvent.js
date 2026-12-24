@@ -12,6 +12,7 @@ import './GrampsjsTooltip.js'
 import {emptyDate, fireEvent, objectIconPath} from '../util.js'
 import {personProfileName} from '../personName.js'
 import './GrampsjsObjectLink.js'
+import {canOpenPage} from '../routing.js'
 
 export class GrampsjsEvent extends GrampsjsObject {
   static get styles() {
@@ -93,12 +94,14 @@ export class GrampsjsEvent extends GrampsjsObject {
               <div>
                 <dt>${this._('Place')}</dt>
                 <dd>
-                  <grampsjs-object-link
-                    object-type="place"
-                    gramps-id="${this.data.extended.place.gramps_id}"
-                    >${this.data.profile.place_name ||
-                    this.data.profile.place}</grampsjs-object-link
-                  >
+                  ${canOpenPage(this.appState, 'place')
+                    ? html`<grampsjs-object-link
+                        object-type="place"
+                        gramps-id="${this.data.extended.place.gramps_id}"
+                        >${this.data.profile.place_name ||
+                        this.data.profile.place}</grampsjs-object-link
+                      >`
+                    : this.data.profile.place_name || this.data.profile.place}
                 </dd>
               </div>
             `
@@ -118,7 +121,9 @@ export class GrampsjsEvent extends GrampsjsObject {
             </md-icon-button>
           `
         : ''}
-      ${!this.preview && this.data?.profile?.date
+      ${!this.preview &&
+      this.data?.profile?.date &&
+      canOpenPage(this.appState, 'timeline')
         ? html`
             <div style="clear:left;"></div>
             <p class="button-list">

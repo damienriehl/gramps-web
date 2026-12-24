@@ -188,6 +188,8 @@ export function getInitialAppState() {
 
   async function loadActiveTasks() {
     const session = auth.session
+    // A Guest has no tasks, and the API refuses to list any.
+    if (auth.claims?.permissions?.includes('ViewPrivate') === false) return
     const res = await apiGet(auth, '/api/tasks/?include_state=true')
     if (!auth.isSessionCurrent(session) || !res.data) return
     for (const t of res.data) {

@@ -28,6 +28,7 @@ import './GrampsjsCompanionClaims.js'
 import './GrampsjsCompanionSuggest.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
 import {personProfileName} from '../personName.js'
+import {canOpenPage} from '../routing.js'
 
 export class GrampsjsPerson extends GrampsjsObject {
   static get styles() {
@@ -341,13 +342,25 @@ export class GrampsjsPerson extends GrampsjsObject {
         path: mdiFamilyTree,
         handler: this._handleTreeButtonClick,
       },
-      {
-        label: 'Show on timeline',
-        path: mdiTimelineOutline,
-        handler: this._handleTimelineButtonClick,
-      },
-      {label: 'Open in map', path: mdiMap, handler: this._handleMapButtonClick},
-      ...(hasDna
+      ...(canOpenPage(this.appState, 'timeline')
+        ? [
+            {
+              label: 'Show on timeline',
+              path: mdiTimelineOutline,
+              handler: this._handleTimelineButtonClick,
+            },
+          ]
+        : []),
+      ...(canOpenPage(this.appState, 'map')
+        ? [
+            {
+              label: 'Open in map',
+              path: mdiMap,
+              handler: this._handleMapButtonClick,
+            },
+          ]
+        : []),
+      ...(hasDna && canOpenPage(this.appState, 'dna-matches')
         ? [
             {
               label: 'DNA matches',

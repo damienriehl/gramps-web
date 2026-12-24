@@ -142,6 +142,7 @@ export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
       <div class="note-content">
         <grampsjs-note-content
           framed
+          .appState="${this.appState}"
           grampsId="${obj.gramps_id}"
           content="${obj?.formatted?.html || obj?.text?.string || ''}"
         ></grampsjs-note-content>

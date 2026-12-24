@@ -8,6 +8,7 @@ import {GrampsjsObject} from './GrampsjsObject.js'
 import './GrampsjsIcon.js'
 import './GrampsjsFormEditCitationDetails.js'
 import {emptyDate, fireEvent, linkUrls, objectIconPath} from '../util.js'
+import {canOpenPage} from '../routing.js'
 
 const confidence = {
   0: 'Very Low',
@@ -51,10 +52,13 @@ export class GrampsjsCitation extends GrampsjsObject {
         <div>
           <dt>${this._('Source')}</dt>
           <dd>
-            <a href="/source/${this.data.extended.source.gramps_id}"
-              >${this.data.extended.source.title ||
-              this.data.extended.source.gramps_id}</a
-            >
+            ${canOpenPage(this.appState, 'source')
+              ? html`<a href="/source/${this.data.extended.source.gramps_id}"
+                  >${this.data.extended.source.title ||
+                  this.data.extended.source.gramps_id}</a
+                >`
+              : this.data.extended.source?.title ||
+                this.data.extended.source?.gramps_id}
           </dd>
         </div>
         ${this.data?.page

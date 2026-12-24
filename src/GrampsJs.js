@@ -419,28 +419,36 @@ export class GrampsJs extends LitElement {
               <dl>
                 <dt><span>g</span> <span>h</span></dt>
                 <dd>${this._('Home')}</dd>
-                <dt><span>g</span> <span>b</span></dt>
-                <dd>${this._('Blog')}</dd>
+                ${this._isGuest
+                  ? ''
+                  : html`<dt><span>g</span> <span>b</span></dt>
+                      <dd>${this._('Blog')}</dd>`}
                 <dt><span>g</span> <span>c</span></dt>
                 <dd>${this._('Family Tree')}</dd>
-                <dt><span>g</span> <span>t</span></dt>
-                <dd>${this._('Timeline')}</dd>
-                <dt><span>g</span> <span>m</span></dt>
-                <dd>${this._('Map')}</dd>
+                ${this._isGuest
+                  ? ''
+                  : html`<dt><span>g</span> <span>t</span></dt>
+                      <dd>${this._('Timeline')}</dd>
+                      <dt><span>g</span> <span>m</span></dt>
+                      <dd>${this._('Map')}</dd>`}
                 ${this.appState.frontendConfig.hideDNALink || this._isGuest
                   ? ''
                   : html`<dt><span>g</span> <span>d</span></dt>
                       <dd>${this._('DNA')}</dd>`}
-                <dt><span>g</span> <span>l</span></dt>
-                <dd>${this._('Lists')}</dd>
-                <dt><span>g</span> <span>i</span></dt>
-                <dd>${this._('Media')}</dd>
+                ${this._isGuest
+                  ? ''
+                  : html`<dt><span>g</span> <span>l</span></dt>
+                      <dd>${this._('Lists')}</dd>
+                      <dt><span>g</span> <span>i</span></dt>
+                      <dd>${this._('Media')}</dd>`}
                 ${this.canUseChat
                   ? html`<dt><span>g</span> <span>a</span></dt>
                       <dd>${this._('Assistant')}</dd>`
                   : ''}
-                <dt><span>g</span> <span>r</span></dt>
-                <dd>${this._('History')}</dd>
+                ${this._isGuest
+                  ? ''
+                  : html`<dt><span>g</span> <span>r</span></dt>
+                      <dd>${this._('History')}</dd>`}
                 <dt><span>g</span> <span>f</span></dt>
                 <dd>${this._('_Bookmarks')}</dd>
                 ${this._isGuest

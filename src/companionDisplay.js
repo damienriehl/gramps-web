@@ -43,6 +43,18 @@ export const isFirstSignInEvidence = text =>
 export const isOpenCompanionState = state =>
   ['pending', 'tentative', 'validated-needs-review'].includes(state)
 
+// A death that one relative entered alone. Others can still agree with it.
+export const awaitsConfirmation = item => item?.awaiting_confirmation === true
+
+export const renderAwaitingNotice = (item, translate) =>
+  awaitsConfirmation(item)
+    ? html`<p class="awaiting-notice">
+        ${translate(
+          'Guests see this after another relative agrees or an admin accepts it.'
+        )}
+      </p>`
+    : ''
+
 export const companionKind = kind => kinds[kind] ?? 'Change'
 
 export const parentRoles = {father: 'Father', mother: 'Mother'}

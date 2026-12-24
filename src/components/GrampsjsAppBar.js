@@ -29,7 +29,7 @@ import './GrampsjsSearchBox.js'
 
 import {fireEvent} from '../util.js'
 import {getTreeName} from '../api.js'
-import {pageTitleParts, pageTitleDetail} from '../routing.js'
+import {canOpenPage, pageTitleParts, pageTitleDetail} from '../routing.js'
 import {getViews, translate} from '../plugins/registry.js'
 import {sharedStyles, appBarIconButtonStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
@@ -396,6 +396,8 @@ class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
             : ''}
           ${isLast && !part.href
             ? html`<span class="current" aria-current="page">${title}</span>`
+            : !canOpenPage(this.appState, part.href.split('/')[1])
+            ? html`<span>${title}</span>`
             : html`<a href="${part.href}">${title}</a>`}
         `
       })}
@@ -512,6 +514,7 @@ class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
     return html`<grampsjs-search-box
       .appState="${this.appState}"
       ?fullwidth="${this._small}"
+      ?people="${!canOpenPage(this.appState, 'people')}"
       @search-box:done="${this._closeSearch}"
     ></grampsjs-search-box>`
   }

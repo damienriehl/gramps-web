@@ -13,6 +13,7 @@ import {
   focusCompanionMessage,
   renderCompanionParentImpact,
   renderCompanionState,
+  renderAwaitingNotice,
   renderParkNotice,
   votesRestartMessage,
 } from '../companionDisplay.js'
@@ -356,6 +357,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
               : ''}
           </p>
           ${renderParkNotice(item.parked, translate)}
+          ${renderAwaitingNotice(item, translate)}
           ${item.notes?.length
             ? html`
                 <section class="notes">

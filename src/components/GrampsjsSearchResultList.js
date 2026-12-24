@@ -14,6 +14,7 @@ import {fetchAllTags} from '../tags.js'
 import './GrampsjsImg.js'
 import './GrampsjsTagChips.js'
 import {sharedStyles, listAvatarStyles} from '../SharedStyles.js'
+import {canOpenPage} from '../routing.js'
 
 export class GrampsjsSearchResultList extends GrampsjsAppStateMixin(
   LitElement
@@ -116,6 +117,7 @@ export class GrampsjsSearchResultList extends GrampsjsAppStateMixin(
   }
 
   async _loadTags() {
+    if (!canOpenPage(this.appState, 'tags')) return
     const res = await fetchAllTags(this.appState)
     this._tagsByHandle = Object.fromEntries(
       (res.data ?? []).map(tag => [tag.handle, tag])
@@ -277,7 +279,9 @@ export class GrampsjsSearchResultList extends GrampsjsAppStateMixin(
     if (obj.path) {
       return obj.path
     }
-    return obj.object_type && obj.object?.gramps_id
+    return obj.object_type &&
+      obj.object?.gramps_id &&
+      canOpenPage(this.appState, obj.object_type)
       ? `${obj.object_type}/${obj.object.gramps_id}`
       : ''
   }

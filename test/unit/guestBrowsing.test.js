@@ -2,8 +2,12 @@ import {afterEach, expect, it, vi} from 'vitest'
 import '../../src/components/GrampsjsGuestBar.js'
 import '../../src/components/GrampsjsMainMenu.js'
 import '../../src/components/GrampsjsSettingsMenu.js'
+import '../../src/components/GrampsjsCitation.js'
+import '../../src/components/GrampsjsEvent.js'
+import '../../src/components/GrampsjsNoteContent.js'
 import '../../src/views/GrampsjsViewDashboard.js'
 import '../../src/views/GrampsjsViewPerson.js'
+import '../../src/views/GrampsjsViewSettingsUser.js'
 import {Auth} from '../../src/api.js'
 import {GrampsJs} from '../../src/GrampsJs.js'
 import {isGuestPage} from '../../src/routing.js'
@@ -53,17 +57,7 @@ it('offers a Guest only pages they can use', async () => {
   const hrefs = [...menu.renderRoot.querySelectorAll('a')].map(link =>
     link.getAttribute('href')
   )
-  expect(hrefs).toEqual([
-    '/',
-    '/blog',
-    '/tree',
-    '/timeline',
-    '/map',
-    '/people',
-    '/medialist',
-    '/recent',
-    '/bookmarks',
-  ])
+  expect(hrefs).toEqual(['/', '/tree', '/bookmarks'])
   const settings = mount('grampsjs-settings-menu', {appState: guest})
   await settings.updateComplete
   expect(
@@ -74,6 +68,91 @@ it('offers a Guest only pages they can use', async () => {
   expect(isGuestPage('new_person')).toBe(false)
   expect(isGuestPage('settings', 'info')).toBe(false)
   expect(isGuestPage('person', 'I1')).toBe(true)
+  // A page that nobody has listed is closed.
+  expect(isGuestPage('some-new-page')).toBe(false)
+})
+
+it('shows a Guest names without a link to a page they cannot open', async () => {
+  const member = {
+    ...guest,
+    permissions: {canViewPrivate: true},
+    apiGet: async () => ({data: []}),
+  }
+  const data = {
+    gramps_id: 'E1',
+    handle: 'e1',
+    backlinks: {},
+    extended: {
+      place: {gramps_id: 'P1'},
+      source: {gramps_id: 'S1', title: 'Register'},
+    },
+    profile: {
+      type: 'Birth',
+      date: '1861',
+      place_name: 'Synthetic Harbor',
+      place: 'Harbor',
+    },
+  }
+  for (const [state, linked] of [
+    [guest, false],
+    [member, true],
+  ]) {
+    const event = mount('grampsjs-event', {appState: state, data})
+    await event.updateComplete
+    expect(event.renderRoot.textContent).toContain('Synthetic Harbor')
+    expect(Boolean(event.renderRoot.querySelector('[object-type=place]'))).toBe(
+      linked
+    )
+    expect(event.renderRoot.textContent.includes('Show on timeline')).toBe(
+      linked
+    )
+    const citation = mount('grampsjs-citation', {appState: state, data})
+    await citation.updateComplete
+    expect(citation.renderRoot.textContent).toContain('Register')
+    expect(
+      Boolean(citation.renderRoot.querySelector('a[href^="/source/"]'))
+    ).toBe(linked)
+    const note = mount('grampsjs-note-content', {
+      appState: state,
+      content:
+        'Near <a href="/place/P1">the harbor</a>, with <a href="/person/I1">Aster</a>.',
+    })
+    await note.updateComplete
+    expect(note.renderRoot.textContent).toContain(
+      'Near the harbor, with Aster.'
+    )
+    expect(note.renderRoot.querySelectorAll('a')).toHaveLength(linked ? 2 : 1)
+  }
+})
+
+it('lets a Guest change only their password', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => reply({}))
+  )
+  for (const [state, count] of [
+    [guest, 0],
+    [{...guest, permissions: {canViewPrivate: true}}, 1],
+  ]) {
+    const view = mount('grampsjs-view-settings-user', {
+      active: true,
+      appState: {
+        ...state,
+        settings: {},
+        apiGet: async path => ({data: path.endsWith('/-/') ? {} : []}),
+      },
+    })
+    await view.updateComplete
+    const text = view.renderRoot.textContent
+    expect(text).toContain('Change password')
+    for (const heading of [
+      'Change username',
+      'Change full name',
+      'Change E-mail',
+      'Access tokens',
+    ])
+      expect(text.includes(heading)).toBe(Boolean(count))
+  }
 })
 
 it('gives a Guest a welcome, a search and the ancestors on offer', async () => {

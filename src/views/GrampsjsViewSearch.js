@@ -16,6 +16,7 @@ import '@material/web/textfield/outlined-text-field'
 import '@material/web/iconbutton/icon-button.js'
 import {mdiClose, mdiMagnify} from '@mdi/js'
 import '../components/GrampsjsIcon.js'
+import {canOpenPage} from '../routing.js'
 
 function capitalize(string) {
   return `${string.charAt(0).toUpperCase()}${string.slice(1)}`
@@ -176,6 +177,8 @@ export class GrampsjsViewSearch extends GrampsjsView {
   }
 
   renderFilters() {
+    // A Guest's search finds people only.
+    if (!canOpenPage(this.appState, 'people')) return ''
     return html`
       <div @grampsjs-button-toggle:toggle="${this._handleFilterToggle}">
         ${Object.keys(this._objectTypes).map(
@@ -291,6 +294,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
   }
 
   _getSelectedObjectTypes() {
+    if (!canOpenPage(this.appState, 'people')) return ['person']
     if (!Object.values(this._objectTypes).some(Boolean)) {
       // no filter selected, search for all
       return Object.keys(this._objectTypes)

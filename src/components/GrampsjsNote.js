@@ -67,6 +67,7 @@ export class GrampsjsNote extends GrampsjsObject {
           ></grampsjs-editor>`
         : html` <grampsjs-note-content
             grampsId="${this.data.gramps_id}"
+            .appState="${this.appState}"
             .inlineMedia="${this._inlineMedia}"
             content="${this.data?.formatted?.html ||
             this.data?.text?.string ||

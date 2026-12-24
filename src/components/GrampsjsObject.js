@@ -38,6 +38,7 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
 import {fireEvent, endpointToObjectClass} from '../util.js'
 import {getMediaUrl} from '../api.js'
+import {canOpenPage} from '../routing.js'
 
 /*
 Define all tabs in the object view, their details, and when to display them
@@ -932,6 +933,7 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
       key =>
         _allTabs[key].condition(this.data) &&
         (this._showReferences || key !== 'references') &&
+        (key !== 'map' || canOpenPage(this.appState, 'map')) &&
         (key !== 'revisions' || this._showRevisions())
     )
   }

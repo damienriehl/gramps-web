@@ -143,29 +143,37 @@ export class GrampsjsViewSettingsUser extends GrampsjsView {
         </dl>
         <div style="clear: both;"></div>
 
-        <h3>${this._('Change username')}</h3>
-        ${this.renderChangeUsername()}
+        ${isGuestIdentity(this.appState)
+          ? ''
+          : html`
+              <h3>${this._('Change username')}</h3>
+              ${this.renderChangeUsername()}
 
-        <h3>${this._('Change full name')}</h3>
-        ${this.renderChangeFullName()}
+              <h3>${this._('Change full name')}</h3>
+              ${this.renderChangeFullName()}
 
-        <h3>${this._('Change E-mail')}</h3>
-        ${this.renderChangeEmail()}
+              <h3>${this._('Change E-mail')}</h3>
+              ${this.renderChangeEmail()}
+            `}
         ${this._localAuthDisabled
           ? ''
           : html`
               <h3>${this._('Change password')}</h3>
               ${this.renderChangePw()}
             `}
-        <h3>${this._('Access tokens')}</h3>
-        <grampsjs-access-tokens
-          .appState="${this.appState}"
-        ></grampsjs-access-tokens>
-        <grampsjs-oidc-accounts
-          @oidc-accounts:changed="${this._handleOidcAccountsChanged}"
-          .appState="${this.appState}"
-          username="${this._userInfo?.name || ''}"
-        ></grampsjs-oidc-accounts>
+        ${isGuestIdentity(this.appState)
+          ? ''
+          : html`
+              <h3>${this._('Access tokens')}</h3>
+              <grampsjs-access-tokens
+                .appState="${this.appState}"
+              ></grampsjs-access-tokens>
+              <grampsjs-oidc-accounts
+                @oidc-accounts:changed="${this._handleOidcAccountsChanged}"
+                .appState="${this.appState}"
+                username="${this._userInfo?.name || ''}"
+              ></grampsjs-oidc-accounts>
+            `}
       </grampsjs-collapsible-section>
 
       <grampsjs-collapsible-section
