@@ -1,12 +1,12 @@
-import {afterEach, describe, expect, it} from 'vitest'
+import {describe, expect, it} from 'vitest'
 
 import {
   buildFamilyLinks,
   countMembersWithEvent,
   eventsByMember,
+  findParent,
+  findParentSide,
   findRelatives,
-  findSideTags,
-  findTagged,
 } from '../../src/mapRelatives.js'
 import {styleFont} from '../../src/components/GrampsjsMapPlacesLayer.js'
 
@@ -35,7 +35,6 @@ const links = buildFamilyLinks(
     event_ref_list: [{ref: `birth-${handle}`}],
     family_list: familiesOf(([f, m]) => f === handle || m === handle),
     parent_family_list: familiesOf(([, , c]) => c.includes(handle)),
-    tag_list: ['dad', 'me'].includes(handle) ? ['T1'] : [],
   })),
   Object.entries(FAMILIES).map(([handle, [f, m, c]]) => ({
     handle,
@@ -46,10 +45,6 @@ const links = buildFamilyLinks(
   }))
 )
 const sorted = set => [...set].sort()
-
-afterEach(() => {
-  delete window.grampsjsConfig?.mapSideTagPattern
-})
 
 describe('relatives of a person', () => {
   it('finds ancestors, without their brothers and sisters', () => {
@@ -102,25 +97,26 @@ describe('relatives of a person', () => {
   })
 })
 
-describe('sides of the family', () => {
-  const tags = [
-    {handle: 'T1', name: 'Birch side'},
-    {handle: 'T2', name: 'Alder side'},
-    {handle: 'T3', name: 'Birch in-laws'},
-  ]
-
-  it('offers the tags that name a side and that someone carries', () => {
-    expect(findSideTags(tags, links)).toEqual([
-      {handle: 'T1', name: 'Birch side'},
-    ])
-    expect(sorted(findTagged(links, 'T1').line)).toEqual(['dad', 'me'])
+describe('the line of a parent', () => {
+  it('finds the parents that the tree has', () => {
+    expect(findParent(links, 'me', 'father')).toBe('dad')
+    expect(findParent(links, 'me', 'mother')).toBe('mom')
+    expect(findParent(links, 'dad', 'father')).toBeUndefined()
+    expect(findParent(links, 'nobody', 'father')).toBeUndefined()
   })
 
-  it('uses the configured pattern, unless it is broken', () => {
-    window.grampsjsConfig = {mapSideTagPattern: '^nothing$'}
-    expect(findSideTags(tags, links)).toEqual([])
-    window.grampsjsConfig = {mapSideTagPattern: '('}
-    expect(findSideTags(tags, links)).toHaveLength(1)
+  it('holds the parent and all ancestors, not the other parent', () => {
+    const mother = findParentSide(links, 'mom')
+    expect(sorted(mother.line)).toEqual(['grandma', 'grandpa', 'mom'])
+    expect(mother.spouses.size).toBe(0)
+    // Neither the mother nor the second wife is on the father's side.
+    const father = findParentSide(links, 'dad')
+    expect([...father.line]).toEqual(['dad'])
+    expect(father.spouses.size).toBe(0)
+  })
+
+  it('adds the later spouse of an ancestor', () => {
+    expect([...findParentSide(links, 'kid').spouses]).toEqual(['stepmom'])
   })
 })
 

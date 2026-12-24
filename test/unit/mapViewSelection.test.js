@@ -41,9 +41,9 @@ const EVENTS = [
   {handle: 'E4', place: 'P3', type: 'Birth', date: date(1830)},
   {handle: 'E5', place: 'P2', type: 'Birth', date: date(1900)},
 ]
-// I1 is a child of I2 and I3. T1 marks a side of the family.
+// I1 is a child of I2 and I3.
 const PEOPLE = [
-  {...PERSON_DATA, parent_family_list: ['F1'], tag_list: ['T1']},
+  {...PERSON_DATA, parent_family_list: ['F1']},
   {handle: 'I2', event_ref_list: [{ref: 'E3'}], family_list: ['F1']},
   {handle: 'I3', event_ref_list: [{ref: 'E4'}], family_list: ['F1']},
   {handle: 'I4', event_ref_list: [{ref: 'E5'}]},
@@ -57,11 +57,6 @@ const FAMILIES = [
     event_ref_list: [{ref: 'E2'}],
   },
 ]
-const TAGS = [
-  {handle: 'T1', name: 'Alder side'},
-  {handle: 'T2', name: 'Alder in-laws'},
-]
-
 const visiblePlaces = view => view._placesForMap.map(place => place.handle)
 const routeEvents = view => view._personRouteEvents.map(event => event.handle)
 
@@ -508,7 +503,6 @@ describe('map view: whose places', () => {
   function makeLinkedView() {
     const result = makeView()
     result.view.appState = {...result.view.appState, linkedPerson: mine}
-    result.view._sideTags = [TAGS[0]]
     result.view._applyPlaceFilter()
     return result
   }
@@ -546,13 +540,14 @@ describe('map view: whose places', () => {
     expect(view._countLabel).to.equal('2 places, 4 people.')
   })
 
-  it('narrows to descendants, a side, and everyone, and combines with the years', () => {
+  it('narrows to descendants, one side, and everyone, and combines with the years', () => {
     const {view} = makeLinkedView()
     choose(view, {kind: 'mine', scope: 'descendants'})
     expect(visiblePlaces(view)).to.deep.equal(['P1'])
-    choose(view, {kind: 'side', tag: 'T1'})
-    expect(visiblePlaces(view)).to.deep.equal(['P1'])
-    expect(view._groupDescription).toContain('Alder side')
+    choose(view, {kind: 'father'})
+    expect(visiblePlaces(view)).to.deep.equal(['P2'])
+    expect(view._countLabel).to.equal('1 place, 1 person.')
+    expect(view._groupDescription).toContain('Your father')
     choose(view, {kind: 'mine', scope: 'ancestors'})
     setTimeFilter(view, 1830, 1)
     expect(visiblePlaces(view)).to.deep.equal(['P2'])
@@ -563,11 +558,23 @@ describe('map view: whose places', () => {
   })
 
   it('remembers the choice, and drops one that no longer applies', () => {
-    choose(makeLinkedView().view, {kind: 'side', tag: 'T1'})
+    choose(makeLinkedView().view, {kind: 'mother'})
     const {view} = makeLinkedView()
-    expect(view._activeGroup).to.deep.equal({kind: 'side', tag: 'T1'})
-    view._sideTags = []
+    expect(view._activeGroup).to.deep.equal({kind: 'mother', person: 'I3'})
+    // The link to the mother is gone from the tree.
+    view._links = buildFamilyLinks(PEOPLE, [])
     expect(view._activeGroup.kind).to.equal('mine')
+  })
+
+  it('waits for a hidden map to open before it zooms', () => {
+    const {view, map} = makeView()
+    let clientWidth = 0
+    map._map.getContainer = () => ({clientWidth})
+    view._applyPlaceFilter()
+    expect(map.fitBounds).not.toHaveBeenCalled()
+    clientWidth = 390
+    view._fitShownPlaces()
+    expect(map.fitBounds).toHaveBeenCalledTimes(1)
   })
 
   it('shows the relatives of a person chosen in the search', () => {
@@ -633,7 +640,6 @@ describe('map view: whose places', () => {
     view.appState.apiGet.mockImplementation(async url => {
       if (url.startsWith('/api/people/?')) return {data: PEOPLE}
       if (url.startsWith('/api/events/?')) return {data: EVENTS}
-      if (url.startsWith('/api/tags/')) return {data: TAGS}
       if (url === '/api/places/coordinates/') {
         return {
           data: PLACES.map(({handle, profile}) => ({handle, ...profile})),
@@ -644,7 +650,6 @@ describe('map view: whose places', () => {
     view.handleUpdateStaleData()
     await flushPromises()
     expect(visiblePlaces(view)).to.deep.equal(['P1'])
-    expect(view._sideTags.map(tag => tag.name)).to.deep.equal(['Alder side'])
   })
 
   it('lists places that share a spot, then opens one with its matching events', () => {

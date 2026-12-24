@@ -1,13 +1,14 @@
 /*
-Whose places the map shows: a person's ancestors and descendants, a side of the
-family, or everyone. All of it follows from two light lists, the people and the
+Whose places the map shows: a person's ancestors and descendants, the line of one
+of their parents, or everyone. All of it follows from two light lists, the people and the
 families of the tree with their links and events, so that switching between
 choices needs no further request.
 */
 
 export const GROUP_MINE = 'mine'
 export const GROUP_PERSON = 'person'
-export const GROUP_SIDE = 'side'
+export const GROUP_FATHER = 'father'
+export const GROUP_MOTHER = 'mother'
 export const GROUP_ALL = 'all'
 
 export const SCOPE_BOTH = 'both'
@@ -16,14 +17,9 @@ export const SCOPE_DESCENDANTS = 'descendants'
 export const SCOPES = [SCOPE_BOTH, SCOPE_ANCESTORS, SCOPE_DESCENDANTS]
 
 export const PEOPLE_URL =
-  '/api/people/?keys=handle,event_ref_list,family_list,parent_family_list,tag_list'
+  '/api/people/?keys=handle,event_ref_list,family_list,parent_family_list'
 export const FAMILIES_URL =
   '/api/families/?keys=handle,father_handle,mother_handle,child_ref_list,event_ref_list'
-
-// A tag for a whole side of the family ends in "side", such as "Mother's side".
-// Tags for in-laws or for review do not. A site can set another pattern as
-// `mapSideTagPattern` in config.js.
-const SIDE_TAG_PATTERN = '\\sside$'
 
 const refHandles = refs => (refs ?? []).map(ref => ref?.ref).filter(Boolean)
 
@@ -36,7 +32,6 @@ export function buildFamilyLinks(people, families) {
           events: refHandles(person.event_ref_list),
           families: person.family_list ?? [],
           parentFamilies: person.parent_family_list ?? [],
-          tags: person.tag_list ?? [],
         },
       ])
     ),
@@ -44,6 +39,8 @@ export function buildFamilyLinks(people, families) {
       families.map(family => [
         family.handle,
         {
+          father: family.father_handle || [],
+          mother: family.mother_handle || [],
           parents: [family.father_handle, family.mother_handle].filter(Boolean),
           children: refHandles(family.child_ref_list),
           events: refHandles(family.event_ref_list),
@@ -72,6 +69,21 @@ function walk({people}, start, step) {
 const inFamilies = ({families}, handles, key) =>
   handles.flatMap(handle => families.get(handle)?.[key] ?? [])
 
+// Everyone married to one of these people but not among them.
+function findSpouses(links, handles) {
+  const spouses = new Set()
+  handles.forEach(handle =>
+    inFamilies(links, links.people.get(handle).families, 'parents').forEach(
+      spouse => {
+        if (!handles.has(spouse) && links.people.has(spouse)) {
+          spouses.add(spouse)
+        }
+      }
+    )
+  )
+  return spouses
+}
+
 // The person's line within a scope, and the spouses of that line. The brothers
 // and sisters of ancestors, and their children, are in neither.
 export function findRelatives(links, handle, scope = SCOPE_BOTH) {
@@ -86,25 +98,32 @@ export function findRelatives(links, handle, scope = SCOPE_BOTH) {
       inFamilies(links, person.families, 'children')
     ).forEach(h => line.add(h))
   }
-  const spouses = new Set()
-  if (scope !== SCOPE_ANCESTORS) {
-    line.forEach(h =>
-      inFamilies(links, links.people.get(h).families, 'parents').forEach(
-        parent => {
-          if (!line.has(parent) && links.people.has(parent)) spouses.add(parent)
-        }
-      )
-    )
-  }
+  const spouses =
+    scope === SCOPE_ANCESTORS ? new Set() : findSpouses(links, line)
   return {line, spouses}
 }
 
-export function findTagged(links, tag) {
-  const line = new Set()
-  links.people.forEach(({tags}, handle) => {
-    if (tags.includes(tag)) line.add(handle)
-  })
-  return {line, spouses: new Set()}
+// A parent of the person by their role in the family the person was born into
+// or else grew up in; undefined if the tree does not have that parent.
+export function findParent(links, handle, role) {
+  return inFamilies(
+    links,
+    links.people.get(handle)?.parentFamilies ?? [],
+    role
+  ).find(parent => links.people.has(parent))
+}
+
+// One side of a family: the parent and all their ancestors, with the spouses
+// of those ancestors. The parent's own spouse belongs to the other side.
+export function findParentSide(links, parent) {
+  const line = walk(links, parent, person =>
+    inFamilies(links, person.parentFamilies, 'parents')
+  )
+  const ancestors = new Set(line)
+  ancestors.delete(parent)
+  const spouses = findSpouses(links, ancestors)
+  line.forEach(handle => spouses.delete(handle))
+  return {line, spouses}
 }
 
 export function findEveryone(links) {
@@ -134,26 +153,4 @@ export function countMembersWithEvent(memberEvents, eventHandles) {
     if (events.some(handle => eventHandles.has(handle))) count += 1
   })
   return count
-}
-
-function sideTagPattern() {
-  try {
-    return new RegExp(
-      window.grampsjsConfig?.mapSideTagPattern || SIDE_TAG_PATTERN,
-      'i'
-    )
-  } catch {
-    return new RegExp(SIDE_TAG_PATTERN, 'i')
-  }
-}
-
-// The tags for the sides of the family that anyone carries, by name.
-export function findSideTags(tags, links) {
-  const pattern = sideTagPattern()
-  const used = new Set()
-  links.people.forEach(person => person.tags.forEach(tag => used.add(tag)))
-  return tags
-    .filter(({handle, name}) => used.has(handle) && pattern.test(name ?? ''))
-    .map(({handle, name}) => ({handle, name}))
-    .sort((a, b) => a.name.localeCompare(b.name))
 }

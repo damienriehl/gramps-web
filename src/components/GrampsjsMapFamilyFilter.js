@@ -13,13 +13,17 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import {
   GROUP_ALL,
+  GROUP_FATHER,
   GROUP_MINE,
+  GROUP_MOTHER,
   GROUP_PERSON,
-  GROUP_SIDE,
   SCOPE_ANCESTORS,
   SCOPE_BOTH,
   SCOPE_DESCENDANTS,
 } from '../mapRelatives.js'
+
+// The width of the arrow over each end of the row, as in the styles.
+const ARROW_WIDTH = 48
 
 const SCOPE_LABELS = [
   [SCOPE_BOTH, 'Both'],
@@ -112,6 +116,13 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
           background: var(--md-sys-color-primary);
           color: var(--md-sys-color-on-primary);
           border-color: var(--md-sys-color-primary);
+        }
+
+        /* the way to their own family for a user who is not in the tree */
+        .group.suggested {
+          border: 2px solid var(--md-sys-color-primary);
+          color: var(--md-sys-color-primary);
+          font-weight: 700;
         }
 
         .group.picking {
@@ -237,9 +248,11 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
 
   static get properties() {
     return {
-      // {kind, tag, scope} of the choice, or null while none applies
+      // {kind, scope} of the choice, or null while none applies
       group: {attribute: false},
-      sides: {attribute: false},
+      // whether the tree has the user's father and mother
+      father: {type: Boolean},
+      mother: {type: Boolean},
       // whether the user is linked to a person in the tree
       linked: {type: Boolean},
       // the name of the chosen person
@@ -258,7 +271,8 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this.group = null
-    this.sides = []
+    this.father = false
+    this.mother = false
     this.linked = false
     this.personName = ''
     this.picking = false
@@ -294,9 +308,16 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
             ${this.linked
               ? this._renderGroup(this._('My family'), {kind: GROUP_MINE})
               : ''}
-            ${this.sides.map(({handle, name}) =>
-              this._renderGroup(name, {kind: GROUP_SIDE, tag: handle})
-            )}
+            ${this.father
+              ? this._renderGroup(this._("Father's side"), {
+                  kind: GROUP_FATHER,
+                })
+              : ''}
+            ${this.mother
+              ? this._renderGroup(this._("Mother's side"), {
+                  kind: GROUP_MOTHER,
+                })
+              : ''}
             ${this._renderGroup(this._('Everyone'), {kind: GROUP_ALL})}
             ${this._renderPersonButton()}
           </div>
@@ -329,8 +350,7 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderGroup(label, group) {
-    const selected =
-      this.group?.kind === group.kind && this.group?.tag === group.tag
+    const selected = this.group?.kind === group.kind
     return html`
       <button
         class="${classMap({group: true, selected})}"
@@ -348,7 +368,12 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
     const selected = this.group?.kind === GROUP_PERSON
     return html`
       <button
-        class="${classMap({group: true, selected, picking: this.picking})}"
+        class="${classMap({
+          group: true,
+          selected,
+          picking: this.picking,
+          suggested: this.available && !this.linked && !selected,
+        })}"
         aria-pressed="${selected}"
         title="${this._('Choose a person')}"
         ?disabled="${!this.available}"
@@ -428,8 +453,8 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
 
   updated(changed) {
     if (
-      ['sides', 'linked', 'group', 'personName', 'appState'].some(key =>
-        changed.has(key)
+      ['father', 'mother', 'linked', 'group', 'personName', 'appState'].some(
+        key => changed.has(key)
       )
     ) {
       this._showSelected()
@@ -444,7 +469,11 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
     if (!button) return
     const start = button.offsetLeft - row.offsetLeft
     const end = start + button.offsetWidth
-    if (start < row.scrollLeft || end > row.scrollLeft + row.clientWidth) {
+    // The arrows cover both ends of the row.
+    if (
+      start < row.scrollLeft + ARROW_WIDTH ||
+      end > row.scrollLeft + row.clientWidth - ARROW_WIDTH
+    ) {
       row.scrollLeft = start - (row.clientWidth - button.offsetWidth) / 2
     }
   }

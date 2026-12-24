@@ -77,9 +77,8 @@ BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it agains
 ## Map filters
 
 The map opens on the signed-in relative's own ancestors, descendants, and their
-spouses. One more choice appears for each side of the family: every tag that
-someone carries and whose name ends in "side". Set `mapSideTagPattern` in
-`config.js`, a regular expression, for tags with other names.
+spouses. Other choices are the line of their father or mother, everyone, and the
+family of a chosen person. A user without a link to a person starts with everyone.
 
 A place counts as approximate if it has a note of the type `Estimated location`,
 a note that starts with these words, or a tag of that name. Gramps places have no

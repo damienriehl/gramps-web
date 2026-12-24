@@ -55,9 +55,10 @@ import {countEventTypes, filterPlaces, yearRange} from '../mapFilters.js'
 import {
   FAMILIES_URL,
   GROUP_ALL,
+  GROUP_FATHER,
   GROUP_MINE,
+  GROUP_MOTHER,
   GROUP_PERSON,
-  GROUP_SIDE,
   PEOPLE_URL,
   SCOPE_ANCESTORS,
   SCOPE_BOTH,
@@ -67,9 +68,9 @@ import {
   countMembersWithEvent,
   eventsByMember,
   findEveryone,
+  findParent,
+  findParentSide,
   findRelatives,
-  findSideTags,
-  findTagged,
 } from '../mapRelatives.js'
 import {PlaceVectorsController} from '../placeVectorsController.ts'
 
@@ -201,7 +202,6 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       _group: {attribute: false},
       _links: {attribute: false},
       _linksFailed: {type: Boolean},
-      _sideTags: {attribute: false},
       _groupPersonName: {type: String},
       _pickingPerson: {type: Boolean},
       _shownCount: {attribute: false},
@@ -254,8 +254,6 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     // The people and families of the tree with their links; null until loaded.
     this._links = null
     this._linksFailed = false
-    // The tags that mark the sides of the family.
-    this._sideTags = []
     this._groupPersonName = ''
     this._pickingPerson = false
     this._groupCache = new Map()
@@ -403,8 +401,9 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (group?.kind === GROUP_ALL) return EVERYONE
     if (linkedPerson === undefined || !this._links) return undefined
     const scope = SCOPES.includes(group?.scope) ? group.scope : SCOPE_BOTH
-    if (group?.kind === GROUP_SIDE) {
-      if (this._sideTags.some(tag => tag.handle === group.tag)) return group
+    if (group?.kind === GROUP_FATHER || group?.kind === GROUP_MOTHER) {
+      const person = this._findOwnParent(group.kind)
+      if (person) return {kind: group.kind, person}
     }
     if (group?.kind === GROUP_PERSON) {
       if (this._links.people.has(group.person)) return {...group, scope}
@@ -415,21 +414,25 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     return EVERYONE
   }
 
+  // The handle of the signed-in user's father or mother, if the tree has them.
+  _findOwnParent(role) {
+    const {linkedPerson} = this.appState
+    return this._links && linkedPerson
+      ? findParent(this._links, linkedPerson.handle, role)
+      : undefined
+  }
+
   // The members of a group with their events, and the handles of those events.
   _groupMembers(group) {
     if (!this._links) return null
-    const key = JSON.stringify([
-      group.kind,
-      group.tag,
-      group.person,
-      group.scope,
-    ])
+    const key = JSON.stringify([group.kind, group.person, group.scope])
     if (!this._groupCache.has(key)) {
       const links = this._links
       let members
       if (group.kind === GROUP_ALL) members = findEveryone(links)
-      else if (group.kind === GROUP_SIDE) members = findTagged(links, group.tag)
-      else members = findRelatives(links, group.person, group.scope)
+      else if (group.kind === GROUP_FATHER || group.kind === GROUP_MOTHER) {
+        members = findParentSide(links, group.person)
+      } else members = findRelatives(links, group.person, group.scope)
       const events = eventsByMember(links, members)
       this._groupCache.set(key, {
         events,
@@ -559,7 +562,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       <grampsjs-map-family-filter
         .appState="${this.appState}"
         .group="${group ?? null}"
-        .sides="${this._sideTags}"
+        ?father="${this._findOwnParent(GROUP_FATHER)}"
+        ?mother="${this._findOwnParent(GROUP_MOTHER)}"
         ?linked="${Boolean(
           this._links?.people.has(this.appState.linkedPerson?.handle)
         )}"
@@ -601,10 +605,23 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       return this._('Family links could not be loaded, so all places show.')
     }
     if (!group || !this._shownCount) return this._('Loading...')
-    if (group.kind === GROUP_ALL) return this._('Every place in the tree.')
-    if (group.kind === GROUP_SIDE) {
-      const {name} = this._sideTags.find(tag => tag.handle === group.tag)
-      return this._('Everyone marked “%s” in the tree.', name)
+    if (group.kind === GROUP_ALL) {
+      const linked = this._links.people.has(this.appState.linkedPerson?.handle)
+      return linked
+        ? this._('Every place in the tree.')
+        : this._(
+            'Every place in the tree. Choose a person to see only their family.'
+          )
+    }
+    if (group.kind === GROUP_FATHER) {
+      return this._(
+        "Your father and your ancestors on his side, plus the ancestors' spouses."
+      )
+    }
+    if (group.kind === GROUP_MOTHER) {
+      return this._(
+        "Your mother and your ancestors on her side, plus the ancestors' spouses."
+      )
     }
     if (group.kind === GROUP_MINE) {
       return {
@@ -670,8 +687,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     `
   }
 
-  _handleGroupChange({detail: {kind, tag, person, scope}}) {
-    this._setGroup({kind, tag, person, scope})
+  _handleGroupChange({detail: {kind, person, scope}}) {
+    this._setGroup({kind, person, scope})
   }
 
   _setGroup(group) {
@@ -867,6 +884,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (changed.has('active') && this.active) {
       if (this._mapEl?._map) {
         this._mapEl._map.resize()
+        this._fitShownPlaces()
       }
       this._applyPendingPlace()
       this._applyPendingPerson()
@@ -1071,7 +1089,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._shownEventHandles === undefined ||
       this._placesRequest ||
       this._eventsRequest ||
-      !this._mapEl?._map
+      !this._mapEl?._map ||
+      this._isMapHidden
     ) {
       return
     }
@@ -1097,6 +1116,11 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       ],
       {padding: this._fitPadding}
     )
+  }
+
+  // A map on a page that is not open has no size to fit anything into.
+  get _isMapHidden() {
+    return this._mapEl._map.getContainer?.().clientWidth === 0
   }
 
   // Keeps pins clear of the search box at the top, and of the open details,
@@ -1477,10 +1501,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   async _fetchFamilyLinks() {
     const request = {}
     this._linksRequest = request
-    const [people, families, tags] = await Promise.all(
-      [PEOPLE_URL, FAMILIES_URL, '/api/tags/'].map(url =>
-        this.appState.apiGet(url)
-      )
+    const [people, families] = await Promise.all(
+      [PEOPLE_URL, FAMILIES_URL].map(url => this.appState.apiGet(url))
     )
     if (request !== this._linksRequest) return
     this._linksFailed = ![people, families].every(({data}) =>
@@ -1490,10 +1512,6 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._links = this._linksFailed
       ? null
       : buildFamilyLinks(people.data, families.data)
-    this._sideTags =
-      this._links && Array.isArray(tags.data)
-        ? findSideTags(tags.data, this._links)
-        : []
     this._applyPlaceFilter()
   }
 

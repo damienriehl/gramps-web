@@ -397,7 +397,7 @@ export function saveMapViewport(lat, lng, zoom) {
   }
 }
 
-// Whose places the map shows, as {kind, tag, person, scope}, per tree. Null
+// Whose places the map shows, as {kind, person, scope}, per tree. Null
 // until the user chooses.
 export function getMapGroup() {
   const group = readJson(MAP_GROUP_KEY)[getTreeId() || 'unknown']
