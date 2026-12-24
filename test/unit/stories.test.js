@@ -146,6 +146,15 @@ it('counts several stories at one spot and reaches each of them', async () => {
   ).toEqual(['Farm', 'Mill'])
 })
 
+it('describes everyone before the family links have come', async () => {
+  const view = await openMap()
+  view._setGroup({kind: 'all'})
+  view._links = null
+  view._applyPlaceFilter()
+  await view.updateComplete
+  expect(view._groupDescription).toContain('Every place in the tree.')
+})
+
 it('has no button without stories', async () => {
   const view = await openMap([events[0]])
   expect(

@@ -689,7 +689,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
     if (!group || !this._shownCount) return this._('Loading...')
     if (group.kind === GROUP_ALL) {
-      const linked = this._links.people.has(this.appState.linkedPerson?.handle)
+      const linked = this._links?.people.has(this.appState.linkedPerson?.handle)
       return linked
         ? this._('Every place in the tree.')
         : this._(
