@@ -68,12 +68,11 @@ export const guestClaimLabels = {
 }
 
 // The server allows as many. The form shows every one of them at once.
-const anchorLimit = 12
+const anchorLimit = 40
 
-export function guestAnchors(data) {
-  const seen = new Set()
-  const anchors = data.anchors.flatMap(anchor => {
-    const {choice_id: id, name, gramps_id: grampsId} = anchor ?? {}
+function offered(rows, seen) {
+  return (Array.isArray(rows) ? rows : []).flatMap(row => {
+    const {choice_id: id, name, gramps_id: grampsId} = row ?? {}
     if (
       typeof id !== 'string' ||
       !id ||
@@ -84,9 +83,73 @@ export function guestAnchors(data) {
       return []
     }
     seen.add(id)
-    return [{id, name, grampsId: typeof grampsId === 'string' ? grampsId : ''}]
+    const card = {
+      id,
+      name,
+      grampsId: typeof grampsId === 'string' ? grampsId : '',
+    }
+    return [{row, card}]
+  })
+}
+
+// The ancestors on offer. Each brings the children whose family can be a
+// branch. The server leaves out what this Guest cannot open and says nothing
+// about it, so nothing here may count or explain a gap.
+export function guestAnchors(data) {
+  if (!Array.isArray(data?.anchors)) throw new TypeError('No ancestors')
+  const seen = new Set()
+  const anchors = offered(data.anchors, seen).map(({row, card}) => ({
+    ...card,
+    side: typeof row.side === 'string' ? row.side : '',
+    branches: [],
+  }))
+  offered(data.branches, seen).forEach(({row, card}) => {
+    anchors
+      .filter(({id}) => Array.isArray(row.parents) && row.parents.includes(id))
+      .forEach(({branches}) => branches.push(card))
   })
   return anchors.slice(0, anchorLimit)
+}
+
+// One group for each side of the family, in the server's order. Ancestors
+// without a side come last.
+export function anchorsBySide(anchors) {
+  const sides = [...new Set(anchors.map(({side}) => side))]
+  return sides
+    .sort((one, other) => !one - !other)
+    .map(side => ({
+      side: side || (sides.length > 1 ? 'Other ancestors' : ''),
+      named: Boolean(side),
+      anchors: anchors.filter(anchor => anchor.side === side),
+    }))
+}
+
+// Always offered beside a couple's children, and always in the same words
+export const branchAnswers = {
+  other: 'Another child',
+  unsure: "I'm not sure",
+}
+export const branchQuestion = "Which of their children is your family's branch?"
+
+// A pick on the home page fills in the form later. It holds two opaque IDs.
+const startKey = auth => `grampsjs:start:${joinAccountKey(auth)}`
+
+export function rememberStart(auth, start) {
+  sessionStorage.setItem(startKey(auth), JSON.stringify(start))
+}
+
+export function rememberedStart(auth, anchors) {
+  try {
+    const {choice, branch} = JSON.parse(sessionStorage.getItem(startKey(auth)))
+    const anchor = anchors.find(({id}) => id === choice)
+    if (!anchor) return null
+    const known =
+      Object.hasOwn(branchAnswers, branch) ||
+      anchor.branches.some(({id}) => id === branch)
+    return {choice, branch: known && anchor.branches.length ? branch : ''}
+  } catch {
+    return null
+  }
 }
 
 // The same Auth instance can represent a new caller after a relogin.
@@ -102,6 +165,72 @@ export function isGuestIdentity(appState) {
 export const verifiedEmail = value =>
   typeof value?.verified_email === 'string' ? value.verified_email : ''
 
+const texts = values =>
+  (Array.isArray(values) ? values : []).filter(
+    value => typeof value === 'string' && value.trim()
+  )
+
+function suggestedPerson(value) {
+  const {handle, name, years, gramps_id: grampsId, parents} = value ?? {}
+  return typeof handle === 'string' && handle
+    ? {
+        handle,
+        name: typeof name === 'string' ? name : '',
+        years: typeof years === 'string' ? years : '',
+        grampsId: typeof grampsId === 'string' ? grampsId : '',
+        parents: texts(parents),
+      }
+    : null
+}
+
+function expectedPerson(value) {
+  const person = suggestedPerson(value?.person)
+  return (
+    person && {
+      person,
+      branch: typeof value.branch === 'string' ? value.branch : '',
+      taken: value.taken === true,
+    }
+  )
+}
+
+// Why the server suggests a record. Unknown codes are left out.
+export const suggestionReasons = {
+  name: 'Same given name',
+  nickname: 'Nickname fits',
+  similar_name: 'Similar name',
+  married_name: 'Married name fits',
+  branch: 'In the chosen branch',
+  ancestor: 'Descends from the chosen ancestor',
+  married_in: 'Married into the family',
+  relatives: 'Named relatives fit',
+}
+
+export function reviewerSuggestions(data) {
+  if (!Array.isArray(data?.suggestions)) throw new TypeError('No suggestions')
+  return {
+    people: data.suggestions.flatMap(value => {
+      const person = suggestedPerson(value?.person)
+      return person
+        ? [
+            {
+              person,
+              reasons: texts(value.reasons).filter(reason =>
+                Object.hasOwn(suggestionReasons, reason)
+              ),
+            },
+          ]
+        : []
+    }),
+    relatives: (Array.isArray(data.relatives) ? data.relatives : []).flatMap(
+      value => {
+        const person = suggestedPerson(value?.person)
+        return person?.grampsId ? [{person, relation: value.relation}] : []
+      }
+    ),
+  }
+}
+
 export function reviewerGuestClaim(value) {
   const status = guestClaimStatus(value)
   const name = value?.name
@@ -115,7 +244,7 @@ export function reviewerGuestClaim(value) {
   ) {
     return null
   }
-  const {anchor} = value
+  const {anchor, branch} = value
   return {
     ...status,
     user_id: value.user_id,
@@ -131,7 +260,10 @@ export function reviewerGuestClaim(value) {
         ? {
             name: anchor.name,
             handle: typeof anchor.handle === 'string' ? anchor.handle : '',
+            parents: texts(anchor.parents),
           }
         : null,
+    branch: Object.hasOwn(branchAnswers, branch ?? '') ? branch : '',
+    expected: expectedPerson(value.expected),
   }
 }

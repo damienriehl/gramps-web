@@ -5,12 +5,17 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import {CompanionError, companionRequest} from '../companionApi.js'
 import {
+  anchorsBySide,
+  branchAnswers,
+  branchQuestion,
   guestAnchors,
   guestClaimLabels,
   guestClaimStatus,
   joinAccountKey,
   joinErrorMessage,
   joinTextLimit,
+  rememberStart,
+  rememberedStart,
   textLength,
   validJoinName,
   validJoinText,
@@ -71,9 +76,40 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
           display: grid;
           grid-template-columns: repeat(
             auto-fill,
-            minmax(min(100%, 14rem), 1fr)
+            minmax(min(100%, 10.25rem), 1fr)
           );
           gap: 8px;
+        }
+
+        .side {
+          margin-block: 12px 8px;
+          font-weight: 500;
+          color: var(--md-sys-color-on-surface-variant);
+        }
+
+        .choices.none {
+          grid-template-columns: max-content;
+          margin-block-start: 8px;
+        }
+
+        #branches legend {
+          /* In the flow, so the line beside the question starts at its top */
+          float: inline-start;
+          inline-size: 100%;
+        }
+
+        #branches .choices {
+          clear: both;
+        }
+
+        #branches {
+          border-inline-start: 4px solid var(--md-sys-color-primary);
+          padding-inline-start: 16px;
+          scroll-margin-block: 24px;
+        }
+
+        legend {
+          font-weight: 500;
         }
 
         .choices label {
@@ -148,6 +184,7 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       _count: {state: true},
       _useIntro: {state: true},
       _choice: {state: true},
+      _branch: {state: true},
       _editing: {state: true},
     }
   }
@@ -157,6 +194,7 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
     this._generation = 0
     this._count = 0
     this._choice = ''
+    this._branch = ''
     this._editing = false
     this._invalid = {}
   }
@@ -192,6 +230,7 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       this._count = 0
       this._useIntro = false
       this._choice = ''
+      this._branch = ''
       this._editing = false
       this._invalid = {}
       this._error = ''
@@ -224,6 +263,11 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
     )
   }
 
+  // The server holds the name from the sign-up and never sends it back.
+  get _keepsName() {
+    return ['draft', 'open'].includes(this._claim?.state)
+  }
+
   _isChanging() {
     return this._editing && this._claim?.state === 'open'
   }
@@ -245,6 +289,11 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       if (!current()) return
       if (!Array.isArray(data?.anchors)) throw new CompanionError(503)
       this._anchors = guestAnchors(data)
+      const start = rememberedStart(this._auth, this._anchors)
+      if (start && !this._choice) {
+        this._choice = start.choice
+        this._branch = start.branch
+      }
     } catch (error) {
       if (current()) this._anchorError = this._(joinErrorMessage(error))
     }
@@ -339,25 +388,51 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
             <input
               id="name"
               name="name"
-              required
+              ?required=${!this._keepsName}
               autocomplete="name"
               ?disabled=${this._busy}
               aria-invalid=${!!this._invalid.name}
-              aria-describedby="name-error"
+              aria-describedby="name-hint name-error"
             />
+            ${this._keepsName
+              ? html`<p class="hint" id="name-hint">
+                  ${this._('Leave this empty to keep the name you gave us.')}
+                </p>`
+              : nothing}
             ${this._fieldError('name')}
           </div>
           ${this._anchors?.length
             ? html`
                 <fieldset>
                   <legend>${this._('Choose a deceased ancestor')}</legend>
-                  <div class="choices">
-                    ${this._anchors.map(({id, name}) =>
-                      this._renderChoice(id, name)
-                    )}
-                    ${this._renderChoice('', this._('None of these'))}
-                  </div>
+                  ${anchorsBySide(this._anchors).map(
+                    ({side, named, anchors}, index, {length}) => html`
+                      ${side
+                        ? html`<p class="side" id="side-${index}">
+                            ${named ? side : this._(side)}
+                          </p>`
+                        : nothing}
+                      <div
+                        class="choices"
+                        role=${side ? 'group' : nothing}
+                        aria-labelledby=${side ? `side-${index}` : nothing}
+                      >
+                        ${anchors.map(({id, name}) =>
+                          this._renderChoice('choice', id, name)
+                        )}
+                        ${side || index < length - 1
+                          ? nothing
+                          : this._renderNone()}
+                      </div>
+                      ${side && index === length - 1
+                        ? html`<div class="choices none">
+                            ${this._renderNone()}
+                          </div>`
+                        : nothing}
+                    `
+                  )}
                 </fieldset>
+                ${this._branches.length ? this._renderBranches() : nothing}
               `
             : nothing}
           ${this._anchors?.length === 0
@@ -366,11 +441,17 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
               </p>`
             : nothing}
           <div class="field" ?hidden=${this._useIntro}>
-            <label for="note">${this._('Tell reviewers how you fit in')}</label>
+            <label for="note"
+              >${this._(
+                this._choice
+                  ? "Your parents' names (optional)"
+                  : 'Tell reviewers how you fit in'
+              )}</label
+            >
             <textarea
               id="note"
               name="note"
-              rows="3"
+              rows=${this._choice ? 2 : 3}
               ?disabled=${this._busy || this._useIntro}
               aria-invalid=${!!this._invalid.note}
               aria-describedby="note-count note-error"
@@ -407,18 +488,39 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  _renderChoice(id, name) {
+  // The children of the chosen ancestor who can stand for a branch
+  get _branches() {
+    return this._anchors?.find(({id}) => id === this._choice)?.branches ?? []
+  }
+
+  _renderNone() {
+    return this._renderChoice('choice', '', this._('None of these'))
+  }
+
+  _renderBranches() {
+    return html`<fieldset id="branches">
+      <legend>${this._(branchQuestion)}</legend>
+      <div class="choices">
+        ${this._branches.map(({id, name}) =>
+          this._renderChoice('branch', id, name)
+        )}
+        ${Object.entries(branchAnswers).map(([id, label]) =>
+          this._renderChoice('branch', id, this._(label))
+        )}
+      </div>
+    </fieldset>`
+  }
+
+  _renderChoice(field, id, name) {
     return html`<label>
       ${name}
       <input
         type="radio"
-        name="choice"
+        name=${field}
         value=${id}
-        .checked=${this._choice === id}
+        .checked=${this[`_${field}`] === id}
         ?disabled=${this._busy}
-        @change=${() => {
-          this._choice = id
-        }}
+        @change=${event => this._choose(field, id, event.target)}
       />
       <grampsjs-icon
         aria-hidden="true"
@@ -428,6 +530,19 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
         height="20"
       ></grampsjs-icon>
     </label>`
+  }
+
+  async _choose(field, id, input) {
+    this[`_${field}`] = id
+    if (field !== 'choice') return
+    this._branch = ''
+    await this.updateComplete
+    // After a tap the next question comes into view. Arrow keys move through
+    // the cards one by one, so the page stays still for them.
+    if (!input.matches(':focus-visible'))
+      this.renderRoot
+        .querySelector('#branches')
+        ?.scrollIntoView({block: 'nearest'})
   }
 
   _fieldError(field) {
@@ -454,11 +569,11 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
     const fields = event.currentTarget.elements
     const name = fields.name.value.trim()
-    const choice = this._choice
+    const {_choice: choice, _branch: branch} = this
     const useIntro = fields.use_intro?.checked ?? false
     const note = useIntro ? '' : fields.note.value
     const invalid = {}
-    if (!validJoinName(name))
+    if (!validJoinName(name) && (name || !this._keepsName))
       invalid.name = 'Enter your name (up to 100 characters).'
     if (!validJoinText(note)) invalid.note = 'Use 500 characters or fewer.'
     this._invalid = invalid
@@ -478,13 +593,22 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
     await this._mutate(
       '/me/identity/guest-claim',
       {
-        name,
-        ...(choice ? {choice_id: choice} : {}),
+        ...(name ? {name} : {}),
+        ...(choice ? this._answer(choice, branch) : {}),
         ...(note.trim() ? {note} : {}),
         use_intro: useIntro,
       },
       'open'
     )
+  }
+
+  // A child's card stands for the branch. The other answers go with the
+  // ancestor.
+  _answer(choice, branch) {
+    if (Object.hasOwn(branchAnswers, branch)) return {choice_id: choice, branch}
+    return {
+      choice_id: this._branches.some(({id}) => id === branch) ? branch : choice,
+    }
   }
 
   _withdraw() {
@@ -532,8 +656,11 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       this._submittedId = claim.id
       this._reported = claim
       fireEvent(this, 'identity:guest-claim', {claim})
+      if (state === 'open')
+        rememberStart(this._auth, {choice: this._choice, branch: this._branch})
       this._useIntro = false
       this._choice = ''
+      this._branch = ''
       this._editing = false
       this._count = 0
       if (state === 'withdrawn') this._loadAnchors()
