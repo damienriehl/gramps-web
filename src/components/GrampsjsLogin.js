@@ -10,6 +10,7 @@ import {mdiCheckCircle} from '@mdi/js'
 import './GrampsjsIcon.js'
 import {renderOidcButtons} from './GrampsjsOidcButton.js'
 import {sharedStyles} from '../SharedStyles.js'
+import {isWaitingSignUp} from '../companionApi.js'
 import {companionStyles} from '../companionDisplay.js'
 import {
   apiGetTokens,
@@ -501,17 +502,21 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       onRetry: () => {
         this._waiting = true
       },
-    }).then(res => {
+    }).then(async res => {
       this._waiting = false
       if ('error' in res) {
+        // The password was right, but only a sign-up that a reviewer has not
+        // decided gets the message below. Other accounts see the usual error.
+        const waiting =
+          res.errorType === 'account_disabled' &&
+          (await isWaitingSignUp(username, password))
         this._loggingIn = false
         const notices = {
           rate_limited: rateLimitBusy,
-          // The password was right, so this tells nobody else about the account.
-          account_disabled:
-            'Your account is waiting for a family admin to confirm you.',
         }
-        this._notice = notices[res.errorType] ?? ''
+        this._notice = waiting
+          ? 'Your account is waiting for a family admin to confirm you.'
+          : notices[res.errorType] ?? ''
         if (this._notice) return
         const message =
           res.errorType === 'ambiguous_credentials'

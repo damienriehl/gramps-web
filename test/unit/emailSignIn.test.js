@@ -171,12 +171,21 @@ it('tells a waiting person to expect a family admin, once the password was right
     .host.addEventListener('grampsjs:error', event =>
       onError(event.detail.message)
     )
+  let answer
   const submit = async type => {
-    fetchMock.mockResolvedValueOnce(await reply({error: {type}}, 403))
+    fetchMock.mockImplementation(url => {
+      if (url === '/companion/api/join/waiting') return answer()
+      if (url.endsWith('/api/token/')) return reply({error: {type}}, 403)
+      return reply({enabled: false})
+    })
+    onError.mockClear()
     form.elements.username.value = email
     form.elements.password.value = password
     form.requestSubmit()
   }
+  const asked = () =>
+    fetchMock.mock.calls.filter(([url]) => url.endsWith('/join/waiting'))
+  answer = () => reply({waiting: true})
   await submit('account_disabled')
   await vi.waitFor(() =>
     expect(notice()).toBe(
@@ -184,6 +193,25 @@ it('tells a waiting person to expect a family admin, once the password was right
     )
   )
   expect(onError).not.toHaveBeenCalled()
+  expect(asked()).toHaveLength(1)
+  expect(JSON.parse(asked()[0][1].body)).toEqual({username: email, password})
+  // Someone disabled for another reason sees the usual error, as in an outage.
+  for (const other of [
+    () => reply({waiting: false}),
+    () => reply({error: 'join_unavailable'}, 410),
+    () => reply({error: 'not_found'}, 404),
+    () => Promise.reject(new TypeError('offline')),
+  ]) {
+    answer = other
+    await submit('account_disabled')
+    await vi.waitFor(() =>
+      expect(onError).toHaveBeenCalledExactlyOnceWith(
+        'Wrong username or password'
+      )
+    )
+    expect(notice()).toBe('')
+  }
+  fetchMock.mockClear()
   // The API reports a wrong password for the same account as invalid_credentials.
   await submit('invalid_credentials')
   await vi.waitFor(() =>
@@ -192,6 +220,7 @@ it('tells a waiting person to expect a family admin, once the password was right
     )
   )
   expect(notice()).toBe('')
+  expect(asked()).toHaveLength(0)
 })
 
 it('registers the sign-in, reset, and invitation copy in the English catalog', () => {

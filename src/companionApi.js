@@ -79,7 +79,22 @@ export function redeemJoin(token, password, options) {
   )
 }
 
-// These requests carry a link token in the body and no account credentials.
+// Ask whether a reviewer still has to confirm the holder of this password.
+// Any refusal or outage reads as no, so the caller shows its usual message.
+export async function isWaitingSignUp(username, password) {
+  try {
+    const result = await requestWithLink(
+      '/join/waiting',
+      {username, password},
+      {once: true, signal: AbortSignal.timeout(15000)}
+    )
+    return result?.waiting === true
+  } catch {
+    return false
+  }
+}
+
+// These requests carry no access token.
 // Sign-up limits last for hours, so `once` reports a 429 instead of waiting.
 async function requestWithLink(path, body, options = {}) {
   const session = captureTabSession()
