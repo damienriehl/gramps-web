@@ -1,6 +1,7 @@
 import {html} from 'lit'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import './GrampsjsNoteContent.js'
+import {textToHtml} from '../legacyHtml.js'
 
 export class GrampsjsConnectedNote extends GrampsjsConnectedComponent {
   static get properties() {
@@ -37,7 +38,7 @@ export class GrampsjsConnectedNote extends GrampsjsConnectedComponent {
         .appState="${this.appState}"
         grampsId="${this._data.data.gramps_id}"
         content="${this._data?.data?.formatted?.html ||
-        this._data?.data?.text?.string}"
+        textToHtml(this._data?.data?.text?.string)}"
       ></grampsjs-note-content>
     `
   }

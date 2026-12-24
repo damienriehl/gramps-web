@@ -460,13 +460,25 @@ export function saveMapLayerSettings({
 
 export const TREE_CONFIG_APP_TITLE = 'frontend.appTitle'
 
-// The name the app shows for the tree: the app title set for it, else the
-// name of its database, or '' when it has neither
+const DEFAULT_SITE_NAME = 'Family tree'
+
+// The name the server puts into the start page (its SITE_NAME setting)
+export function getSiteName() {
+  return (
+    document
+      .querySelector('meta[name="application-name"]')
+      ?.getAttribute('content')
+      ?.trim() || DEFAULT_SITE_NAME
+  )
+}
+
+// The name the app shows for the tree: the app title set for it, else the name
+// of the site. The name of its database is a technical one and never shown.
 export function getTreeName(appState) {
   return (
-    appState?.treeConfig?.[TREE_CONFIG_APP_TITLE] ||
-    appState?.dbInfo?.database?.name ||
-    ''
+    appState?.treeConfig?.[TREE_CONFIG_APP_TITLE]?.trim() ||
+    appState?.frontendConfig?.appTitle?.trim() ||
+    getSiteName()
   )
 }
 export const TREE_CONFIG_PRIMARY_COLOR = 'frontend.primaryColor'

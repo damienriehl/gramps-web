@@ -423,7 +423,7 @@ describe('export view: download buttons', () => {
         apiGet: vi.fn().mockResolvedValue({data: []}),
         refreshTokenIfNeeded: vi.fn().mockResolvedValue(undefined),
         i18n: {strings: {}},
-        permissions: {canViewPrivate: true},
+        permissions: {canViewPrivate: true, canEdit: true},
       },
     })
     el.active = true

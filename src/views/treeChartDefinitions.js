@@ -382,5 +382,5 @@ export function chartDataUrl(definition, grampsId, values, lang, branches) {
   const {rules, extend} = definition.request(grampsId, values, branches)
   return `/api/people/?rules=${encodeURIComponent(
     JSON.stringify(rules)
-  )}&locale=${lang || 'en'}&profile=self&extend=${extend}`
+  )}&locale=${lang || 'en'}&profile=self&extend=${extend},media_list`
 }

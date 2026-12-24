@@ -144,18 +144,13 @@ it('quotes the lost-password link in the error for ambiguous credentials', async
       403
     )
   )
-  const onError = vi.fn()
-  form
-    .getRootNode()
-    .host.addEventListener('grampsjs:error', event =>
-      onError(event.detail.message)
-    )
   form.elements.username.value = email
   form.elements.password.value = password
   form.requestSubmit()
 
+  // in the form, where it covers no button
   await vi.waitFor(() =>
-    expect(onError).toHaveBeenCalledExactlyOnceWith(
+    expect(form.querySelector('#sign-in-notice')?.textContent.trim()).toBe(
       "More than one person uses this email and password. Use 'Lost password?' to set a different password for one of you."
     )
   )
@@ -204,22 +199,13 @@ it('tells a waiting person to expect a family admin, once the password was right
   ]) {
     answer = other
     await submit('account_disabled')
-    await vi.waitFor(() =>
-      expect(onError).toHaveBeenCalledExactlyOnceWith(
-        'Wrong username or password'
-      )
-    )
-    expect(notice()).toBe('')
+    await vi.waitFor(() => expect(notice()).toBe('Wrong username or password'))
   }
   fetchMock.mockClear()
   // The API reports a wrong password for the same account as invalid_credentials.
   await submit('invalid_credentials')
-  await vi.waitFor(() =>
-    expect(onError).toHaveBeenCalledExactlyOnceWith(
-      'Wrong username or password'
-    )
-  )
-  expect(notice()).toBe('')
+  await vi.waitFor(() => expect(notice()).toBe('Wrong username or password'))
+  expect(onError).not.toHaveBeenCalled()
   expect(asked()).toHaveLength(0)
 })
 

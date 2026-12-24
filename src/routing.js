@@ -131,10 +131,10 @@ export const PAGE_TITLES = {
   citations: 'Citations',
   repositories: 'Repositories',
   notes: 'Notes',
-  medialist: 'Media',
+  medialist: 'Photos',
   map: 'Map',
   timeline: 'Timeline',
-  tree: 'Family Tree',
+  tree: 'Family tree',
   'dna-matches': 'DNA matches',
   'dna-chromosome': 'Chromosome Browser',
   ydna: 'Y-DNA',
@@ -190,6 +190,12 @@ export function canOpenPage(appState, page, pageId) {
   )
 }
 
+// Whether this reader may export the whole tree. A server that does not say
+// leaves it to editors.
+export function canExport(appState) {
+  return appState?.dbInfo?.server?.export ?? !!appState?.permissions?.canEdit
+}
+
 // Pages listed under "Lists" in the main menu
 export const LISTS_PAGES = [
   'people',
@@ -212,7 +218,7 @@ const OBJECT_LIST_PAGES = {
   citation: ['Citations', 'citations'],
   repository: ['Repositories', 'repositories'],
   note: ['Notes', 'notes'],
-  media: ['Media', 'medialist'],
+  media: ['Photos', 'medialist'],
   task: ['Tasks', 'tasks'],
   revision: ['Revisions', 'revisions'],
 }

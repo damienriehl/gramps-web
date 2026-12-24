@@ -73,8 +73,35 @@ Guest people, families, events, charts and a search for people. It hides the
 lists, map, timeline, places, sources, blog, exports, reports and history, shows
 place and source names as text, and lets a Guest change only their password.
 
+`62d2553`: names the site, limits exports, and suggests names. Two settings:
+
+- `GRAMPSWEB_SITE_NAME` (default `Family tree`) is the name in e-mails, page
+  titles, link previews and the installed app. Anybody with the address can see
+  it. The app title in the administration settings, if set, takes its place
+  inside the app.
+- `GRAMPSWEB_MEMBERS_CAN_EXPORT` (default `false`): only editors and above may
+  export the whole tree or download all media files. `true` gives this back to
+  Members and Contributors. Guests never can.
+
+`GET /api/search/suggestions/?query=` returns up to five visible names close to a
+search that found nobody.
+
+The app leaves import logs, record numbers and change stamps out of pages for
+everyone below editor (`src/technicalRecords.js`, `src/noteLines.js`). It changes
+no data: editors find them under "Technical details" and in edit mode.
+
+"New in the tree" on Home groups what one person did of one kind on one day.
+**Settings > Administration > Customization > Research accounts** (tree setting
+`frontend.newsAccounts`, default `companion-service`) lists the accounts of
+programs and researchers as `username = name`, separated by commas; without a
+name, the news says "Family research".
+
+The default colors are grays with one blue accent (`src/theme.js`). Colors saved
+under **Customization > Theme colors** take their place; **Reset** there brings
+the defaults back.
+
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `1dc360b`), which is recorded in the OCI label
+`API_PATCH_REV` (default `62d2553`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.
 
 ## Map filters

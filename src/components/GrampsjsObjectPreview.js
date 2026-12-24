@@ -13,6 +13,7 @@ import './GrampsjsCitation.js'
 import './GrampsjsRepository.js'
 import './GrampsjsNote.js'
 import './GrampsjsMediaObject.js'
+import {splitTechnical} from '../technicalRecords.js'
 
 const SHOW_DELAY = 200
 // In charts the pointer is almost always over some node, so previews there
@@ -356,7 +357,7 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
     const url = urlFn(grampsId, lang)
     const result = await this.appState.apiGet(url)
     if (!result?.data?.[0]) return
-    const data = result.data[0]
+    const {data} = splitTechnical(result.data[0])
     const cacheKey = this._cacheKey(objectType, grampsId)
     if (this._cache.size >= CACHE_MAX_SIZE) {
       this._cache.delete(this._cache.keys().next().value)

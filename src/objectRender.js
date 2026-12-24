@@ -208,6 +208,9 @@ export function rowPrivacy(item, link = null) {
   return link?.private ? 'link' : ''
 }
 
+// What a lock on a record says to the relatives who see it
+export const lockMeaning = 'Only signed-in family can see this'
+
 /*
 Small icon for a row privacy, shown to users who can view private data.
 Inline, it follows the title after a space and a margin, centred on the
@@ -217,6 +220,7 @@ export function renderPrivacyIcon(privacy, appState, {inline = true} = {}) {
   if (!privacy || !appState?.permissions?.canViewPrivate) {
     return ''
   }
+  const label = translate(appState.i18n?.strings ?? {}, lockMeaning)
   return html`<grampsjs-icon
     width="16"
     height="16"
@@ -224,8 +228,9 @@ export function renderPrivacyIcon(privacy, appState, {inline = true} = {}) {
       ? 'vertical-align: calc(0.36em - 8px); margin-left: 3px'
       : ''}"
     path="${privacy === 'link' ? mdiLockOutline : mdiLock}"
-    color="var(--grampsjs-body-font-color-30)"
+    color="var(--grampsjs-body-font-color-50)"
     role="img"
-    aria-label="${translate(appState.i18n?.strings ?? {}, 'Private')}"
+    aria-label="${label}"
+    title="${label}"
   ></grampsjs-icon>`
 }

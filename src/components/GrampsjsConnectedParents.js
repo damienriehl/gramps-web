@@ -3,7 +3,7 @@ import {css, html} from 'lit'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {renderPersonAvatar, renderPersonDates} from './personListUtils.js'
 import {personListItemStyles} from '../SharedStyles.js'
-import {getSymbols} from '../symbols.js'
+import {getEventWords} from '../symbols.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 import {personProfileName} from '../personName.js'
 import '@material/web/list/list.js'
@@ -84,9 +84,9 @@ export class GrampsjsConnectedParents extends GrampsjsConnectedComponent {
         ${renderPrivacyIcon(rowPrivacy(extPerson), this.appState)}
         ${renderPersonDates(personProfile, {
           showAge: false,
-          ...getSymbols(this.appState.settings, s => this._(s)),
+          ...getEventWords(this.appState.settings, s => this._(s)),
         })}
-        ${renderPersonAvatar(extPerson, personProfile.sex)}
+        ${renderPersonAvatar(extPerson)}
       </md-list-item>
     `
   }

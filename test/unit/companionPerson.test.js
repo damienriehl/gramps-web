@@ -89,7 +89,7 @@ test.each([
   }
 )
 
-test('renders an empty Member suggestion list and looks up claims only on request', async () => {
+test('renders an empty Member suggestion list and looks up claims later, in silence', async () => {
   const endpoints = {
     '/companion/api/people/P1/items': {items: []},
     '/companion/api/people/P1/claims': {claims: []},
@@ -107,15 +107,15 @@ test('renders an empty Member suggestion list and looks up claims only on reques
       ])
     )
     await claims.updateComplete
-    claims.renderRoot.querySelector('md-text-button').click()
+    // a Member sees nothing until there is something to check
+    expect(claims.renderRoot.textContent.trim()).toBe('')
+    claims._loadClaims()
     await vi.waitFor(() => {
       expect(fetch.mock.calls.map(([url]) => url).sort()).toEqual(
         Object.keys(endpoints).sort()
       )
       expect(claims.renderRoot.querySelector('section')).toBeNull()
-      expect(claims.renderRoot.textContent).toContain(
-        'No open identity claims.'
-      )
+      expect(claims.renderRoot.textContent.trim()).toBe('')
       expect(overlays.length).toBeGreaterThan(0)
       expect(
         overlays.every(overlay => !overlay.renderRoot.querySelector('ul'))

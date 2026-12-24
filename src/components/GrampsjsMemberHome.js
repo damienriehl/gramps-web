@@ -1,0 +1,467 @@
+/*
+The home page of a signed-in relative: a greeting, one-click ways to their own
+branch and to the tree, and the latest news of the tree in plain sentences
+*/
+
+import {LitElement, css, html, nothing} from 'lit'
+import {mdiAccountPlus, mdiImage, mdiMagnify, mdiMap} from '@mdi/js'
+
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {listAvatarStyles, sharedStyles} from '../SharedStyles.js'
+import {renderIcon} from '../objectRender.js'
+import {personName} from '../personName.js'
+import {mainPictureIndex} from '../pictures.js'
+import {firstName} from '../firstName.js'
+import {
+  TREE_CONFIG_NEWS_ACCOUNTS,
+  newsSentence,
+  parseNewsAccounts,
+  treeNews,
+} from '../treeNews.js'
+import '@material/web/button/text-button.js'
+import './GrampsjsIcon.js'
+import './GrampsjsTimedelta.js'
+
+const NEWS_SHOWN = 6
+// The history is read until there is a page of news, at most this far back
+const HISTORY_PAGE = 100
+const HISTORY_PAGES = 10
+const PLACES = [
+  {href: '/search', label: 'Search', icon: mdiMagnify},
+  {href: '/map', label: 'Map', icon: mdiMap},
+  {href: '/medialist', label: 'Photos', icon: mdiImage},
+]
+
+const parentHandles = person => {
+  const {father, mother} = person?.profile?.primary_parent_family ?? {}
+  return [father?.handle, mother?.handle].filter(Boolean)
+}
+
+class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
+  static get properties() {
+    return {
+      treeName: {type: String},
+      _name: {state: true},
+      _me: {state: true},
+      _parents: {state: true},
+      _grandparents: {state: true},
+      _news: {state: true},
+      _newsPeople: {state: true},
+      _allNews: {state: true},
+    }
+  }
+
+  static get styles() {
+    return [
+      sharedStyles,
+      listAvatarStyles,
+      css`
+        :host {
+          display: block;
+          container-type: inline-size;
+        }
+
+        h2 {
+          margin: 8px 0 4px;
+          line-height: 1.2;
+          overflow-wrap: anywhere;
+        }
+
+        .greeting {
+          margin: 0 0 20px;
+          font-size: 19px;
+          color: var(--grampsjs-text-secondary-color);
+          overflow-wrap: anywhere;
+        }
+
+        .cards {
+          display: grid;
+          grid-template-columns: repeat(
+            auto-fit,
+            minmax(min(100%, 250px), 1fr)
+          );
+          gap: 12px;
+        }
+
+        /* large text wraps to another line */
+        .places {
+          display: flex;
+          flex-wrap: wrap;
+          margin-top: 12px;
+        }
+
+        .card {
+          box-sizing: border-box;
+          min-width: 0;
+          border-radius: 12px;
+          background: var(--grampsjs-panel-color);
+          padding: 12px;
+        }
+
+        .card h3 {
+          margin: 4px 8px;
+          font-size: 16px;
+          color: var(--grampsjs-text-secondary-color);
+        }
+
+        a.row,
+        a.place {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          box-sizing: border-box;
+          min-height: 52px;
+          padding: 6px 8px;
+          border-radius: 8px;
+          color: var(--md-sys-color-on-surface);
+          text-decoration: none;
+          overflow-wrap: anywhere;
+          line-height: 1.35;
+        }
+
+        a.row grampsjs-img,
+        a.row grampsjs-icon {
+          flex: none;
+        }
+
+        .fit a.row grampsjs-icon {
+          width: 40px;
+          text-align: center;
+        }
+
+        a.place {
+          flex: 1 1 0;
+          min-width: min-content;
+          justify-content: center;
+          min-height: 64px;
+          border-radius: 12px;
+          background: var(--grampsjs-panel-color);
+          font-weight: var(--grampsjs-font-weight-medium);
+          text-align: center;
+          overflow-wrap: normal;
+        }
+
+        a.place grampsjs-icon {
+          flex: none;
+          color: var(--md-sys-color-primary);
+        }
+
+        a.row:hover,
+        a.place:hover {
+          background: color-mix(
+            in srgb,
+            var(--md-sys-color-on-surface) 10%,
+            var(--grampsjs-panel-color)
+          );
+          text-decoration: none;
+        }
+
+        a:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: 2px;
+        }
+
+        .fit p {
+          margin: 0 8px 4px;
+          line-height: 1.45;
+        }
+
+        .fit a.row {
+          color: var(--grampsjs-color-link-font);
+          font-weight: var(--grampsjs-font-weight-medium);
+        }
+
+        #news {
+          margin-top: 12px;
+        }
+
+        #news ul {
+          list-style: none;
+          margin: 0;
+          padding: 0;
+        }
+
+        #news a.row,
+        #news .row {
+          display: block;
+          padding: 10px 8px;
+          line-height: 1.45;
+          overflow-wrap: anywhere;
+        }
+
+        #news li:focus {
+          outline: none;
+        }
+
+        #more-news {
+          --md-text-button-container-height: 44px;
+          margin: 4px 0 0 -4px;
+        }
+
+        .when {
+          display: block;
+          font-size: 14px;
+          color: var(--grampsjs-text-secondary-color);
+        }
+
+        #news > p {
+          margin: 4px 8px 8px;
+        }
+
+        @container (max-width: 480px) {
+          a.place {
+            flex-direction: column;
+            gap: 4px;
+            padding: 10px 12px;
+          }
+        }
+      `,
+    ]
+  }
+
+  constructor() {
+    super()
+    this.treeName = ''
+    this._reset()
+    this._handleDbChanged = () => this._load()
+  }
+
+  _reset() {
+    this._name = ''
+    this._me = null
+    this._parents = []
+    this._grandparents = []
+    this._news = null
+    this._newsPeople = {}
+    this._allNews = false
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('db:changed', this._handleDbChanged)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('db:changed', this._handleDbChanged)
+    super.disconnectedCallback()
+  }
+
+  willUpdate() {
+    const session = this.appState.auth?.session ?? this.appState.auth
+    if (session !== this._session) {
+      this._session = session
+      this._reset()
+      this._branchOf = undefined
+      if (session) this._load()
+    }
+    const handle = this.appState.linkedPerson?.handle
+    if (handle !== this._branchOf) {
+      this._branchOf = handle
+      this._loadBranch(handle)
+    }
+  }
+
+  _load() {
+    this._loadName().then(user => this._loadNews(user))
+    if (this._branchOf) this._loadBranch(this._branchOf)
+  }
+
+  async _get(url) {
+    const {_session: session} = this
+    const result = await this.appState.apiGet(url, {background: true})
+    return session === this._session && 'data' in result ? result.data : null
+  }
+
+  async _loadName() {
+    const user = await this._get('/api/users/-/')
+    if (user) this._name = user.full_name?.trim() ?? ''
+    return user
+  }
+
+  // The people with these handles, in this order
+  async _people(handles, profile = 'self') {
+    if (!handles.length) return []
+    const people = await this._get(
+      `/api/people/?handles=${handles.join(',')}&locale=${
+        this.appState.i18n.lang || 'en'
+      }&profile=${profile}&extend=media_list`
+    )
+    return handles
+      .map(handle => people?.find(person => person.handle === handle))
+      .filter(Boolean)
+  }
+
+  async _loadBranch(handle) {
+    if (!handle) {
+      this._me = null
+      this._parents = []
+      this._grandparents = []
+      return
+    }
+    const [me] = await this._people([handle], 'self,families')
+    if (handle !== this._branchOf) return
+    this._me = me ?? null
+    const parents = await this._people(parentHandles(me), 'self,families')
+    if (handle !== this._branchOf) return
+    this._parents = parents
+    const grandparents = await this._people(parents.flatMap(parentHandles))
+    if (handle !== this._branchOf) return
+    this._grandparents = grandparents
+  }
+
+  // A day of research fills many pages of the history but is a few lines of news
+  async _loadNews(user) {
+    const own = {id: this.appState.auth?.claims?.sub, name: user?.name}
+    const accounts = parseNewsAccounts(
+      this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS]
+    )
+    const transactions = []
+    let news = []
+    for (let page = 1; page <= HISTORY_PAGES; page += 1) {
+      // each page tells whether the next is needed
+      // eslint-disable-next-line no-await-in-loop
+      const more = await this._get(
+        `/api/transactions/history/?page=${page}&pagesize=${HISTORY_PAGE}&sort=-id`
+      )
+      if (!more) break
+      transactions.push(...more)
+      const complete = more.length < HISTORY_PAGE
+      news = treeNews(transactions, own, {accounts, complete})
+      if (complete) break
+      if (news.filter(({partial}) => !partial).length > NEWS_SHOWN) break
+    }
+    const handles = [
+      ...new Set(news.map(({handle}) => handle).filter(Boolean)),
+    ].slice(0, HISTORY_PAGE)
+    const people = await this._people(handles)
+    this._newsPeople = Object.fromEntries(
+      people.map(person => [person.handle, person])
+    )
+    // nothing about a person whose page this reader cannot open
+    this._news = news.filter(
+      ({handle, kind}) =>
+        !handle || kind === 'photo' || handle in this._newsPeople
+    )
+  }
+
+  _renderPerson(person) {
+    const refs = person.media_list ?? []
+    const ref = refs[mainPictureIndex(refs, person.extended?.media)]
+    return html`<a class="row" href="/person/${person.gramps_id}">
+      ${renderIcon(
+        {
+          object_type: 'person',
+          object: {...person, media_list: ref ? [ref] : []},
+        },
+        'start'
+      )}
+      <span>${personName(person)}</span>
+    </a>`
+  }
+
+  _renderPeople(id, title, people) {
+    if (!people.length) return nothing
+    return html`<section class="card" id="${id}" aria-labelledby="${id}-title">
+      <h3 id="${id}-title">${this._(title)}</h3>
+      ${people.map(person => this._renderPerson(person))}
+    </section>`
+  }
+
+  // For someone who is not linked to a person in the tree
+  _renderFit() {
+    if (this.appState.linkedPerson !== null) return nothing
+    return html`<section class="card fit" id="fit">
+      <p>${this._("We haven't found you in the tree yet.")}</p>
+      <a class="row" href="/identity">
+        <grampsjs-icon
+          path="${mdiAccountPlus}"
+          color="currentColor"
+        ></grampsjs-icon>
+        <span>${this._('Tell us how you fit in')}</span>
+      </a>
+    </section>`
+  }
+
+  _renderNews() {
+    if (!this._news) return nothing
+    const translate = this._.bind(this)
+    const lang = this.appState.i18n.lang || 'en'
+    const shown = this._allNews ? this._news : this._news.slice(0, NEWS_SHOWN)
+    return html`<section class="card" id="news" aria-labelledby="news-title">
+      <h3 id="news-title">${this._('New in the tree')}</h3>
+      ${this._news.length
+        ? html`<ul>
+              ${shown.map(item => {
+                const person = this._newsPeople[item.handle]
+                const content = html`${newsSentence(
+                    item,
+                    person && personName(person, {unnamed: ''}),
+                    translate,
+                    lang
+                  )}
+                  <span class="when"
+                    ><grampsjs-timedelta
+                      timestamp="${item.timestamp}"
+                      locale="${lang}"
+                    ></grampsjs-timedelta
+                  ></span>`
+                return html`<li tabindex="-1">
+                  ${person
+                    ? html`<a class="row" href="/person/${person.gramps_id}"
+                        >${content}</a
+                      >`
+                    : html`<div class="row">${content}</div>`}
+                </li>`
+              })}
+            </ul>
+            ${shown.length < this._news.length
+              ? html`<md-text-button id="more-news" @click=${this._showAllNews}
+                  >${this._('See more')}</md-text-button
+                >`
+              : ''}`
+        : html`<p>${this._('Nothing new yet.')}</p>`}
+    </section>`
+  }
+
+  // The focus goes on to the first line that was hidden
+  async _showAllNews() {
+    this._allNews = true
+    await this.updateComplete
+    const next = this.renderRoot.querySelectorAll('#news li')[NEWS_SHOWN]
+    ;(next?.querySelector('a') ?? next)?.focus()
+  }
+
+  render() {
+    return html`
+      <h2>${this.treeName}</h2>
+      <p class="greeting">
+        ${this._name
+          ? this._('Hello, %s', firstName(this._name))
+          : this._('Welcome')}
+      </p>
+      <slot name="welcome"></slot>
+      <div class="cards">
+        ${this._me
+          ? this._renderPeople('my-page', 'My page', [this._me])
+          : this._renderFit()}
+        ${this._renderPeople('my-parents', 'My parents', this._parents)}
+        ${this._renderPeople(
+          'my-grandparents',
+          'My grandparents',
+          this._grandparents
+        )}
+      </div>
+      <nav class="cards places" aria-label="${this._('Quick Access')}">
+        ${PLACES.map(
+          ({href, label, icon}) => html`<a class="place" href="${href}">
+            <grampsjs-icon path="${icon}" color="currentColor"></grampsjs-icon>
+            <span>${this._(label)}</span>
+          </a>`
+        )}
+      </nav>
+      ${this._renderNews()}
+    `
+  }
+}
+
+customElements.define('grampsjs-member-home', GrampsjsMemberHome)

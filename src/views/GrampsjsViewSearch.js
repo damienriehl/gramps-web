@@ -13,10 +13,13 @@ import {
   primaryObjectTypes,
 } from '../util.js'
 import '@material/web/textfield/outlined-text-field'
+import '@material/web/button/filled-tonal-button.js'
 import '@material/web/iconbutton/icon-button.js'
 import {mdiClose, mdiMagnify} from '@mdi/js'
 import '../components/GrampsjsIcon.js'
 import {canOpenPage} from '../routing.js'
+import {isFirstSignInEvidence} from '../companionDisplay.js'
+import {isTechnicalObject} from '../technicalRecords.js'
 
 function capitalize(string) {
   return `${string.charAt(0).toUpperCase()}${string.slice(1)}`
@@ -68,6 +71,34 @@ export class GrampsjsViewSearch extends GrampsjsView {
           display: inline-block;
         }
 
+        .nothing {
+          margin: 24px 0 8px;
+          overflow-wrap: anywhere;
+        }
+
+        .hint {
+          margin-top: 0;
+          color: var(--grampsjs-text-secondary-color);
+        }
+
+        .suggestions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+          margin: 0;
+          padding: 0;
+          list-style: none;
+        }
+
+        .suggestions li {
+          max-width: 100%;
+        }
+
+        .suggestions md-filled-tonal-button {
+          --md-filled-tonal-button-container-height: 44px;
+          max-width: 100%;
+        }
+
         /* Caption of the result list, aligned with its avatars */
         p.result-count {
           font-size: 14px;
@@ -87,6 +118,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
       _page: {type: Number},
       _pages: {type: Number},
       _objectTypes: {type: Object},
+      _suggestions: {state: true},
     }
   }
 
@@ -98,6 +130,8 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._totalCount = -1
     this._page = 1
     this._pages = -1
+    // names close to a query that found nothing
+    this._suggestions = []
     this._objectTypes = Object.fromEntries(
       filtrableObjectTypes.map(key => [key, false])
     )
@@ -144,9 +178,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
       </md-outlined-text-field>
 
       ${this.renderFilters()}
-      ${this._totalCount === 0
-        ? html`<p class="result-count">${this._('None')}</p>`
-        : ''}
+      ${this._totalCount === 0 ? this._renderNothingFound() : ''}
       ${this._totalCount > 0
         ? html`<p class="result-count">
             ${this._('Total')}: ${this._totalCount}
@@ -176,6 +208,35 @@ export class GrampsjsViewSearch extends GrampsjsView {
     `
   }
 
+  _renderNothingFound() {
+    return html`
+      <div role="status">
+        <p class="nothing">${this._('No matches for "%s".', this._query)}</p>
+        ${this._suggestions.length
+          ? html`<p class="nothing">${this._('Did you mean:')}</p>`
+          : html`<p class="nothing hint">
+              ${this._('Try a different spelling, or only the last name.')}
+            </p>`}
+      </div>
+      ${this._suggestions.length
+        ? html`<ul class="suggestions">
+            ${this._suggestions.map(
+              name => html`<li>
+                <md-filled-tonal-button @click="${() => this._searchFor(name)}"
+                  >${name}</md-filled-tonal-button
+                >
+              </li>`
+            )}
+          </ul>`
+        : ''}
+    `
+  }
+
+  _searchFor(name) {
+    this._query = name
+    this._executeSearch()
+  }
+
   renderFilters() {
     // A Guest's search finds people only.
     if (!canOpenPage(this.appState, 'people')) return ''
@@ -185,7 +246,9 @@ export class GrampsjsViewSearch extends GrampsjsView {
           key => html`<grampsjs-button-toggle
             ?checked="${this._objectTypes[key]}"
             .iconPath="${objectIconPath[key]}"
-            label="${this._(capitalize(objectTypeToEndpoint[key]))}"
+            label="${this._(
+              key === 'media' ? 'Photos' : capitalize(objectTypeToEndpoint[key])
+            )}"
             id="toggle-${key}"
           ></grampsjs-button-toggle>`
         )}
@@ -248,13 +311,42 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._totalCount = -1
     this._lastSearch = ''
     this._searchId += 1
+    this._suggestions = []
     this.loading = false
+    this._remember()
+  }
+
+  // Keeps the search with its history entry, so Back and a reload find it. It
+  // is not part of the address, which servers and other people can see.
+  _remember() {
+    if (!this.active || window.location.pathname !== '/search') return
+    const {search: _, ...state} = window.history.state ?? {}
+    const search = this._query.trim() && {
+      query: this._query,
+      types: Object.keys(this._objectTypes).filter(
+        key => this._objectTypes[key]
+      ),
+      page: this._page,
+    }
+    window.history.replaceState({...state, ...(search && {search})}, '')
+  }
+
+  _restore() {
+    const search = window.history.state?.search
+    if (!search || window.location.pathname !== '/search') return
+    this._objectTypes = Object.fromEntries(
+      filtrableObjectTypes.map(key => [key, !!search.types?.includes(key)])
+    )
+    this._query = search.query
+    this._executeSearch(search.page)
   }
 
   update(changed) {
     super.update(changed)
     if (changed.has('active')) {
-      this._focus()
+      if (this.active) this._restore()
+      // on Back to a list of results, the keyboard would cover it
+      if (!this._data.length) this._focus()
     }
   }
 
@@ -289,6 +381,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
     if (params === this._lastSearch) return
     this._lastSearch = params
     this._page = page
+    this._remember()
     this.loading = true
     this._fetchData(params)
   }
@@ -311,14 +404,39 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this.loading = false
     if ('data' in data) {
       this.error = false
-      this._data = data.data
-      this._totalCount = parseInt(data.total_count, 10)
-      this._pages = Math.ceil(this._totalCount / PAGE_SIZE)
+      const total = parseInt(data.total_count, 10)
+      this._data = this.appState.permissions?.canEdit
+        ? data.data
+        : data.data.filter(
+            ({object_type: type, object}) =>
+              !isTechnicalObject(type, object) &&
+              !(type === 'note' && isFirstSignInEvidence(object?.text?.string))
+          )
+      this._totalCount = Math.max(
+        0,
+        total - data.data.length + this._data.length
+      )
+      this._pages = Math.ceil(total / PAGE_SIZE)
+      this._suggestions = []
+      if (this._totalCount === 0) this._fetchSuggestions(searchId)
     } else if ('error' in data) {
       // allow retrying the same search
       this._lastSearch = ''
       this.error = true
       this._errorMessage = data.error
+    }
+  }
+
+  // The search works without them, so a failure stays silent
+  async _fetchSuggestions(searchId) {
+    const {data} = await this.appState.apiGet(
+      `/api/search/suggestions/?${new URLSearchParams({
+        query: this._query.slice(0, 200),
+      })}`,
+      {background: true}
+    )
+    if (searchId === this._searchId && Array.isArray(data)) {
+      this._suggestions = data.map(({name}) => name).filter(Boolean)
     }
   }
 

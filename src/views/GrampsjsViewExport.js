@@ -12,6 +12,7 @@ import '../components/GrampsjsImportExportReport.js'
 import {downloadExportFile} from '../api.js'
 import {formatRateLimit} from '../util.js'
 import {awaitTaskResponse} from '../taskResponse.js'
+import {canExport} from '../routing.js'
 
 export class GrampsjsViewExport extends GrampsjsView {
   static get styles() {
@@ -54,6 +55,9 @@ export class GrampsjsViewExport extends GrampsjsView {
   }
 
   renderContent() {
+    if (!canExport(this.appState)) {
+      return html`<p>${this._('Only an admin can export the tree.')}</p>`
+    }
     return html`
       <h3>
         ${this._('Export your family tree')}

@@ -8,8 +8,8 @@ import {
   hexFromArgb,
 } from '@material/material-color-utilities'
 
-export const DEFAULT_PRIMARY = '#6d4c41'
-export const DEFAULT_SECONDARY = '#0277bd'
+export const DEFAULT_PRIMARY = '#1d4ed8'
+export const DEFAULT_SECONDARY = '#1d4ed8'
 
 export function getSystemTheme() {
   return window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -50,6 +50,8 @@ export function applyColors(
     // Preserve the seed's own hue+chroma rather than TONAL_SPOT's fixed values.
     primaryPalette,
     secondaryPalette,
+    // One accent: the scheme would otherwise add a hue of its own.
+    tertiaryPalette: secondaryPalette,
     // Chroma 0 → pure neutral grays; no hue tint bleeds into surfaces.
     neutralPalette: TonalPalette.fromHueAndChroma(primaryHct.hue, 0),
     neutralVariantPalette: TonalPalette.fromHueAndChroma(primaryHct.hue, 0),
@@ -67,7 +69,7 @@ export function applyColors(
   // Primary: use seed's own tone clamped to [30, 50] so users see their chosen
   // colour on primary buttons. Tone 30-50 always reads white on-primary text.
   const primaryTone = isDark
-    ? Math.min(80, Math.max(60, Math.round(primaryHct.tone)))
+    ? Math.min(80, Math.max(70, Math.round(primaryHct.tone)))
     : Math.min(50, Math.max(30, Math.round(primaryHct.tone)))
   root.style.setProperty(
     '--md-sys-color-primary',
@@ -95,7 +97,7 @@ export function applyColors(
   // Action color for edit/add/delete buttons: clamp tone to a readable range
   // so very light or very dark seeds still contrast against their background.
   const actionTone = isDark
-    ? Math.min(80, Math.max(60, Math.round(secondaryHct.tone)))
+    ? Math.min(80, Math.max(70, Math.round(secondaryHct.tone)))
     : Math.min(55, Math.max(30, Math.round(secondaryHct.tone)))
   root.style.setProperty(
     '--mdc-theme-secondary',

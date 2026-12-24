@@ -6,6 +6,8 @@ import {GrampsjsView} from './GrampsjsView.js'
 import {fireEvent} from '../util.js'
 import '@material/web/button/filled-tonal-button.js'
 import {docUrl} from '../docs.js'
+import {lockMeaning} from '../objectRender.js'
+import {canOpenPage} from '../routing.js'
 
 export class GrampsjsViewHelp extends GrampsjsView {
   static get styles() {
@@ -17,11 +19,88 @@ export class GrampsjsViewHelp extends GrampsjsView {
           flex-wrap: wrap;
           gap: 0.5em;
         }
+
+        /* large text on a phone */
+        md-filled-tonal-button {
+          max-width: 100%;
+          box-sizing: border-box;
+        }
+
+        dl {
+          max-width: 40rem;
+          line-height: 1.5;
+          overflow-wrap: anywhere;
+        }
+
+        dt {
+          font-weight: var(--grampsjs-font-weight-heading);
+        }
+
+        dd {
+          margin: 4px 0 24px;
+        }
+
+        .credits {
+          max-width: 40rem;
+          line-height: 1.5;
+        }
+
+        .credits a {
+          text-decoration: underline;
+        }
       `,
     ]
   }
 
+  // The manuals are for people who run the software. Relatives get short
+  // answers to what they ask.
+  _renderFamilyHelp() {
+    const answers = [
+      [
+        'Find someone',
+        'Open Search and type a name. Parts of a name and married names work too.',
+      ],
+      [
+        'Move around the tree',
+        'Open Family tree to see parents and children. Tap a person to read more.',
+      ],
+      ...(isGuestIdentity(this.appState)
+        ? []
+        : [
+            [
+              'Add or correct something',
+              "Open the person's page and press the button to suggest a change. Relatives and admins check it before the tree changes.",
+            ],
+            ['Why some records have a lock', lockMeaning],
+          ]),
+      ['Ask for help', 'Contact the relative who invited you.'],
+    ]
+    return html`<dl>
+      ${answers.map(
+        ([question, answer]) => html`<dt>${this._(question)}</dt>
+          <dd>${this._(answer)}</dd>`
+      )}
+      ${canOpenPage(this.appState, 'map')
+        ? html`<dt>${this._('About the maps')}</dt>
+            <dd class="credits">${this._renderMapCredits()}</dd>`
+        : ''}
+    </dl>`
+  }
+
+  _renderMapCredits() {
+    const link = (href, name) =>
+      html`<a href="${href}" target="_blank" rel="noopener">${name}</a>`
+    return html`${this._('Place locations:')}
+    ${link('https://www.geonames.org/', 'GeoNames')} ${this._('and')}
+    ${link('https://www.kartverket.no/', 'Kartverket')}
+    (${link('https://creativecommons.org/licenses/by/4.0/', 'CC BY 4.0')}).
+    ${this._('Maps:')} ${link('https://openfreemap.org/', 'OpenFreeMap')},
+    ${link('https://openmaptiles.org/', 'OpenMapTiles')},
+    ${link('https://www.openstreetmap.org/copyright', 'OpenStreetMap')}.`
+  }
+
   renderContent() {
+    if (!this.appState.permissions?.canEdit) return this._renderFamilyHelp()
     const {lang} = this.appState.i18n
     return html`
       <div>
@@ -38,19 +117,17 @@ export class GrampsjsViewHelp extends GrampsjsView {
               color="currentColor"
             ></grampsjs-icon>
           </md-filled-tonal-button>
-          ${isGuestIdentity(this.appState)
-            ? ''
-            : html`<md-filled-tonal-button
-                href="${docUrl('administration/admin', lang)}"
-                target="_blank"
-              >
-                ${this._('Administrator Documentation')}
-                <grampsjs-icon
-                  .path="${mdiOpenInNew}"
-                  slot="icon"
-                  color="currentColor"
-                ></grampsjs-icon>
-              </md-filled-tonal-button>`}
+          <md-filled-tonal-button
+            href="${docUrl('administration/admin', lang)}"
+            target="_blank"
+          >
+            ${this._('Administrator Documentation')}
+            <grampsjs-icon
+              .path="${mdiOpenInNew}"
+              slot="icon"
+              color="currentColor"
+            ></grampsjs-icon>
+          </md-filled-tonal-button>
         </div>
       </div>
 
@@ -76,6 +153,11 @@ export class GrampsjsViewHelp extends GrampsjsView {
         >
           ${this._('Keyboard Shortcuts')}
         </md-filled-tonal-button>
+      </div>
+
+      <div>
+        <h3>${this._('About the maps')}</h3>
+        <p class="credits">${this._renderMapCredits()}</p>
       </div>
     `
   }

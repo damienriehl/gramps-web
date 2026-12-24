@@ -18,6 +18,8 @@ import {
 import {isGuestIdentity} from '../companionJoin.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
+import {familyProfileName} from '../personName.js'
+import {splitTechnical} from '../technicalRecords.js'
 
 const editTitle = {
   person: 'Edit Person',
@@ -86,6 +88,17 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   getUrl() {
     return ''
+  }
+
+  // The object as its page shows it, and the leftovers of other programs that it
+  // leaves out. Edit mode shows the whole object.
+  get _split() {
+    if (this.edit) return {data: this._data, technical: null}
+    if (this._splitData !== this._data) {
+      this._splitData = this._data
+      this._splitResult = splitTechnical(this._data)
+    }
+    return this._splitResult
   }
 
   // The object's toolbar, which the object element shows next to its heading
@@ -167,6 +180,51 @@ export class GrampsjsViewObject extends GrampsjsView {
       fireEvent(this, 'edit-mode:close-request')
     } else {
       this._activateEditMode()
+    }
+  }
+
+  // The name of the record for the app bar. Relatives see it in place of the
+  // Gramps ID, which stays where there is no name.
+  _pageTitle() {
+    const {profile, name, desc, title} = this._data ?? {}
+    switch (this._className) {
+      case 'family':
+        return familyProfileName(profile)
+      case 'event':
+        return profile?.type ?? ''
+      case 'place':
+        return profile?.name || title || ''
+      case 'media':
+        return desc || this._('Media Object')
+      case 'note':
+        return this._('Note')
+      case 'citation':
+        return this._('Citation')
+      default:
+        return title || (typeof name === 'string' ? name : '')
+    }
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    if (
+      this.active &&
+      this._data?.gramps_id === this.grampsId &&
+      (changed.has('_data') || changed.has('active') || changed.has('appState'))
+    ) {
+      const title = !this.appState.permissions?.canEdit ? this._pageTitle() : ''
+      if (
+        !changed.has('active') &&
+        this._reportedTitle?.pageId === this.grampsId &&
+        this._reportedTitle?.title === title
+      )
+        return
+      this._reportedTitle = {
+        page: this._className,
+        pageId: this.grampsId,
+        title,
+      }
+      fireEvent(this, 'page-title:changed', this._reportedTitle)
     }
   }
 

@@ -25,6 +25,7 @@ import {
   TREE_CONFIG_HOME_PAGE_IMAGE,
 } from '../api.js'
 import {DEFAULT_PRIMARY, DEFAULT_SECONDARY} from '../theme.js'
+import {DEFAULT_NEWS_ACCOUNTS, TREE_CONFIG_NEWS_ACCOUNTS} from '../treeNews.js'
 import {
   mdiAlertCircle,
   mdiAlertOutline,
@@ -387,6 +388,26 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
         </p>
         <p>
           <md-outlined-button @click="${this._saveAppTitle}"
+            >${this._('_Save')}</md-outlined-button
+          >
+        </p>
+
+        <h3>${this._('Research accounts')}</h3>
+        <p>
+          <md-filled-text-field
+            class="settings-text-field"
+            id="news-accounts-field"
+            label="${this._('Research accounts')}"
+            placeholder="companion-service = Family research"
+            .supportingText="${this._(
+              'Home shows this name for what these accounts add. Write username = name, with commas between accounts.'
+            )}"
+            .value="${this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS] ||
+            DEFAULT_NEWS_ACCOUNTS}"
+          ></md-filled-text-field>
+        </p>
+        <p>
+          <md-outlined-button @click="${this._saveNewsAccounts}"
             >${this._('_Save')}</md-outlined-button
           >
         </p>
@@ -1010,6 +1031,16 @@ export class GrampsjsViewAdminSettings extends GrampsjsView {
     const field = this.renderRoot.querySelector('#app-title-field')
     const data = await this.appState.updateTreeConfig({
       [TREE_CONFIG_APP_TITLE]: field.value,
+    })
+    if (data && 'error' in data) {
+      fireEvent(this, 'grampsjs:error', {message: data.error})
+    }
+  }
+
+  async _saveNewsAccounts() {
+    const field = this.renderRoot.querySelector('#news-accounts-field')
+    const data = await this.appState.updateTreeConfig({
+      [TREE_CONFIG_NEWS_ACCOUNTS]: field.value,
     })
     if (data && 'error' in data) {
       fireEvent(this, 'grampsjs:error', {message: data.error})

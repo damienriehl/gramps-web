@@ -160,6 +160,12 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           font-size: 0.9em;
         }
 
+        #sign-in-notice {
+          margin: 0.75em 0;
+          line-height: 1.4;
+          overflow-wrap: anywhere;
+        }
+
         p.forgot-password {
           text-align: center;
           font-size: 0.85em;
@@ -434,7 +440,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           @submit="${this._resetPw}"
           @keydown="${this._handleFormKeydown}"
         >
-          <h2>${this._('reset password')}</h2>
+          <h2>${this._('Reset password')}</h2>
           <div id="inner-form">
             <div class="text-field-wrapper">
               <input
@@ -448,7 +454,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
               <label for="username">${this._('Email or username')}</label>
             </div>
             <md-filled-button type="submit" style="width: 100%;">
-              ${this._('reset password')}
+              ${this._('Reset password')}
             </md-filled-button>
           </div>
           <p class="success" id="reset-success" style="display:none;">
@@ -511,21 +517,21 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           res.errorType === 'account_disabled' &&
           (await isWaitingSignUp(username, password))
         this._loggingIn = false
-        const notices = {
-          rate_limited: rateLimitBusy,
+        // The message stays in the form. A bar at the bottom of the screen
+        // would cover "Lost password?" when the text is large.
+        if (waiting) {
+          this._notice =
+            'Your account is waiting for a family admin to confirm you.'
+        } else if (res.errorType === 'rate_limited') {
+          this._notice = rateLimitBusy
+        } else if (res.errorType === 'ambiguous_credentials') {
+          this._notice = this._(
+            "More than one person uses this email and password. Use '%s' to set a different password for one of you.",
+            this._('Lost password?')
+          )
+        } else {
+          this._notice = res.error
         }
-        this._notice = waiting
-          ? 'Your account is waiting for a family admin to confirm you.'
-          : notices[res.errorType] ?? ''
-        if (this._notice) return
-        const message =
-          res.errorType === 'ambiguous_credentials'
-            ? this._(
-                "More than one person uses this email and password. Use '%s' to set a different password for one of you.",
-                this._('Lost password?')
-              )
-            : res.error
-        this._showError(message)
       } else {
         document.location.href = '/'
       }

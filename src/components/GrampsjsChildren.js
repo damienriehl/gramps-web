@@ -6,7 +6,7 @@ import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 import {personProfileName} from '../personName.js'
 import {renderPersonAvatar, renderPersonDates} from './personListUtils.js'
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
-import {getSymbols} from '../symbols.js'
+import {getEventWords} from '../symbols.js'
 import './GrampsjsFormChildRef.js'
 import './GrampsjsFormNewChild.js'
 import './GrampsjsRefDetails.js'
@@ -89,9 +89,9 @@ export class GrampsjsChildren extends GrampsjsEditableList {
       ${renderPrivacyIcon(rowPrivacy(extPerson, obj), this.appState)}
       ${renderPersonDates(
         p,
-        getSymbols(this.appState.settings, s => this._(s))
+        getEventWords(this.appState.settings, s => this._(s))
       )}
-      ${renderPersonAvatar(extPerson, p.sex)}
+      ${renderPersonAvatar(extPerson)}
     `
   }
 

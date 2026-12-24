@@ -1,6 +1,6 @@
 {
-  "name": "Gramps",
-  "short_name": "Gramps",
+  "name": "Family tree",
+  "short_name": "Family tree",
   "lang": "en",
   "start_url": "/",
   "display": "standalone",

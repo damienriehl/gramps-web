@@ -15,6 +15,7 @@ import './GrampsjsIcon.js'
 import './GrampsjsTooltip.js'
 import './GrampsjsShareUrl.js'
 import './GrampsjsBookmarkButton.js'
+import {lockMeaning} from '../objectRender.js'
 
 export class GrampsjsObjectActions extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -102,6 +103,11 @@ export class GrampsjsObjectActions extends GrampsjsAppStateMixin(LitElement) {
       ? this._('Record is private')
       : this._('Record is public')
     const path = this.data.private ? mdiLock : mdiLockOpenVariantOutline
+    const meaning = this._(
+      this.data.private
+        ? lockMeaning
+        : 'Family and approved guests can see this'
+    )
     if (this.edit) {
       return html`
         <span id="wrap-btn-private">
@@ -125,7 +131,7 @@ export class GrampsjsObjectActions extends GrampsjsAppStateMixin(LitElement) {
       `
     }
     return html`
-      <span id="privacy-status" role="img" aria-label="${label}">
+      <span id="privacy-status" role="img" aria-label="${meaning}">
         <grampsjs-icon
           .path="${path}"
           color="currentColor"
@@ -134,7 +140,7 @@ export class GrampsjsObjectActions extends GrampsjsAppStateMixin(LitElement) {
         ></grampsjs-icon>
         <grampsjs-tooltip
           for="privacy-status"
-          content="${label}"
+          content="${meaning}"
         ></grampsjs-tooltip>
       </span>
     `

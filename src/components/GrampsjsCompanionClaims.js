@@ -6,6 +6,10 @@ import {companionErrorMessage} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import './GrampsjsCompanionClaim.js'
 
+// A relative's page looks for claims by itself, a while after it opened, so that
+// leafing through the tree asks nothing
+export const QUIET_DELAY = 3000
+
 class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return css`
@@ -37,6 +41,7 @@ class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
   }
 
   disconnectedCallback() {
+    clearTimeout(this._quietTimer)
     this._request?.abort()
     this._request = null
     if (this._status === 'loading') this._status = 'idle'
@@ -53,7 +58,15 @@ class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
       this._request = null
       this._claims = []
       this._status = 'idle'
+      clearTimeout(this._quietTimer)
+      if (!this._isAdmin && this.handle) {
+        this._quietTimer = setTimeout(() => this._loadClaims(), QUIET_DELAY)
+      }
     }
+  }
+
+  get _isAdmin() {
+    return !!this.appState.permissions?.canEdit
   }
 
   async _loadClaims() {
@@ -93,6 +106,8 @@ class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
+    // Only admins are told that there is nothing to check
+    if (!this._isAdmin && !this._claims.length) return ''
     if (this._status !== 'loaded') {
       return html`
         ${this._status === 'failed'

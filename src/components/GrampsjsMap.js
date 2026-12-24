@@ -199,6 +199,23 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
           z-index: 1;
         }
 
+        .maplibregl-ctrl.maplibregl-ctrl-attrib {
+          background-color: var(--md-sys-color-surface-container-high);
+          color: var(--md-sys-color-on-surface);
+        }
+        .maplibregl-ctrl.maplibregl-ctrl-attrib a {
+          color: var(--grampsjs-color-link-font);
+        }
+        /* clear of the layer switcher in the other corner */
+        .maplibregl-ctrl-attrib.maplibregl-compact {
+          margin: 10px 2px 10px 64px;
+        }
+        /* its icon is black in both themes */
+        .maplibregl-ctrl-attrib.maplibregl-compact
+          .maplibregl-ctrl-attrib-button {
+          background-color: #fff;
+        }
+
         .maplibregl-ctrl-group {
           border-radius: 12px !important;
         }
@@ -349,7 +366,12 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       container: mapel,
       center: [this.longitude, this.latitude],
       zoom: this.zoom,
-      attributionControl: true,
+      attributionControl: {
+        // phones have no room for it; the Help page says it to everyone
+        customAttribution: window.matchMedia('(min-width: 768px)').matches
+          ? 'Places: GeoNames, Kartverket (CC BY 4.0)'
+          : undefined,
+      },
       transformRequest: (url, resourceType) => {
         const u = new URL(url, location.origin)
         if (

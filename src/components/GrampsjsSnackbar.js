@@ -32,7 +32,6 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
           width: fit-content;
           max-width: min(600px, calc(100vw - 32px));
           box-sizing: border-box;
-          display: flex;
           align-items: center;
           gap: 4px;
           padding: 4px 8px 4px 16px;
@@ -51,6 +50,8 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
           transition: opacity 150ms ease-in, transform 150ms ease-in,
             overlay 150ms allow-discrete, display 150ms allow-discrete;
           touch-action: pan-y;
+          /* a closed message lies over the page while it fades out */
+          pointer-events: none;
         }
 
         .surface.dragging {
@@ -58,8 +59,11 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
           user-select: none;
         }
 
+        /* the browser hides a closed popover, so display belongs here only */
         .surface:popover-open,
         .surface[data-open] {
+          display: flex;
+          pointer-events: auto;
           opacity: 1;
           transform: none;
           transition: opacity 200ms ease-out, transform 200ms ease-out,
@@ -74,8 +78,15 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
         }
 
         @supports not selector(:popover-open) {
-          .surface:not([data-open]) {
+          .surface {
             display: none;
+          }
+
+          .surface[data-open] {
+            display: flex;
+            pointer-events: auto;
+            opacity: 1;
+            transform: none;
           }
         }
 

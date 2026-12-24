@@ -169,6 +169,50 @@ class GrampsjsLightbox extends LitElement {
     this._translateX = 0
     this.hideLeftArrow = false
     this.hideRightArrow = false
+    // the history entry of the open picture, which Back closes
+    this._entry = null
+    this._handlePopState = this._handlePopState.bind(this)
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    // before the app's own listener, which leaves an open picture alone
+    window.addEventListener('popstate', this._handlePopState, true)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('popstate', this._handlePopState, true)
+    super.disconnectedCallback()
+  }
+
+  // Closes the picture for a page that takes its place in the history
+  leave() {
+    this._entry = null
+    this.open = false
+  }
+
+  _handlePopState() {
+    if (this._entry && window.history.state?.lightbox !== this._entry) {
+      this._entry = null
+      this.open = false
+    }
+  }
+
+  // Opening a picture adds a history entry, so Back returns to the page below
+  // it. Closing the picture takes the entry away again.
+  willUpdate(changed) {
+    if (!changed.has('open')) return
+    if (this.open && !this._entry) {
+      this._entry = `${Date.now()}-${Math.random()}`
+      window.history.pushState(
+        {...window.history.state, lightbox: this._entry},
+        ''
+      )
+    } else if (!this.open && this._entry) {
+      const onTop = window.history.state?.lightbox === this._entry
+      this._entry = null
+      if (onTop) window.history.back()
+    }
   }
 
   render() {

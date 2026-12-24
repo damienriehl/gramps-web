@@ -24,7 +24,7 @@ export class GrampsjsPillToggle extends GrampsjsAppStateMixin(LitElement) {
         /* Grey options, with a light tint of the primary colour for the
            selected one */
         :host([muted]) {
-          --_label-color: var(--grampsjs-body-font-color-50);
+          --_label-color: var(--grampsjs-body-font-color-70);
           --_hover-color: var(--md-sys-color-primary);
           --_selected-container-color: color-mix(
             in srgb,

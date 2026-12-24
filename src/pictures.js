@@ -1,0 +1,36 @@
+// Which pictures a page shows, without changing which ones are linked
+
+// Words in the titles of scans and gravestones, which make a poor portrait
+const DOCUMENT_WORDS =
+  /\b(?:census|certificates?|records?|regist(?:er|ration|ry)|draft card|manifest|passenger list|ship list|obituar(?:y|ies)|obit|probate|last will|deed|licen[cs]e|application|documents?|newspaper|clipping|article|index card|naturali[sz]ation|petition|directory|enumeration|transcript(?:ion)?|headstone|gravestone|tombstone|grave)\b/i
+
+const isDocument = media =>
+  !media?.mime?.startsWith('image/') || DOCUMENT_WORDS.test(media.desc ?? '')
+
+// The index of the picture for a person's portrait: the first one, unless it is
+// a document and a photo follows. A link that marks a part of the picture was
+// made to show the person, whatever the picture is.
+export function mainPictureIndex(mediaRefs = [], media = []) {
+  const suits = i => mediaRefs[i]?.rect?.length > 0 || !isDocument(media[i])
+  const index = mediaRefs.findIndex((_, i) => media[i] && suits(i))
+  return index === -1 ? 0 : index
+}
+
+// The indices of the pictures to show, each file once, with the indices of all
+// links to the same file
+export function distinctPictures(media = []) {
+  const byChecksum = new Map()
+  const pictures = []
+  media.forEach(({checksum, mime} = {}, i) => {
+    const key = checksum ? `${mime}:${checksum}` : null
+    const same = key && byChecksum.get(key)
+    if (same) {
+      same.all.push(i)
+      return
+    }
+    const picture = {index: i, all: [i]}
+    pictures.push(picture)
+    if (key) byChecksum.set(key, picture)
+  })
+  return pictures
+}

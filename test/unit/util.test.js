@@ -81,7 +81,7 @@ describe('translate', () => {
       },
       {}
     )
-    expect(result).to.equal('* 1850, Paris † 1920, Berlin')
+    expect(result).to.equal('Born 1850, Paris · Died 1920, Berlin')
   })
 
   it('strips leading underscore', () => {

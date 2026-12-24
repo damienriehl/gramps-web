@@ -12,7 +12,8 @@ import './GrampsjsFormEditFamily.js'
 import './GrampsjsFormNewPerson.js'
 import './GrampsjsFormPersonRef.js'
 import {GrampsjsObject} from './GrampsjsObject.js'
-import {getSymbols} from '../symbols.js'
+import {getEventWords} from '../symbols.js'
+import {displayDate} from '../displayDate.js'
 
 export class GrampsjsFamily extends GrampsjsObject {
   static get styles() {
@@ -89,7 +90,7 @@ export class GrampsjsFamily extends GrampsjsObject {
     const divorce = this.data?.profile?.divorce
     const hasMarriage = marriage?.date || marriage?.place
     const hasDivorce = divorce && Object.keys(divorce).length > 0
-    const {marriageSymbol, divorceSymbol} = getSymbols(
+    const {marriageSymbol, divorceSymbol} = getEventWords(
       this.appState.settings,
       s => this._(s)
     )
@@ -106,7 +107,7 @@ export class GrampsjsFamily extends GrampsjsObject {
               ${hasMarriage
                 ? html`<span class="parent-dates">
                     <span class="sym">${marriageSymbol}</span>
-                    ${marriage.date || ''}
+                    ${displayDate(marriage.date) || ''}
                     ${marriage.place
                       ? `${this._('in')} ${
                           marriage.place_name || marriage.place
@@ -147,10 +148,11 @@ export class GrampsjsFamily extends GrampsjsObject {
   _renderParent(parent, label) {
     const profile = this.data?.profile[parent]
     const hasProfile = Object.keys(profile ?? {}).length > 0
-    const birthDate = profile?.birth?.date || ''
-    const deathDate = profile?.death?.date || ''
-    const {birthSymbol, deathSymbol} = getSymbols(this.appState.settings, s =>
-      this._(s)
+    const birthDate = displayDate(profile?.birth?.date) || ''
+    const deathDate = displayDate(profile?.death?.date) || ''
+    const {birthSymbol, deathSymbol} = getEventWords(
+      this.appState.settings,
+      s => this._(s)
     )
 
     return html`
@@ -171,7 +173,7 @@ export class GrampsjsFamily extends GrampsjsObject {
                             ? html`<span class="sym">${birthSymbol}</span>
                                 ${birthDate}`
                             : ''}
-                          ${birthDate && deathDate ? ' ' : ''}
+                          ${birthDate && deathDate ? ' · ' : ''}
                           ${deathDate
                             ? html`<span class="sym">${deathSymbol}</span>
                                 ${deathDate}`

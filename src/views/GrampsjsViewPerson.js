@@ -6,6 +6,7 @@ import {personName} from '../personName.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
 import '../components/GrampsjsPerson.js'
+import {isTechnicalType} from '../technicalRecords.js'
 
 export class GrampsjsViewPerson extends GrampsjsViewObject {
   static get properties() {
@@ -64,7 +65,9 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     this.appState.apiGet(url).then(result => {
       this._timelineLoading = false
       if ('data' in result) {
-        this._timelineData = result.data
+        this._timelineData = result.data.filter(
+          event => !isTechnicalType(event.type)
+        )
       } else if ('error' in result) {
         fireEvent(this, 'grampsjs:error', {message: result.error})
       }
@@ -95,25 +98,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     return isGuestIdentity(this.appState) ? null : this.appState.auth
   }
 
-  updated(changed) {
-    super.updated(changed)
-    if (
-      this.active &&
-      this._data?.gramps_id === this.grampsId &&
-      (changed.has('_data') || changed.has('active') || changed.has('appState'))
-    ) {
-      const title = !this.appState.permissions?.canEdit
-        ? personName(this._data, {unnamed: this._('Unknown')})
-        : ''
-      if (
-        !changed.has('active') &&
-        this._reportedTitle?.pageId === this.grampsId &&
-        this._reportedTitle?.title === title
-      )
-        return
-      this._reportedTitle = {page: 'person', pageId: this.grampsId, title}
-      fireEvent(this, 'page-title:changed', this._reportedTitle)
-    }
+  _pageTitle() {
+    return personName(this._data, {unnamed: this._('Unknown')})
   }
 
   _onCompanionItem(event) {
@@ -137,7 +123,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
   renderElement() {
     return html`
       <grampsjs-person
-        .data=${this._data}
+        .data=${this._split.data}
+        .technical=${this._split.technical}
         .appState="${this.appState}"
         .actions="${this.renderActions()}"
         .homePersonDetails=${this.homePersonDetails}

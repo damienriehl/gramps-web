@@ -13,6 +13,7 @@ import '../components/GrampsjsFormEditNote.js'
 import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsTooltip.js'
 import {fireEvent, makeHandle, toWritableObject} from '../util.js'
+import {textToHtml} from '../legacyHtml.js'
 
 export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
   static get styles() {
@@ -144,7 +145,7 @@ export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
           framed
           .appState="${this.appState}"
           grampsId="${obj.gramps_id}"
-          content="${obj?.formatted?.html || obj?.text?.string || ''}"
+          content="${obj?.formatted?.html || textToHtml(obj?.text?.string)}"
         ></grampsjs-note-content>
       </div>
       ${this.edit || !obj.gramps_id

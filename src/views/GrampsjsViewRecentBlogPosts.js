@@ -24,10 +24,7 @@ export class GrampsjsViewRecentBlogPosts extends GrampsjsConnectedComponent {
 
   renderContent() {
     if (!this._data?.data?.length) {
-      return html`
-        <h3>${this._('Latest Blog Post')}</h3>
-        <p>${this._('None')}.</p>
-      `
+      return html``
     }
     const [latest] = this._data.data
     return html`
@@ -50,17 +47,16 @@ export class GrampsjsViewRecentBlogPosts extends GrampsjsConnectedComponent {
     `
   }
 
+  // Most trees have no blog, so nothing shows until there is a post
+  // eslint-disable-next-line class-methods-use-this
   renderLoading() {
-    return html`
-      <h3>${this._('Latest Blog Post')}</h3>
-      <grampsjs-search-result-list
-        .data="${this._data.data}"
-        .appState="${this.appState}"
-        loading
-        numberLoading="1"
-        noSep
-      ></grampsjs-search-result-list>
-    `
+    return html``
+  }
+
+  // Tells the container to hide this panel
+  updated(changed) {
+    super.updated(changed)
+    this.toggleAttribute('empty', !this._data?.data?.length)
   }
 
   getUrl() {

@@ -20,7 +20,8 @@ import '../components/GrampsjsTooltip.js'
 import '../components/GrampsjsIcon.js'
 import {isPlayableMime} from '../components/GrampsjsMediaPlayer.js'
 import {getMediaUrl} from '../api.js'
-import {getMediaRegions} from '../util.js'
+import {fireEvent, getMediaRegions} from '../util.js'
+import {displayDate} from '../displayDate.js'
 
 // Make sure to synchronize this with the CSS variable --grampsjs-lightbox-toolbar-height in GrampsjsLightbox.js
 const LIGHTBOX_TOOLBAR_HEIGHT = 70
@@ -139,7 +140,9 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
         <span slot="description"
           >${this._data?.desc || ''}
           ${this._data?.profile?.date
-            ? html`<span class="date">${this._data?.profile?.date}</span>`
+            ? html`<span class="date"
+                >${displayDate(this._data.profile.date)}</span
+              >`
             : ''}</span
         >
         <span slot="button">
@@ -532,7 +535,16 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   _handleButtonClick(e) {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return
     const lightBox = this.shadowRoot.getElementById('gallery-lightbox')
-    lightBox.open = false
+    e.preventDefault()
+    const path = `media/${this._data?.gramps_id}`
+    if (window.location.pathname === `/${path}`) {
+      lightBox.open = false
+      return
+    }
+    // Back from there returns to the page below the picture
+    lightBox.leave()
+    fireEvent(this, 'nav', {path, replace: true})
+    window.scrollTo(0, 0)
   }
 
   _handleToggleRectButtonClick() {

@@ -2,7 +2,7 @@
 /* eslint-disable no-unused-vars */
 import {LitElement, css, html} from 'lit'
 
-import {mdiTableOfContents, mdiPencil} from '@mdi/js'
+import {mdiLock, mdiTableOfContents, mdiPencil} from '@mdi/js'
 
 import '@material/web/button/outlined-button.js'
 import '@material/web/iconbutton/icon-button.js'
@@ -39,6 +39,7 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent, endpointToObjectClass} from '../util.js'
 import {getMediaUrl} from '../api.js'
 import {canOpenPage} from '../routing.js'
+import {lockMeaning} from '../objectRender.js'
 
 /*
 Define all tabs in the object view, their details, and when to display them
@@ -293,6 +294,39 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
           padding-top: 0.5em;
         }
 
+        .lock-legend {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin: 12px 0 0;
+          font-size: 15px;
+          line-height: 1.4;
+          color: var(--grampsjs-text-secondary-color);
+        }
+
+        .lock-legend grampsjs-icon {
+          flex: none;
+        }
+
+        .technical summary {
+          min-height: 44px;
+          box-sizing: border-box;
+          padding: 8px 0;
+          cursor: pointer;
+          font-weight: var(--grampsjs-font-weight-medium);
+        }
+
+        .technical summary:focus-visible {
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: 2px;
+        }
+
+        .technical pre {
+          max-width: 100%;
+          overflow-x: auto;
+          font-size: 13px;
+        }
+
         div.toc {
           display: none;
         }
@@ -406,6 +440,8 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
       edit: {type: Boolean},
       preview: {type: Boolean},
       actions: {attribute: false},
+      // leftovers of other programs, see technicalRecords.js
+      technical: {attribute: false},
       dialogContent: {type: String},
       _objectsName: {type: String},
       _objectEndpoint: {type: String},
@@ -421,6 +457,7 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
     this.edit = false
     this.preview = false
     this.actions = ''
+    this.technical = null
     this.dialogContent = ''
     this._objectsName = 'Objects'
     this._objectIcon = ''
@@ -501,9 +538,12 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
       </div>
 
       <div class="tags">${this.renderTags()}</div>
+      ${this._renderLockLegend()}
 
       <div class="content-wrapper">
-        <div class="sections">${this.renderSections()}</div>
+        <div class="sections">
+          ${this.renderSections()} ${this._renderTechnical()}
+        </div>
         <div class="toc">${this.tocSidebar ? this.renderToc() : ''}</div>
       </div>
       ${this.tocSidebar || this.preview
@@ -525,6 +565,68 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
           </div>`}
       ${this.dialogContent}
     `
+  }
+
+  // Says what the lock means, on a page that shows one
+  _renderLockLegend() {
+    if (this.preview || this.edit || !this.appState.permissions?.canViewPrivate)
+      return ''
+    const {data} = this
+    const isPrivate = [
+      data,
+      data.primary_name,
+      ...(data.alternate_names ?? []),
+      ...(data.attribute_list ?? []),
+      ...(data.event_ref_list ?? []),
+      ...(data.media_list ?? []),
+      ...(data.extended?.events ?? []),
+      ...(data.extended?.media ?? []),
+    ].some(record => record?.private)
+    if (!isPrivate) return ''
+    return html`<p class="lock-legend">
+      <grampsjs-icon
+        path="${mdiLock}"
+        color="currentColor"
+        height="18"
+        width="18"
+      ></grampsjs-icon>
+      ${this._(lockMeaning)}
+    </p>`
+  }
+
+  // What the page leaves out, for the people who look after the tree
+  _renderTechnical() {
+    if (
+      !this.technical ||
+      this.preview ||
+      this.edit ||
+      !this.appState.permissions?.canEdit
+    ) {
+      return ''
+    }
+    const {events, profiles, attributes, notes} = this.technical
+    return html`<details class="technical">
+      <summary>${this._('Technical details')}</summary>
+      <p>${this._('Leftovers of other programs. Only admins see them.')}</p>
+      ${events.length
+        ? html`<grampsjs-events
+            .appState="${this.appState}"
+            .data=${events}
+            .profile=${profiles}
+          ></grampsjs-events>`
+        : ''}
+      ${attributes.length
+        ? html`<grampsjs-attributes
+            .appState="${this.appState}"
+            .data=${attributes}
+          ></grampsjs-attributes>`
+        : ''}
+      ${notes.map(
+        note =>
+          html`<pre tabindex="0">${note.text?.string}</pre>
+            <a href="/note/${note.gramps_id}">${this._('Note')}</a>`
+      )}
+    </details>`
   }
 
   renderToc(heading = true) {
@@ -568,12 +670,19 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
     return html``
   }
 
+  // Which of the linked pictures stands for the object
+  // eslint-disable-next-line class-methods-use-this
+  _pictureIndex() {
+    return 0
+  }
+
   renderPicture() {
     if (!this.data?.media_list?.length) {
       return html``
     }
-    const ref = this.data.media_list[0]
-    const obj = this.data.extended.media[0]
+    const index = this._pictureIndex()
+    const ref = this.data.media_list[index]
+    const obj = this.data.extended.media[index]
     return html`
       <a href="/media/${obj.gramps_id}" aria-label="${this._('Media Object')}">
         <grampsjs-img
@@ -940,7 +1049,7 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _showRevisions() {
-    return this.appState.permissions.canViewPrivate && !this.preview
+    return !!this.appState.permissions.canEdit && !this.preview
   }
 
   _handleCancelDialog() {

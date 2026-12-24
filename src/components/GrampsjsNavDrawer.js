@@ -167,7 +167,7 @@ class GrampsjsNavDrawer extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     const rail = this.mode === DRAWER_RAIL
-    const treeName = getTreeName(this.appState) || 'Gramps Web'
+    const treeName = getTreeName(this.appState)
     const content = html`
       <div class="header">
         <md-icon-button

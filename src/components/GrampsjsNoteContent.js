@@ -9,6 +9,8 @@ import {listStyles, renderLists} from './noteLists.js'
 import './GrampsjsIcon.js'
 import './GrampsjsMediaPlayer.js'
 import {canOpenPage} from '../routing.js'
+import {cleanNoteHtml} from '../legacyHtml.js'
+import {cleanNoteLines} from '../noteLines.js'
 
 const NAVIGABLE = new Set([
   'person',
@@ -236,7 +238,14 @@ export class GrampsjsNoteContent extends LitElement {
 
   updated() {
     const noteContent = this.shadowRoot.getElementById('note-content')
-    noteContent.innerHTML = linkUrls(this.content)
+    // in a template, which loads and runs nothing
+    const note = document.createElement('template')
+    note.innerHTML = cleanNoteHtml(this.content)
+    // editors keep links that lead nowhere, to look up what they were
+    cleanNoteLines(note.content, {
+      deadLinks: !!this.appState?.permissions?.canEdit,
+    })
+    noteContent.innerHTML = linkUrls(note.innerHTML)
     this.columns = noteContent.textContent.length > 1000
     renderLists(noteContent)
     renderInlineImages(noteContent, this.inlineMedia)

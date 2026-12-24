@@ -32,6 +32,8 @@ body {
   --color-boy: #64b5f6;
   --color-girl: #ef9a9a;
   --color-unknown: #b0bec5;
+  /* the ring of a portrait in lists; charts show the sex */
+  --grampsjs-portrait-ring-color: var(--grampsjs-body-font-color-20);
   --color-other: #ce93d8;
   --mdc-theme-primary: var(--md-sys-color-primary);
   --mdc-theme-on-primary: var(--md-sys-color-on-primary);
@@ -77,7 +79,7 @@ body {
     transparent
   );
   --grampsjs-alert-error-font-color: var(--md-sys-color-error);
-  --grampsjs-map-marker-color: #ea4335;
+  --grampsjs-map-marker-color: #1d4ed8;
   --grampsjs-map-filter-badge-color: #ba1b1b;
   --grampsjs-logout-font-color: #c62828;
   --grampsjs-alert-warn-background-color: rgba(251, 192, 45, 0.2);
@@ -138,10 +140,10 @@ body {
     var(--md-sys-color-on-surface)
   );
   --grampsjs-color-page-loading-progress: var(--md-sys-color-primary);
-  /* faint tints of the tree's primary colour */
+  /* a faint grey */
   --grampsjs-drawer-background-color: color-mix(
     in srgb,
-    var(--md-sys-color-primary) 6%,
+    var(--md-sys-color-on-surface) 5%,
     var(--md-sys-color-surface)
   );
   /* tonal: a light tint of the primary colour with dark primary text, for
@@ -180,14 +182,10 @@ body {
   --grampsjs-font-weight-body: 380;
   --grampsjs-font-weight-medium: 500;
   --grampsjs-font-weight-heading: 590;
-  /* filled text fields and selects: a warm tint of the field grey, 8px
+  /* filled text fields and selects: the field grey, 8px
      corners (also used by menus) and readable helper text */
   --md-sys-shape-corner-extra-small: 8px;
-  --grampsjs-field-color: color-mix(
-    in srgb,
-    var(--md-sys-color-primary) 6%,
-    var(--md-sys-color-surface-container-highest)
-  );
+  --grampsjs-field-color: var(--md-sys-color-surface-container-highest);
   --md-filled-text-field-container-color: var(--grampsjs-field-color);
   --md-filled-select-text-field-container-color: var(--grampsjs-field-color);
   --md-filled-text-field-supporting-text-size: 13px;
@@ -337,7 +335,7 @@ body {
   /* keep tag colors readable on dark surfaces (see tagColorToCss) */
   --grampsjs-tag-lightness-min: 0.7;
   --grampsjs-tag-lightness-max: 1;
-  --grampsjs-map-marker-color: #bb1f11;
+  --grampsjs-map-marker-color: #7aa2ff;
   /* the dark primary is light, so a small share adds little colour: a
      stronger tint keeps tonal elements apart from panels */
   --grampsjs-tonal-color: color-mix(

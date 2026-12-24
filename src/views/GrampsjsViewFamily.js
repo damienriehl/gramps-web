@@ -18,7 +18,8 @@ export class GrampsjsViewFamily extends GrampsjsViewObject {
   renderElement() {
     return html`
       <grampsjs-family
-        .data=${this._data}
+        .data=${this._split.data}
+        .technical=${this._split.technical}
         .appState="${this.appState}"
         .actions="${this.renderActions()}"
         ?edit="${this.edit}"
