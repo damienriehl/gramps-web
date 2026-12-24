@@ -1,5 +1,6 @@
 import {html, css} from 'lit'
 
+import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
 import './GrampsjsEvents.js'
@@ -7,7 +8,23 @@ import './GrampsjsGallery.js'
 import './GrampsjsIcon.js'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {sharedStyles} from '../SharedStyles.js'
-import {mdiMapMarkerOff} from '@mdi/js'
+import {mdiMapMarkerOff, mdiMapMarkerQuestionOutline} from '@mdi/js'
+
+// Someone who worked out where a lost village must have been says so in a note
+// of the type "Estimated location" or one that starts with these words, or with
+// a tag of that name.
+const ESTIMATED = /^\s*estimated location\b/i
+
+export function hasEstimatedLocation(place) {
+  const {notes = [], tags = []} = place.extended ?? {}
+  return (
+    notes.some(
+      note =>
+        ESTIMATED.test(note?.type?.string ?? note?.type ?? '') ||
+        ESTIMATED.test(note?.text?.string ?? '')
+    ) || tags.some(tag => ESTIMATED.test(tag?.name ?? ''))
+  )
+}
 
 export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
   static get styles() {
@@ -44,6 +61,10 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
           font-size: 16px;
         }
 
+        .show-all {
+          margin-top: 12px;
+        }
+
         .right {
           text-align: right;
           position: sticky;
@@ -57,7 +78,8 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
           margin-bottom: 0.6em;
         }
 
-        p.no-coords {
+        p.no-coords,
+        p.approximate {
           display: flex;
           align-items: center;
           gap: 4px;
@@ -73,7 +95,9 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
     return {
       handle: {type: String},
       name: {type: String},
+      // the events that match the filters of the map, or null without filters
       eventHandles: {attribute: false},
+      _showAll: {state: true},
     }
   }
 
@@ -82,6 +106,7 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
     this.handle = ''
     this.name = ''
     this.eventHandles = null
+    this._showAll = false
   }
 
   getUrl() {
@@ -107,10 +132,8 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
     if (!place) return ''
     const events = place.extended?.backlinks?.event ?? []
     const profiles = place.profile?.references?.event ?? []
-    const {events: shownEvents, profiles: shownProfiles} = this._placeEvents(
-      events,
-      profiles
-    )
+    const matching = this._placeEvents(events, profiles, true)
+    const others = this._placeEvents(events, profiles, false)
     const lat = place.lat
     const long = place.long
     const hasCoords =
@@ -132,6 +155,16 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
             ></grampsjs-icon>
             ${this._('No coordinates')}
           </p>`}
+      ${hasCoords && hasEstimatedLocation(place)
+        ? html`<p class="approximate">
+            <grampsjs-icon
+              path="${mdiMapMarkerQuestionOutline}"
+              height="16"
+              width="16"
+            ></grampsjs-icon>
+            ${this._('Approximate location')}
+          </p>`
+        : ''}
       ${place.media_list?.length
         ? html`
             <h3>${this._('Gallery')}</h3>
@@ -142,19 +175,8 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
             ></grampsjs-gallery>
           `
         : ''}
-      ${shownEvents.length
-        ? html`
-            <h3>${this._('Events')}</h3>
-            <grampsjs-events
-              useSummary
-              sorted
-              hideAge
-              .appState="${this.appState}"
-              .data="${shownEvents}"
-              .profile="${shownProfiles}"
-            ></grampsjs-events>
-          `
-        : ''}
+      ${this._renderEvents(this._('Events'), matching)}
+      ${this._renderOtherEvents(others)}
       <div class="right">
         <md-text-button href="/place/${place.gramps_id}"
           >${this._('Show Details')}</md-text-button
@@ -163,17 +185,49 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
     `
   }
 
-  _placeEvents(events, profiles) {
-    if (this.eventHandles == null) return {events, profiles}
-    const shownEvents = []
-    const shownProfiles = []
-    events.forEach((event, index) => {
-      if (this.eventHandles.has(event?.handle)) {
-        shownEvents.push(event)
-        shownProfiles.push(profiles[index])
-      }
-    })
-    return {events: shownEvents, profiles: shownProfiles}
+  _renderEvents(title, {events, profiles}) {
+    if (events.length === 0) return ''
+    return html`
+      <h3>${title}</h3>
+      <grampsjs-events
+        useSummary
+        sorted
+        hideAge
+        .appState="${this.appState}"
+        .data="${events}"
+        .profile="${profiles}"
+      ></grampsjs-events>
+    `
+  }
+
+  // The events that the filters leave out, once the user asks for them.
+  _renderOtherEvents(others) {
+    const count = others.events.length
+    if (count === 0) return ''
+    if (this._showAll) {
+      return this._renderEvents(this._('Other events here'), others)
+    }
+    return html`<md-outlined-button
+      class="show-all"
+      @click="${() => {
+        this._showAll = true
+      }}"
+      >${this._('Show all events here')} (+${count})</md-outlined-button
+    >`
+  }
+
+  // The events that match the filters, or those that do not.
+  _placeEvents(events, profiles, matching) {
+    const indices = events
+      .map((_, index) => index)
+      .filter(
+        index =>
+          (this.eventHandles?.has(events[index]?.handle) ?? true) === matching
+      )
+    return {
+      events: indices.map(index => events[index]),
+      profiles: indices.map(index => profiles[index]),
+    }
   }
 
   renderLoading() {

@@ -24,76 +24,75 @@ afterEach(() => {
 })
 
 describe('map place details', () => {
-  it('updates the visible events while keeping each event with its profile', async () => {
+  const lists = box => [...box.renderRoot.querySelectorAll('grampsjs-events')]
+
+  async function openPlace(data) {
     const box = document.createElement('grampsjs-place-box')
-    Object.assign(box, {appState, loading: false, _data: {data: place}})
+    Object.assign(box, {appState, loading: false, _data: {data}})
     document.body.append(box)
     await box.updateComplete
-    expect(box.renderRoot.querySelector('grampsjs-events').data).toEqual(events)
+    return box
+  }
+
+  it('lists matching events first and the others on request', async () => {
+    const box = await openPlace(place)
+    expect(lists(box)[0].data).toEqual(events)
+    expect(box.renderRoot.querySelector('.show-all')).toBeNull()
 
     box.eventHandles = new Set(['ancestor'])
     await box.updateComplete
-    const list = box.renderRoot.querySelector('grampsjs-events')
-    expect(list.data).toEqual([events[1]])
-    expect(list.profile).toEqual([profiles[1]])
+    expect(lists(box)).toHaveLength(1)
+    expect(lists(box)[0].data).toEqual([events[1]])
+    expect(lists(box)[0].profile).toEqual([profiles[1]])
 
-    box.eventHandles = new Set()
+    const button = box.renderRoot.querySelector('.show-all')
+    expect(button.textContent).toContain('(+1)')
+    button.click()
     await box.updateComplete
-    expect(box.renderRoot.querySelector('grampsjs-events')).toBeNull()
-    expect(box.renderRoot.querySelector('md-text-button').href).toBe(
-      '/place/P0001'
-    )
+    expect(lists(box).map(list => list.data)).toEqual([
+      [events[1]],
+      [events[0]],
+    ])
+    expect(lists(box)[1].profile).toEqual([profiles[0]])
+  })
 
-    box.eventHandles = null
-    await box.updateComplete
-    expect(box.renderRoot.querySelector('grampsjs-events').profile).toEqual(
-      profiles
-    )
+  it.each([
+    [{notes: [{type: 'Estimated location', text: {string: 'x'}}]}, true],
+    [
+      {notes: [{type: 'General', text: {string: 'Estimated location: x'}}]},
+      true,
+    ],
+    [{tags: [{name: 'Estimated location'}]}, true],
+    [{notes: [{type: 'General', text: {string: 'A village'}}]}, false],
+  ])('marks an estimated location (%#)', async (extended, marked) => {
+    const box = await openPlace({
+      ...place,
+      extended: {...place.extended, ...extended},
+    })
+    expect(box.renderRoot.querySelector('.approximate') !== null).toBe(marked)
   })
 })
 
-describe('person filters on the map', () => {
-  it('clears only the person filter when its chip is clicked', async () => {
+describe('person search on the map', () => {
+  it('asks for a name and closes after the choice', async () => {
     const box = document.createElement('grampsjs-map-searchbox')
-    Object.assign(box, {
-      appState,
-      personFilterLabel: 'Test person',
-      selectedEventTypes: ['Marriage'],
-      timeFilter: true,
-      year: 1850,
-      value: 'Test place',
-    })
-    box.append(document.createElement('div'))
+    Object.assign(box, {appState, pickingPerson: true})
     document.body.append(box)
     await box.updateComplete
-    box.showDetails()
+    const field = box.renderRoot.getElementById('searchfield')
+    expect(field.placeholder).toBe('Type a name')
+    box.setResults([{object_type: 'person', object: {handle: 'I1'}}])
     await box.updateComplete
-
-    const changes = []
-    box.addEventListener('map:filter-change', e => {
-      changes.push(e.detail)
-      box.personFilterLabel = ''
+    expect(box.renderRoot.getElementById('filter-pills')).toBeNull()
+    // The view leaves the mode as soon as it hears of the choice.
+    box.addEventListener('mapsearch:selected', () => {
+      box.pickingPerson = false
     })
-    const chips = () => [...box.renderRoot.querySelectorAll('#chips button')]
-    const [personChip] = chips()
-    expect(personChip.textContent).toContain('Test person')
-    expect(personChip.title).toBe('Test person')
-    expect(chips().filter(chip => chip.matches('.person-filter'))).toEqual([
-      personChip,
-    ])
-    personChip.click()
+    box.renderRoot.querySelector('md-list-item').click()
     await box.updateComplete
-
-    expect(changes).toEqual([{clearPersonFilter: true}])
-    expect(box.renderRoot.getElementById('searchfield').value).toBe(
-      'Test place'
-    )
     expect(
       box.renderRoot.getElementById('panel').classList.contains('hidden')
-    ).toBe(false)
-    expect(chips()).toHaveLength(2)
-    expect(chips()[0].textContent).toContain('1800–1900')
-    expect(chips()[1].textContent).toContain('Marriage')
+    ).toBe(true)
   })
 
   it('renders extra person actions beside the usual details link', async () => {

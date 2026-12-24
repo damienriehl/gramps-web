@@ -1,11 +1,16 @@
 import {html, css} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import {repeat} from 'lit/directives/repeat.js'
+import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
-import {mdiFilterVariant} from '@mdi/js'
+import '@material/web/list/list'
+import '@material/web/list/list-item'
+import '@material/web/iconbutton/icon-button.js'
+import {mdiClose, mdiFilterVariant} from '@mdi/js'
 
 import {GrampsjsView} from './GrampsjsView.js'
 import '../components/GrampsjsMap.js'
+import '../components/GrampsjsMapFamilyFilter.js'
 import '../components/GrampsjsMapPersonLinesLayer.js'
 import '../components/GrampsjsMapPlacesLayer.js'
 import {
@@ -33,8 +38,10 @@ import {personProfileName} from '../personName.js'
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import {
   queryNominatim,
+  getMapGroup,
   getMapLayerSettings,
   getMapViewport,
+  saveMapGroup,
   saveMapLayerSettings,
   saveMapViewport,
 } from '../api.js'
@@ -45,12 +52,30 @@ import {
 } from '../wikidata.ts'
 import {WikidataBuildingsController} from '../wikidataBuildingsController.ts'
 import {countEventTypes, filterPlaces, yearRange} from '../mapFilters.js'
-import {personEventsUrl} from '../personEventFilters.js'
+import {
+  FAMILIES_URL,
+  GROUP_ALL,
+  GROUP_MINE,
+  GROUP_PERSON,
+  GROUP_SIDE,
+  PEOPLE_URL,
+  SCOPE_ANCESTORS,
+  SCOPE_BOTH,
+  SCOPE_DESCENDANTS,
+  SCOPES,
+  buildFamilyLinks,
+  countMembersWithEvent,
+  eventsByMember,
+  findEveryone,
+  findRelatives,
+  findSideTags,
+  findTagged,
+} from '../mapRelatives.js'
 import {PlaceVectorsController} from '../placeVectorsController.ts'
 
 const EMPTY_ARRAY = []
 const EMPTY_HANDLES = new Set()
-const PERSON_FILTER_LABELS = {ancestors: 'Ancestors'}
+const EVERYONE = {kind: GROUP_ALL}
 
 const DEFAULT_CENTER = [20, 0]
 const DEFAULT_ZOOM = 2
@@ -64,6 +89,83 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
           display: block;
           margin: 0;
           border-top: 1px solid var(--grampsjs-divider-strong-color);
+        }
+
+        /* The row of choices takes the height it needs, the map the rest. */
+        .page {
+          display: flex;
+          flex-direction: column;
+          height: calc(var(--grampsjs-content-height) - 37px);
+        }
+
+        .stage {
+          position: relative;
+          flex: 1;
+          min-height: 0;
+          --grampsjs-map-searchbox-top: 16px;
+        }
+
+        grampsjs-map {
+          display: block;
+          height: 100%;
+        }
+
+        .empty {
+          position: absolute;
+          left: 50%;
+          top: 50%;
+          transform: translate(-50%, -50%);
+          z-index: 2;
+          box-sizing: border-box;
+          width: min(360px, calc(100% - 48px));
+          padding: 20px 24px;
+          border-radius: 18px;
+          background: var(--md-sys-color-surface-container-high);
+          color: var(--md-sys-color-on-surface);
+          box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+          font-size: 15px;
+          line-height: 1.45;
+        }
+
+        .empty h2 {
+          margin: 0 0 4px;
+          font-family: var(--grampsjs-body-font-family);
+          font-size: 18px;
+          font-weight: 600;
+        }
+
+        .empty p {
+          margin: 0 0 16px;
+        }
+
+        .empty .actions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+
+        .place-list .head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+        }
+
+        .place-list h2 {
+          margin: 0;
+          font-family: var(--grampsjs-body-font-family);
+          font-size: 18px;
+          font-weight: 600;
+        }
+
+        .place-list md-list {
+          margin: 0 -16px;
+          --md-list-container-color: transparent;
+        }
+
+        @media (max-width: 512px) {
+          .stage {
+            --grampsjs-map-searchbox-top: 10px;
+          }
         }
 
         .wikidata-hint {
@@ -96,6 +198,13 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       _searchFilter: {type: String},
       _selection: {type: Object},
       _personFilter: {attribute: false},
+      _group: {attribute: false},
+      _links: {attribute: false},
+      _linksFailed: {type: Boolean},
+      _sideTags: {attribute: false},
+      _groupPersonName: {type: String},
+      _pickingPerson: {type: Boolean},
+      _shownCount: {attribute: false},
       _eventHandlesByPlace: {attribute: false},
       _personRouteEvents: {attribute: false},
       _hoveredPlace: {type: String},
@@ -134,13 +243,29 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     // {type: 'place', handle, name}
     // {type: 'person', person, data, familyEvents}, with details filled in
     // once the person and their family events have loaded
+    // {type: 'list', handles, name}, where null handles list every shown place
     // {type: 'wikidata', qid, label, lat, long}, where lat and long are null
     //   for a building that is not loaded
     this._selection = null
+    // A selected person, whose own events replace the group while it lasts.
     this._personFilter = null
+    // Whose places the user chose to see; null for the default. See _group.
+    this._group = getMapGroup()
+    // The people and families of the tree with their links; null until loaded.
+    this._links = null
+    this._linksFailed = false
+    // The tags that mark the sides of the family.
+    this._sideTags = []
+    this._groupPersonName = ''
+    this._pickingPerson = false
+    this._groupCache = new Map()
+    this._shownCount = null
     this._eventHandlesByPlace = new Map()
     this._personRouteEvents = EMPTY_ARRAY
-    this._fitPersonFilterPending = false
+    // Whether to zoom to the shown places once they are known. A return to the
+    // map keeps the last view if it still shows any of them.
+    this._fitPending = true
+    this._keepViewport = getMapViewport() !== null
     // A place the person panel points at while a person is selected.
     this._hoveredPlace = ''
     // Intentionally non-reactive: only read on filter-change events, never
@@ -252,8 +377,9 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._selection = selection
     this._hoveredPlace = ''
     this._placeVectors.cancel()
-    this._fitPersonFilterPending = false
-    if (selection?.type !== 'person' && this._personFilter?.mode === 'self') {
+    this._pickingPerson = false
+    this._fitPending = false
+    if (selection?.type !== 'person' && this._personFilter) {
       this._clearPersonFilter()
     }
   }
@@ -267,14 +393,60 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     return this._timeFilter || this._mapStyle === 'ohm'
   }
 
-  get _personFilterLabel() {
-    const filter = this._personFilter
-    const label = PERSON_FILTER_LABELS[filter?.mode]
-    if (!label) return ''
-    const name =
-      personProfileName(filter.person.profile, {unnamed: ''}) ||
-      filter.person.gramps_id
-    return `${this._(label)} · ${name}`
+  // The group in effect: the user's choice while it still applies, otherwise
+  // their own family or, without a link to a person, everyone. Undefined until
+  // that is known.
+  get _activeGroup() {
+    if (this._linksFailed) return EVERYONE
+    const {linkedPerson} = this.appState
+    const group = this._group
+    if (group?.kind === GROUP_ALL) return EVERYONE
+    if (linkedPerson === undefined || !this._links) return undefined
+    const scope = SCOPES.includes(group?.scope) ? group.scope : SCOPE_BOTH
+    if (group?.kind === GROUP_SIDE) {
+      if (this._sideTags.some(tag => tag.handle === group.tag)) return group
+    }
+    if (group?.kind === GROUP_PERSON) {
+      if (this._links.people.has(group.person)) return {...group, scope}
+    }
+    if (this._links.people.has(linkedPerson?.handle)) {
+      return {kind: GROUP_MINE, person: linkedPerson.handle, scope}
+    }
+    return EVERYONE
+  }
+
+  // The members of a group with their events, and the handles of those events.
+  _groupMembers(group) {
+    if (!this._links) return null
+    const key = JSON.stringify([
+      group.kind,
+      group.tag,
+      group.person,
+      group.scope,
+    ])
+    if (!this._groupCache.has(key)) {
+      const links = this._links
+      let members
+      if (group.kind === GROUP_ALL) members = findEveryone(links)
+      else if (group.kind === GROUP_SIDE) members = findTagged(links, group.tag)
+      else members = findRelatives(links, group.person, group.scope)
+      const events = eventsByMember(links, members)
+      this._groupCache.set(key, {
+        events,
+        eventHandles: new Set([...events.values()].flat()),
+      })
+    }
+    return this._groupCache.get(key)
+  }
+
+  // The events that places need to be shown: null for any place, undefined
+  // while loading.
+  get _shownEventHandles() {
+    if (this._personFilter) return this._personFilter.eventHandles ?? undefined
+    const group = this._activeGroup
+    if (!group) return undefined
+    if (group.kind === GROUP_ALL) return null
+    return this._groupMembers(group).eventHandles
   }
 
   get _highlightedHandles() {
@@ -308,62 +480,68 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     const center = this._getMapCenter()
     const saved = getMapViewport()
     const zoom = saved ? saved.zoom : DEFAULT_ZOOM
-    return html`
-      <grampsjs-map
-        .appState="${this.appState}"
-        layerSwitcher
-        locateControl
-        width="100%"
-        height="calc(var(--grampsjs-content-height) - 37px)"
-        latitude="${center[0]}"
-        longitude="${center[1]}"
-        year="${this._year}"
-        mapid="map-mapview"
-        mapStyle="${this._mapStyle}"
-        .overlays="${this._getOverlaysForLayerSwitcher()}"
-        @map:layerchange="${this._handleLayerChange}"
-        @map:load="${this._handleMapLoad}"
-        @map:moveend="${this._handleMoveEnd}"
-        @map:overlay-toggle="${this._handleOverlayToggle}"
-        @map:overlay-opacity="${this._handleOverlayOpacity}"
-        @map:marker-clicked="${this._handleMapMarkerClicked}"
-        @map:wikidata-clicked="${this._handleWikidataClicked}"
-        id="map"
-        zoom="${zoom}"
-        >${this._renderLayers()} ${this._renderVectorLayers()}
-        ${this._renderWikidataLayer()}
-        <grampsjs-map-person-lines-layer
-          .events="${this._personRouteEvents}"
-          .places="${this._personFilter?.mode === 'self'
-            ? this._filteredPlaces
-            : EMPTY_ARRAY}"
-        ></grampsjs-map-person-lines-layer>
-        <grampsjs-map-places-layer
-          .places="${this._placesForMap}"
-          .highlightedHandles="${this._highlightedHandles}"
-        ></grampsjs-map-places-layer
-      ></grampsjs-map>
-      ${this._wikidataVisible && this._zoom < WIKIDATA_MIN_ZOOM
-        ? html`<div class="wikidata-hint">
-            ${this._('Zoom in to see Wikidata buildings')}
-          </div>`
-        : ''}
-      <grampsjs-map-searchbox
-        @mapsearch:input="${this._handleSearchInput}"
-        @mapsearch:clear="${this._handleSearchClear}"
-        @mapsearch:selected="${this._handleSearchSelected}"
-        @mapsearch:filter-change="${this._handleSearchFilterChange}"
-        @map:filter-change="${this._handleFilterChange}"
-        .appState="${this.appState}"
-        year="${this._year}"
-        yearSpan="${this._yearSpan}"
-        ?timeFilter="${this._timeFilter}"
-        .eventTypes="${this._availableEventTypes}"
-        .selectedEventTypes="${this._eventTypes}"
-        .personFilterLabel="${this._personFilterLabel}"
-        value="${this._valueSearch}"
-        >${this._renderPlaceDetails()}</grampsjs-map-searchbox
-      >
+    return html`<div class="page">
+        ${this._renderFamilyFilter()}
+        <div class="stage">
+          <grampsjs-map
+            .appState="${this.appState}"
+            layerSwitcher
+            locateControl
+            width="100%"
+            height="100%"
+            latitude="${center[0]}"
+            longitude="${center[1]}"
+            year="${this._year}"
+            mapid="map-mapview"
+            mapStyle="${this._mapStyle}"
+            .overlays="${this._getOverlaysForLayerSwitcher()}"
+            @map:layerchange="${this._handleLayerChange}"
+            @map:load="${this._handleMapLoad}"
+            @map:moveend="${this._handleMoveEnd}"
+            @map:overlay-toggle="${this._handleOverlayToggle}"
+            @map:overlay-opacity="${this._handleOverlayOpacity}"
+            @map:marker-clicked="${this._handleMapMarkerClicked}"
+            @map:cluster-clicked="${this._handleMapClusterClicked}"
+            @map:wikidata-clicked="${this._handleWikidataClicked}"
+            id="map"
+            zoom="${zoom}"
+            >${this._renderLayers()} ${this._renderVectorLayers()}
+            ${this._renderWikidataLayer()}
+            <grampsjs-map-person-lines-layer
+              .events="${this._personRouteEvents}"
+              .places="${this._personFilter
+                ? this._filteredPlaces
+                : EMPTY_ARRAY}"
+            ></grampsjs-map-person-lines-layer>
+            <grampsjs-map-places-layer
+              .places="${this._placesForMap}"
+              .highlightedHandles="${this._highlightedHandles}"
+            ></grampsjs-map-places-layer
+          ></grampsjs-map>
+          ${this._wikidataVisible && this._zoom < WIKIDATA_MIN_ZOOM
+            ? html`<div class="wikidata-hint">
+                ${this._('Zoom in to see Wikidata buildings')}
+              </div>`
+            : ''}
+          <grampsjs-map-searchbox
+            @mapsearch:input="${this._handleSearchInput}"
+            @mapsearch:clear="${this._handleSearchClear}"
+            @mapsearch:selected="${this._handleSearchSelected}"
+            @mapsearch:filter-change="${this._handleSearchFilterChange}"
+            @map:filter-change="${this._handleFilterChange}"
+            .appState="${this.appState}"
+            year="${this._year}"
+            yearSpan="${this._yearSpan}"
+            ?timeFilter="${this._timeFilter}"
+            .eventTypes="${this._availableEventTypes}"
+            .selectedEventTypes="${this._eventTypes}"
+            ?pickingPerson="${this._pickingPerson}"
+            value="${this._valueSearch}"
+            >${this._renderPlaceDetails()}</grampsjs-map-searchbox
+          >
+          ${this._renderEmpty()}
+        </div>
+      </div>
       <grampsjs-map-time-slider
         min="${this._minYear}"
         value="${this._year}"
@@ -372,12 +550,233 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         ?disabled="${!this._timeSliderEnabled}"
         @timeslider:change="${this._handleTimeSliderChange}"
         .appState="${this.appState}"
-      ></grampsjs-map-time-slider>
+      ></grampsjs-map-time-slider> `
+  }
+
+  _renderFamilyFilter() {
+    const group = this._personFilter ? null : this._activeGroup
+    return html`
+      <grampsjs-map-family-filter
+        .appState="${this.appState}"
+        .group="${group ?? null}"
+        .sides="${this._sideTags}"
+        ?linked="${Boolean(
+          this._links?.people.has(this.appState.linkedPerson?.handle)
+        )}"
+        ?available="${this._links !== null}"
+        ?picking="${this._pickingPerson}"
+        personName="${this._groupPersonName}"
+        count="${this._countLabel}"
+        description="${this._groupDescription}"
+        ?canList="${this._shownCount?.places > 0}"
+        @map:group-change="${this._handleGroupChange}"
+        @map:pick-person="${this._handlePickPerson}"
+        @map:list-places="${this._handleListPlaces}"
+      ></grampsjs-map-family-filter>
+    `
+  }
+
+  get _countLabel() {
+    if (!this._shownCount) return ''
+    const {places, people} = this._shownCount
+    const placesLabel =
+      places === 1 ? this._('1 place') : this._('%s places', places)
+    if (people === null) return `${placesLabel}.`
+    const peopleLabel =
+      people === 1 ? this._('1 person') : this._('%s people', people)
+    return `${placesLabel}, ${peopleLabel}.`
+  }
+
+  // Says in plain words whose places are shown.
+  get _groupDescription() {
+    if (this._personFilter) {
+      return this._(
+        'Only the events of %s.',
+        personProfileName(this._personFilter.person.profile) ||
+          this._personFilter.person.gramps_id
+      )
+    }
+    const group = this._activeGroup
+    if (this._linksFailed) {
+      return this._('Family links could not be loaded, so all places show.')
+    }
+    if (!group || !this._shownCount) return this._('Loading...')
+    if (group.kind === GROUP_ALL) return this._('Every place in the tree.')
+    if (group.kind === GROUP_SIDE) {
+      const {name} = this._sideTags.find(tag => tag.handle === group.tag)
+      return this._('Everyone marked “%s” in the tree.', name)
+    }
+    if (group.kind === GROUP_MINE) {
+      return {
+        [SCOPE_BOTH]: this._(
+          'Your ancestors and descendants, plus spouses. No siblings, aunts, uncles, or cousins.'
+        ),
+        [SCOPE_ANCESTORS]: this._('You and your ancestors.'),
+        [SCOPE_DESCENDANTS]: this._('You and your descendants, plus spouses.'),
+      }[group.scope]
+    }
+    const name = this._groupPersonName
+    if (!name) return ''
+    return {
+      [SCOPE_BOTH]: this._(
+        'Ancestors and descendants of %s, plus spouses. No siblings, aunts, uncles, or cousins.',
+        name
+      ),
+      [SCOPE_ANCESTORS]: this._('%s and all ancestors.', name),
+      [SCOPE_DESCENDANTS]: this._(
+        '%s and all descendants, plus spouses.',
+        name
+      ),
+    }[group.scope]
+  }
+
+  get _hasEventFilters() {
+    return this._timeFilter || this._eventTypes.length > 0
+  }
+
+  // Explains an empty map and offers the ways out.
+  _renderEmpty() {
+    if (this._shownCount?.places !== 0 || this._selection) return ''
+    if (this._dataPlaces.length === 0) return ''
+    const everyone =
+      !this._personFilter && this._activeGroup?.kind === GROUP_ALL
+    return html`
+      <div class="empty" role="alert">
+        <h2>${this._('No places to show')}</h2>
+        <p>
+          ${this._hasEventFilters
+            ? this._('No events match your choice of family, years, and types.')
+            : this._(
+                'None of the events of these people has a place on the map yet.'
+              )}
+        </p>
+        <div class="actions">
+          ${everyone
+            ? ''
+            : html`<md-filled-button @click="${() => this._setGroup(EVERYONE)}"
+                >${this._('Show everyone')}</md-filled-button
+              >`}
+          ${this._hasEventFilters
+            ? html`<md-outlined-button
+                @click="${() =>
+                  this._handleFilterChange({
+                    detail: {timeFilter: false, eventTypes: []},
+                  })}"
+                >${this._('Clear years and types')}</md-outlined-button
+              >`
+            : ''}
+        </div>
+      </div>
+    `
+  }
+
+  _handleGroupChange({detail: {kind, tag, person, scope}}) {
+    this._setGroup({kind, tag, person, scope})
+  }
+
+  _setGroup(group) {
+    if (group.kind !== GROUP_PERSON) this._groupPersonName = ''
+    this._group = group
+    saveMapGroup(group)
+    this._pickingPerson = false
+    // A person's own places would hide the chosen ones.
+    if (this._personFilter) this._clearSearchBox()
+    this._fitPending = true
+    this._keepViewport = false
+    this._applyPlaceFilter()
+  }
+
+  _setPersonGroup(person, scope) {
+    this._groupPersonName =
+      personProfileName(person.profile, {unnamed: ''}) || person.gramps_id
+    this._setGroup({kind: GROUP_PERSON, person: person.handle, scope})
+  }
+
+  // The saved choice holds no name, so look it up.
+  async _fetchGroupPersonName() {
+    if (this._group?.kind !== GROUP_PERSON) return
+    const {person} = this._group
+    const result = await this.appState.apiGet(
+      `/api/people/${person}?profile=self&keys=handle,gramps_id,profile`
+    )
+    if (this._group?.person !== person || !result.data?.gramps_id) return
+    this._groupPersonName =
+      personProfileName(result.data.profile, {unnamed: ''}) ||
+      result.data.gramps_id
+  }
+
+  _handlePickPerson() {
+    if (this._pickingPerson) {
+      this._clearSearchBox()
+      return
+    }
+    this._clearSearchBox()
+    this._searchFilter = TYPE_PERSON
+    this._pickingPerson = true
+    this._searchbox?.updateComplete?.then(() => this._searchbox.enterField())
+  }
+
+  _handleListPlaces() {
+    this._showPlaceList(null, this._('Places'))
+  }
+
+  _handleMapClusterClicked({detail: {handles}}) {
+    this._showPlaceList(handles, this._('%s places here', handles.length))
+  }
+
+  // Lists places that the map cannot tell apart, or all that it shows.
+  _showPlaceList(handles, name) {
+    this._placeVectors.cancel()
+    this._hoveredPlace = ''
+    if (!this._personFilter) this._valueSearch = ''
+    // A selected person stays the filter, so not _select.
+    this._selection = {type: 'list', handles, name}
+    this._searchbox?.showDetails()
+  }
+
+  _renderPlaceList({handles, name}) {
+    const listed = handles && new Set(handles)
+    const places = this._filteredPlaces
+      .filter(
+        place => this._hasCoords(place) && (!listed || listed.has(place.handle))
+      )
+      .sort((a, b) =>
+        (a.profile.name ?? '').localeCompare(b.profile.name ?? '', undefined, {
+          numeric: true,
+        })
+      )
+    return html`
+      <div class="place-list">
+        <div class="head">
+          <h2>${name}</h2>
+          <md-icon-button
+            aria-label="${this._('Close')}"
+            @click="${() => {
+              this._selection = null
+            }}"
+          >
+            <grampsjs-icon path="${mdiClose}"></grampsjs-icon>
+          </md-icon-button>
+        </div>
+        <md-list>
+          ${places.map(
+            place => html`<md-list-item
+              type="button"
+              @click="${() =>
+                this._handlePlaceSelected(place, {flyTo: !listed})}"
+              >${place.profile.name || this._('Place')}</md-list-item
+            >`
+          )}
+        </md-list>
+      </div>
     `
   }
 
   _renderPlaceDetails() {
     const selection = this._selection
+    if (selection?.type === 'list') {
+      return this._renderPlaceList(selection)
+    }
     if (selection?.type === 'person') {
       return this._renderPersonBox(selection)
     }
@@ -421,18 +820,23 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         .appState="${this.appState}"
       >
         ${data && (person.gramps_id || data.gramps_id)
-          ? html`<md-outlined-button
-              slot="actions"
-              @click="${this._handleShowAncestors}"
-            >
-              <grampsjs-icon
-                slot="icon"
-                path="${mdiFilterVariant}"
-                color="currentColor"
-                aria-hidden="true"
-              ></grampsjs-icon>
-              ${this._('Ancestors')}
-            </md-outlined-button>`
+          ? [
+              [SCOPE_ANCESTORS, 'Ancestors'],
+              [SCOPE_DESCENDANTS, 'Descendants'],
+            ].map(
+              ([scope, label]) => html`<md-outlined-button
+                slot="actions"
+                @click="${() => this._handleShowRelatives(scope)}"
+              >
+                <grampsjs-icon
+                  slot="icon"
+                  path="${mdiFilterVariant}"
+                  color="currentColor"
+                  aria-hidden="true"
+                ></grampsjs-icon>
+                ${this._(label)}
+              </md-outlined-button>`
+            )
           : ''}
       </grampsjs-person-box>
     `
@@ -451,16 +855,10 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     })
   }
 
-  _handleFilterChange({
-    detail: {timeFilter, yearSpan, eventTypes, clearPersonFilter},
-  }) {
+  _handleFilterChange({detail: {timeFilter, yearSpan, eventTypes}}) {
     if (timeFilter !== undefined) this._timeFilter = timeFilter
     if (yearSpan !== undefined) this._yearSpan = yearSpan
     if (eventTypes !== undefined) this._eventTypes = eventTypes
-    if (clearPersonFilter) {
-      this._personFilter = null
-      this._fitPersonFilterPending = false
-    }
     this._applyPlaceFilter()
   }
 
@@ -473,6 +871,14 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._applyPendingPlace()
       this._applyPendingPerson()
       this._searchbox?.focus()
+    }
+    // The signed-in user's own person arrives after the view has started.
+    if (
+      changed.has('appState') &&
+      changed.get('appState')?.linkedPerson !== this.appState.linkedPerson
+    ) {
+      if (!this._group && !this._selection) this._fitPending = true
+      this._applyPlaceFilter()
     }
     const prevLang = changed.get('appState')?.i18n?.lang
     if (
@@ -539,6 +945,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._searchFilter = DEFAULT_SEARCH_FILTER
     this._pendingPlace = null
     this._pendingPerson = null
+    this._pickingPerson = false
     this._clearPersonFilter()
     this._select(null)
   }
@@ -549,6 +956,12 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   _handleSearchSelected(event) {
     const {object, object_type: objectType} = event.detail
+    if (this._pickingPerson) {
+      const {scope} = this._activeGroup ?? {}
+      this._clearSearchBox()
+      this._setPersonGroup(object, scope ?? SCOPE_BOTH)
+      return
+    }
     if (objectType === TYPE_PERSON) {
       this._handlePersonSelected(object)
     } else if (objectType === TYPE_EXTERNAL) {
@@ -574,60 +987,43 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._valueSearch = personProfileName(person.profile, {unnamed: ''})
     this._select({type: 'person', person, data: null})
     this._searchbox?.showDetails()
-    this._loadPersonFilter(person, 'self', {fit: true})
+    this._loadPersonFilter(person, {fit: true})
   }
 
-  _handleShowAncestors() {
+  _handleShowRelatives(scope) {
     const selection = this._personSelection
     if (!selection?.data) return
     const {person, data} = selection
-    const grampsId = person.gramps_id ?? data.gramps_id
-    if (!grampsId) return
-    this._select(null)
-    this._loadPersonFilter(
-      {...person, gramps_id: grampsId, profile: person.profile ?? data.profile},
-      'ancestors',
-      {fit: true}
+    this._setPersonGroup(
+      {
+        handle: person.handle,
+        gramps_id: person.gramps_id ?? data.gramps_id,
+        profile: person.profile ?? data.profile,
+      },
+      scope
     )
   }
 
   _clearPersonFilter() {
     if (!this._personFilter) return
     this._personFilter = null
-    this._fitPersonFilterPending = false
+    this._fitPending = false
     this._applyPlaceFilter()
   }
 
-  async _loadPersonFilter(person, mode, {fit = false} = {}) {
+  async _loadPersonFilter(person, {fit = false} = {}) {
     // Each selection or refresh owns its request. A pending filter has no matches.
-    const filter = {person, mode, eventHandles: null}
+    const filter = {person, eventHandles: null}
     this._personFilter = filter
-    this._fitPersonFilterPending = fit
+    if (fit) {
+      this._fitPending = true
+      this._keepViewport = false
+    }
     this._applyPlaceFilter()
-    const eventHandles =
-      mode === 'self'
-        ? await this._loadPersonDetails(filter)
-        : await this._loadRelatedPersonEvents(filter)
+    const eventHandles = await this._loadPersonDetails(filter)
     if (this._personFilter !== filter) return
     this._personFilter = {...filter, eventHandles}
     this._applyPlaceFilter()
-  }
-
-  async _loadRelatedPersonEvents(filter) {
-    const result = await this.appState.apiGet(
-      personEventsUrl(filter.person, filter.mode)
-    )
-    if (this._personFilter !== filter) return EMPTY_HANDLES
-    if (Array.isArray(result.data)) {
-      return new Set(result.data.flatMap(personAndFamilyEventHandles))
-    }
-    if ('error' in result) {
-      fireEvent(this, 'grampsjs:error', {
-        message: result.error,
-        detail: result.errorDetail,
-      })
-    }
-    return EMPTY_HANDLES
   }
 
   async _loadPersonDetails(filter) {
@@ -669,19 +1065,22 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     return 'data' in result ? result.data : []
   }
 
-  _fitPersonFilter() {
+  _fitShownPlaces() {
     if (
-      !this._fitPersonFilterPending ||
-      !this._personFilter?.eventHandles ||
+      !this._fitPending ||
+      this._shownEventHandles === undefined ||
       this._placesRequest ||
       this._eventsRequest ||
       !this._mapEl?._map
     ) {
       return
     }
-    this._fitPersonFilterPending = false
     const places = this._filteredPlaces.filter(place => this._hasCoords(place))
+    // An empty map stays where it is until other filters bring places back.
     if (places.length === 0) return
+    if (this._keepViewport && !this._viewport) return
+    this._fitPending = false
+    if (this._keepViewport && this._showsAny(places)) return
     if (places.length === 1) {
       this.flyTo(
         parseFloat(places[0].profile.lat),
@@ -691,10 +1090,33 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
     const lats = places.map(p => parseFloat(p.profile.lat))
     const lngs = places.map(p => parseFloat(p.profile.long))
-    this._mapEl?.fitBounds([
-      [Math.min(...lngs), Math.min(...lats)],
-      [Math.max(...lngs), Math.max(...lats)],
-    ])
+    this._mapEl?.fitBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      {padding: this._fitPadding}
+    )
+  }
+
+  // Keeps pins clear of the search box at the top, and of the open details,
+  // which cover the left of a wide map.
+  get _fitPadding() {
+    const wide = (this._mapEl?.clientWidth ?? 0) > 1000
+    return {
+      top: 90,
+      right: 60,
+      bottom: 50,
+      left: wide && this._selection ? 430 : 40,
+    }
+  }
+
+  _showsAny(places) {
+    const {west, south, east, north} = this._viewport
+    return places.some(({profile: {lat, long}}) => {
+      const [y, x] = [parseFloat(lat), parseFloat(long)]
+      return y > south && y < north && x > west && x < east
+    })
   }
 
   _handleSearchFilterChange(event) {
@@ -970,7 +1392,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._zoom = e.detail.zoom
     // The saved layer settings can have the building layer switched on.
     this._updateWikidataBuildings({immediate: true})
-    this._fitPersonFilter()
+    this._fitShownPlaces()
   }
 
   _handleMoveEnd(e) {
@@ -995,38 +1417,89 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   _applyPlaceFilter() {
+    const shown = this._shownEventHandles
     const {places, eventHandlesByPlace} = filterPlaces(
       this._dataPlaces,
       this._eventsByPlace,
       {
         years: yearRange(this._year, this._yearSpan, this._timeFilter),
         eventTypes: this._eventTypes,
-        eventHandles: this._personFilter
-          ? this._personFilter.eventHandles ?? EMPTY_HANDLES
-          : null,
+        // Nothing shows while it is unknown whose places to show.
+        eventHandles: shown === undefined ? EMPTY_HANDLES : shown,
       }
     )
     this._filteredPlaces = places
     this._eventHandlesByPlace = eventHandlesByPlace
-    this._personRouteEvents =
-      this._personFilter?.mode === 'self'
-        ? [...eventHandlesByPlace].flatMap(([place, handles]) =>
-            this._eventsByPlace
-              .get(place)
-              .filter(event => handles.has(event.handle))
-          )
-        : EMPTY_ARRAY
-    this._fitPersonFilter()
+    this._personRouteEvents = this._personFilter
+      ? [...eventHandlesByPlace].flatMap(([place, handles]) =>
+          this._eventsByPlace
+            .get(place)
+            .filter(event => handles.has(event.handle))
+        )
+      : EMPTY_ARRAY
+    this._shownCount =
+      shown === undefined || this._placesRequest || this._eventsRequest
+        ? null
+        : this._countShown()
+    this._fitShownPlaces()
+  }
+
+  // The places on the map, and the people with an event at one of them. The
+  // people are null while a single person is selected or without family links.
+  _countShown() {
+    const places = this._filteredPlaces.filter(place => this._hasCoords(place))
+    const members = !this._personFilter && this._groupMembers(this._activeGroup)
+    if (!members) return {places: places.length, people: null}
+    const shownEvents = new Set()
+    places.forEach(({handle}) => {
+      const matching = this._eventHandlesByPlace.get(handle)
+      if (matching) matching.forEach(event => shownEvents.add(event))
+      else {
+        this._eventsByPlace
+          .get(handle)
+          ?.forEach(event => shownEvents.add(event.handle))
+      }
+    })
+    return {
+      places: places.length,
+      people: countMembersWithEvent(members.events, shownEvents),
+    }
   }
 
   firstUpdated() {
     this._fetchPlaces()
+    this._fetchFamilyLinks()
     this._fetchDataLayers()
     this._fetchEvents()
+    this._fetchGroupPersonName()
+  }
+
+  async _fetchFamilyLinks() {
+    const request = {}
+    this._linksRequest = request
+    const [people, families, tags] = await Promise.all(
+      [PEOPLE_URL, FAMILIES_URL, '/api/tags/'].map(url =>
+        this.appState.apiGet(url)
+      )
+    )
+    if (request !== this._linksRequest) return
+    this._linksFailed = ![people, families].every(({data}) =>
+      Array.isArray(data)
+    )
+    this._groupCache.clear()
+    this._links = this._linksFailed
+      ? null
+      : buildFamilyLinks(people.data, families.data)
+    this._sideTags =
+      this._links && Array.isArray(tags.data)
+        ? findSideTags(tags.data, this._links)
+        : []
+    this._applyPlaceFilter()
   }
 
   _fetchDataAll() {
     this._fetchPlaces()
+    this._fetchFamilyLinks()
     this._fetchDataLayers()
     this._fetchEvents()
     if (this._selection?.type === 'place') {
@@ -1115,10 +1588,6 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       this.error = false
       this._dataPlaces = data.data
       this._applyPlaceFilter()
-      if (!this._personFilter && !this._selection && !getMapViewport()) {
-        const center = this._getMapCenter()
-        this._mapEl?.jumpTo(center[0], center[1], 6)
-      }
     } else if ('error' in data) {
       this.error = true
       this._errorMessage = data.error
@@ -1219,8 +1688,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   handleUpdateStaleData() {
     this._fetchDataAll()
     if (this._personFilter) {
-      const {person, mode} = this._personFilter
-      this._loadPersonFilter(person, mode, {fit: this._fitPersonFilterPending})
+      this._loadPersonFilter(this._personFilter.person)
     }
   }
 }

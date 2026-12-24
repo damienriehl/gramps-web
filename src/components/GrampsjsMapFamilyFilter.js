@@ -1,0 +1,456 @@
+import {html, css, LitElement} from 'lit'
+import {classMap} from 'lit/directives/class-map.js'
+import {
+  mdiAccountSearch,
+  mdiChevronLeft,
+  mdiChevronRight,
+  mdiFormatListBulleted,
+} from '@mdi/js'
+
+import './GrampsjsIcon.js'
+import {sharedStyles} from '../SharedStyles.js'
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {fireEvent} from '../util.js'
+import {
+  GROUP_ALL,
+  GROUP_MINE,
+  GROUP_PERSON,
+  GROUP_SIDE,
+  SCOPE_ANCESTORS,
+  SCOPE_BOTH,
+  SCOPE_DESCENDANTS,
+} from '../mapRelatives.js'
+
+const SCOPE_LABELS = [
+  [SCOPE_BOTH, 'Both'],
+  [SCOPE_ANCESTORS, 'Ancestors'],
+  [SCOPE_DESCENDANTS, 'Descendants'],
+]
+
+// The row above the map that chooses whose places it shows. Reports a choice
+// with map:group-change, and asks for a search with map:pick-person and for the
+// list of the shown places with map:list-places.
+class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
+  static get styles() {
+    return [
+      sharedStyles,
+      css`
+        :host {
+          display: block;
+          padding: 8px 20px 6px;
+          background: var(--md-sys-color-surface);
+          border-bottom: 1px solid var(--md-sys-color-outline-variant);
+        }
+
+        .controls {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px 20px;
+        }
+
+        .scroller {
+          position: relative;
+          min-width: 0;
+          max-width: calc(100% + 6px);
+          /* room for the focus ring, which the scrolling row would cut */
+          margin: -3px;
+        }
+
+        .groups {
+          display: flex;
+          gap: 8px;
+          overflow-x: auto;
+          scrollbar-width: none;
+          padding: 3px;
+        }
+
+        .groups::-webkit-scrollbar {
+          display: none;
+        }
+
+        button {
+          font-family: inherit;
+          font-size: 14px;
+          font-weight: 500;
+          line-height: 1.2;
+          cursor: pointer;
+          color: var(--md-sys-color-on-surface);
+          background: transparent;
+        }
+
+        button:focus-visible {
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: 1px;
+        }
+
+        .group {
+          flex: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          min-height: 44px;
+          max-width: 260px;
+          padding: 0 16px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 9999px;
+        }
+
+        .group span {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+
+        .group:hover,
+        .scope:hover {
+          background: var(--md-sys-color-surface-container-high);
+        }
+
+        .group.selected,
+        .scope.selected {
+          background: var(--md-sys-color-primary);
+          color: var(--md-sys-color-on-primary);
+          border-color: var(--md-sys-color-primary);
+        }
+
+        .group.picking {
+          box-shadow: 0 0 0 2px var(--md-sys-color-primary);
+        }
+
+        button:disabled {
+          opacity: 0.5;
+          cursor: default;
+        }
+
+        .scopes {
+          display: inline-flex;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 9999px;
+          overflow: hidden;
+        }
+
+        .scope {
+          min-height: 44px;
+          padding: 0 16px;
+          border: none;
+        }
+
+        .scope + .scope {
+          border-left: 1px solid var(--md-sys-color-outline);
+        }
+
+        .scope:focus-visible {
+          outline-offset: -4px;
+          outline-color: currentColor;
+        }
+
+        .more {
+          position: absolute;
+          top: 0;
+          bottom: 0;
+          width: 48px;
+          display: flex;
+          align-items: center;
+          border: none;
+          padding: 0;
+        }
+
+        .more.end {
+          right: 0;
+          justify-content: flex-end;
+          background: linear-gradient(
+            to right,
+            transparent,
+            var(--md-sys-color-surface) 45%
+          );
+        }
+
+        .more.start {
+          left: 0;
+          background: linear-gradient(
+            to left,
+            transparent,
+            var(--md-sys-color-surface) 45%
+          );
+        }
+
+        .status {
+          display: flex;
+          align-items: center;
+          gap: 4px 12px;
+          min-height: 44px;
+          font-size: 13px;
+          line-height: 1.35;
+          color: var(--md-sys-color-on-surface-variant);
+        }
+
+        .status p {
+          margin: 0;
+        }
+
+        .status strong {
+          font-weight: 600;
+          color: var(--md-sys-color-on-surface);
+        }
+
+        .list {
+          flex: none;
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          min-height: 44px;
+          padding: 0 8px;
+          border: none;
+          border-radius: 8px;
+          font-size: 13px;
+          color: var(--md-sys-color-primary);
+        }
+
+        @media (max-width: 599px) {
+          :host {
+            padding: 8px 12px 2px;
+          }
+
+          .controls {
+            gap: 8px;
+          }
+
+          .scopes {
+            display: flex;
+            flex: 1 1 100%;
+          }
+
+          .scope {
+            flex: 1 1 auto;
+            padding: 0 8px;
+          }
+
+          .status {
+            justify-content: space-between;
+            margin-top: 4px;
+          }
+        }
+      `,
+    ]
+  }
+
+  static get properties() {
+    return {
+      // {kind, tag, scope} of the choice, or null while none applies
+      group: {attribute: false},
+      sides: {attribute: false},
+      // whether the user is linked to a person in the tree
+      linked: {type: Boolean},
+      // the name of the chosen person
+      personName: {type: String},
+      picking: {type: Boolean},
+      // whether choices other than everyone can be used
+      available: {type: Boolean},
+      count: {type: String},
+      description: {type: String},
+      canList: {type: Boolean},
+      _moreStart: {state: true},
+      _moreEnd: {state: true},
+    }
+  }
+
+  constructor() {
+    super()
+    this.group = null
+    this.sides = []
+    this.linked = false
+    this.personName = ''
+    this.picking = false
+    this.available = false
+    this.count = ''
+    this.description = ''
+    this.canList = false
+    this._moreStart = false
+    this._moreEnd = false
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    this._resizeObserver = new ResizeObserver(() => this._updateMore())
+    this._resizeObserver.observe(this)
+  }
+
+  disconnectedCallback() {
+    this._resizeObserver?.disconnect()
+    super.disconnectedCallback()
+  }
+
+  render() {
+    return html`
+      <div class="controls">
+        <div class="scroller">
+          <div
+            class="groups"
+            role="group"
+            aria-label="${this._('Whose places to show')}"
+            @scroll="${this._updateMore}"
+          >
+            ${this.linked
+              ? this._renderGroup(this._('My family'), {kind: GROUP_MINE})
+              : ''}
+            ${this.sides.map(({handle, name}) =>
+              this._renderGroup(name, {kind: GROUP_SIDE, tag: handle})
+            )}
+            ${this._renderGroup(this._('Everyone'), {kind: GROUP_ALL})}
+            ${this._renderPersonButton()}
+          </div>
+          ${this._moreStart ? this._renderMore('start', mdiChevronLeft) : ''}
+          ${this._moreEnd ? this._renderMore('end', mdiChevronRight) : ''}
+        </div>
+        ${this._renderScopes()}
+      </div>
+      <div class="status">
+        <p role="status">
+          ${this.count ? html`<strong>${this.count}</strong>` : ''}
+          ${this.description}
+        </p>
+        ${this.canList
+          ? html`<button
+              class="list"
+              @click="${() => fireEvent(this, 'map:list-places')}"
+            >
+              <grampsjs-icon
+                path="${mdiFormatListBulleted}"
+                color="currentColor"
+                height="18"
+                width="18"
+              ></grampsjs-icon>
+              ${this._('List')}
+            </button>`
+          : ''}
+      </div>
+    `
+  }
+
+  _renderGroup(label, group) {
+    const selected =
+      this.group?.kind === group.kind && this.group?.tag === group.tag
+    return html`
+      <button
+        class="${classMap({group: true, selected})}"
+        aria-pressed="${selected}"
+        ?disabled="${!this.available && group.kind !== GROUP_ALL}"
+        @click="${() => fireEvent(this, 'map:group-change', group)}"
+      >
+        <span>${label}</span>
+      </button>
+    `
+  }
+
+  // Shows the chosen person; another click chooses someone else.
+  _renderPersonButton() {
+    const selected = this.group?.kind === GROUP_PERSON
+    return html`
+      <button
+        class="${classMap({group: true, selected, picking: this.picking})}"
+        aria-pressed="${selected}"
+        title="${this._('Choose a person')}"
+        ?disabled="${!this.available}"
+        @click="${() => fireEvent(this, 'map:pick-person')}"
+      >
+        <grampsjs-icon
+          path="${mdiAccountSearch}"
+          color="currentColor"
+          height="20"
+          width="20"
+          aria-hidden="true"
+        ></grampsjs-icon>
+        <span
+          >${selected && this.personName
+            ? this.personName
+            : this._('Choose a person')}</span
+        >
+      </button>
+    `
+  }
+
+  _renderScopes() {
+    if (![GROUP_MINE, GROUP_PERSON].includes(this.group?.kind)) return ''
+    return html`
+      <div
+        class="scopes"
+        role="group"
+        aria-label="${this._('Which relatives to show')}"
+      >
+        ${SCOPE_LABELS.map(([scope, label]) => {
+          const selected = this.group.scope === scope
+          return html`<button
+            class="${classMap({scope: true, selected})}"
+            aria-pressed="${selected}"
+            @click="${() =>
+              fireEvent(this, 'map:group-change', {...this.group, scope})}"
+          >
+            ${this._(label)}
+          </button>`
+        })}
+      </div>
+    `
+  }
+
+  // Keyboard users reach every choice with Tab, which scrolls the row.
+  _renderMore(side, path) {
+    return html`
+      <button
+        class="more ${side}"
+        tabindex="-1"
+        aria-hidden="true"
+        @click="${() => this._scroll(side === 'end' ? 1 : -1)}"
+      >
+        <grampsjs-icon path="${path}" color="currentColor"></grampsjs-icon>
+      </button>
+    `
+  }
+
+  get _row() {
+    return this.renderRoot.querySelector('.groups')
+  }
+
+  _scroll(direction) {
+    const row = this._row
+    row.scrollBy({
+      left: direction * row.clientWidth * 0.7,
+      behavior: 'smooth',
+    })
+  }
+
+  _updateMore() {
+    const row = this._row
+    if (!row) return
+    this._moreStart = row.scrollLeft > 8
+    this._moreEnd = row.scrollLeft + row.clientWidth < row.scrollWidth - 8
+  }
+
+  updated(changed) {
+    if (
+      ['sides', 'linked', 'group', 'personName', 'appState'].some(key =>
+        changed.has(key)
+      )
+    ) {
+      this._showSelected()
+      this._updateMore()
+    }
+  }
+
+  // Scrolls only the row, so the page stays where it is.
+  _showSelected() {
+    const row = this._row
+    const button = row.querySelector('.group.selected')
+    if (!button) return
+    const start = button.offsetLeft - row.offsetLeft
+    const end = start + button.offsetWidth
+    if (start < row.scrollLeft || end > row.scrollLeft + row.clientWidth) {
+      row.scrollLeft = start - (row.clientWidth - button.offsetWidth) / 2
+    }
+  }
+}
+
+window.customElements.define(
+  'grampsjs-map-family-filter',
+  GrampsjsMapFamilyFilter
+)
