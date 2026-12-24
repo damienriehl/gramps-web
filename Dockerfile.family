@@ -24,6 +24,7 @@
 # family.16 also carries the corrected first visit; it needs companion rc3.9.
 # family.17 also carries introductions for relatives who are not in the tree; it needs companion rc3.10.
 # family.18 also carries lighter person pages and an eight-character password minimum; it needs companion rc3.11.
+# family.19 also carries family-link sign-up and Guest access limits; it needs companion rc3.12.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -72,7 +73,7 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.18
+ARG FAMILY_VERSION=26.12.0-family.19
 ARG API_PATCH_REV=1dc360b
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
