@@ -498,3 +498,56 @@ it('explains an item whose one agreement came before one was enough', async () =
     'A relative agreed earlier. One more Agree puts it in the tree.'
   )
 })
+
+describe('a name correction', () => {
+  it('names what changes and offers a married name instead', async () => {
+    const {root, type, send, posts} = await openForm(
+      'correction',
+      person({
+        profile: {
+          name_given: 'Aster',
+          name_surname: 'Finch',
+          name: 'Finch, Aster',
+          families: [couple],
+        },
+      })
+    )
+    expect(root.textContent).toContain(
+      'You are changing this name: Aster Finch.'
+    )
+    await type('surname', 'Fincher')
+    expect(root.querySelector('#married')).toBeNull()
+    await type('surname', 'testerman')
+    expect(root.querySelector('#married').textContent).toContain(
+      'Add it as a married name, so the birth name stays.'
+    )
+    root.querySelector('#as-married').click()
+    await new Promise(resolve => setTimeout(resolve))
+    expect(root.querySelector('[name=surname]').value).toBe('testerman')
+    expect(root.querySelector('[name=firstName]')).toBeNull()
+    await type('source', 'The wedding invitation')
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(1))
+    expect(posts.at(-1)[1]).toMatchObject({
+      kind: 'correction',
+      field: 'married_name',
+      value: {surname: 'testerman'},
+    })
+  })
+
+  it('keeps what was typed when the kind of change changes', async () => {
+    const {form, root, type} = await openForm('birth')
+    await type('given', 'Pia')
+    await type('surname', 'Holm')
+    await type('date', '2019')
+    root.querySelector('[data-kind=marriage]').click()
+    await form.updateComplete
+    expect(root.querySelector('[name=date]').value).toBe('2019')
+    root.querySelector('[data-choice="spouse-mode"][data-value="new"]')?.click()
+    await form.updateComplete
+    root.querySelector('[data-kind=correction]').click()
+    await form.updateComplete
+    expect(root.querySelector('[name=firstName]').value).toBe('Pia')
+    expect(root.querySelector('[name=surname]').value).toBe('Holm')
+  })
+})

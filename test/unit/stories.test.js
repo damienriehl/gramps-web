@@ -16,6 +16,8 @@ const translate = (text, ...args) =>
 const story = (handle, place, type = 'Story') => ({handle, place, type})
 
 afterEach(() => {
+  localStorage.removeItem('grampsjs_map_group')
+  localStorage.removeItem('grampsjs_map_viewport')
   document.body.replaceChildren()
   vi.unstubAllGlobals()
 })
@@ -165,9 +167,9 @@ it('counts several stories at one spot and reaches each of them', async () => {
   await view.updateComplete
   expect(
     [...view.renderRoot.querySelectorAll('.place-list md-list-item')].map(
-      item => item.textContent.trim()
+      item => item.textContent.replace(/\s+/g, ' ').trim()
     )
-  ).toEqual(['Farm', 'Mill'])
+  ).toEqual(['Farm 3 stories', 'Mill 1 story'])
 })
 
 it('describes everyone before the family links have come', async () => {
@@ -177,6 +179,37 @@ it('describes everyone before the family links have come', async () => {
   view._applyPlaceFilter()
   await view.updateComplete
   expect(view._groupDescription).toContain('Every place in the tree.')
+})
+
+it('widens an untouched family choice to everyone, and back', async () => {
+  const view = await openMap()
+  const kind = () => view._activeGroup.kind
+  expect(kind()).toBe('mine')
+  view._handleStoriesToggle()
+  await view.updateComplete
+  expect(kind()).toBe('all')
+  expect(pins(view._storiesForMap)).toEqual(['farm', 'wreck'])
+  view._handleStoriesToggle()
+  expect(kind()).toBe('mine')
+  // a choice made meanwhile is the reader's own
+  view._handleStoriesToggle()
+  view._setGroup({kind: 'mine', person: 'me', scope: 'ancestors'})
+  expect(pins(view._storiesForMap)).toEqual(['farm'])
+  view._handleStoriesToggle()
+  view._handleStoriesToggle()
+  expect(view._activeGroup.scope).toBe('ancestors')
+})
+
+it('lists a family whose only place is that of a story', async () => {
+  const view = await openMap([story('sod', 'farm')])
+  await view.updateComplete
+  const filter = view.renderRoot.querySelector('grampsjs-map-family-filter')
+  await filter.updateComplete
+  filter.renderRoot.querySelector('.list').click()
+  await view.updateComplete
+  expect(view.renderRoot.querySelector('.place-list').textContent).toContain(
+    'Farm'
+  )
 })
 
 it('has no button without stories', async () => {

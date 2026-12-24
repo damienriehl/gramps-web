@@ -196,6 +196,16 @@ export function canExport(appState) {
   return appState?.dbInfo?.server?.export ?? !!appState?.permissions?.canEdit
 }
 
+// Pages that only the people who look after the tree may see. A report is an
+// export under another name.
+export function isAdminPage(appState, page) {
+  if (['export', 'reports', 'report'].includes(page))
+    return !canExport(appState)
+  return (
+    ['revisions', 'revision'].includes(page) && !appState?.permissions?.canEdit
+  )
+}
+
 // Pages listed under "Lists" in the main menu
 export const LISTS_PAGES = [
   'people',

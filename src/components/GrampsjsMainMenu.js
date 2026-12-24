@@ -319,7 +319,7 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
       return ['home', 'tree', 'bookmarks'].includes(id)
     }
     if (id === 'my-suggestions') return !!this.appState.auth
-    if (id === 'export') return canExport(this.appState)
+    if (id === 'export' || id === 'reports') return canExport(this.appState)
     if (id === 'chat') return this.canUseChat
     if (id === 'dna' && this.appState.frontendConfig?.hideDNALink) return false
     if (Object.hasOwn(CONTENT, id)) {

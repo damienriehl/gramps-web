@@ -1109,8 +1109,17 @@
   "Request to join": "Request to join",
   "Thanks, %s!": "Thanks, %s!",
   "While you wait": "While you wait",
-  "A family member": "A family member",
   "Thanks for signing up!": "Thanks for signing up!",
-  "%s will confirm you, usually the same day. We'll email you as soon as you're in. Then you can see the whole family, living and past.": "%s will confirm you, usually the same day. We'll email you as soon as you're in. Then you can see the whole family, living and past.",
-  "We check that everyone here is family. If we already know your email, you're in right away. Otherwise a family member confirms you first.": "We check that everyone here is family. If we already know your email, you're in right away. Otherwise a family member confirms you first."
+  "We'll confirm you, usually the same day. We'll email you as soon as you're in.": "We'll confirm you, usually the same day. We'll email you as soon as you're in.",
+  "We check that everyone here is family. If we already know your email, you're in right away. Otherwise we'll confirm you first.": "We check that everyone here is family. If we already know your email, you're in right away. Otherwise we'll confirm you first.",
+  "Only admins can see this page": "Only admins can see this page",
+  "1 story": "1 story",
+  "%s stories": "%s stories",
+  "Married name": "Married name",
+  "Married surname": "Married surname",
+  "This adds a married name for %s. The birth name stays.": "This adds a married name for %s. The birth name stays.",
+  "You are changing this name: %s.": "You are changing this name: %s.",
+  "Is this a married name? Add it as a married name, so the birth name stays.": "Is this a married name? Add it as a married name, so the birth name stays.",
+  "Add as a married name": "Add as a married name",
+  "Enter the married surname.": "Enter the married surname."
 }

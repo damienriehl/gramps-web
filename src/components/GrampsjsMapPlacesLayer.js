@@ -404,7 +404,8 @@ class GrampsjsMapPlacesLayer extends LitElement {
           'text-allow-overlap': true,
           'text-ignore-placement': true,
         },
-        paint: {'text-color': '#ffffff'},
+        // dark on the light star of the dark theme
+        paint: {'text-color': cssColor('--md-sys-color-on-primary', '#ffffff')},
       },
     ]
   }

@@ -248,6 +248,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._dataEvents = []
     this._eventsByPlace = new Map()
     this._stories = false
+    // whether the Stories choice alone changed the family choice to everyone
+    this._widened = false
     // Story events are apart from the others, which they would crowd.
     this._storiesByPlace = new Map()
     this._storyPlaces = []
@@ -634,7 +636,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         personName="${this._groupPersonName}"
         count="${this._countLabel}"
         description="${this._groupDescription}"
-        ?canList="${this._shownCount?.places > 0}"
+        ?canList="${this._shownCount?.places > 0 ||
+        this._shownStoryPlaces.length > 0}"
         ?hasStories="${this._storiesByPlace.size > 0}"
         ?stories="${this._stories}"
         @map:stories-toggle="${this._handleStoriesToggle}"
@@ -645,9 +648,19 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     `
   }
 
-  // Takes the map to the stories if none of them is in view.
+  // Stories means all of them, so a reader who never chose whose places to see
+  // now sees everyone's. A branch that they did choose stays. Without the
+  // stories, the earlier view comes back.
   _handleStoriesToggle() {
     this._stories = !this._stories
+    if (this._stories && !this._group && !this._personFilter) {
+      this._widened = this._activeGroup?.kind !== GROUP_ALL
+      if (this._widened) this._group = EVERYONE
+    } else if (!this._stories && this._widened) {
+      this._widened = false
+      this._group = null
+    }
+    this._applyPlaceFilter()
     const stories = this._shownStoryPlaces
     if (!this._stories || !stories.length) return
     if (this._viewport && this._showsAny(stories)) return
@@ -778,6 +791,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   _setGroup(group) {
     if (group.kind !== GROUP_PERSON) this._groupPersonName = ''
     this._group = group
+    // from now on, it is the reader's own choice
+    this._widened = false
     saveMapGroup(group)
     this._pickingPerson = false
     // A person's own places would hide the chosen ones.
@@ -843,6 +858,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   _renderPlaceList({handles, name}) {
     const listed = handles && new Set(handles)
+    const stories = this._shownStories
     const all = new Set([...this._filteredPlaces, ...this._shownStoryPlaces])
     const places = [...all]
       .filter(
@@ -872,7 +888,17 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
               type="button"
               @click="${() =>
                 this._handlePlaceSelected(place, {flyTo: !listed})}"
-              >${place.profile.name || this._('Place')}</md-list-item
+              >${place.profile.name || this._('Place')}
+              ${stories.has(place.handle)
+                ? html`<span slot="supporting-text"
+                    >${this._(
+                      stories.get(place.handle).size === 1
+                        ? '1 story'
+                        : '%s stories',
+                      stories.get(place.handle).size
+                    )}</span
+                  >`
+                : ''}</md-list-item
             >`
           )}
         </md-list>

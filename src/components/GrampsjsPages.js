@@ -8,6 +8,7 @@ import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {getViews} from '../plugins/registry.js'
 
+import {isAdminPage} from '../routing.js'
 import '../views/GrampsjsViewPeople.js'
 import '../views/GrampsjsViewFamilies.js'
 import '../views/GrampsjsViewPlaces.js'
@@ -335,16 +336,32 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
             ></grampsjs-view-import>
           `
         : ''}
-      <grampsjs-view-export
+      <p
+        id="admin-only"
         class="page"
-        ?active=${this.appState.path.page === 'export'}
-        .appState="${this.appState}"
-      ></grampsjs-view-export>
-      <grampsjs-view-reports
-        class="page"
-        ?active=${this.appState.path.page === 'reports'}
-        .appState="${this.appState}"
-      ></grampsjs-view-reports>
+        ?active=${isAdminPage(this.appState, this.appState.path.page)}
+      >
+        ${this.appState.i18n.strings['Only admins can see this page'] ??
+        'Only admins can see this page'}
+      </p>
+      ${isAdminPage(this.appState, 'export')
+        ? ''
+        : html`
+            <grampsjs-view-export
+              class="page"
+              ?active=${this.appState.path.page === 'export'}
+              .appState="${this.appState}"
+            ></grampsjs-view-export>
+          `}
+      ${isAdminPage(this.appState, 'reports')
+        ? ''
+        : html`
+            <grampsjs-view-reports
+              class="page"
+              ?active=${this.appState.path.page === 'reports'}
+              .appState="${this.appState}"
+            ></grampsjs-view-reports>
+          `}
       <grampsjs-view-search
         class="page"
         ?active=${this.appState.path.page === 'search'}
@@ -406,13 +423,17 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
         this.appState.path.pageId === 'info'}
         .appState="${this.appState}"
       ></grampsjs-view-sysinfo>
-      <grampsjs-view-report
-        class="page"
-        ?active=${this.appState.path.page === 'report'}
-        .appState="${this.appState}"
-        reportId="${this.appState.path.pageId}"
-      ></grampsjs-view-report>
-      ${this.appState.permissions.canViewPrivate
+      ${isAdminPage(this.appState, 'report')
+        ? ''
+        : html`
+            <grampsjs-view-report
+              class="page"
+              ?active=${this.appState.path.page === 'report'}
+              .appState="${this.appState}"
+              reportId="${this.appState.path.pageId}"
+            ></grampsjs-view-report>
+          `}
+      ${!isAdminPage(this.appState, 'revisions')
         ? html`
             <grampsjs-view-revisions
               class="page"
@@ -421,12 +442,16 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
             ></grampsjs-view-revisions>
           `
         : ''}
-      <grampsjs-view-revision
-        class="page"
-        transactionId="${this.appState.path.pageId}"
-        ?active=${this.appState.path.page === 'revision'}
-        .appState="${this.appState}"
-      ></grampsjs-view-revision>
+      ${isAdminPage(this.appState, 'revision')
+        ? ''
+        : html`
+            <grampsjs-view-revision
+              class="page"
+              transactionId="${this.appState.path.pageId}"
+              ?active=${this.appState.path.page === 'revision'}
+              .appState="${this.appState}"
+            ></grampsjs-view-revision>
+          `}
 
       <grampsjs-view-new-person
         class="page"

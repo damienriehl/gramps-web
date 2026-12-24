@@ -453,7 +453,7 @@ it.each(['another account', 'navigation'])(
 )
 
 const recognized =
-  "We check that everyone here is family. If we already know your email, you're in right away. Otherwise a family member confirms you first."
+  "We check that everyone here is family. If we already know your email, you're in right away. Otherwise we'll confirm you first."
 
 it.each([true, false])(
   'explains the review step when approval_required is %s',
@@ -495,7 +495,7 @@ it('shows the wait for an admin without attempting to sign in', async () => {
   getForm(view).requestSubmit()
   await shown(view, 'Your email is confirmed.')
   expect(view.renderRoot.textContent).toContain(
-    "A family member will confirm you, usually the same day. We'll email you as soon as you're in."
+    "We'll confirm you, usually the same day. We'll email you as soon as you're in."
   )
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
@@ -528,7 +528,6 @@ it('thanks a waiting person by name and tells two stories as plain text', async 
         username: 'join-synthetic',
         status: 'pending',
         name: 'Aster Finch',
-        confirmed_by: 'Reed, Wren, or Lark',
         stories,
       })
     )
@@ -542,9 +541,7 @@ it('thanks a waiting person by name and tells two stories as plain text', async 
   getForm(view).requestSubmit()
   await shown(view, 'Thanks, Aster!')
   const root = view.renderRoot
-  expect(root.textContent).toContain(
-    'Reed, Wren, or Lark will confirm you, usually the same day.'
-  )
+  expect(root.textContent).toContain("We'll confirm you, usually the same day.")
   expect(root.querySelector('#stories h2').textContent).toBe('While you wait')
   const told = [...root.querySelectorAll('article')]
   expect(told).toHaveLength(2)
@@ -673,7 +670,7 @@ it.each([
   recognized,
   'How do you fit into the family?',
   "For example: your parents' or grandparents' names. Only the family admins can read it.",
-  "%s will confirm you, usually the same day. We'll email you as soon as you're in. Then you can see the whole family, living and past.",
+  "We'll confirm you, usually the same day. We'll email you as soon as you're in.",
   "Select the person's own record.",
 ])('has a translatable string for %s', copy => {
   expect(english[copy]).toBe(copy)

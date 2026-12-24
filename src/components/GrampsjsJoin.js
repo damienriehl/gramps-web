@@ -352,9 +352,9 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  // The names and stories come from the server's private settings, as text.
+  // The stories come from the server's private settings, as text.
   _renderPending() {
-    const {name, confirmed_by: confirmer, stories} = this._welcome ?? {}
+    const {name, stories} = this._welcome ?? {}
     const known = Array.isArray(stories) ? stories.slice(0, 2) : []
     return html`
       <h1 tabindex="-1">
@@ -362,7 +362,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           ? this._('Thanks, %s!', firstName(name))
           : this._('Your email is confirmed.')}
       </h1>
-      <p>${waitingMessage(this._.bind(this), confirmer)}</p>
+      <p>${this._(waitingMessage)}</p>
       ${known.length
         ? html`<section id="stories" aria-labelledby="stories-title">
             <h2 id="stories-title">${this._('While you wait')}</h2>
@@ -442,7 +442,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       ${this._approval
         ? html`<p>
             ${this._(
-              "We check that everyone here is family. If we already know your email, you're in right away. Otherwise a family member confirms you first."
+              "We check that everyone here is family. If we already know your email, you're in right away. Otherwise we'll confirm you first."
             )}
           </p>`
         : html`<p>

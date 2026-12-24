@@ -59,6 +59,9 @@ const outcomes = {
 
 const factLabels = {birth: 'Birth', death: 'Death', marriage: 'Marriage'}
 
+// Fields of two forms that hold the same thing
+const sameField = {firstName: 'given'}
+
 class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
@@ -80,10 +83,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       _actionSuccess: {state: true},
       _otherRole: {state: true},
       _otherSurname: {state: true},
-      _childSurname: {state: true},
       _date: {state: true},
       _dateChecked: {state: true},
       _dateAsWritten: {state: true},
+      _typed: {state: true},
       _outcome: {state: true},
     }
   }
@@ -215,12 +218,13 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _resetFields() {
+    // what the relative typed, by field, so another kind of change keeps it
+    this._typed = {}
     this._place = null
     this._spouse = null
     this._family = null
     this._otherRole = undefined
     this._otherSurname = ''
-    this._childSurname = null
     this._clearDate()
   }
 
@@ -580,7 +584,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         : ''}
       ${this._renderNames('given', 'surname', {
         lead: 'Child',
-        value: this._childSurname ?? this._fatherSurname,
+        value: this._fatherSurname,
       })}
       <label class="adopted">
         <md-checkbox name="adopted" ?disabled=${this._busy}></md-checkbox>
@@ -614,7 +618,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderCorrection() {
-    const targets = [['name', 'Name']]
+    const targets = [
+      ['name', 'Name'],
+      ['married_name', 'Married name'],
+    ]
     for (const [fact, label] of Object.entries(factLabels)) {
       if (
         fact === 'marriage'
@@ -663,12 +670,59 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     if (this._target.endsWith('.place')) {
       return this._renderPicker('place', 'Add a place', this._place)
     }
+    const name = personProfileName(this.person.profile)
+    if (this._target === 'married_name') {
+      return html`
+        <p class="hint">
+          ${this._(
+            'This adds a married name for %s. The birth name stays.',
+            name
+          )}
+        </p>
+        ${this._textField('surname', 'Married surname', true)}
+      `
+    }
     return html`
+      <p class="hint">${this._('You are changing this name: %s.', name)}</p>
       <div class="names">
         ${this._textField('firstName', 'Given name(s)')}
         ${this._textField('surname', 'Surname')}
       </div>
+      <p class="hint">
+        ${this._(
+          'Use the surname from birth. For a woman, use her birth surname.'
+        )}
+      </p>
+      ${this._isSpouseSurname(this._typed.surname)
+        ? html`<div class="reading refused" id="married" role="status">
+            ${this._(
+              'Is this a married name? Add it as a married name, so the birth name stays.'
+            )}
+            <md-filter-chip
+              id="as-married"
+              label=${this._('Add as a married name')}
+              ?disabled=${this._busy}
+              @click=${event => {
+                event.preventDefault()
+                this._target = 'married_name'
+                this._draftChanged()
+              }}
+            ></md-filter-chip>
+          </div>`
+        : ''}
     `
+  }
+
+  _isSpouseSurname(typed) {
+    const plain = name => (name ?? '').trim().toLowerCase()
+    const surname = plain(typed)
+    return (
+      surname !== '' &&
+      surname !== plain(this.person.profile?.name_surname) &&
+      this._families.some(
+        family => plain(this._partner(family)?.name_surname) === surname
+      )
+    )
   }
 
   _renderDate(required) {
@@ -722,7 +776,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return html`<md-outlined-text-field
       name=${name}
       label=${this._(label)}
-      .value=${value ?? ''}
+      .value=${this._typed[sameField[name] ?? name] ?? value ?? ''}
       supporting-text=${hint ? this._(hint) : ''}
       ?required=${required}
       ?error=${this._invalid === `[name="${name}"]`}
@@ -877,16 +931,17 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   _changeKind(kind) {
     this._kind = kind
     this._draftChanged()
-    this._resetFields()
+    this._spouse = null
+    this._family = null
+    this._otherRole = undefined
   }
 
   _onInput(event) {
     const {name, value} = event.target
+    if (name) this._typed = {...this._typed, [sameField[name] ?? name]: value}
     if (name === 'date') {
       this._date = value
       this._dateAsWritten = false
-    } else if (this._kind === 'birth' && name === 'surname') {
-      this._childSurname = value
     } else if (name === 'otherSurname') {
       this._otherSurname = value
     }
@@ -972,6 +1027,11 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           ...(first && {first_name: first}),
           ...(surname && {surname}),
         }
+      } else if (body.field === 'married_name') {
+        const surname = read('surname')
+        if (!surname)
+          return missing('[name="surname"]', 'Enter the married surname.')
+        body.value = {surname}
       } else if (body.field.endsWith('.date')) {
         if (!date) return missing('[name="date"]', 'Enter a date.')
         body.value = date
