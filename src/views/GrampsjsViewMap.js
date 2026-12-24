@@ -193,6 +193,13 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
           white-space: nowrap;
           pointer-events: none;
         }
+
+        /* Above the credits, which take two lines on a phone */
+        @media (max-width: 599px) {
+          .wikidata-hint {
+            bottom: 64px;
+          }
+        }
       `,
     ]
   }
