@@ -13,6 +13,9 @@ import {SYMBOL_SETS, SYMBOL_SET_DEFAULT} from '../symbols.js'
 // shown in several cards
 let imagePatternCount = 0
 
+// "Feb 11, 1990" as "Feb 1990"
+const withoutDay = date => date.replace(/ \d{1,2}, (?=\d)/g, ' ')
+
 // Shortens `s` to fit `length` pixels, estimating the character width
 function clipString(s, length) {
   if (!s) {
@@ -91,11 +94,13 @@ export function appendPersonCard(
     {
       show: p => p?.birth?.date,
       text: p => `${birthSymbol} ${shortDate(p.birth.date)}`,
+      brief: p => `${birthSymbol} ${withoutDay(shortDate(p.birth.date))}`,
       weight: 350,
     },
     {
       show: p => p?.death?.date,
       text: p => `${deathSymbol} ${shortDate(p.death.date)}`,
+      brief: p => `${deathSymbol} ${withoutDay(shortDate(p.death.date))}`,
       weight: 350,
     },
   ]
@@ -109,7 +114,14 @@ export function appendPersonCard(
       .attr('font-weight', line.weight)
       .attr('fill', palette.text)
       .attr('paint-order', 'stroke')
-      .text(d => clipString(line.text(profile(d)), boxWidth - textPadding(d)))
+      .text(d => {
+        const room = boxWidth - textPadding(d)
+        const words = line.text(profile(d))
+        // The year says more than the day, so the day goes first.
+        return clipString(words, room) === words || !line.brief
+          ? clipString(words, room)
+          : clipString(line.brief(profile(d)), room)
+      })
   })
 
   nodes

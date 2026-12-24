@@ -255,3 +255,22 @@ describe('clearPersonCardInteraction', () => {
     expect(selected).toEqual([])
   })
 })
+
+it('drops the day of a date before its year on a narrow card', () => {
+  document.documentElement.lang = 'en'
+  const card = image => {
+    const nodes = create('svg')
+      .selectAll('g')
+      .data([{birth: {date: '1990-02-11'}, death: {date: '2012-11-06'}}])
+      .join('g')
+    appendPersonCard(nodes, {
+      profile: d => d,
+      imageUrl: () => image,
+      boxWidth: 190,
+    })
+    return nodes.node().textContent
+  }
+  expect(card('')).toContain('Feb 11, 1990')
+  expect(card('https://example.org/doe.jpg')).toContain('Feb 1990')
+  expect(card('https://example.org/doe.jpg')).toContain('Nov 2012')
+})
