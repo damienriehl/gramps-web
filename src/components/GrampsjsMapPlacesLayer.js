@@ -7,12 +7,16 @@ const HIGHLIGHT_SOURCE_ID = 'places-highlighted'
 const POINT_LAYER_ID = 'places-layer'
 const CLUSTER_LAYER_ID = 'places-cluster-layer'
 const HIGHLIGHT_LAYER_ID = 'places-highlighted-layer'
+const STORY_SOURCE_ID = 'stories'
+const STORY_LAYER_ID = 'stories-layer'
+const STORY_IMAGE_ID = 'story-star'
 
 // The layers that draw the tree's places and react to a click.
 export const PLACE_LAYER_IDS = [
   POINT_LAYER_ID,
   CLUSTER_LAYER_ID,
   HIGHLIGHT_LAYER_ID,
+  STORY_LAYER_ID,
 ]
 
 // Places closer than this many pixels share one circle with their number.
@@ -37,10 +41,39 @@ export function styleFont(layers) {
   )
 }
 
+const cssColor = (name, fallback) =>
+  getComputedStyle(document.documentElement).getPropertyValue(name).trim() ||
+  fallback
+
+// A white-rimmed star in the accent color, drawn for sharp screens
+function drawStar(size = 72) {
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const context = canvas.getContext('2d')
+  context.translate(size / 2, size / 2 + size * 0.03)
+  context.beginPath()
+  for (let i = 0; i < 10; i += 1) {
+    const radius = size * (i % 2 ? 0.2 : 0.43)
+    const angle = (i * Math.PI) / 5 - Math.PI / 2
+    context.lineTo(radius * Math.cos(angle), radius * Math.sin(angle))
+  }
+  context.closePath()
+  context.lineJoin = 'round'
+  context.lineWidth = size * 0.12
+  context.strokeStyle = '#ffffff'
+  context.stroke()
+  context.fillStyle = cssColor('--md-sys-color-primary', '#1d4ed8')
+  context.fill()
+  return context.getImageData(0, 0, size, size)
+}
+
 class GrampsjsMapPlacesLayer extends LitElement {
   static get properties() {
     return {
       places: {type: Array},
+      // places with a story, or null while the map shows none
+      stories: {type: Array},
       highlightedHandles: {type: Array},
     }
   }
@@ -48,6 +81,7 @@ class GrampsjsMapPlacesLayer extends LitElement {
   constructor() {
     super()
     this.places = []
+    this.stories = null
     this.highlightedHandles = []
     this._map = null
     this._handlersAdded = false
@@ -74,6 +108,12 @@ class GrampsjsMapPlacesLayer extends LitElement {
     layers.forEach(layer => map.addLayer(layer))
     if (!this._handlersAdded) {
       this._handlersAdded = true
+      // Another map style forgets the star.
+      map.on('styleimagemissing', ({id}) => {
+        if (id === STORY_IMAGE_ID && !map.hasImage(id)) {
+          map.addImage(id, drawStar(), {pixelRatio: 2})
+        }
+      })
       this._addHandlers(map)
     }
   }
@@ -85,7 +125,26 @@ class GrampsjsMapPlacesLayer extends LitElement {
       offset: 15,
       className: 'grampsjs-place-tooltip',
     })
+    map.on('click', STORY_LAYER_ID, e => {
+      const handles = [
+        ...new Set((e.features ?? []).map(f => f.properties.handle)),
+      ]
+      if (handles.length === 0) return
+      e.originalEvent.stopPropagation()
+      if (handles.length === 1) {
+        fireEvent(this, 'map:marker-clicked', {handle: handles[0]})
+      } else {
+        fireEvent(this, 'map:cluster-clicked', {handles})
+      }
+    })
+    map.on('mouseenter', STORY_LAYER_ID, () => {
+      map.getCanvas().style.cursor = 'pointer'
+    })
+    map.on('mouseleave', STORY_LAYER_ID, () => {
+      map.getCanvas().style.cursor = ''
+    })
     map.on('click', POINT_LAYER_ID, e => {
+      if (e.originalEvent.cancelBubble) return // a story on top took it
       const handles = [
         ...new Set((e.features ?? []).map(f => f.properties.handle)),
       ]
@@ -98,6 +157,7 @@ class GrampsjsMapPlacesLayer extends LitElement {
       }
     })
     map.on('click', CLUSTER_LAYER_ID, e => {
+      if (e.originalEvent.cancelBubble) return // a story on top took it
       const feature = e.features?.[0]
       if (!feature) return
       e.originalEvent.stopPropagation()
@@ -154,7 +214,9 @@ class GrampsjsMapPlacesLayer extends LitElement {
   }
 
   updated(changed) {
-    if (changed.has('places') || changed.has('highlightedHandles')) {
+    if (
+      ['places', 'stories', 'highlightedHandles'].some(key => changed.has(key))
+    ) {
       this._updateSource()
     }
   }
@@ -168,6 +230,9 @@ class GrampsjsMapPlacesLayer extends LitElement {
       this._map
         .getSource(HIGHLIGHT_SOURCE_ID)
         ?.setData(this._buildGeoJSON(highlighted))
+      this._map
+        .getSource(STORY_SOURCE_ID)
+        ?.setData(this._buildGeoJSON(this.stories ?? []))
       ;[POINT_LAYER_ID, CLUSTER_LAYER_ID].forEach(id => {
         if (this._map.getLayer(id)) {
           this._map.setPaintProperty(id, 'circle-opacity', this._opacity)
@@ -217,11 +282,16 @@ class GrampsjsMapPlacesLayer extends LitElement {
         type: 'geojson',
         data: this._buildGeoJSON(highlighted),
       },
+      [STORY_SOURCE_ID]: {
+        type: 'geojson',
+        data: this._buildGeoJSON(this.stories ?? []),
+      },
     }
   }
 
-  // Other places fade while one is highlighted.
+  // Other places fade while one is highlighted, and below the stories.
   get _opacity() {
+    if (this.stories) return 0.35
     return this.highlightedHandles?.length > 0 ? 0.55 : 0.95
   }
 
@@ -289,6 +359,16 @@ class GrampsjsMapPlacesLayer extends LitElement {
           'circle-color': color,
           'circle-stroke-width': 3,
           'circle-stroke-color': '#ffffff',
+        },
+      },
+      {
+        id: STORY_LAYER_ID,
+        type: 'symbol',
+        source: STORY_SOURCE_ID,
+        layout: {
+          'icon-image': STORY_IMAGE_ID,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
         },
       },
     ]

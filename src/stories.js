@@ -1,0 +1,41 @@
+/*
+Stories are events of the type "Story", or "Shipwreck". The description is the
+title, and the note tells what happened.
+*/
+
+import {displayDate} from './displayDate.js'
+import {plainNoteText} from './legacyHtml.js'
+import {eventTypeKey} from './mapFilters.js'
+import {textWords} from './noteLines.js'
+
+const STORY_TYPES = new Set(['Story', 'Shipwreck'])
+
+// The tag of the few stories that show while the whole world is on the map
+export const HIGHLIGHT_TAG = 'Map highlight'
+// From here on, all of them show.
+export const STORY_ZOOM = 7
+
+export const isStory = event => STORY_TYPES.has(eventTypeKey(event?.type))
+
+// "Story: The kite field at Larkmoor, spring 1923"
+export const storyTitle = ({description, date}, translate) => {
+  const when = displayDate(date ?? '')
+  // the title may name the time already
+  const known = when && (description ?? '').includes(when.match(/\d{4}/)?.[0])
+  const title = [description?.trim(), known ? '' : when]
+    .filter(Boolean)
+    .join(', ')
+  return title ? translate('Story: %s', title) : translate('Story')
+}
+
+export const isHighlight = event =>
+  (event?.extended?.tags ?? []).some(({name}) => name === HIGHLIGHT_TAG)
+
+// The paragraphs of the notes of a story, without what programs left in them
+export const storyParagraphs = notes =>
+  (notes ?? [])
+    .flatMap(note =>
+      textWords(plainNoteText(note?.text?.string ?? '')).split(/\n\s*\n|\r?\n/)
+    )
+    .map(text => text.trim())
+    .filter(Boolean)

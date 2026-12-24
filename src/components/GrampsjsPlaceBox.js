@@ -6,8 +6,10 @@ import '@material/web/button/text-button.js'
 import './GrampsjsEvents.js'
 import './GrampsjsGallery.js'
 import './GrampsjsIcon.js'
+import './GrampsjsMapStory.js'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {sharedStyles} from '../SharedStyles.js'
+import {isStory} from '../stories.js'
 import {mdiMapMarkerOff, mdiMapMarkerQuestionOutline} from '@mdi/js'
 
 // Someone who worked out where a lost village must have been says so in a note
@@ -97,6 +99,8 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
       name: {type: String},
       // the events that match the filters of the map, or null without filters
       eventHandles: {attribute: false},
+      // the stories on the map come first, or null while it shows none
+      storyHandles: {attribute: false},
       _showAll: {state: true},
     }
   }
@@ -106,6 +110,7 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
     this.handle = ''
     this.name = ''
     this.eventHandles = null
+    this.storyHandles = null
     this._showAll = false
   }
 
@@ -130,8 +135,16 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
   renderContent() {
     const place = this._data?.data
     if (!place) return ''
-    const events = place.extended?.backlinks?.event ?? []
-    const profiles = place.profile?.references?.event ?? []
+    const all = place.extended?.backlinks?.event ?? []
+    const stories = all.filter(
+      ({handle}) => this.storyHandles?.has(handle) ?? false
+    )
+    // Without the stories on the map, one is an event like any other here.
+    const kept = all.map(event => !this.storyHandles || !isStory(event))
+    const events = all.filter((_, index) => kept[index])
+    const profiles = (place.profile?.references?.event ?? []).filter(
+      (_, index) => kept[index]
+    )
     const matching = this._placeEvents(events, profiles, true)
     const others = this._placeEvents(events, profiles, false)
     const lat = place.lat
@@ -165,6 +178,13 @@ export class GrampsjsPlaceBox extends GrampsjsConnectedComponent {
             ${this._('Approximate location')}
           </p>`
         : ''}
+      ${stories.map(
+        ({handle, description}) => html`<grampsjs-map-story
+          handle="${handle}"
+          title="${description}"
+          .appState="${this.appState}"
+        ></grampsjs-map-story>`
+      )}
       ${place.media_list?.length
         ? html`
             <h3>${this._('Gallery')}</h3>

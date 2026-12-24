@@ -267,6 +267,14 @@ class GrampsjsFamilyLink extends GrampsjsAppStateMixin(LitElement) {
     focusCompanionMessage(this, this._link ? '#new-link' : 'h2')
   }
 
+  // No question first: it changes nothing, and the server records who asked.
+  async _show() {
+    if (!(await this._send('/show', 'POST'))) return
+    this._link = this._card.link ?? ''
+    this._copied = false
+    focusCompanionMessage(this, '#new-link')
+  }
+
   async _dismiss(flag) {
     if (await this._send(`/flags/${flag.id}/dismiss`, 'POST'))
       focusCompanionMessage(this, 'h2')
@@ -300,6 +308,20 @@ class GrampsjsFamilyLink extends GrampsjsAppStateMixin(LitElement) {
             <h2 tabindex="-1">${this._(headings[card.state])}</h2>
             <p class="muted">${this._stateLine(card)}</p>
             ${this._renderNewLink()}
+            ${card.can_show && !this._link
+              ? html`<div class="actions">
+                    <md-outlined-button
+                      id="show"
+                      aria-describedby="show-hint"
+                      ?disabled=${this._busy}
+                      @click=${this._show}
+                      >${this._('Show the link')}</md-outlined-button
+                    >
+                  </div>
+                  <p class="muted" id="show-hint">
+                    ${this._('We keep a record of who looks at it.')}
+                  </p>`
+              : nothing}
             <dl>
               ${Object.entries(totals).map(
                 ([key, label]) => html`<div>
@@ -356,9 +378,7 @@ class GrampsjsFamilyLink extends GrampsjsAppStateMixin(LitElement) {
     if (!this._link) return nothing
     return html`<div class="new-link">
       <label for="new-link"
-        >${this._(
-          'This is the new link. Copy it now, because it is shown only once.'
-        )}</label
+        >${this._('Anyone with this link can ask to join.')}</label
       >
       <input
         id="new-link"

@@ -120,6 +120,23 @@ it('shows a new link once and copies it', async () => {
   expect(writeText).toHaveBeenCalledWith(link)
 })
 
+it('shows the current link again on request', async () => {
+  const link = 'https://family.test/join#again'
+  const {view, root, fetch} = await open([
+    card({can_show: true}),
+    card({can_show: true, link}),
+  ])
+  expect(root.querySelector('#new-link')).toBeNull()
+  await press(view, '#show')
+  await vi.waitFor(() =>
+    expect(root.querySelector('#new-link')?.value).toBe(link)
+  )
+  expect(sent(fetch).at(-1)).toBe('POST /companion/api/link-watch/show')
+  // a link that the server never kept cannot be shown
+  const {root: older} = await open([card({can_show: false})])
+  expect(older.querySelector('#show')).toBeNull()
+})
+
 it('suspends one visitor after a question and reloads the queue', async () => {
   const {view, root, fetch} = await open([card({flags: [flag]}), card()])
   const changed = vi.fn()

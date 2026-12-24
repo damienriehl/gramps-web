@@ -212,6 +212,32 @@ class GrampsjsImg extends LitElement {
     })
   }
 
+  // Loads a larger picture and puts it in place of the shown one, without a
+  // change to its size on the screen. The shown one stays if that fails, for
+  // example when a Guest has to take a break.
+  async sharpen(size) {
+    const img = this.renderRoot.querySelector('img')
+    if (!img?.complete || !img.naturalWidth || size <= (img.shownSize ?? 0)) {
+      return
+    }
+    img.shownSize = size
+    const larger = new Image()
+    larger.src = getThumbnailUrl(this.handle, size, this.square, this.checksum)
+    try {
+      await larger.decode()
+    } catch {
+      return
+    }
+    // another picture may be on show by now
+    if (img !== this.renderRoot?.querySelector('img')) return
+    const {offsetWidth, offsetHeight} = img
+    img.style.width = `${offsetWidth}px`
+    img.style.height = `${offsetHeight}px`
+    img.style.objectFit = 'contain'
+    img.removeAttribute('srcset')
+    img.src = larger.src
+  }
+
   _renderImage() {
     return keyed(
       `${this.handle}-${this._imgGeneration}`,

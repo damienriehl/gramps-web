@@ -408,7 +408,7 @@ class GrampsjsViewReview extends GrampsjsView {
           this.appState.permissions.canViewPrivate
             ? html`
                 <md-text-button href="/revisions"
-                  >${this._('Gramps Web revisions')}</md-text-button
+                  >${this._('All changes to the tree')}</md-text-button
                 >
               `
             : ''}

@@ -90,9 +90,10 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
         this._step = 'unavailable'
         return
       }
-      const {person} = await inspectInvitation(token, options)
+      const {person, username} = await inspectInvitation(token, options)
       if (options.signal.aborted || this.token !== token) return
       this._person = person
+      this._account = username
       this._step = 'welcome'
     } catch (error) {
       if (options.signal.aborted || this.token !== token) return
@@ -262,6 +263,16 @@ class GrampsjsInvite extends GrampsjsAppStateMixin(LitElement) {
         @input=${this._checkPassword}
         @keydown=${this._handleFormKeydown}
       >
+        <input
+          class="account-name"
+          type="text"
+          name="username"
+          autocomplete="username"
+          readonly
+          tabindex="-1"
+          aria-hidden="true"
+          .value=${this._account ?? ''}
+        />
         <div class="fields">
           <div class="field">
             <label for="password">${this._('Password')}</label>

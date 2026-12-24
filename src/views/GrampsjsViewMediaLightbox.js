@@ -26,6 +26,11 @@ import {displayDate} from '../displayDate.js'
 // Make sure to synchronize this with the CSS variable --grampsjs-lightbox-toolbar-height in GrampsjsLightbox.js
 const LIGHTBOX_TOOLBAR_HEIGHT = 70
 
+// The larger pictures for reading a scan. A phone may drop a page that holds
+// more than some 16 million pixels, which the first of them stays below.
+const SHARP_SIZES = [4000, 6000]
+const SHARPEN_DELAY = 250
+
 export class GrampsjsViewMediaLightbox extends GrampsjsView {
   static get styles() {
     return [
@@ -357,8 +362,28 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
       this._panX = panX
       this._panY = panY
       this._clampPan()
+      this._sharpenSoon()
     }
     this._applyTransform()
+  }
+
+  // Loads a larger picture once a zoom has come to rest and needs its pixels.
+  _sharpenSoon() {
+    clearTimeout(this._sharpenTimer)
+    this._sharpenTimer = setTimeout(() => {
+      const img = this.shadowRoot?.querySelector('.zoom-wrapper grampsjs-img')
+      if (!img || this._zoom <= 1) return
+      const pixels =
+        Math.max(img.offsetWidth, img.offsetHeight) *
+        this._zoom *
+        window.devicePixelRatio
+      const small = window.innerWidth <= 1200 || window.innerHeight <= 600
+      const loaded = this._imageSize() * Math.ceil(window.devicePixelRatio)
+      if (pixels <= Math.min(loaded, 2400)) return
+      const size =
+        small || pixels <= SHARP_SIZES[0] ? SHARP_SIZES[0] : SHARP_SIZES[1]
+      if (size > loaded) img.sharpen(size)
+    }, SHARPEN_DELAY)
   }
 
   _clampZoom(zoom) {
@@ -594,6 +619,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
 
   disconnectedCallback() {
     super.disconnectedCallback()
+    clearTimeout(this._sharpenTimer)
     window.removeEventListener('db:changed', this._handleDbChanged)
   }
 }

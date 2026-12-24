@@ -195,6 +195,17 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           cursor: pointer;
         }
 
+        /* A phone on its side has no room above the cards, so the person goes
+           beside the chart switcher. */
+        @media (max-height: 500px) {
+          #selected-person {
+            top: -58px;
+            left: auto;
+            right: 0;
+            max-width: 32vw;
+          }
+        }
+
         #selected-person:hover {
           background-color: var(--md-sys-color-surface-container);
         }

@@ -1,3 +1,4 @@
+import {isStory, storyTitle} from '../stories.js'
 import {html, css} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 
@@ -124,6 +125,12 @@ export class GrampsjsEvents extends GrampsjsEditableList {
   }
 
   _getPrimaryText(obj) {
+    if (isStory(obj)) {
+      return storyTitle(
+        {description: obj.description, date: obj.profile?.date},
+        this._.bind(this)
+      )
+    }
     if (this.useSummary) {
       return obj.profile.summary
     }
@@ -141,7 +148,9 @@ export class GrampsjsEvents extends GrampsjsEditableList {
   _getSecondaryText(obj) {
     const detail = objectDetail('event', obj, this.appState.i18n.strings) || ''
     const context = obj.profile?.context || ''
-    const titleLine = [obj.description, context].filter(Boolean).join(' • ')
+    const titleLine = [isStory(obj) ? '' : obj.description, context]
+      .filter(Boolean)
+      .join(' • ')
     return html`
       ${titleLine ? html`<span class="one-line">${titleLine}</span>` : ''}
       ${detail}

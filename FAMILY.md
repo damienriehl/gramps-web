@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.20` and can be
+repository root. The image version defaults to `26.12.0-family.21` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -39,10 +39,11 @@ docker build -f Dockerfile.family --build-arg GIT_REVISION="$(git rev-parse HEAD
 
 `family.20` also carries name buttons on person pages and per-user local data; it needs companion rc3.13.
 
-The next image also carries branch cards for newcomers and suggestions for reviewers; it needs a
-companion with store schema 16.
+`family.21` also carries the member menu and Home, family filters and stories on the map, starting
+points for newcomers, photo reports, simpler suggestion forms, the family link card and the gray
+theme; it needs companion rc3.14.
 
-The image overlays ten patches from the API fork on API v3.27.0 in the pinned
+The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
 the translation template, and 14 `.po` catalogs with freshly compiled `.mo` files.
 The access-token lifetime patch (`9f0b13d`) overlays `app.py` and `config.py` so
@@ -86,6 +87,15 @@ place and source names as text, and lets a Guest change only their password.
 `GET /api/search/suggestions/?query=` returns up to five visible names close to a
 search that found nobody.
 
+`44340cf`: asks a Guest who reads very much to take a short break
+(`GRAMPSWEB_GUEST_LIMIT_PAGES`, `GRAMPSWEB_GUEST_LIMIT_IMAGES`), and tells reviewers how often.
+
+`31e5c71`: the tree's history, single revisions and undo previews are for editors and above,
+because they keep values that somebody removed on purpose. `GET /api/news/` gives Members the
+author, the kind of change and the record's handle, and no old or new value.
+
+`139eecf`: the site's blue in e-mails and on the password page.
+
 The app leaves import logs, record numbers and change stamps out of pages for
 everyone below editor (`src/technicalRecords.js`, `src/noteLines.js`). It changes
 no data: editors find them under "Technical details" and in edit mode.
@@ -101,7 +111,7 @@ under **Customization > Theme colors** take their place; **Reset** there brings
 the defaults back.
 
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `62d2553`), which is recorded in the OCI label
+`API_PATCH_REV` (default `139eecf`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.
 
 ## Map filters
@@ -113,3 +123,16 @@ family of a chosen person. A user without a link to a person starts with everyon
 A place counts as approximate if it has a note of the type `Estimated location`,
 a note that starts with these words, or a tag of that name. Gramps places have no
 attributes.
+
+## Stories on the map
+
+An event of the type `Story` or `Shipwreck` is a story. Its description is the title, its notes
+tell what happened, and the people who refer to it take part in it. The **Stories** button on the
+map shows them as blue stars above the other pins. It appears only if the tree has a story with a
+place. With a family filter, the map shows the stories of those people. For everyone, only stories
+with the tag `Map highlight` show until zoom level 7 (`STORY_ZOOM` in `src/stories.js`).
+
+## Zooming into a scan
+
+A zoomed picture loads once more at up to 4,000 pixels, or 6,000 on a large screen. Each one counts
+as one picture towards a Guest's limit.

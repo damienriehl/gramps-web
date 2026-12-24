@@ -154,7 +154,7 @@ class GrampsjsFormRegister extends GrampsjsAppStateMixin(LitElement) {
     return html`
       <div id="register-container">
         <form id="register-form" @keydown="${this._checkFormValid}">
-          <h2>${this._('Register to Gramps Web')}</h2>
+          <h2>${this._('Create an account')}</h2>
           ${localAuthDisabled ? '' : this._renderLocalForm()}
           ${oidcEnabled && !localAuthDisabled ? html`<hr />` : ''}
           ${oidcEnabled
@@ -184,6 +184,7 @@ class GrampsjsFormRegister extends GrampsjsAppStateMixin(LitElement) {
           autocapitalize="off"
           id="username"
           label="${this._('Username')}"
+          autocomplete="username"
           type="text"
         ></md-outlined-text-field>
         <md-outlined-text-field
@@ -194,6 +195,7 @@ class GrampsjsFormRegister extends GrampsjsAppStateMixin(LitElement) {
           label="${this._('Password')}"
           @input="${this._handlePasswordInput}"
           type="password"
+          autocomplete="new-password"
         ></md-outlined-text-field>
         <md-outlined-text-field
           required
@@ -204,6 +206,7 @@ class GrampsjsFormRegister extends GrampsjsAppStateMixin(LitElement) {
           label="${this._('Confirm Password')}"
           @input="${this._handleConfirmPasswordInput}"
           type="password"
+          autocomplete="new-password"
         ></md-outlined-text-field>
         <md-outlined-text-field
           id="email"

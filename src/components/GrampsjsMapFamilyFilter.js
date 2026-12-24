@@ -5,6 +5,8 @@ import {
   mdiChevronLeft,
   mdiChevronRight,
   mdiFormatListBulleted,
+  mdiStar,
+  mdiStarOutline,
 } from '@mdi/js'
 
 import './GrampsjsIcon.js'
@@ -263,6 +265,9 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
       count: {type: String},
       description: {type: String},
       canList: {type: Boolean},
+      // whether the tree has stories, and whether the map shows them
+      hasStories: {type: Boolean},
+      stories: {type: Boolean},
       _moreStart: {state: true},
       _moreEnd: {state: true},
     }
@@ -280,6 +285,8 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
     this.count = ''
     this.description = ''
     this.canList = false
+    this.hasStories = false
+    this.stories = false
     this._moreStart = false
     this._moreEnd = false
   }
@@ -324,7 +331,7 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
           ${this._moreStart ? this._renderMore('start', mdiChevronLeft) : ''}
           ${this._moreEnd ? this._renderMore('end', mdiChevronRight) : ''}
         </div>
-        ${this._renderScopes()}
+        ${this.hasStories ? this._renderStories() : ''} ${this._renderScopes()}
       </div>
       <div class="status">
         <p role="status">
@@ -393,6 +400,23 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
         >
       </button>
     `
+  }
+
+  _renderStories() {
+    return html`<button
+      class="${classMap({group: true, stories: true, selected: this.stories})}"
+      aria-pressed="${this.stories}"
+      @click="${() => fireEvent(this, 'map:stories-toggle')}"
+    >
+      <grampsjs-icon
+        path="${this.stories ? mdiStar : mdiStarOutline}"
+        color="currentColor"
+        height="20"
+        width="20"
+        aria-hidden="true"
+      ></grampsjs-icon>
+      <span>${this._('Stories')}</span>
+    </button>`
   }
 
   _renderScopes() {

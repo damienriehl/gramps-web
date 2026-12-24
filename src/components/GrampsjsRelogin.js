@@ -132,6 +132,7 @@ class GrampsjsRelogin extends GrampsjsAppStateMixin(LitElement) {
             <md-filled-text-field
               label="${this._('Password: ').replace(':', '')}"
               type="password"
+              autocomplete="current-password"
               id="password"
             >
             </md-filled-text-field>

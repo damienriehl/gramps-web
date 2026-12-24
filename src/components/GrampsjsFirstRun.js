@@ -126,7 +126,7 @@ class GrampsjsFirstRun extends GrampsjsAppStateMixin(LitElement) {
     return html`
       <div class="container">
         <div class="form">
-          <h2>${this._('Welcome to Gramps Web')}</h2>
+          <h2>${this._('Welcome')}</h2>
 
           <h3>
             ${this._('Create an admin account')}

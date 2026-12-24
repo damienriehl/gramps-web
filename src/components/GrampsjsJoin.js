@@ -189,6 +189,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       if (options.signal.aborted || this._isSignedIn()) return
       if (data.available !== true) throw new CompanionError(410)
       this._approval = data.approval_required === true
+      this._account = data.email
       this._canResend = false
       this._step =
         link.mode === 'request' && window.history.state?.join?.sent
@@ -510,6 +511,16 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
         @submit=${this._submitPassword}
         @keydown=${this._handleFormKeydown}
       >
+        <input
+          class="account-name"
+          type="text"
+          name="username"
+          autocomplete="username"
+          readonly
+          tabindex="-1"
+          aria-hidden="true"
+          .value=${this._account ?? ''}
+        />
         <div class="fields">
           <div class="field">
             <label for="password">${this._('Password')}</label>

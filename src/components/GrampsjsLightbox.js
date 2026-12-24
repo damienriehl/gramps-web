@@ -2,6 +2,7 @@ import {html, css, LitElement} from 'lit'
 
 import {sharedStyles} from '../SharedStyles.js'
 import {chevronLeftIcon, chevronRightIcon, closeIcon} from '../icons.js'
+import {holdPage, releasePage} from '../scrollLock.js'
 
 class GrampsjsLightbox extends LitElement {
   static get styles() {
@@ -26,9 +27,11 @@ class GrampsjsLightbox extends LitElement {
           width: 100vw;
           z-index: 10000;
           overflow: hidden;
+          overscroll-behavior: contain;
         }
 
         #lightbox {
+          touch-action: none;
           width: 100%;
           position: fixed;
           overflow: hidden;
@@ -183,6 +186,7 @@ class GrampsjsLightbox extends LitElement {
 
   disconnectedCallback() {
     window.removeEventListener('popstate', this._handlePopState, true)
+    releasePage(this)
     super.disconnectedCallback()
   }
 
@@ -203,6 +207,8 @@ class GrampsjsLightbox extends LitElement {
   // it. Closing the picture takes the entry away again.
   willUpdate(changed) {
     if (!changed.has('open')) return
+    if (this.open) holdPage(this)
+    else releasePage(this)
     if (this.open && !this._entry) {
       this._entry = `${Date.now()}-${Math.random()}`
       window.history.pushState(

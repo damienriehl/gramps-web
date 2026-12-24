@@ -24,6 +24,17 @@ export const companionOnboardingStyles = css`
     gap: 16px;
   }
 
+  /* For password managers, which skip a field that is not displayed */
+  .account-name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+  }
+
   .names {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));

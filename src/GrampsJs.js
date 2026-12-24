@@ -1059,7 +1059,7 @@ export class GrampsJs extends LitElement {
             if (data.errorDetail?.status === 405) {
               this._showMessage(
                 this._(
-                  'This Gramps Web instance has already been set up. Log in with an existing account.'
+                  'This site has already been set up. Log in with an existing account.'
                 )
               )
             } else {

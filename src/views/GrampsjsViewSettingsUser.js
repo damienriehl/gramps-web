@@ -436,11 +436,13 @@ export class GrampsjsViewSettingsUser extends GrampsjsView {
           id="old-pw"
           label="${this._('Old password')}"
           type="password"
+          autocomplete="current-password"
         ></md-filled-text-field>
         <md-filled-text-field
           id="new-pw"
           label="${this._('New password')}"
           type="password"
+          autocomplete="new-password"
         ></md-filled-text-field>
       </p>
       <p>
