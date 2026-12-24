@@ -30,6 +30,7 @@ const KEYS = [
   'chatTaskId',
   'grampsjs_editor_drafts',
   'grampsjs_map_viewport',
+  'grampsjs_map_group',
   'grampsjs_saved_filters',
 ]
 
@@ -59,7 +60,7 @@ beforeEach(() => {
   localStorage.setItem('grampsjs_settings', '{"theme":"dark"}')
   signIn(member)
   leaveTraces()
-  expect(traces()).toHaveLength(9)
+  expect(traces()).toHaveLength(10)
 })
 
 afterEach(() => {
@@ -116,9 +117,9 @@ it('forgets it when an open app becomes a Guest', () => {
     GrampsJs.prototype._noteRole.call(app)
   }
   noteRole(member)
-  expect(traces()).toHaveLength(9)
+  expect(traces()).toHaveLength(10)
   noteRole({...member, permissions: ['ViewPrivate', 'EditObject']})
-  expect(traces()).toHaveLength(9)
+  expect(traces()).toHaveLength(10)
   noteRole({...member, permissions: []})
   expect(traces()).toEqual([])
 })
@@ -147,6 +148,7 @@ it('hides bookmarks, filters and home person at sign-out and returns them to the
   expect(localStorage.getItem('grampsjs_saved_filters')).toBe(
     '{"tree":"I0042"}'
   )
+  expect(localStorage.getItem('grampsjs_map_group')).toBe('{"tree":"I0042"}')
   expect(home()).toBe('I0042')
   // Everything else stays cleared, and the stash is spent.
   expect(getRecentObjects()).toEqual([])

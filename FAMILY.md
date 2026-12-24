@@ -73,3 +73,13 @@ place and source names as text, and lets a Guest change only their password.
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
 `API_PATCH_REV` (default `1dc360b`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.
+
+## Map filters
+
+The map opens on the signed-in relative's own ancestors, descendants, and their
+spouses. Other choices are the line of their father or mother, everyone, and the
+family of a chosen person. A user without a link to a person starts with everyone.
+
+A place counts as approximate if it has a note of the type `Estimated location`,
+a note that starts with these words, or a tag of that name. Gramps places have no
+attributes.

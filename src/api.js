@@ -79,14 +79,17 @@ const LOCAL_DATA_KEYS = [
   'chatTaskId',
   'grampsjs_editor_drafts',
   'grampsjs_map_viewport',
+  'grampsjs_map_group',
   'grampsjs_saved_filters',
 ]
 const LOCAL_DATA_OWNER_KEY = 'grampsjs_local_data_owner'
-// Bookmarks, saved filters and the home person live only in this browser, so
-// a relative who signs out gets them back at the next sign-in. They wait here,
-// under the account's ID, and no other account ever reads them.
+// Bookmarks, saved filters, the home person and the choice of whose places the
+// map shows live only in this browser, so a relative who signs out gets them
+// back at the next sign-in. They wait here, under the account's ID, and no
+// other account ever reads them.
 const KEPT_DATA_KEY = 'grampsjs_kept_user_data'
 const SETTINGS_TREE_KEY = 'grampsjs_settings_tree'
+const MAP_GROUP_KEY = 'grampsjs_map_group'
 
 function userKey(claims) {
   const key = claims?.sub ?? claims?.username
@@ -131,14 +134,18 @@ function keepLocalUserData(claims) {
   if (!user) return
   const bookmarks = localStorage.getItem('bookmarks')
   const filters = localStorage.getItem('grampsjs_saved_filters')
+  const mapGroup = localStorage.getItem(MAP_GROUP_KEY)
   const homePersons = {}
   Object.entries(readJson(SETTINGS_TREE_KEY)).forEach(([tree, value]) => {
     if (value?.homePerson) homePersons[tree] = value.homePerson
   })
-  const empty = !bookmarks && !filters && !Object.keys(homePersons).length
+  const empty =
+    !bookmarks && !filters && !mapGroup && !Object.keys(homePersons).length
   setKept(
     user,
-    isGuestClaims(claims) || empty ? null : {bookmarks, filters, homePersons}
+    isGuestClaims(claims) || empty
+      ? null
+      : {bookmarks, filters, mapGroup, homePersons}
   )
 }
 
@@ -151,6 +158,7 @@ function restoreLocalUserData(claims) {
   ;[
     ['bookmarks', entry.bookmarks],
     ['grampsjs_saved_filters', entry.filters],
+    [MAP_GROUP_KEY, entry.mapGroup],
   ].forEach(([key, value]) => {
     if (typeof value !== 'string') return
     try {
@@ -387,6 +395,23 @@ export function saveMapViewport(lat, lng, zoom) {
   } catch (_) {
     // ignore
   }
+}
+
+// Whose places the map shows, as {kind, person, scope}, per tree. Null
+// until the user chooses.
+export function getMapGroup() {
+  const group = readJson(MAP_GROUP_KEY)[getTreeId() || 'unknown']
+  return typeof group?.kind === 'string' ? group : null
+}
+
+export function saveMapGroup(group) {
+  localStorage.setItem(
+    MAP_GROUP_KEY,
+    JSON.stringify({
+      ...readJson(MAP_GROUP_KEY),
+      [getTreeId() || 'unknown']: group,
+    })
+  )
 }
 
 // Map style ('base' or 'ohm'), hidden overlay handles and overlay opacity

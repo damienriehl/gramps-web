@@ -1,5 +1,6 @@
 import {LitElement} from 'lit'
 import {fireEvent} from '../util.js'
+import {PLACE_LAYER_IDS} from './GrampsjsMapPlacesLayer.js'
 import * as maplibregl from 'maplibre-gl'
 import {WIKIDATA_MIN_ZOOM} from '../wikidata.ts'
 
@@ -98,10 +99,10 @@ class GrampsjsMapWikidataLayer extends LitElement {
 
   // A click on a tree place that covers a building belongs to the place.
   _isOnTreePlace(point) {
-    if (!this._map.getLayer('places-layer')) return false
+    const layers = PLACE_LAYER_IDS.filter(id => this._map.getLayer(id))
     return (
-      this._map.queryRenderedFeatures(point, {layers: ['places-layer']})
-        .length > 0
+      layers.length > 0 &&
+      this._map.queryRenderedFeatures(point, {layers}).length > 0
     )
   }
 
