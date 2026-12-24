@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {
   addBookmark,
+  claimLocalUserData,
   Auth,
   getRecentObjects,
   getSettings,
@@ -47,7 +48,9 @@ function leaveTraces() {
 }
 
 const traces = () =>
-  Object.values({...localStorage})
+  Object.entries({...localStorage})
+    .filter(([key]) => key !== 'grampsjs_kept_user_data')
+    .map(([, value]) => value)
     .concat(Object.values({...sessionStorage}))
     .filter(value => /I0042|handle42/.test(value))
 
@@ -128,4 +131,86 @@ it('empties an open history page', async () => {
   expect(page._data).toEqual(RECENT)
   await new Auth().signout()
   expect(page._data).toEqual([])
+})
+
+const kept = () => localStorage.getItem('grampsjs_kept_user_data') ?? ''
+const home = () =>
+  JSON.parse(localStorage.getItem('grampsjs_settings_tree') ?? '{}').tree
+    ?.homePerson
+
+it('hides bookmarks, filters and home person at sign-out and returns them to the same user', async () => {
+  await new Auth().signout()
+  expect(traces()).toEqual([])
+  expect(localStorage.getItem('bookmarks')).toBeNull()
+  signIn(member)
+  expect(getTreeBookmarks()).toEqual({people: ['handle42']})
+  expect(localStorage.getItem('grampsjs_saved_filters')).toBe(
+    '{"tree":"I0042"}'
+  )
+  expect(home()).toBe('I0042')
+  // Everything else stays cleared, and the stash is spent.
+  expect(getRecentObjects()).toEqual([])
+  expect(localStorage.getItem('chatMessages')).toBeNull()
+  expect(kept()).toBe('')
+})
+
+it('never shows one user the items another user kept', async () => {
+  await new Auth().signout()
+  signIn({sub: 'second', permissions: ['ViewPrivate']})
+  expect(traces()).toEqual([])
+  expect(home()).toBeUndefined()
+  expect(kept()).toContain('handle42')
+  await new Auth().signout()
+  signIn(member)
+  expect(getTreeBookmarks()).toEqual({people: ['handle42']})
+})
+
+it('keeps a user’s items when another signs in without a sign-out', () => {
+  signIn({sub: 'second', permissions: ['ViewPrivate']})
+  expect(traces()).toEqual([])
+  signIn(member)
+  expect(getTreeBookmarks()).toEqual({people: ['handle42']})
+})
+
+it('drops a Guest’s items instead of keeping them', async () => {
+  const guest = {sub: 'guest', permissions: []}
+  signIn(guest)
+  addBookmark('people', 'handle99')
+  updateSettings({homePerson: 'I0099'}, true)
+  await new Auth().signout()
+  expect(kept()).not.toContain('handle99')
+  expect(kept()).not.toContain('I0099')
+  signIn(guest)
+  expect(localStorage.getItem('bookmarks')).toBeNull()
+  expect(home()).toBeUndefined()
+})
+
+it('gives un-keyed bookmarks to the user signed in when this version first loads', async () => {
+  localStorage.removeItem('grampsjs_local_data_owner')
+  claimLocalUserData(token(member))
+  expect(getTreeBookmarks()).toEqual({people: ['handle42']})
+  await new Auth().signout()
+  signIn({sub: 'second', permissions: ['ViewPrivate']})
+  expect(traces()).toEqual([])
+  await new Auth().signout()
+  signIn(member)
+  expect(getTreeBookmarks()).toEqual({people: ['handle42']})
+})
+
+it('survives damaged storage', async () => {
+  localStorage.setItem('bookmarks', '{not json')
+  await new Auth().signout()
+  signIn(member)
+  expect(localStorage.getItem('bookmarks')).toBeNull()
+  localStorage.setItem('grampsjs_kept_user_data', '{broken')
+  await new Auth().signout()
+  signIn(member)
+  expect(() => getTreeBookmarks()).not.toThrow()
+  localStorage.setItem(
+    'grampsjs_kept_user_data',
+    JSON.stringify({first: {bookmarks: '{bad', filters: 5, homePersons: []}})
+  )
+  signIn({sub: 'x', permissions: ['ViewPrivate']})
+  signIn(member)
+  expect(localStorage.getItem('bookmarks')).toBeNull()
 })

@@ -82,36 +82,141 @@ const LOCAL_DATA_KEYS = [
   'grampsjs_saved_filters',
 ]
 const LOCAL_DATA_OWNER_KEY = 'grampsjs_local_data_owner'
+// Bookmarks, saved filters and the home person live only in this browser, so
+// a relative who signs out gets them back at the next sign-in. They wait here,
+// under the account's ID, and no other account ever reads them.
+const KEPT_DATA_KEY = 'grampsjs_kept_user_data'
+const SETTINGS_TREE_KEY = 'grampsjs_settings_tree'
 
-export function clearLocalUserData() {
+function userKey(claims) {
+  const key = claims?.sub ?? claims?.username
+  return typeof key === 'string' && key ? key : null
+}
+
+function isGuestClaims(claims) {
+  return !(
+    Array.isArray(claims?.permissions) &&
+    claims.permissions.includes('ViewPrivate')
+  )
+}
+
+function readJson(key) {
+  try {
+    const data = JSON.parse(localStorage.getItem(key))
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeKept(kept) {
+  if (Object.keys(kept).length) {
+    localStorage.setItem(KEPT_DATA_KEY, JSON.stringify(kept))
+  } else {
+    localStorage.removeItem(KEPT_DATA_KEY)
+  }
+}
+
+function setKept(user, entry) {
+  const kept = readJson(KEPT_DATA_KEY)
+  if (entry) kept[user] = entry
+  else delete kept[user]
+  writeKept(kept)
+}
+
+// Put one account's bookmarks, saved filters and home persons aside.
+// A Guest's items are dropped, not kept.
+function keepLocalUserData(claims) {
+  const user = userKey(claims)
+  if (!user) return
+  const bookmarks = localStorage.getItem('bookmarks')
+  const filters = localStorage.getItem('grampsjs_saved_filters')
+  const homePersons = {}
+  Object.entries(readJson(SETTINGS_TREE_KEY)).forEach(([tree, value]) => {
+    if (value?.homePerson) homePersons[tree] = value.homePerson
+  })
+  const empty = !bookmarks && !filters && !Object.keys(homePersons).length
+  setKept(
+    user,
+    isGuestClaims(claims) || empty ? null : {bookmarks, filters, homePersons}
+  )
+}
+
+function restoreLocalUserData(claims) {
+  const user = userKey(claims)
+  if (!user || isGuestClaims(claims)) return
+  const entry = readJson(KEPT_DATA_KEY)[user]
+  if (!entry || typeof entry !== 'object') return
+  setKept(user, null)
+  ;[
+    ['bookmarks', entry.bookmarks],
+    ['grampsjs_saved_filters', entry.filters],
+  ].forEach(([key, value]) => {
+    if (typeof value !== 'string') return
+    try {
+      JSON.parse(value)
+      localStorage.setItem(key, value)
+    } catch {
+      // Damaged: leave it out.
+    }
+  })
+  const homePersons = entry.homePersons
+  if (homePersons && typeof homePersons === 'object') {
+    const settings = readJson(SETTINGS_TREE_KEY)
+    Object.entries(homePersons).forEach(([tree, id]) => {
+      if (typeof id !== 'string') return
+      settings[tree] = {...(settings[tree] ?? {}), homePerson: id}
+    })
+    localStorage.setItem(SETTINGS_TREE_KEY, JSON.stringify(settings))
+  }
+}
+
+// `keepFor` holds the claims of the account that leaves; its bookmarks, saved
+// filters and home person come back when it signs in again.
+export function clearLocalUserData(keepFor = null) {
+  if (keepFor) keepLocalUserData(keepFor)
   LOCAL_DATA_KEYS.forEach(key => localStorage.removeItem(key))
   localStorage.removeItem(LOCAL_DATA_OWNER_KEY)
   // The home person sits among display settings, which may stay.
   try {
-    const settings = JSON.parse(localStorage.getItem('grampsjs_settings_tree'))
+    const settings = JSON.parse(localStorage.getItem(SETTINGS_TREE_KEY))
     Object.values(settings ?? {}).forEach(tree => delete tree.homePerson)
     if (settings) {
-      localStorage.setItem('grampsjs_settings_tree', JSON.stringify(settings))
+      localStorage.setItem(SETTINGS_TREE_KEY, JSON.stringify(settings))
     }
   } catch {
-    localStorage.removeItem('grampsjs_settings_tree')
+    localStorage.removeItem(SETTINGS_TREE_KEY)
   }
   fireEvent(window, 'local-data:cleared')
 }
 
 // Keep the local data only for the account and the view of the tree that it
-// belongs to. A session that began before owners were recorded keeps its data;
-// a new sign-in does not.
+// belongs to. A session that began before owners were recorded keeps its data
+// (and so adopts un-keyed bookmarks); a new sign-in does not, but gets back
+// what this account set aside at its last sign-out.
 export function claimLocalUserData(accessToken, {signIn = false} = {}) {
-  const {sub, permissions} = tokenClaims(accessToken)
-  if (!sub) return
-  const seesPrivate =
-    Array.isArray(permissions) && permissions.includes('ViewPrivate')
-  const owner = JSON.stringify([sub, seesPrivate])
+  const claims = tokenClaims(accessToken)
+  const user = userKey(claims)
+  if (!user) return
+  const seesPrivate = !isGuestClaims(claims)
+  const owner = JSON.stringify([user, seesPrivate])
   const previous = localStorage.getItem(LOCAL_DATA_OWNER_KEY)
   if (previous === owner) return
-  if (previous !== null || signIn) clearLocalUserData()
+  if (previous !== null || signIn) {
+    let before = null
+    try {
+      const [prevUser, prevPrivate] = JSON.parse(previous)
+      // A role that changed may hide records, so only a new account keeps.
+      if (prevPrivate === true && prevUser !== user) {
+        before = {sub: prevUser, permissions: ['ViewPrivate']}
+      }
+    } catch {
+      // An unreadable owner keeps nothing.
+    }
+    clearLocalUserData(before)
+  }
   localStorage.setItem(LOCAL_DATA_OWNER_KEY, owner)
+  restoreLocalUserData(claims)
 }
 
 export function storeAuthSession(data) {
@@ -1398,9 +1503,10 @@ export class Auth {
     if (!this.isSessionCurrent()) return
     const oidcProvider = this.claims.oidc_provider
     const {idToken} = readAuthSession()
+    const leaving = this.claims
     clearAuthSession()
     this.invalidate()
-    clearLocalUserData()
+    clearLocalUserData(leaving)
     const signedOutIdentity = sessionIdentity(readAuthSession())
 
     // Resolve the logout URL before firing `user:loggedout`: the login view it
