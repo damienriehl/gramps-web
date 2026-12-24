@@ -7,7 +7,6 @@ import {
 import {chartPalette} from './palette.js'
 import {isHoverDevice} from './util.js'
 import {SYMBOL_SETS, SYMBOL_SET_DEFAULT} from '../symbols.js'
-import {displayDate} from '../displayDate.js'
 
 // Pattern ids must be unique in the document, and the same person can be
 // shown in several cards
@@ -90,12 +89,12 @@ export function appendPersonCard(
     },
     {
       show: p => p?.birth?.date,
-      text: p => `${birthSymbol} ${displayDate(p.birth.date)}`,
+      text: p => `${birthSymbol} ${p.birth.date}`,
       weight: 350,
     },
     {
       show: p => p?.death?.date,
-      text: p => `${deathSymbol} ${displayDate(p.death.date)}`,
+      text: p => `${deathSymbol} ${p.death.date}`,
       weight: 350,
     },
   ]

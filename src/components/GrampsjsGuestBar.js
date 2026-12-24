@@ -47,12 +47,16 @@ class GrampsjsGuestBar extends GrampsjsAppStateMixin(LitElement) {
         padding-block: 4px;
       }
 
-      /* A phone keeps one row: the text wraps beside the button. */
+      /* A phone keeps one row: the text wraps beside the button. With large
+         text, the button goes below. */
       @media (max-width: 599px) {
         section {
-          flex-wrap: nowrap;
           justify-content: space-between;
           padding-inline: 16px 4px;
+        }
+
+        p {
+          flex: 1 1 130px;
         }
       }
 

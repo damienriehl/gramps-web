@@ -314,10 +314,13 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const refs = person.media_list ?? []
     const ref = refs[mainPictureIndex(refs, person.extended?.media)]
     return html`<a class="row" href="/person/${person.gramps_id}">
-      ${renderIcon({
-        object_type: 'person',
-        object: {...person, media_list: ref ? [ref] : []},
-      })}
+      ${renderIcon(
+        {
+          object_type: 'person',
+          object: {...person, media_list: ref ? [ref] : []},
+        },
+        'start'
+      )}
       <span>${personName(person)}</span>
     </a>`
   }
