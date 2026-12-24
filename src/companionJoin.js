@@ -57,6 +57,34 @@ export function guestClaimStatus(value) {
   return {id, version, state}
 }
 
+// What the bar tells a Guest, by the state of their claim. These lines must
+// not depend on the page.
+export const guestClaimLabels = {
+  browsing: "You're seeing relatives who have passed away.",
+  open: 'Waiting for a family admin to confirm you.',
+  rejected: "We couldn't confirm your request. You can try again.",
+  confirmed: 'Identity confirmed. Sign in again for Member access.',
+  upgraded: 'You now have full access.',
+}
+
+export function guestAnchors(data) {
+  const seen = new Set()
+  return data.anchors.flatMap(anchor => {
+    const {choice_id: id, name} = anchor ?? {}
+    if (
+      typeof id !== 'string' ||
+      !id ||
+      seen.has(id) ||
+      typeof name !== 'string' ||
+      !name.trim()
+    ) {
+      return []
+    }
+    seen.add(id)
+    return [{id, name}]
+  })
+}
+
 // The same Auth instance can represent a new caller after a relogin.
 export function joinAccountKey(auth) {
   const {sub, tree} = auth?.claims ?? {}

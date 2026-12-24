@@ -114,6 +114,10 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           margin: 25px 40px;
         }
 
+        #start-from-default {
+          margin-top: 12px;
+        }
+
         /* The chart switcher, 40px high like Material 3 segmented buttons,
            and a gap of 20px to the controls bar */
         #tabs {

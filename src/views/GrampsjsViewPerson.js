@@ -3,6 +3,7 @@ import {html} from 'lit'
 import {GrampsjsViewObject} from './GrampsjsViewObject.js'
 import {fireEvent} from '../util.js'
 import {personName} from '../personName.js'
+import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
 import '../components/GrampsjsPerson.js'
 
@@ -86,7 +87,12 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       this.isConnected && this.active && this._data?.gramps_id === this.grampsId
         ? this._data.handle
         : ''
-    this._companionItems.sync(handle, handle ? this.appState.auth : null)
+    this._companionItems.sync(handle, handle ? this._companionAuth : null)
+  }
+
+  // A Guest takes no part in suggestions, so the page shows them none.
+  get _companionAuth() {
+    return isGuestIdentity(this.appState) ? null : this.appState.auth
   }
 
   updated(changed) {
@@ -138,7 +144,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         .companionItems=${this._companionItems.items}
         .companionUnavailable=${!!this._companionItems.error}
         .companionRetryDisabled=${this._companionItems.retryDisabled}
-        .companionEnabled=${!!this.appState.auth}
+        .companionEnabled=${!!this._companionAuth}
         @companion:retry-items=${() => this._companionItems.retry()}
         @companion:item-updated=${this._onCompanionItem}
         @companion:item-conflict=${this._onCompanionItem}

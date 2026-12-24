@@ -13,11 +13,13 @@ import '../components/GrampsjsStatistics.js'
 import '../components/GrampsjsConnectedNote.js'
 import '../components/GrampsjsImg.js'
 import '../components/GrampsjsGetStarted.js'
+import '../components/GrampsjsGuestHome.js'
 import {
   TREE_CONFIG_HOME_PAGE_NOTE,
   TREE_CONFIG_HOME_PAGE_IMAGE,
   getTreeName,
 } from '../api.js'
+import {isGuestIdentity} from '../companionJoin.js'
 import {treeIsEmpty} from '../util.js'
 import {getCards} from '../plugins/registry.js'
 
@@ -313,6 +315,11 @@ export class GrampsjsViewDashboard extends GrampsjsView {
   }
 
   renderContent() {
+    if (isGuestIdentity(this.appState)) {
+      return html`<grampsjs-guest-home
+        .appState=${this.appState}
+      ></grampsjs-guest-home>`
+    }
     const treeName = getTreeName(this.appState)
     return html`
       <div class="dashboard-container">

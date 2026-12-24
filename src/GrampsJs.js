@@ -37,7 +37,11 @@ import {
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
 import {isOpenCompanionState} from './companionDisplay.js'
-import {guestClaimStatus, isGuestIdentity} from './companionJoin.js'
+import {
+  guestClaimStatus,
+  isGuestIdentity,
+  joinAccountKey,
+} from './companionJoin.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {
@@ -49,6 +53,7 @@ import {
   LOADING_STATE_NO_TREE,
   LOADING_STATE_READY,
   selectPreReadyView,
+  isGuestPage,
   joinMode,
   treeFromPath,
   OBJECT_PAGES,
@@ -62,6 +67,7 @@ import './components/GrampsjsCreateTree.js'
 import './components/GrampsjsFirstRun.js'
 import './components/GrampsjsIcon.js'
 import './components/GrampsjsFormRegister.js'
+import './components/GrampsjsGuestBar.js'
 import './components/GrampsjsInvite.js'
 import './components/GrampsjsJoin.js'
 import './components/GrampsjsLogin.js'
@@ -92,6 +98,8 @@ import {
 import {CONSENT_STORAGE_KEY, getConsent} from './plugins/install.js'
 
 const MINIMUM_API_VERSION = '3.24.0'
+// The pages that show the Guest bar
+const GUEST_BAR_PAGES = ['home', 'tree', 'person']
 const SESSION_EXPIRED_KEY = 'grampsjs_session_expired'
 
 // Take a sign-up token out of the address bar at once. The history entry
@@ -129,12 +137,14 @@ export class GrampsJs extends LitElement {
       _shortcutPressed: {type: String},
       _firstRunToken: {type: String},
       _drawerOpen: {type: Boolean},
+      _upgraded: {state: true},
     }
   }
 
   constructor() {
     super()
-    this.appState = getInitialAppState()
+    // Read the saved token now, so a Guest never sees the pages of a Member
+    this.appState = appStateUpdatePermissions(getInitialAppState())
     this.progress = false
     this._saving = false
     this._saveComplete = false
@@ -169,6 +179,8 @@ export class GrampsJs extends LitElement {
     this._stringsFailed = false
     this._searchIndexBuilding = false
     this._drawerOpen = false
+    // a Guest was confirmed and just got full access
+    this._upgraded = false
     this._metadataConfirmed = false
     this._handleStorage = this._handleStorage.bind(this)
     this._handlePageShow = this._handlePageShow.bind(this)
@@ -192,7 +204,8 @@ export class GrampsJs extends LitElement {
           --grampsjs-rail-width: 72px;
           /* the height left below the app bar, for views that fill the window */
           --grampsjs-content-height: calc(
-            100dvh - var(--grampsjs-app-bar-height)
+            100dvh - var(--grampsjs-app-bar-height) -
+              var(--grampsjs-guest-bar-height, 0px)
           );
         }
 
@@ -245,22 +258,6 @@ export class GrampsJs extends LitElement {
           display: block;
           width: 20%;
           text-align: center;
-        }
-
-        .guest-offer {
-          box-sizing: border-box;
-          max-width: 36rem;
-          margin: 1rem auto;
-          padding: 1rem;
-          border-block-start: 2px solid var(--md-sys-color-outline-variant);
-        }
-
-        .guest-offer p {
-          margin-block: 0 0.5rem;
-        }
-
-        .guest-offer md-text-button {
-          --md-text-button-container-height: 44px;
         }
 
         .shortcut-content section {
@@ -411,8 +408,10 @@ export class GrampsJs extends LitElement {
                 <dd>${this._('Show this dialog')}</dd>
                 <dt><span>s</span></dt>
                 <dd>${this._('Search')}</dd>
-                <dt><span>e</span></dt>
-                <dd>${this._('Edit')}</dd>
+                ${this._isGuest
+                  ? ''
+                  : html`<dt><span>e</span></dt>
+                      <dd>${this._('Edit')}</dd>`}
               </dl>
             </div>
             <div>
@@ -428,7 +427,7 @@ export class GrampsJs extends LitElement {
                 <dd>${this._('Timeline')}</dd>
                 <dt><span>g</span> <span>m</span></dt>
                 <dd>${this._('Map')}</dd>
-                ${this.appState.frontendConfig.hideDNALink
+                ${this.appState.frontendConfig.hideDNALink || this._isGuest
                   ? ''
                   : html`<dt><span>g</span> <span>d</span></dt>
                       <dd>${this._('DNA')}</dd>`}
@@ -444,39 +443,43 @@ export class GrampsJs extends LitElement {
                 <dd>${this._('History')}</dd>
                 <dt><span>g</span> <span>f</span></dt>
                 <dd>${this._('_Bookmarks')}</dd>
-                <dt><span>g</span> <span>j</span></dt>
-                <dd>${this._('Tasks')}</dd>
-                <dt><span>g</span> <span>e</span></dt>
-                <dd>${this._('Export')}</dd>
+                ${this._isGuest
+                  ? ''
+                  : html`<dt><span>g</span> <span>j</span></dt>
+                      <dd>${this._('Tasks')}</dd>
+                      <dt><span>g</span> <span>e</span></dt>
+                      <dd>${this._('Export')}</dd>`}
                 <dt><span>g</span> <span>s</span></dt>
                 <dd>${this._('Settings')}</dd>
               </dl>
             </div>
-            <div>
-              <h4>${this._('New')}</h4>
-              <dl>
-                <dt><span>n</span> <span>p</span></dt>
-                <dd>${this._('Person')}</dd>
-                <dt><span>n</span> <span>f</span></dt>
-                <dd>${this._('Family')}</dd>
-                <dt><span>n</span> <span>e</span></dt>
-                <dd>${this._('Event')}</dd>
-                <dt><span>n</span> <span>l</span></dt>
-                <dd>${this._('Place')}</dd>
-                <dt><span>n</span> <span>s</span></dt>
-                <dd>${this._('Source')}</dd>
-                <dt><span>n</span> <span>c</span></dt>
-                <dd>${this._('Citation')}</dd>
-                <dt><span>n</span> <span>r</span></dt>
-                <dd>${this._('Repository')}</dd>
-                <dt><span>n</span> <span>n</span></dt>
-                <dd>${this._('Note')}</dd>
-                <dt><span>n</span> <span>m</span></dt>
-                <dd>${this._('Media Object')}</dd>
-                <dt><span>n</span> <span>t</span></dt>
-                <dd>${this._('Task')}</dd>
-              </dl>
-            </div>
+            ${this._isGuest
+              ? ''
+              : html`<div>
+                  <h4>${this._('New')}</h4>
+                  <dl>
+                    <dt><span>n</span> <span>p</span></dt>
+                    <dd>${this._('Person')}</dd>
+                    <dt><span>n</span> <span>f</span></dt>
+                    <dd>${this._('Family')}</dd>
+                    <dt><span>n</span> <span>e</span></dt>
+                    <dd>${this._('Event')}</dd>
+                    <dt><span>n</span> <span>l</span></dt>
+                    <dd>${this._('Place')}</dd>
+                    <dt><span>n</span> <span>s</span></dt>
+                    <dd>${this._('Source')}</dd>
+                    <dt><span>n</span> <span>c</span></dt>
+                    <dd>${this._('Citation')}</dd>
+                    <dt><span>n</span> <span>r</span></dt>
+                    <dd>${this._('Repository')}</dd>
+                    <dt><span>n</span> <span>n</span></dt>
+                    <dd>${this._('Note')}</dd>
+                    <dt><span>n</span> <span>m</span></dt>
+                    <dd>${this._('Media Object')}</dd>
+                    <dt><span>n</span> <span>t</span></dt>
+                    <dd>${this._('Task')}</dd>
+                  </dl>
+                </div>`}
             <div>
               <h4>${this._('Family Tree')}</h4>
               <dl>
@@ -674,7 +677,7 @@ export class GrampsJs extends LitElement {
           ></grampsjs-app-bar>
 
           <main>
-            ${this._renderGuestOffer()}
+            ${this._renderGuestBar()}
             <grampsjs-tab-bar .appState="${this.appState}"></grampsjs-tab-bar>
             <grampsjs-dna-tab-bar
               .appState="${this.appState}"
@@ -689,6 +692,7 @@ export class GrampsJs extends LitElement {
               .pageId="${this.appState.path.pageId}"
               .pageId2="${this.appState.path.pageId2}"
               @identity:submitted=${this._identitySubmitted}
+              @identity:guest-claim=${this._guestClaimChanged}
               @identity:done=${this._leaveIdentity}
               @identity:retry=${() => this._loadIdentity()}
             >
@@ -788,6 +792,8 @@ export class GrampsJs extends LitElement {
     })
     window.addEventListener('token:refreshed', () => {
       this._refreshNotice = ''
+      // A new token can carry a new role.
+      if (this._metadataConfirmed) this.setPermissions()
     })
 
     if (window.location.pathname.includes('/oidc/complete')) {
@@ -1027,7 +1033,8 @@ export class GrampsJs extends LitElement {
         }
         this._homePersonFetchingId = null
         if ('error' in data) {
-          this._showError(data.error)
+          // Another account's choice on this device may be private to a Guest.
+          if (!this._isGuest) this._showError(data.error)
           this._homePersonLoadedId = null
           this._homePersonDetails = {}
           this._homePersonMissing = true
@@ -1171,6 +1178,11 @@ export class GrampsJs extends LitElement {
       this._updateAppState({path: {page: 'home', pageId: '', pageId2: ''}})
     } else {
       const [page, pageId, pageId2] = path.slice(1).split('/')
+      if (this._isGuest && !isGuestPage(page, pageId)) {
+        window.history.replaceState({}, '', '/')
+        this._loadPage('/')
+        return
+      }
       if (page === 'identity' && this.appState.path.page !== 'identity') {
         const previous = this.appState.path
         this._identityReturnPath = [
@@ -1216,33 +1228,53 @@ export class GrampsJs extends LitElement {
     return sub ? `grampsjs:identity:${JSON.stringify([tree, sub])}` : null
   }
 
-  _renderGuestOffer() {
-    const {identity, path} = this.appState
-    if (
-      path.page !== 'home' ||
-      !isGuestIdentity(this.appState) ||
-      identity?.verified_link !== false ||
-      (identity.guest_claim && identity.guest_claim.state !== 'draft')
-    )
-      return ''
-    const key = this._identityKey()
-    if (!key || localStorage.getItem(key)) return ''
-    return html`<aside
-      class="guest-offer"
-      aria-label=${this._('Find yourself in the tree')}
-    >
-      <p>${this._('You can browse deceased relatives now.')}</p>
-      <md-text-button href="/identity"
-        >${this._('Find yourself in the tree')}</md-text-button
-      >
-      <md-text-button
-        @click=${() => {
-          localStorage.setItem(key, 'seen')
-          this.requestUpdate()
-        }}
-        >${this._('Browse now')}</md-text-button
-      >
-    </aside>`
+  get _guestKey() {
+    return `grampsjs:guest:${joinAccountKey(this.appState.auth)}`
+  }
+
+  get _isGuest() {
+    return !!this.appState.auth?.claims?.sub && isGuestIdentity(this.appState)
+  }
+
+  // What the bar says, or '' for no bar. Until the server answers, it says
+  // what it said last on this device.
+  get _guestBarStatus() {
+    if (this._upgraded) return 'upgraded'
+    if (!this._isGuest) return ''
+    const {identity} = this.appState
+    if (!identity) return localStorage.getItem(this._guestKey) ?? 'browsing'
+    // A linked Guest has nobody to wait for and no form to fill in.
+    if (identity.verified_link === true) return ''
+    const state = identity.guest_claim?.state
+    if (state === 'approving') return 'open'
+    return ['open', 'rejected', 'confirmed'].includes(state)
+      ? state
+      : 'browsing'
+  }
+
+  _renderGuestBar() {
+    const status = this._guestBarStatus
+    if (!status || !GUEST_BAR_PAGES.includes(this.appState.path.page)) return ''
+    return html`<grampsjs-guest-bar
+      .appState=${this.appState}
+      .status=${status}
+      @guest-bar:close=${() => {
+        this._upgraded = false
+      }}
+    ></grampsjs-guest-bar>`
+  }
+
+  _guestClaimChanged({detail: {claim}}) {
+    this._identityController?.abort()
+    this._identityRequest += 1
+    this._setGuestIdentity({...this.appState.identity, guest_claim: claim})
+  }
+
+  _setGuestIdentity(identity) {
+    this._updateAppState({identity})
+    if (identity && this._isGuest) {
+      localStorage.setItem(this._guestKey, this._guestBarStatus || 'browsing')
+    }
   }
 
   // A Guest came through the group link and only needs their own claim status.
@@ -1270,7 +1302,18 @@ export class GrampsJs extends LitElement {
     ) {
       localStorage.setItem(key, 'seen')
     }
-    this._updateAppState({identity})
+    this._setGuestIdentity(identity)
+    // The account is a Member already, and only this token is behind.
+    if (
+      !this._confirmationChecked &&
+      (identity?.verified_link === true ||
+        identity?.guest_claim?.state === 'confirmed')
+    ) {
+      this._confirmationChecked = true
+      await this._handleRefresh(true).catch(() => {
+        this._confirmationChecked = false
+      })
+    }
   }
 
   async _loadIdentity(offer = false) {
@@ -1466,6 +1509,7 @@ export class GrampsJs extends LitElement {
     const pageId = path.split('/')[1]
     const pageId2 = path.split('/')[2]
     const appPath = this.appState.path
+    if (this._isGuest && !isGuestPage(page, pageId)) return
     if (
       page !== appPath.page ||
       pageId !== appPath.pageId ||
@@ -1556,7 +1600,12 @@ export class GrampsJs extends LitElement {
         return
       throw error
     }
-    if (isCurrent()) this.setPermissions()
+    if (!isCurrent()) return
+    this.setPermissions()
+    // A Guest who waits may have been confirmed or declined meanwhile.
+    if (this._guestBarStatus === 'open' && this._metadataConfirmed) {
+      this._loadIdentity()
+    }
   }
 
   updated(changed) {
@@ -1669,6 +1718,8 @@ export class GrampsJs extends LitElement {
     this._identityRequest += 1
     this._identityAccount = null
     this._identityReturnPath = ''
+    this._role = undefined
+    this._upgraded = false
     this._updateAppState({linkedPerson: null, identity: undefined})
     this._metadataConfirmed = false
     // On an OIDC logout the browser is about to leave for the identity
@@ -1846,6 +1897,34 @@ export class GrampsJs extends LitElement {
 
   setPermissions() {
     this.appState = appStateUpdatePermissions(this.appState)
+    this._noteRole()
+  }
+
+  // Remember on this device that an account is a Guest, to welcome its owner
+  // once they are confirmed. A role that changes while the app is open also
+  // changes what every page may show.
+  _noteRole() {
+    const {auth} = this.appState
+    if (!auth?.claims?.sub) return
+    const key = this._guestKey
+    const guest = isGuestIdentity(this.appState)
+    if (!guest && localStorage.getItem(key)) {
+      localStorage.removeItem(key)
+      this._upgraded = true
+      auth.saveRefreshedToken()
+    } else if (guest && !localStorage.getItem(key)) {
+      localStorage.setItem(key, 'browsing')
+      this._upgraded = false
+    }
+    const role = JSON.stringify([key, guest])
+    const changed = this._role !== undefined && this._role !== role
+    this._role = role
+    if (!changed) return
+    clearMediaCaches()
+    if (guest) this._historyPoller.stop()
+    else this._historyPoller.start()
+    fireEvent(window, 'db:changed')
+    this._loadIdentity(true)
   }
 
   _(s) {

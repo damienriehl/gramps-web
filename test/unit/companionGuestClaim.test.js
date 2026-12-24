@@ -8,6 +8,7 @@ const anchor = {
   name: 'Aster Finch',
   handle: 'do-not-show',
 }
+const waiting = 'Waiting for a family admin to confirm you.'
 const status = {id: 'claim-one', version: 1, state: 'open'}
 const card = {
   ...status,
@@ -56,6 +57,7 @@ it('Guest identity reads and stores only own status and does not interrupt brows
     _identityKey: () => 'synthetic-guest',
     _identityRequest: 0,
     _loadGuestIdentity: GrampsJs.prototype._loadGuestIdentity,
+    _setGuestIdentity: GrampsJs.prototype._setGuestIdentity,
     _handleNav: vi.fn(),
     _updateAppState(patch) {
       Object.assign(this.appState, patch)
@@ -116,6 +118,8 @@ it.each(['ancestor', 'write-in', 'saved intro'])(
     const view = mount('grampsjs-guest-identity', {
       appState: {...guest, identity},
     })
+    const claimed = vi.fn()
+    view.addEventListener('identity:guest-claim', claimed, {once: true})
     await shown(
       view,
       empty ? 'Write how you fit in instead.' : 'Choose a deceased ancestor'
@@ -135,7 +139,12 @@ it.each(['ancestor', 'write-in', 'saved intro'])(
     }
     form.requestSubmit()
     form.requestSubmit()
-    await shown(view, 'Waiting for review')
+    await shown(
+      view,
+      "Thanks! A family admin will confirm you soon. Sign in again to see if you're confirmed."
+    )
+    expect(claimed).toHaveBeenCalledOnce()
+    expect(claimed.mock.calls[0][0].detail).toEqual({claim: status})
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(body(fetch, 1)).toEqual({
       name: 'Rowan Finch',
@@ -152,8 +161,8 @@ it.each(['ancestor', 'write-in', 'saved intro'])(
 )
 
 it.each([
-  ['open', 'Waiting for review', false, true],
-  ['approving', 'Waiting for review', false, false],
+  ['open', waiting, false, true],
+  ['approving', waiting, false, false],
   ['withdrawn', 'Request withdrawn', true, false],
   [
     'rejected',
@@ -221,7 +230,7 @@ it.each([
   const view = mount('grampsjs-guest-identity', {
     appState: {...guest, identity: {...guest.identity, guest_claim: status}},
   })
-  await shown(view, 'Waiting for review')
+  await shown(view, waiting)
   view.renderRoot.querySelector('#withdraw').click()
   await shown(view, copy)
   expect(view.renderRoot.textContent).not.toContain('private failure')
@@ -360,6 +369,7 @@ it('shows a fresh-sign-in message when a Guest role token is stale', async () =>
     _identityKey: () => 'synthetic-guest',
     _identityRequest: 0,
     _loadGuestIdentity: GrampsJs.prototype._loadGuestIdentity,
+    _setGuestIdentity: GrampsJs.prototype._setGuestIdentity,
     _updateAppState(patch) {
       Object.assign(this.appState, patch)
     },

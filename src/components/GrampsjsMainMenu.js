@@ -38,7 +38,8 @@ import {
 } from '@mdi/js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {LISTS_PAGES} from '../routing.js'
+import {isGuestIdentity} from '../companionJoin.js'
+import {isGuestPage, LISTS_PAGES} from '../routing.js'
 import {TREE_CONFIG_PLUGIN_MENU} from '../api.js'
 import {getViews, translate} from '../plugins/registry.js'
 import './GrampsjsIcon.js'
@@ -235,7 +236,8 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
     super.disconnectedCallback()
   }
 
-  _isShown(id) {
+  _isShown({id, pages}) {
+    if (isGuestIdentity(this.appState) && !isGuestPage(pages[0])) return false
     if (id === 'dna') return !this.appState.frontendConfig.hideDNALink
     if (id === 'chat') return this.canUseChat
     if (id === 'review') return this.appState.permissions.canEdit
@@ -310,10 +312,10 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
         ${[
           ...GROUPS.map(group =>
             group
-              .filter(item => this._isShown(item.id))
+              .filter(item => this._isShown(item))
               .map(item => this._item(item))
           ),
-          this._pluginItems(),
+          isGuestIdentity(this.appState) ? [] : this._pluginItems(),
         ]
           .filter(group => group.length > 0)
           .map(group => html`<div class="group">${group}</div>`)}

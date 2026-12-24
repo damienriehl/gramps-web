@@ -1,3 +1,4 @@
+import {isGuestIdentity} from '../companionJoin.js'
 import {html, css} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 
@@ -181,12 +182,14 @@ export class GrampsjsViewSettingsUser extends GrampsjsView {
         ${this.renderTreePreferences()}
       </grampsjs-collapsible-section>
 
-      <grampsjs-collapsible-section
-        heading="${this._('Developer Tools')}"
-        description="${this._('Access the interactive API documentation')}"
-      >
-        ${this.renderApiToken()}
-      </grampsjs-collapsible-section>
+      ${isGuestIdentity(this.appState)
+        ? ''
+        : html`<grampsjs-collapsible-section
+            heading="${this._('Developer Tools')}"
+            description="${this._('Access the interactive API documentation')}"
+          >
+            ${this.renderApiToken()}
+          </grampsjs-collapsible-section>`}
     `
   }
 

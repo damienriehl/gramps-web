@@ -1,0 +1,156 @@
+import {afterEach, expect, it, vi} from 'vitest'
+import '../../src/components/GrampsjsGuestBar.js'
+import '../../src/components/GrampsjsMainMenu.js'
+import '../../src/components/GrampsjsSettingsMenu.js'
+import '../../src/views/GrampsjsViewDashboard.js'
+import {Auth} from '../../src/api.js'
+import {isGuestPage} from '../../src/routing.js'
+import {
+  isFreshResponse,
+  mediaCacheKey,
+  mediaReader,
+  stampResponse,
+} from '../../src/mediaCache.js'
+import {appState, mount, reply} from './companionFixtures.js'
+
+const guest = {
+  ...appState,
+  auth: {...appState.auth, claims: {sub: 'guest', tree: 'tree'}},
+  permissions: {canViewPrivate: false},
+  frontendConfig: {},
+  dbInfo: {},
+  path: {page: 'home', pageId: '', pageId2: ''},
+}
+
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+it.each([
+  ['browsing', "You're seeing relatives who have passed away.", '/identity'],
+  ['open', 'Waiting for a family admin to confirm you.', null],
+  [
+    'rejected',
+    "We couldn't confirm your request. You can try again.",
+    '/identity',
+  ],
+  ['upgraded', 'You now have full access.', ''],
+])('tells a Guest with status %s what to do', async (status, copy, href) => {
+  const bar = mount('grampsjs-guest-bar', {appState: guest, status})
+  await bar.updateComplete
+  const line = bar.renderRoot.querySelector('[role=status]')
+  expect(line.textContent).toBe(copy)
+  const button = bar.renderRoot.querySelector('md-text-button')
+  expect(button ? button.href ?? '' : null).toBe(href)
+})
+
+it('offers a Guest only pages they can use', async () => {
+  const menu = mount('grampsjs-main-menu', {appState: guest})
+  await menu.updateComplete
+  const hrefs = [...menu.renderRoot.querySelectorAll('a')].map(link =>
+    link.getAttribute('href')
+  )
+  expect(hrefs).toEqual([
+    '/',
+    '/blog',
+    '/tree',
+    '/timeline',
+    '/map',
+    '/people',
+    '/medialist',
+    '/recent',
+    '/bookmarks',
+  ])
+  const settings = mount('grampsjs-settings-menu', {appState: guest})
+  await settings.updateComplete
+  expect(
+    [...settings.renderRoot.querySelectorAll('md-menu-item')]
+      .map(item => item.href)
+      .filter(Boolean)
+  ).toEqual(['/settings/user', '/help', '/identity'])
+  expect(isGuestPage('new_person')).toBe(false)
+  expect(isGuestPage('settings', 'info')).toBe(false)
+  expect(isGuestPage('person', 'I1')).toBe(true)
+})
+
+it('gives a Guest a welcome, a search and the ancestors on offer', async () => {
+  const fetch = vi.fn(() =>
+    reply({anchors: [{choice_id: 'one', name: 'Aster Finch'}, {name: 'No ID'}]})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-dashboard', {active: true, appState: guest})
+  await view.updateComplete
+  const home = view.renderRoot.querySelector('grampsjs-guest-home')
+  await vi.waitFor(() =>
+    expect(home.renderRoot.textContent).toContain('Aster Finch')
+  )
+  expect(view.renderRoot.querySelector('grampsjs-statistics')).toBeNull()
+  expect(home.renderRoot.textContent).not.toContain('No ID')
+  const query = vi.fn()
+  window.addEventListener('search:query', query, {once: true})
+  home.renderRoot.querySelector('md-filled-tonal-button').click()
+  expect(query.mock.calls[0][0].detail).toEqual({
+    query: 'Aster Finch',
+    types: ['person'],
+  })
+  home.appState = {...guest}
+  await home.updateComplete
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+const token = claims => `x.${btoa(JSON.stringify(claims))}.x`
+const member = {sub: 'one', tree: 'tree', permissions: ['ViewPrivate']}
+const picture = (jwt, headers) =>
+  new Request(
+    `http://localhost/api/media/m/thumbnail/200?${
+      jwt ? `jwt=${jwt}&` : ''
+    }checksum=c`,
+    {headers}
+  )
+
+it('names the reader of a picture from the request alone', () => {
+  const key = claims => mediaCacheKey(picture(token(claims)))
+  expect(mediaReader(picture(token(member)))).not.toBe('')
+  expect(
+    mediaReader(picture('', {Authorization: `Bearer ${token(member)}`}))
+  ).toBe(mediaReader(picture(token(member))))
+  expect(mediaReader(picture(token({...member, permissions: []})))).toBe('')
+  expect(mediaReader(picture())).toBe('')
+  expect(mediaReader(picture('broken'))).toBe('')
+  expect(key({...member, exp: 1})).toBe(key({...member, exp: 2}))
+  expect(key(member)).not.toBe(key({...member, sub: 'two'}))
+  expect(key(member)).not.toBe(key({...member, tree: 'other'}))
+  expect(key(member)).not.toContain('jwt')
+})
+
+it('keeps a stored picture for a day from the time of storage', () => {
+  const hour = 60 * 60 * 1000
+  const stored = stampResponse(new Response('picture'), 100 * hour)
+  expect(isFreshResponse(stored, 123 * hour)).toBe(true)
+  expect(isFreshResponse(stored, 124 * hour)).toBe(false)
+  expect(isFreshResponse(stored, 99 * hour)).toBe(false)
+  expect(isFreshResponse(new Response('unstamped'))).toBe(false)
+  expect(isFreshResponse(undefined)).toBe(false)
+})
+
+it('saves a refreshed token to its own sign-in only', () => {
+  const save = (id, claims) =>
+    localStorage.setItem(
+      'grampsjs_auth_session',
+      JSON.stringify({id, accessToken: token(claims), refreshToken: 'refresh'})
+    )
+  const saved = () =>
+    JSON.parse(localStorage.getItem('grampsjs_auth_session')).accessToken
+  const old = {...member, permissions: []}
+  save('sign-in', old)
+  const auth = new Auth()
+  auth._refreshedAccessToken = token(member)
+  auth.saveRefreshedToken()
+  expect(saved()).toBe(token(member))
+  expect(auth.isSessionCurrent()).toBe(true)
+  save('another sign-in', old)
+  auth.saveRefreshedToken()
+  expect(saved()).toBe(token(old))
+  localStorage.clear()
+})

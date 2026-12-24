@@ -56,6 +56,11 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
           color: var(--md-sys-color-on-surface-variant);
         }
 
+        :host([people]) form {
+          height: 48px;
+          border-radius: 24px;
+        }
+
         form:focus-within {
           outline: 2px solid var(--md-sys-color-primary);
           outline-offset: -2px;
@@ -97,6 +102,10 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
           box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12),
             0 1px 3px rgba(0, 0, 0, 0.08);
           --md-list-container-color: transparent;
+        }
+
+        :host([people]) .panel {
+          width: 100%;
         }
 
         /* on small screens, the panel spans the window below the bar */
@@ -176,6 +185,8 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       fullwidth: {type: Boolean, reflect: true},
+      // searches people only, without the choice of object types
+      people: {type: Boolean, reflect: true},
       _query: {state: true},
       _results: {state: true},
       _total: {state: true},
@@ -188,6 +199,7 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this.fullwidth = false
+    this.people = false
     this._query = ''
     this._results = []
     this._total = -1
@@ -245,7 +257,7 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
         @keydown="${this._handlePanelKey}"
         @focusout="${this._handleFocusOut}"
       >
-        ${this._renderTypes()}
+        ${this.people ? '' : this._renderTypes()}
         <grampsjs-search-result-list
           .data="${this._results}"
           .appState="${this.appState}"
@@ -299,6 +311,10 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
 
   focus() {
     this.renderRoot.getElementById('search-input')?.focus()
+  }
+
+  get _selectedTypes() {
+    return this.people ? ['person'] : this._types
   }
 
   get _hasQuery() {
@@ -398,7 +414,7 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
     this.renderRoot.getElementById('search-input')?.blur()
     fireEvent(this, 'nav', {path: 'search'})
     if (query) {
-      fireEvent(window, 'search:query', {query, types: this._types})
+      fireEvent(window, 'search:query', {query, types: this._selectedTypes})
     }
     fireEvent(this, 'search-box:done')
   }
@@ -426,7 +442,10 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
       profile: 'all',
       page: 1,
       pagesize: RESULT_COUNT,
-      type: (this._types.length ? this._types : primaryObjectTypes).join(','),
+      type: (this._selectedTypes.length
+        ? this._selectedTypes
+        : primaryObjectTypes
+      ).join(','),
     })
     const data = await this.appState.apiGet(`/api/search/?${params}`)
     if (searchId !== this._searchId) {

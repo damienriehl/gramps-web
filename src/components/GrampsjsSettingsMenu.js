@@ -26,6 +26,7 @@ import './GrampsjsIcon.js'
 import {clickKeyHandler} from '../util.js'
 import {getImageUrl} from '../charts/util.js'
 import {isGuestIdentity} from '../companionJoin.js'
+import {isGuestPage} from '../routing.js'
 
 const menuItems = [
   ['User settings', '/settings/user', mdiAccountCogOutline, false],
@@ -57,6 +58,10 @@ class GrampsjsSettingsMenu extends GrampsjsAppStateMixin(LitElement) {
           --md-divider-thickness: 1px;
           --md-divider-color: var(--grampsjs-divider-color);
           margin: 4px 0;
+        }
+
+        md-menu {
+          min-width: min(240px, calc(100vw - 32px));
         }
 
         /* md-menu-item keeps 16px between icon and text; 12px is enough
@@ -205,6 +210,8 @@ class GrampsjsSettingsMenu extends GrampsjsAppStateMixin(LitElement) {
     if (needsAdminPermission && !this.appState.permissions.canManageUsers) {
       return ''
     }
+    const [, page, pageId] = url.split('/')
+    if (isGuestIdentity(this.appState) && !isGuestPage(page, pageId)) return ''
     return html`
       <md-menu-item href="${url}">
         <div slot="headline">${this._(title)}</div>

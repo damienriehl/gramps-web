@@ -4,6 +4,8 @@ import '@material/web/tabs/tabs'
 import '@material/web/tabs/primary-tab'
 
 import {fireEvent} from '../util.js'
+import {isGuestIdentity} from '../companionJoin.js'
+import {isGuestPage} from '../routing.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {getPlugins} from '../plugins/registry.js'
@@ -51,7 +53,7 @@ class GrampsjsTabBar extends GrampsjsAppStateMixin(LitElement) {
         md-tabs {
           margin: 0 20px;
           width: max-content;
-          max-width: 100%;
+          max-width: calc(100% - 40px);
         }
 
         md-primary-tab {
@@ -124,6 +126,7 @@ class GrampsjsTabBar extends GrampsjsAppStateMixin(LitElement) {
     if (page !== 'settings') {
       return true
     }
+    if (isGuestIdentity(this.appState) && !isGuestPage(page, key)) return false
     switch (key) {
       case 'administration':
         return this.appState.permissions.canManageUsers

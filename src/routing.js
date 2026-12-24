@@ -156,6 +156,30 @@ export const PAGE_TITLES = {
   anniversaries: 'Anniversaries',
 }
 
+// Pages that a Guest cannot use, or that only serve people who edit the tree
+const GUEST_HIDDEN_PAGES = new Set([
+  'review',
+  'my-suggestions',
+  'dna-matches',
+  'dna-chromosome',
+  'ydna',
+  'chat',
+  'tasks',
+  'task',
+  'reports',
+  'report',
+  'import',
+  'export',
+  'revisions',
+  'revision',
+  'plugin',
+])
+
+export function isGuestPage(page, pageId) {
+  if (page === 'settings') return !pageId || pageId === 'user'
+  return !GUEST_HIDDEN_PAGES.has(page) && !page.startsWith('new_')
+}
+
 // Pages listed under "Lists" in the main menu
 export const LISTS_PAGES = [
   'people',

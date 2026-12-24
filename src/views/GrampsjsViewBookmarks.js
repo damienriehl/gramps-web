@@ -44,7 +44,7 @@ export class GrampsjsViewBookmarks extends GrampsjsView {
   }
 
   render() {
-    return html` ${this._data.length === 0
+    return html` ${Object.values(this._data).every(handles => !handles.length)
       ? html` <p>${this._('None')}.</p> `
       : html`
           <grampsjs-search-result-list

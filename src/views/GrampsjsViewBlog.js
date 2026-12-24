@@ -114,7 +114,7 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   renderPosts() {
     if (this._firstLoaded && this._dataSources.length === 0) {
       if (!this.appState.permissions.canAdd) {
-        return ''
+        return html`<p>${this._('None')}.</p>`
       }
       return html`
         <md-filled-tonal-button href="/new_blog_post">

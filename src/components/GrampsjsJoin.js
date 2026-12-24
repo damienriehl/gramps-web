@@ -366,7 +366,11 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
               "If we recognize your email address, you're in right away. Otherwise a family admin will confirm you first."
             )}
           </p>`
-        : nothing}
+        : html`<p>
+            ${this._(
+              'You can look around right away. To see living relatives too, tell us how you fit into the family.'
+            )}
+          </p>`}
       <form
         novalidate
         @submit=${this._submitRequest}

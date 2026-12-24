@@ -1,3 +1,4 @@
+import {isGuestIdentity} from '../companionJoin.js'
 import {css, html} from 'lit'
 
 import {mdiOpenInNew} from '@mdi/js'
@@ -37,17 +38,19 @@ export class GrampsjsViewHelp extends GrampsjsView {
               color="currentColor"
             ></grampsjs-icon>
           </md-filled-tonal-button>
-          <md-filled-tonal-button
-            href="${docUrl('administration/admin', lang)}"
-            target="_blank"
-          >
-            ${this._('Administrator Documentation')}
-            <grampsjs-icon
-              .path="${mdiOpenInNew}"
-              slot="icon"
-              color="currentColor"
-            ></grampsjs-icon>
-          </md-filled-tonal-button>
+          ${isGuestIdentity(this.appState)
+            ? ''
+            : html`<md-filled-tonal-button
+                href="${docUrl('administration/admin', lang)}"
+                target="_blank"
+              >
+                ${this._('Administrator Documentation')}
+                <grampsjs-icon
+                  .path="${mdiOpenInNew}"
+                  slot="icon"
+                  color="currentColor"
+                ></grampsjs-icon>
+              </md-filled-tonal-button>`}
         </div>
       </div>
 

@@ -9,6 +9,7 @@ import {mdiLockOpenVariantOutline, mdiLock} from '@mdi/js'
 
 import {sharedStyles} from '../SharedStyles.js'
 import {fireEvent, clickKeyHandler} from '../util.js'
+import {isGuestIdentity} from '../companionJoin.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import './GrampsjsIcon.js'
 import './GrampsjsTooltip.js'
@@ -93,7 +94,8 @@ export class GrampsjsObjectActions extends GrampsjsAppStateMixin(LitElement) {
   // A button that toggles the privacy while editing, otherwise an icon that
   // shows it
   _renderPrivacy() {
-    if (this.hideLock) {
+    // To a Guest, every record is public.
+    if (this.hideLock || isGuestIdentity(this.appState ?? {})) {
       return ''
     }
     const label = this.data.private

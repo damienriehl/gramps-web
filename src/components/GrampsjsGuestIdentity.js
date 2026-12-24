@@ -4,6 +4,8 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import {CompanionError, companionRequest} from '../companionApi.js'
 import {
+  guestAnchors,
+  guestClaimLabels,
   guestClaimStatus,
   joinAccountKey,
   joinErrorMessage,
@@ -19,12 +21,15 @@ import {fireEvent} from '../util.js'
 
 const editableStates = ['draft', 'withdrawn', 'rejected']
 const statusLabels = {
-  open: 'Waiting for review',
-  approving: 'Waiting for review',
+  open: guestClaimLabels.open,
+  approving: guestClaimLabels.open,
   withdrawn: 'Request withdrawn',
-  rejected: "We couldn't confirm your request. You can try again.",
-  confirmed: 'Identity confirmed. Sign in again for Member access.',
+  rejected: guestClaimLabels.rejected,
+  confirmed: guestClaimLabels.confirmed,
 }
+// A confirmed Guest gets no email, so this says how to find out.
+const submitted =
+  "Thanks! A family admin will confirm you soon. Sign in again to see if you're confirmed."
 
 class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -32,6 +37,11 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       companionStyles,
       companionOnboardingStyles,
       css`
+        /* The heading takes focus for screen readers but is not a control. */
+        h1:focus-visible {
+          outline: none;
+        }
+
         .intro-choice {
           min-height: 44px;
           display: flex;
@@ -84,6 +94,15 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
   willUpdate() {
     const {auth, identity} = this.appState
     const account = joinAccountKey(auth)
+    // The app reports back what this form just did. Keep the form as it is.
+    if (
+      account === this._account &&
+      auth === this._auth &&
+      identity?.guest_claim &&
+      identity.guest_claim === this._reported
+    ) {
+      this._identity = identity
+    }
     if (
       account !== this._account ||
       auth !== this._auth ||
@@ -135,21 +154,7 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       const data = await companionRequest(this._auth, '/me/identity/anchors')
       if (!current()) return
       if (!Array.isArray(data?.anchors)) throw new CompanionError(503)
-      const seen = new Set()
-      this._anchors = data.anchors.flatMap(anchor => {
-        const {choice_id: id, name} = anchor ?? {}
-        if (
-          typeof id !== 'string' ||
-          !id ||
-          seen.has(id) ||
-          typeof name !== 'string' ||
-          !name.trim()
-        ) {
-          return []
-        }
-        seen.add(id)
-        return [{id, name}]
-      })
+      this._anchors = guestAnchors(data)
     } catch (error) {
       if (current()) this._anchorError = this._(joinErrorMessage(error))
     }
@@ -178,7 +183,13 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
           ? html`<p role="alert">${this._('Please sign in again.')}</p>`
           : nothing}
         ${claim && statusLabels[claim.state]
-          ? html`<p role="status">${this._(statusLabels[claim.state])}</p>`
+          ? html`<p role="status">
+              ${this._(
+                claim.state === 'open' && claim.id === this._submittedId
+                  ? submitted
+                  : statusLabels[claim.state]
+              )}
+            </p>`
           : nothing}
         ${this._canSubmit() ? this._renderForm() : nothing}
         ${claim?.state === 'open'
@@ -372,15 +383,14 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _capture() {
-    const {auth, identity} = this.appState
+    const {auth} = this.appState
     const account = joinAccountKey(auth)
     const generation = this._generation
     return () =>
       this.isConnected &&
       generation === this._generation &&
       auth === this.appState.auth &&
-      account === joinAccountKey(auth) &&
-      identity === this.appState.identity
+      account === joinAccountKey(auth)
   }
 
   async _mutate(path, body, state) {
@@ -403,6 +413,9 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
         throw new CompanionError(503)
       }
       this._claim = claim
+      this._submittedId = claim.id
+      this._reported = claim
+      fireEvent(this, 'identity:guest-claim', {claim})
       this._useIntro = false
       this._count = 0
       if (state === 'withdrawn') this._loadAnchors()

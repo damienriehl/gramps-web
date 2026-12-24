@@ -282,6 +282,7 @@ try {
       assert.equal(calls.filter(({path}) => path === '/join/request').length, 1)
       await page.goto(`/join#${guestGroup}`)
       await form.getByLabel('Who are you in the tree?').waitFor()
+      await form.getByText('You can look around right away.').waitFor()
       await shoot(page, '2-form-no-approval', form)
       assert.deepEqual(first.problems, [])
       await first.context.close()
@@ -400,7 +401,9 @@ try {
         .fill('My grandparents were Aster and Wren Finch.')
       await shoot(guest.page, '9-guest-identity', identity)
       await identity.getByRole('button', {name: 'Submit for review'}).click()
-      await identity.getByText('Waiting for review').waitFor()
+      await identity
+        .getByText('Thanks! A family admin will confirm you soon.')
+        .waitFor()
       assert.deepEqual(guest.problems, [])
       await guest.context.close()
       console.log(`Passed: ${engine} ${size} ${colorScheme}`)

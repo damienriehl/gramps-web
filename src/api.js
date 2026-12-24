@@ -1325,6 +1325,18 @@ export class Auth {
     return token ?? null
   }
 
+  // A refreshed token stays in this tab. After a change of role, also save it
+  // to the same sign-in, or a reload would start with the old role.
+  saveRefreshedToken() {
+    const stored = readAuthSession()
+    if (!stored.id || !this._refreshedAccessToken || !this.isSessionCurrent())
+      return
+    localStorage.setItem(
+      AUTH_SESSION_KEY,
+      JSON.stringify({...stored, accessToken: this._refreshedAccessToken})
+    )
+  }
+
   get claims() {
     return tokenClaims(this.accessToken)
   }

@@ -65,7 +65,12 @@ function appState({
     ...initial,
     path: {page: '', pageId: '', pageId2: '', ...path},
     treeConfig,
-    permissions: {...initial.permissions, ...permissions},
+    // a Guest sees no plugins, so these are Members at least
+    permissions: {
+      ...initial.permissions,
+      canViewPrivate: true,
+      ...permissions,
+    },
     i18n: {strings: {}, lang: lang ?? 'en'},
     frontendConfig,
     auth: {claims: {sub: 'user1'}},
