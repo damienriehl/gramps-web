@@ -176,8 +176,6 @@ class GrampsjsMapSearchbox extends GrampsjsAppStateMixin(LitElement) {
             0 1px 2px rgba(0, 0, 0, 0.08);
           overflow-x: hidden;
           overflow-y: auto;
-          /* Chromium paints a long text below the panel without this. */
-          contain: paint;
           scrollbar-width: thin;
           max-height: calc(100vh - 340px);
           font-size: 14px;
