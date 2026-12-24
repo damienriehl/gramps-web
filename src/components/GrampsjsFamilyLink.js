@@ -59,6 +59,7 @@ class GrampsjsFamilyLink extends GrampsjsAppStateMixin(LitElement) {
       _error: {state: true},
       _link: {state: true},
       _copied: {state: true},
+      _unfolded: {state: true},
     }
   }
 
@@ -72,10 +73,47 @@ class GrampsjsFamilyLink extends GrampsjsAppStateMixin(LitElement) {
 
         section {
           margin-block-end: 24px;
-          padding: 16px 20px 20px;
+          padding: 8px 20px;
           border: 1px solid var(--companion-border);
           border-radius: 6px;
           overflow-wrap: anywhere;
+        }
+
+        summary {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 4px 12px;
+          min-height: 44px;
+          cursor: pointer;
+          list-style: none;
+        }
+
+        summary::-webkit-details-marker {
+          display: none;
+        }
+
+        summary::before {
+          content: '';
+          width: 8px;
+          height: 8px;
+          margin-inline-end: 4px;
+          border: solid currentColor;
+          border-width: 0 2px 2px 0;
+          transform: rotate(-45deg);
+        }
+
+        details[open] {
+          padding-block-end: 12px;
+        }
+
+        details[open] summary::before {
+          transform: rotate(45deg);
+        }
+
+        summary:focus-visible {
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: 2px;
         }
 
         h2 {
@@ -198,6 +236,7 @@ class GrampsjsFamilyLink extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this._card = null
+    this._unfolded = false
     this._reset()
   }
 
@@ -233,6 +272,10 @@ class GrampsjsFamilyLink extends GrampsjsAppStateMixin(LitElement) {
       if (this._auth !== auth) return false
       if (!headings[card.state] || !card.counts || !Array.isArray(card.flags)) {
         throw new CompanionError(method === 'GET' ? 404 : 503)
+      }
+      // The people who wait come first on the page. The card opens for a reason.
+      if (!this._card) {
+        this._unfolded = card.state === 'paused' || card.flags.length > 0
       }
       this._card = card
       return true
@@ -305,38 +348,52 @@ class GrampsjsFamilyLink extends GrampsjsAppStateMixin(LitElement) {
     >
       ${card
         ? html`
-            <h2 tabindex="-1">${this._(headings[card.state])}</h2>
-            <p class="muted">${this._stateLine(card)}</p>
-            ${this._renderNewLink()}
-            ${card.can_show && !this._link
-              ? html`<div class="actions">
-                    <md-outlined-button
-                      id="show"
-                      aria-describedby="show-hint"
-                      ?disabled=${this._busy}
-                      @click=${this._show}
-                      >${this._('Show the link')}</md-outlined-button
-                    >
-                  </div>
-                  <p class="muted" id="show-hint">
-                    ${this._('We keep a record of who looks at it.')}
-                  </p>`
-              : nothing}
-            <dl>
-              ${Object.entries(totals).map(
-                ([key, label]) => html`<div>
-                  <dt>${this._(label)}</dt>
-                  <dd id="count-${key}">${card.counts[key]}</dd>
-                </div>`
-              )}
-            </dl>
-            ${this._renderFlags(card)}
-            ${card.state === 'closed'
-              ? nothing
-              : this._renderActions([
-                  card.state === 'paused' ? 'resume' : 'pause',
-                  'rotate',
-                ])}
+            <details
+              ?open=${this._unfolded}
+              @toggle=${event => {
+                this._unfolded = event.target.open
+              }}
+            >
+              <summary>
+                <h2 tabindex="-1">${this._(headings[card.state])}</h2>
+                <span class="muted"
+                  >${card.flags.length
+                    ? this._('%s to look at', card.flags.length)
+                    : this._('Joined today: %s', card.counts.today)}</span
+                >
+              </summary>
+              <p class="muted">${this._stateLine(card)}</p>
+              ${this._renderNewLink()}
+              ${card.can_show && !this._link
+                ? html`<div class="actions">
+                      <md-outlined-button
+                        id="show"
+                        aria-describedby="show-hint"
+                        ?disabled=${this._busy}
+                        @click=${this._show}
+                        >${this._('Show the link')}</md-outlined-button
+                      >
+                    </div>
+                    <p class="muted" id="show-hint">
+                      ${this._('We keep a record of who looks at it.')}
+                    </p>`
+                : nothing}
+              <dl>
+                ${Object.entries(totals).map(
+                  ([key, label]) => html`<div>
+                    <dt>${this._(label)}</dt>
+                    <dd id="count-${key}">${card.counts[key]}</dd>
+                  </div>`
+                )}
+              </dl>
+              ${this._renderFlags(card)}
+              ${card.state === 'closed'
+                ? nothing
+                : this._renderActions([
+                    card.state === 'paused' ? 'resume' : 'pause',
+                    'rotate',
+                  ])}
+            </details>
           `
         : nothing}
       ${this._error

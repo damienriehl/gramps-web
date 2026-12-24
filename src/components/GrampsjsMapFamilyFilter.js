@@ -55,6 +55,15 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
           gap: 8px 20px;
         }
 
+        /* One line, in which the choices scroll and the stories stay */
+        .row {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          min-width: 0;
+          max-width: 100%;
+        }
+
         .scroller {
           position: relative;
           min-width: 0;
@@ -305,33 +314,36 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
   render() {
     return html`
       <div class="controls">
-        <div class="scroller">
-          <div
-            class="groups"
-            role="group"
-            aria-label="${this._('Whose places to show')}"
-            @scroll="${this._updateMore}"
-          >
-            ${this.linked
-              ? this._renderGroup(this._('My family'), {kind: GROUP_MINE})
-              : ''}
-            ${this.father
-              ? this._renderGroup(this._("Father's side"), {
-                  kind: GROUP_FATHER,
-                })
-              : ''}
-            ${this.mother
-              ? this._renderGroup(this._("Mother's side"), {
-                  kind: GROUP_MOTHER,
-                })
-              : ''}
-            ${this._renderGroup(this._('Everyone'), {kind: GROUP_ALL})}
-            ${this._renderPersonButton()}
+        <div class="row">
+          <div class="scroller">
+            <div
+              class="groups"
+              role="group"
+              aria-label="${this._('Whose places to show')}"
+              @scroll="${this._updateMore}"
+            >
+              ${this.linked
+                ? this._renderGroup(this._('My family'), {kind: GROUP_MINE})
+                : ''}
+              ${this.father
+                ? this._renderGroup(this._("Father's side"), {
+                    kind: GROUP_FATHER,
+                  })
+                : ''}
+              ${this.mother
+                ? this._renderGroup(this._("Mother's side"), {
+                    kind: GROUP_MOTHER,
+                  })
+                : ''}
+              ${this._renderGroup(this._('Everyone'), {kind: GROUP_ALL})}
+              ${this._renderPersonButton()}
+            </div>
+            ${this._moreStart ? this._renderMore('start', mdiChevronLeft) : ''}
+            ${this._moreEnd ? this._renderMore('end', mdiChevronRight) : ''}
           </div>
-          ${this._moreStart ? this._renderMore('start', mdiChevronLeft) : ''}
-          ${this._moreEnd ? this._renderMore('end', mdiChevronRight) : ''}
+          ${this.hasStories ? this._renderStories() : ''}
         </div>
-        ${this.hasStories ? this._renderStories() : ''} ${this._renderScopes()}
+        ${this._renderScopes()}
       </div>
       <div class="status">
         <p role="status">

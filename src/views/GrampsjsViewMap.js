@@ -628,8 +628,15 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     `
   }
 
+  // Takes the map to the stories if none of them is in view.
   _handleStoriesToggle() {
     this._stories = !this._stories
+    const stories = this._shownStories
+    if (!this._stories || !this._storyPlaces.length) return
+    if (stories.length && this._viewport && this._showsAny(stories)) return
+    this._keepViewport = false
+    this._fitPending = true
+    this._fitShownPlaces()
   }
 
   _renderStoryHint() {
@@ -1167,7 +1174,10 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     ) {
       return
     }
-    const places = this._filteredPlaces.filter(place => this._hasCoords(place))
+    const places = [
+      ...this._filteredPlaces.filter(place => this._hasCoords(place)),
+      ...(this._stories ? this._storyPlaces : []),
+    ]
     // An empty map stays where it is until other filters bring places back.
     if (places.length === 0) return
     if (this._keepViewport && !this._viewport) return
