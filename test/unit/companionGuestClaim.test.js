@@ -88,7 +88,12 @@ it('mounts only the Guest form even when legacy candidates appear in the respons
   await shown(child, 'Choose a deceased ancestor')
   expect(child.renderRoot.textContent).toContain(anchor.name)
   expect(child.renderRoot.innerHTML).not.toContain(anchor.handle)
-  expect(child.renderRoot.querySelectorAll('option')).toHaveLength(2)
+  expect(child.renderRoot.querySelector('select')).toBeNull()
+  const choices = [...child.renderRoot.querySelectorAll('[name=choice]')]
+  expect(choices.map(({value, checked}) => [value, checked])).toEqual([
+    [anchor.choice_id, false],
+    ['', true],
+  ])
   expect(view.renderRoot.textContent).not.toContain('Private Person')
   expect(
     view.renderRoot.querySelector('grampsjs-form-select-object')
@@ -99,7 +104,7 @@ it('mounts only the Guest form even when legacy candidates appear in the respons
   expect(leave).toHaveBeenCalledOnce()
 })
 
-it.each(['ancestor', 'write-in', 'saved intro'])(
+it.each(['ancestor', 'write-in'])(
   'submits the %s claim once and allows withdrawal',
   async kind => {
     const empty = kind === 'write-in'
@@ -125,30 +130,24 @@ it.each(['ancestor', 'write-in', 'saved intro'])(
       empty ? 'Write how you fit in instead.' : 'Choose a deceased ancestor'
     )
     const form = view.renderRoot.querySelector('form')
-    const {name, note, choice, use_intro: useIntro} = form.elements
-    expect(useIntro.checked).toBe(false)
+    const {name, note, use_intro: useIntro} = form.elements
+    // A draft has no answer to keep.
+    expect(useIntro).toBeUndefined()
     name.value = 'Rowan Finch'
-    if (kind === 'ancestor') choice.value = anchor.choice_id
+    if (kind === 'ancestor') form.querySelector('[name=choice]').click()
     if (empty) note.value = 'A synthetic relative'
-    if (kind === 'saved intro') {
-      note.value = 'Do not include this'
-      useIntro.checked = true
-      useIntro.dispatchEvent(new Event('change', {bubbles: true}))
-      await view.updateComplete
-      expect(note.disabled).toBe(true)
-    }
     form.requestSubmit()
     form.requestSubmit()
     await shown(
       view,
-      "Thanks! A family admin will confirm you soon. Sign in again to see if you're confirmed."
+      "Thanks! A family admin will confirm you soon. We'll email you."
     )
     expect(claimed).toHaveBeenCalledOnce()
     expect(claimed.mock.calls[0][0].detail).toEqual({claim: status})
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(body(fetch, 1)).toEqual({
       name: 'Rowan Finch',
-      use_intro: kind === 'saved intro',
+      use_intro: false,
       ...(kind === 'ancestor' ? {choice_id: anchor.choice_id} : {}),
       ...(empty ? {note: 'A synthetic relative'} : {}),
     })
@@ -157,6 +156,54 @@ it.each(['ancestor', 'write-in', 'saved intro'])(
     await shown(view, 'Request withdrawn')
     expect(body(fetch, 2)).toEqual({version: 1})
     expect(view.renderRoot.querySelector('form')).toBeTruthy()
+  }
+)
+
+it.each([true, false])(
+  'lets a Guest change an open answer (keep the text: %s)',
+  async keep => {
+    const fetch = vi.fn(url =>
+      url.endsWith('/anchors')
+        ? reply({anchors: [anchor]})
+        : reply({...status, version: 2}, 201)
+    )
+    vi.stubGlobal('fetch', fetch)
+    const identity = {...guest.identity, guest_claim: status}
+    const view = mount('grampsjs-guest-identity', {
+      appState: {...guest, identity},
+    })
+    await shown(view, waiting)
+    view.renderRoot.querySelector('#change').click()
+    await shown(view, anchor.name)
+    const {
+      name,
+      note,
+      use_intro: useIntro,
+    } = view.renderRoot.querySelector('form').elements
+    expect([useIntro.checked, note.disabled]).toEqual([true, true])
+    name.value = 'Rowan Finch'
+    view.renderRoot.querySelector('[name=choice]').click()
+    if (!keep) {
+      useIntro.checked = false
+      useIntro.dispatchEvent(new Event('change', {bubbles: true}))
+      note.value = 'A new answer'
+    }
+    // The app checks again for a decision and finds none.
+    view.appState = {
+      ...view.appState,
+      identity: {...identity, guest_claim: {...status}},
+    }
+    await view.updateComplete
+    expect(name.value).toBe('Rowan Finch')
+    view.renderRoot.querySelector('form').requestSubmit()
+    await shown(view, "We'll email you.")
+    expect(body(fetch, 1)).toEqual({
+      name: 'Rowan Finch',
+      choice_id: anchor.choice_id,
+      use_intro: keep,
+      ...(keep ? {} : {note: 'A new answer'}),
+    })
+    expect(view.renderRoot.querySelector('form')).toBeNull()
   }
 )
 

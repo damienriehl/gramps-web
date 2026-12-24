@@ -98,10 +98,15 @@ class GrampsjsGuestHome extends GrampsjsAppStateMixin(LitElement) {
               <h3 id="ancestors">${this._('Or start with an ancestor')}</h3>
               <ul aria-labelledby="ancestors">
                 ${this._anchors.map(
-                  ({name}) => html`<li>
-                    <md-filled-tonal-button @click=${() => this._find(name)}
-                      >${name}</md-filled-tonal-button
-                    >
+                  ({name, grampsId}) => html`<li>
+                    ${grampsId
+                      ? html`<md-filled-tonal-button href="/person/${grampsId}"
+                          >${name}</md-filled-tonal-button
+                        >`
+                      : html`<md-filled-tonal-button
+                          @click=${() => this._find(name)}
+                          >${name}</md-filled-tonal-button
+                        >`}
                   </li>`
                 )}
               </ul>

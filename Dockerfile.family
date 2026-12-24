@@ -24,10 +24,11 @@
 # family.16 also carries the corrected first visit; it needs companion rc3.9.
 # family.17 also carries introductions for relatives who are not in the tree; it needs companion rc3.10.
 # family.18 also carries lighter person pages and an eight-character password minimum; it needs companion rc3.11.
+# 3deb4a8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=aee185e
+ARG API_PATCH_REV=3deb4a8
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -35,7 +36,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=aee185e1855acf2c4df9d01f5404fd799a7e7651
+ARG API_PATCH_REF=3deb4a83ceda44e63dcf38781eebd27cb2d9aaa1
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -66,7 +67,7 @@ COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_web
 
 ARG GIT_REVISION
 ARG FAMILY_VERSION=26.12.0-family.18
-ARG API_PATCH_REV=aee185e
+ARG API_PATCH_REV=3deb4a8
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \

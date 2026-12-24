@@ -67,10 +67,13 @@ export const guestClaimLabels = {
   upgraded: 'You now have full access.',
 }
 
+// The server allows as many. The form shows every one of them at once.
+const anchorLimit = 12
+
 export function guestAnchors(data) {
   const seen = new Set()
-  return data.anchors.flatMap(anchor => {
-    const {choice_id: id, name} = anchor ?? {}
+  const anchors = data.anchors.flatMap(anchor => {
+    const {choice_id: id, name, gramps_id: grampsId} = anchor ?? {}
     if (
       typeof id !== 'string' ||
       !id ||
@@ -81,8 +84,9 @@ export function guestAnchors(data) {
       return []
     }
     seen.add(id)
-    return [{id, name}]
+    return [{id, name, grampsId: typeof grampsId === 'string' ? grampsId : ''}]
   })
+  return anchors.slice(0, anchorLimit)
 }
 
 // The same Auth instance can represent a new caller after a relogin.

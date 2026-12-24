@@ -1,4 +1,5 @@
 import {LitElement, css, html, nothing} from 'lit'
+import {mdiCheck} from '@mdi/js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
@@ -18,6 +19,7 @@ import {companionStyles} from '../companionDisplay.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
+import './GrampsjsIcon.js'
 
 const editableStates = ['draft', 'withdrawn', 'rejected']
 const statusLabels = {
@@ -27,9 +29,8 @@ const statusLabels = {
   rejected: guestClaimLabels.rejected,
   confirmed: guestClaimLabels.confirmed,
 }
-// A confirmed Guest gets no email, so this says how to find out.
 const submitted =
-  "Thanks! A family admin will confirm you soon. Sign in again to see if you're confirmed."
+  "Thanks! A family admin will confirm you soon. We'll email you."
 
 class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -52,6 +53,71 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
         .intro-choice input {
           width: 1.125rem;
           height: 1.125rem;
+        }
+
+        fieldset {
+          min-inline-size: 0;
+          margin: 0;
+          border: 0;
+          padding: 0;
+        }
+
+        legend {
+          padding: 0;
+          margin-block-end: 8px;
+        }
+
+        .choices {
+          display: grid;
+          grid-template-columns: repeat(
+            auto-fill,
+            minmax(min(100%, 14rem), 1fr)
+          );
+          gap: 8px;
+        }
+
+        .choices label {
+          position: relative;
+          box-sizing: border-box;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          min-height: 48px;
+          padding: 8px 14px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 8px;
+          color: var(--md-sys-color-on-surface);
+          cursor: pointer;
+        }
+
+        /* The whole card is the control. */
+        .choices input {
+          appearance: none;
+          position: absolute;
+          inset: 0;
+          margin: 0;
+          opacity: 0;
+          cursor: inherit;
+        }
+
+        .choices label:has(input:checked) {
+          border-color: var(--md-sys-color-primary);
+          background: var(--md-sys-color-primary-container);
+          color: var(--md-sys-color-on-primary-container);
+        }
+
+        .choices label:has(input:focus-visible) {
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: 2px;
+        }
+
+        .choices label:not(:has(input:checked)) grampsjs-icon {
+          visibility: hidden;
+        }
+
+        .choices label:has(input:disabled) {
+          cursor: default;
         }
 
         .hint {
@@ -81,6 +147,8 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       _busy: {state: true},
       _count: {state: true},
       _useIntro: {state: true},
+      _choice: {state: true},
+      _editing: {state: true},
     }
   }
 
@@ -88,18 +156,26 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
     super()
     this._generation = 0
     this._count = 0
+    this._choice = ''
+    this._editing = false
     this._invalid = {}
   }
 
   willUpdate() {
     const {auth, identity} = this.appState
     const account = joinAccountKey(auth)
-    // The app reports back what this form just did. Keep the form as it is.
+    const next = identity?.guest_claim
+    // The app reports back what this form just did, or checks again whether a
+    // reviewer has decided. Keep the form as it is.
     if (
       account === this._account &&
       auth === this._auth &&
-      identity?.guest_claim &&
-      identity.guest_claim === this._reported
+      next &&
+      (next === this._reported ||
+        (this._editing &&
+          ['id', 'version', 'state'].every(
+            key => next[key] === this._claim?.[key]
+          )))
     ) {
       this._identity = identity
     }
@@ -115,6 +191,8 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       this._busy = false
       this._count = 0
       this._useIntro = false
+      this._choice = ''
+      this._editing = false
       this._invalid = {}
       this._error = ''
       this._stale = false
@@ -141,9 +219,21 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       identity?.verified_link === false &&
       this._claim?.state !== 'confirmed' &&
       (this._claim
-        ? editableStates.includes(this._claim.state)
+        ? editableStates.includes(this._claim.state) || this._isChanging()
         : !identity.guest_claim)
     )
+  }
+
+  _isChanging() {
+    return this._editing && this._claim?.state === 'open'
+  }
+
+  // The reviewers keep the request while its author changes it.
+  _change() {
+    this._editing = true
+    // Sent as it is unless its author writes a new answer.
+    this._useIntro = true
+    this._loadAnchors()
   }
 
   async _loadAnchors() {
@@ -192,13 +282,21 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
             </p>`
           : nothing}
         ${this._canSubmit() ? this._renderForm() : nothing}
-        ${claim?.state === 'open'
-          ? html`<md-outlined-button
-              id="withdraw"
-              ?disabled=${this._busy || this._stale}
-              @click=${this._withdraw}
-              >${this._('Withdraw')}</md-outlined-button
-            >`
+        ${claim?.state === 'open' && !this._editing
+          ? html`<div class="actions">
+              <md-outlined-button
+                id="change"
+                ?disabled=${this._busy || this._stale}
+                @click=${this._change}
+                >${this._('Change my answer')}</md-outlined-button
+              >
+              <md-outlined-button
+                id="withdraw"
+                ?disabled=${this._busy || this._stale}
+                @click=${this._withdraw}
+                >${this._('Withdraw')}</md-outlined-button
+              >
+            </div>`
           : nothing}
         ${this._error ? html`<p role="alert">${this._error}</p>` : nothing}
         ${this._stale || claim?.state === 'approving'
@@ -251,20 +349,15 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
           </div>
           ${this._anchors?.length
             ? html`
-                <div class="field">
-                  <label for="choice"
-                    >${this._('Choose a deceased ancestor')}</label
-                  >
-                  <select id="choice" name="choice" ?disabled=${this._busy}>
-                    <option value="">
-                      ${this._('Tell reviewers how you fit in')}
-                    </option>
-                    ${this._anchors.map(
-                      anchor =>
-                        html`<option value=${anchor.id}>${anchor.name}</option>`
+                <fieldset>
+                  <legend>${this._('Choose a deceased ancestor')}</legend>
+                  <div class="choices">
+                    ${this._anchors.map(({id, name}) =>
+                      this._renderChoice(id, name)
                     )}
-                  </select>
-                </div>
+                    ${this._renderChoice('', this._('None of these'))}
+                  </div>
+                </fieldset>
               `
             : nothing}
           ${this._anchors?.length === 0
@@ -290,7 +383,7 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
             </p>
             ${this._fieldError('note')}
           </div>
-          ${this._claim?.state === 'draft'
+          ${this._isChanging()
             ? html`<label class="intro-choice">
                 <input
                   type="checkbox"
@@ -301,7 +394,7 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
                     this._useIntro = event.target.checked
                   }}
                 />
-                ${this._('Include my sign-up answer')}
+                ${this._('Keep what I wrote before')}
               </label>`
             : nothing}
         </div>
@@ -312,6 +405,29 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
         </div>
       </form>
     `
+  }
+
+  _renderChoice(id, name) {
+    return html`<label>
+      ${name}
+      <input
+        type="radio"
+        name="choice"
+        value=${id}
+        .checked=${this._choice === id}
+        ?disabled=${this._busy}
+        @change=${() => {
+          this._choice = id
+        }}
+      />
+      <grampsjs-icon
+        aria-hidden="true"
+        path=${mdiCheck}
+        color="currentColor"
+        width="20"
+        height="20"
+      ></grampsjs-icon>
+    </label>`
   }
 
   _fieldError(field) {
@@ -338,7 +454,7 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
     const fields = event.currentTarget.elements
     const name = fields.name.value.trim()
-    const choice = fields.choice?.value
+    const choice = this._choice
     const useIntro = fields.use_intro?.checked ?? false
     const note = useIntro ? '' : fields.note.value
     const invalid = {}
@@ -417,6 +533,8 @@ class GrampsjsGuestIdentity extends GrampsjsAppStateMixin(LitElement) {
       this._reported = claim
       fireEvent(this, 'identity:guest-claim', {claim})
       this._useIntro = false
+      this._choice = ''
+      this._editing = false
       this._count = 0
       if (state === 'withdrawn') this._loadAnchors()
     } catch (error) {

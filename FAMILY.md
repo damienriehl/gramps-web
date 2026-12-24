@@ -35,7 +35,7 @@ docker build -f Dockerfile.family --build-arg GIT_REVISION="$(git rev-parse HEAD
 
 `family.18` also carries lighter person pages and an eight-character password minimum; it needs companion rc3.11.
 
-The image overlays nine patches from the API fork on API v3.27.0 in the pinned
+The image overlays ten patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
 the translation template, and 14 `.po` catalogs with freshly compiled `.mo` files.
 The access-token lifetime patch (`9f0b13d`) overlays `app.py` and `config.py` so
@@ -56,7 +56,9 @@ refresh, default-person preservation).
 contract and the patch documents the reset contract).
 `aee185e`: sign in and reset with an email address or username, including shared
 mailboxes. Reset links are bound to the address.
+`3deb4a8`: media responses to a Guest carry `private, no-store`. Other roles get
+`private, max-age=86400` at most, by the role in the verified token.
 
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `aee185e`), which is recorded in the OCI label
+`API_PATCH_REV` (default `3deb4a8`), which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.

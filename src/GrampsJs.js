@@ -1237,12 +1237,16 @@ export class GrampsJs extends LitElement {
   }
 
   // What the bar says, or '' for no bar. Until the server answers, it says
-  // what it said last on this device.
+  // what it said last on this device, and on a new device nothing.
   get _guestBarStatus() {
     if (this._upgraded) return 'upgraded'
     if (!this._isGuest) return ''
     const {identity} = this.appState
-    if (!identity) return localStorage.getItem(this._guestKey) ?? 'browsing'
+    if (!identity) {
+      const last = localStorage.getItem(this._guestKey) ?? 'new'
+      if (last !== 'new') return last
+      return identity === null ? 'browsing' : ''
+    }
     // A linked Guest has nobody to wait for and no form to fill in.
     if (identity.verified_link === true) return ''
     const state = identity.guest_claim?.state
@@ -1913,7 +1917,7 @@ export class GrampsJs extends LitElement {
       this._upgraded = true
       auth.saveRefreshedToken()
     } else if (guest && !localStorage.getItem(key)) {
-      localStorage.setItem(key, 'browsing')
+      localStorage.setItem(key, 'new')
       this._upgraded = false
     }
     const role = JSON.stringify([key, guest])

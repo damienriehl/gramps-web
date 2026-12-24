@@ -76,7 +76,13 @@ it('offers a Guest only pages they can use', async () => {
 
 it('gives a Guest a welcome, a search and the ancestors on offer', async () => {
   const fetch = vi.fn(() =>
-    reply({anchors: [{choice_id: 'one', name: 'Aster Finch'}, {name: 'No ID'}]})
+    reply({
+      anchors: [
+        {choice_id: 'one', name: 'Aster Finch', gramps_id: null},
+        {choice_id: 'two', name: 'Wren Finch', gramps_id: 'I2'},
+        {name: 'No ID'},
+      ],
+    })
   )
   vi.stubGlobal('fetch', fetch)
   const view = mount('grampsjs-view-dashboard', {active: true, appState: guest})
@@ -87,9 +93,15 @@ it('gives a Guest a welcome, a search and the ancestors on offer', async () => {
   )
   expect(view.renderRoot.querySelector('grampsjs-statistics')).toBeNull()
   expect(home.renderRoot.textContent).not.toContain('No ID')
+  const [first, second] = home.renderRoot.querySelectorAll(
+    'md-filled-tonal-button'
+  )
+  expect(second.href).toBe('/person/I2')
+  // Without a record ID, the button searches for the name.
+  expect(first.href).toBeFalsy()
   const query = vi.fn()
   window.addEventListener('search:query', query, {once: true})
-  home.renderRoot.querySelector('md-filled-tonal-button').click()
+  first.click()
   expect(query.mock.calls[0][0].detail).toEqual({
     query: 'Aster Finch',
     types: ['person'],

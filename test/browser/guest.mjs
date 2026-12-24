@@ -139,8 +139,8 @@ const claimsOf = token =>
 
 let claim = null
 const anchors = [
-  {choice_id: 'one', name: 'Aster Finch'},
-  {choice_id: 'two', name: 'Wren Finch'},
+  {choice_id: 'one', name: 'Aster Finch', gramps_id: 'I1'},
+  {choice_id: 'two', name: 'Wren Finch', gramps_id: null},
 ]
 const calls = []
 const pictures = []
@@ -452,7 +452,10 @@ async function walk(browser, size, options) {
   await settle()
   await shoot('home-search')
   await page.goto('/')
-  await home.getByRole('button', {name: 'Aster Finch'}).click()
+  await home.getByRole('link', {name: 'Aster Finch'}).click()
+  await page.waitForURL('**/person/I1')
+  await page.goto('/')
+  await home.getByRole('button', {name: 'Wren Finch'}).click()
   await page.waitForURL('**/search')
   await settle()
   await shoot('ancestor-search')
@@ -462,7 +465,8 @@ async function walk(browser, size, options) {
   await page.waitForURL('**/identity')
   const form = page.locator('grampsjs-guest-identity')
   await form.getByLabel('Your name').fill('Rowan Finch')
-  await form.getByLabel('Choose a deceased ancestor').selectOption('one')
+  assert.equal(await form.locator('select').count(), 0)
+  await form.getByRole('radio', {name: 'Aster Finch'}).check()
   await settle()
   await shoot('form')
   await form.getByRole('button', {name: 'Submit for review'}).click()
@@ -471,6 +475,11 @@ async function walk(browser, size, options) {
     .waitFor()
   await settle()
   await shoot('form-submitted')
+  await form.getByRole('button', {name: 'Change my answer'}).click()
+  await form.getByRole('radio', {name: 'Wren Finch'}).waitFor()
+  await settle()
+  assert.deepEqual(await small(form), [])
+  await shoot('form-change')
   await form.getByRole('button', {name: 'Browse now'}).click()
   await page.waitForURL('**/person/I1')
   await bar.getByText(waiting).waitFor()
