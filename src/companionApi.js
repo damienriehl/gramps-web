@@ -80,6 +80,7 @@ export function redeemJoin(token, password, options) {
 }
 
 // Ask whether a reviewer still has to confirm the holder of this password.
+// The answer is {confirmed_by?}, or null.
 // Any refusal or outage reads as no, so the caller shows its usual message.
 export async function isWaitingSignUp(username, password) {
   try {
@@ -88,9 +89,9 @@ export async function isWaitingSignUp(username, password) {
       {username, password},
       {once: true, signal: AbortSignal.timeout(15000)}
     )
-    return result?.waiting === true
+    return result?.waiting === true ? result : null
   } catch {
-    return false
+    return null
   }
 }
 

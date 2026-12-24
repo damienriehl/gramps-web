@@ -453,7 +453,7 @@ it.each(['another account', 'navigation'])(
 )
 
 const recognized =
-  "If we recognize your email address, you're in right away. Otherwise a family admin will confirm you first."
+  "We check that everyone here is family. If we already know your email, you're in right away. Otherwise a family member confirms you first."
 
 it.each([true, false])(
   'explains the review step when approval_required is %s',
@@ -495,7 +495,7 @@ it('shows the wait for an admin without attempting to sign in', async () => {
   getForm(view).requestSubmit()
   await shown(view, 'Your email is confirmed.')
   expect(view.renderRoot.textContent).toContain(
-    "A family admin will confirm you next. We'll email you when your account is ready."
+    "A family member will confirm you, usually the same day. We'll email you as soon as you're in."
   )
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
@@ -503,9 +503,57 @@ it('shows the wait for an admin without attempting to sign in', async () => {
     '/companion/api/join/verify/redeem',
   ])
   expect(signedIn).not.toHaveBeenCalled()
+  expect(view.renderRoot.querySelector('#stories')).toBeNull()
   expect(localStorage).toHaveLength(0)
   expect(link.token).toBe('')
   expect(window.history.state.join).toBeUndefined()
+})
+
+it('thanks a waiting person by name and tells two stories as plain text', async () => {
+  const stories = [
+    {
+      title: '<img src=x onerror=alert(1)>',
+      text: '<script>window.told = true</script>\nThey flew it for a week.',
+      year: '1923',
+      place: 'Larkmoor',
+    },
+    {title: 'The bell', text: 'Bea rang it.'},
+    {title: 'One too many', text: 'Not shown.'},
+  ]
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({available: true, email: 'a@b.test'}))
+    .mockImplementationOnce(() =>
+      reply({
+        username: 'join-synthetic',
+        status: 'pending',
+        name: 'Aster Finch',
+        confirmed_by: 'Reed, Wren, or Lark',
+        stories,
+      })
+    )
+  const {view} = open('verify', {fetch})
+  await shown(view, 'Set your password')
+  // a password manager saves the password under this address
+  expect(view.renderRoot.querySelector('[autocomplete=username]').value).toBe(
+    'a@b.test'
+  )
+  fill(getForm(view), {password, confirmation: password})
+  getForm(view).requestSubmit()
+  await shown(view, 'Thanks, Aster!')
+  const root = view.renderRoot
+  expect(root.textContent).toContain(
+    'Reed, Wren, or Lark will confirm you, usually the same day.'
+  )
+  expect(root.querySelector('#stories h2').textContent).toBe('While you wait')
+  const told = [...root.querySelectorAll('article')]
+  expect(told).toHaveLength(2)
+  expect(told[0].querySelector('h3').textContent).toBe(stories[0].title)
+  expect(told[0].textContent).toContain('1923 · Larkmoor')
+  expect(told[0].textContent).toContain('<script>window.told = true</script>')
+  expect(root.querySelector('article img, article script')).toBeNull()
+  expect(window.told).toBeUndefined()
+  expect(told[1].querySelector('.hint')).toBeNull()
 })
 
 it('signs a Guest in like a Member', async () => {
@@ -625,7 +673,7 @@ it.each([
   recognized,
   'How do you fit into the family?',
   "For example: your parents' or grandparents' names. Only the family admins can read it.",
-  "A family admin will confirm you next. We'll email you when your account is ready.",
+  "%s will confirm you, usually the same day. We'll email you as soon as you're in. Then you can see the whole family, living and past.",
   "Select the person's own record.",
 ])('has a translatable string for %s', copy => {
   expect(english[copy]).toBe(copy)

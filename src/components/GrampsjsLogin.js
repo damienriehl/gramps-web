@@ -11,6 +11,7 @@ import './GrampsjsIcon.js'
 import {renderOidcButtons} from './GrampsjsOidcButton.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {isWaitingSignUp} from '../companionApi.js'
+import {waitingMessage} from '../companionJoin.js'
 import {companionStyles} from '../companionDisplay.js'
 import {
   apiGetTokens,
@@ -514,14 +515,17 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
         // The password was right, but only a sign-up that a reviewer has not
         // decided gets the message below. Other accounts see the usual error.
         const waiting =
-          res.errorType === 'account_disabled' &&
-          (await isWaitingSignUp(username, password))
+          res.errorType === 'account_disabled'
+            ? await isWaitingSignUp(username, password)
+            : null
         this._loggingIn = false
         // The message stays in the form. A bar at the bottom of the screen
         // would cover "Lost password?" when the text is large.
         if (waiting) {
-          this._notice =
-            'Your account is waiting for a family admin to confirm you.'
+          this._notice = `${this._('Thanks for signing up!')} ${waitingMessage(
+            this._.bind(this),
+            waiting.confirmed_by
+          )}`
         } else if (res.errorType === 'rate_limited') {
           this._notice = rateLimitBusy
         } else if (res.errorType === 'ambiguous_credentials') {

@@ -180,11 +180,11 @@ it('tells a waiting person to expect a family admin, once the password was right
   }
   const asked = () =>
     fetchMock.mock.calls.filter(([url]) => url.endsWith('/join/waiting'))
-  answer = () => reply({waiting: true})
+  answer = () => reply({waiting: true, confirmed_by: 'Reed or Wren'})
   await submit('account_disabled')
   await vi.waitFor(() =>
     expect(notice()).toBe(
-      'Your account is waiting for a family admin to confirm you.'
+      "Thanks for signing up! Reed or Wren will confirm you, usually the same day. We'll email you as soon as you're in. Then you can see the whole family, living and past."
     )
   )
   expect(onError).not.toHaveBeenCalled()

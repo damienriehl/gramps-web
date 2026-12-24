@@ -39,7 +39,6 @@
   "Or start with an ancestor": "Or start with an ancestor",
   "You can look around right away. To see living relatives too, tell us how you fit into the family.": "You can look around right away. To see living relatives too, tell us how you fit into the family.",
   "If this link came from the family group, ask a family admin for a new one.": "If this link came from the family group, ask a family admin for a new one.",
-  "Your account is waiting for a family admin to confirm you.": "Your account is waiting for a family admin to confirm you.",
   "Verified email": "Verified email",
   "This person already has an invitation sent to a different email address. Check that this is really them before you confirm.": "This person already has an invitation sent to a different email address. Check that this is really them before you confirm.",
   "Confirm anyway": "Confirm anyway",
@@ -90,12 +89,10 @@
   "Ancestor only": "Ancestor only",
   "%s of %s characters": "%s of %s characters",
   "(optional)": "(optional)",
-  "A family admin will confirm you next. We'll email you when your account is ready.": "A family admin will confirm you next. We'll email you when your account is ready.",
   "Create my account": "Create my account",
   "Email address you entered:": "Email address you entered:",
   "For example: your parents' or grandparents' names. Only the family admins can read it.": "For example: your parents' or grandparents' names. Only the family admins can read it.",
   "How do you fit into the family?": "How do you fit into the family?",
-  "If we recognize your email address, you're in right away. Otherwise a family admin will confirm you first.": "If we recognize your email address, you're in right away. Otherwise a family admin will confirm you first.",
   "New sign-up. Waiting for you to confirm.": "New sign-up. Waiting for you to confirm.",
   "Select the person's own record.": "Select the person's own record.",
   "Sign in if you already finished, or reopen the family invitation. If a family admin still has to confirm you, wait for our email.": "Sign in if you already finished, or reopen the family invitation. If a family admin still has to confirm you, wait for our email.",
@@ -1109,5 +1106,11 @@
   "%s to look at": "%s to look at",
   "Joined today: %s": "Joined today: %s",
   "Visitor. Waiting to be confirmed.": "Visitor. Waiting to be confirmed.",
-  "Request to join": "Request to join"
+  "Request to join": "Request to join",
+  "Thanks, %s!": "Thanks, %s!",
+  "While you wait": "While you wait",
+  "A family member": "A family member",
+  "Thanks for signing up!": "Thanks for signing up!",
+  "%s will confirm you, usually the same day. We'll email you as soon as you're in. Then you can see the whole family, living and past.": "%s will confirm you, usually the same day. We'll email you as soon as you're in. Then you can see the whole family, living and past.",
+  "We check that everyone here is family. If we already know your email, you're in right away. Otherwise a family member confirms you first.": "We check that everyone here is family. If we already know your email, you're in right away. Otherwise a family member confirms you first."
 }

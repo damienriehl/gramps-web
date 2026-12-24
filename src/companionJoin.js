@@ -268,3 +268,10 @@ export function reviewerGuestClaim(value) {
     expected: expectedPerson(value.expected),
   }
 }
+
+// What a person reads who waits for an admin, after sign-up and at sign-in
+export const waitingMessage = (_, confirmer) =>
+  _(
+    "%s will confirm you, usually the same day. We'll email you as soon as you're in. Then you can see the whole family, living and past.",
+    confirmer || _('A family member')
+  )

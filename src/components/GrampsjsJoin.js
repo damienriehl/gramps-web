@@ -24,7 +24,9 @@ import {
   textLength,
   validJoinName,
   validJoinText,
+  waitingMessage,
 } from '../companionJoin.js'
+import {firstName} from '../firstName.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
 import {joinNames, renderOwnName, splitNames} from '../nameFields.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
@@ -45,6 +47,33 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       companionStyles,
       companionOnboardingStyles,
       css`
+        #stories {
+          margin-block-start: 32px;
+        }
+
+        #stories h2 {
+          margin-block: 0 16px;
+          font-size: 1.25rem;
+        }
+
+        article {
+          margin-block-end: 16px;
+          border-radius: 12px;
+          padding: 16px 20px;
+          background: var(--grampsjs-panel-color);
+          overflow-wrap: anywhere;
+        }
+
+        article h3 {
+          margin: 0 0 4px;
+          font-size: 1.0625rem;
+        }
+
+        article p {
+          margin-block: 0 8px;
+          line-height: 1.55;
+        }
+
         p {
           line-height: 1.5;
         }
@@ -240,14 +269,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       case 'email':
         return this._renderCheckEmail()
       case 'pending':
-        return html`
-          <h1 tabindex="-1">${this._('Your email is confirmed.')}</h1>
-          <p>
-            ${this._(
-              "A family admin will confirm you next. We'll email you when your account is ready."
-            )}
-          </p>
-        `
+        return this._renderPending()
       case 'signed-in':
         return html`
           <h1 tabindex="-1">${this._("You're already signed in.")}</h1>
@@ -330,6 +352,38 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  // The names and stories come from the server's private settings, as text.
+  _renderPending() {
+    const {name, confirmed_by: confirmer, stories} = this._welcome ?? {}
+    const known = Array.isArray(stories) ? stories.slice(0, 2) : []
+    return html`
+      <h1 tabindex="-1">
+        ${name
+          ? this._('Thanks, %s!', firstName(name))
+          : this._('Your email is confirmed.')}
+      </h1>
+      <p>${waitingMessage(this._.bind(this), confirmer)}</p>
+      ${known.length
+        ? html`<section id="stories" aria-labelledby="stories-title">
+            <h2 id="stories-title">${this._('While you wait')}</h2>
+            ${known.map(
+              ({title, text, year, place}) => html`<article>
+                <h3>${title}</h3>
+                ${year || place
+                  ? html`<p class="hint">
+                      ${[year, place].filter(Boolean).join(' · ')}
+                    </p>`
+                  : nothing}
+                ${String(text)
+                  .split(/\n+/)
+                  .map(line => html`<p>${line}</p>`)}
+              </article>`
+            )}
+          </section>`
+        : nothing}
+    `
+  }
+
   _renderSignIn() {
     return html`<md-filled-button href="/login?signin=1" target="_self"
       >${this._('Sign in')}</md-filled-button
@@ -388,7 +442,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       ${this._approval
         ? html`<p>
             ${this._(
-              "If we recognize your email address, you're in right away. Otherwise a family admin will confirm you first."
+              "We check that everyone here is family. If we already know your email, you're in right away. Otherwise a family member confirms you first."
             )}
           </p>`
         : html`<p>
@@ -677,11 +731,16 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     const {token} = this.link
     const options = this._startRequest()
     try {
-      const {username, status} = await redeemJoin(token, password, options)
+      const {username, status, ...welcome} = await redeemJoin(
+        token,
+        password,
+        options
+      )
       if (options.signal.aborted) return
       if (status === 'pending') {
         // The account stays closed until an admin confirms this person.
         this._forgetToken()
+        this._welcome = welcome
         this._step = 'pending'
         return
       }
