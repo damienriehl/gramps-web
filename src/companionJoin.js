@@ -1,7 +1,7 @@
 export const joinTokenPattern = /^[A-Za-z0-9_-]{43}$/
 export const joinTextLimit = 500
 export const minimumPasswordLength = 8
-export const resendDelay = 10 * 60 * 1000
+export const resendDelay = 2 * 60 * 1000
 export const textLength = value => [...value].length
 export const validJoinName = value =>
   Boolean(value) && textLength(value) <= 100 && !/\p{C}/u.test(value)

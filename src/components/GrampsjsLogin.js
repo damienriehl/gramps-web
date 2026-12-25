@@ -26,6 +26,9 @@ import {signInHeading} from '../routing.js'
 import {fireEvent} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
+const closedMessage =
+  "This account can't open the family tree right now. If that's a mistake, please contact the person who invited you."
+
 class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
@@ -219,6 +222,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       _loggingIn: {type: Boolean},
       _waiting: {state: true},
       _notice: {state: true},
+      _closed: {state: true},
       _oidcProvider: {type: String},
       _registrationEnabled: {type: Boolean},
     }
@@ -387,15 +391,17 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
                       ${this._(this._notice)}
                     </p>`
                   : ''}
-                <p class="forgot-password">
-                  <md-text-button
-                    ?disabled=${this._loggingIn}
-                    @click="${() => {
-                      this.resetpw = true
-                    }}"
-                    >${this._('Lost password?')}</md-text-button
-                  >
-                </p>
+                ${this._closed
+                  ? ''
+                  : html`<p class="forgot-password">
+                      <md-text-button
+                        ?disabled=${this._loggingIn}
+                        @click="${() => {
+                          this.resetpw = true
+                        }}"
+                        >${this._('Lost password?')}</md-text-button
+                      >
+                    </p>`}
               `}
           ${this.oidcConfig?.enabled &&
           this.oidcConfig?.providers &&
@@ -420,6 +426,11 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
 
   _credChanged(e) {
     this.credentials = {...this.credentials, [e.target.id]: e.target.value}
+    // Another address or password can belong to an account that is open.
+    if (this._closed) {
+      this._closed = false
+      this._notice = ''
+    }
   }
 
   // md-filled-button[type="submit"] is not recognized by browsers as the
@@ -505,6 +516,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
 
     this._loggingIn = true
     this._notice = ''
+    this._closed = false
     apiGetTokens(username, password, undefined, {
       onRetry: () => {
         this._waiting = true
@@ -512,8 +524,8 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     }).then(async res => {
       this._waiting = false
       if ('error' in res) {
-        // The password was right, but only a sign-up that a reviewer has not
-        // decided gets the message below. Other accounts see the usual error.
+        // The password was right. A sign-up that a reviewer has not decided is
+        // told to wait. A new password would help none of the others.
         const waiting =
           res.errorType === 'account_disabled' &&
           (await isWaitingSignUp(username, password))
@@ -524,6 +536,9 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           this._notice = `${this._('Thanks for signing up!')} ${this._(
             waiting === 'soon' ? soonMessage : waitingMessage
           )}`
+        } else if (res.errorType === 'account_disabled') {
+          this._notice = closedMessage
+          this._closed = true
         } else if (res.errorType === 'rate_limited') {
           this._notice = rateLimitBusy
         } else if (res.errorType === 'ambiguous_credentials') {

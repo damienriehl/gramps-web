@@ -134,3 +134,36 @@ it('has a string for every line', () => {
   expect(lines.length).toBeGreaterThan(15)
   for (const [, , line] of lines) expect(english).toHaveProperty([line])
 })
+
+it('lets nobody out again with the second tap of a pair', async () => {
+  const held = person({access: false, how: 'held', actions: ['admit']})
+  const {view, root, fetch} = await open([held], [person()])
+  const button = () => root.querySelector('[data-action]')
+  vi.useFakeTimers()
+  try {
+    button().click()
+    await view.updateComplete
+    expect(button().disabled).toBe(true)
+    button().click()
+    await vi.advanceTimersByTimeAsync(0)
+    await view.updateComplete
+    expect(text(root)).toContain('Aster Finch can open the tree.')
+    expect(button().dataset.action).toBe('remove')
+    expect(button().disabled).toBe(true)
+    // also a tap that gets past the disabled button
+    view._act(view._people[0], 'remove')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(sent(fetch)).toEqual([
+      'GET /companion/api/joins',
+      'POST /companion/api/joins/j7/admit',
+    ])
+    await vi.advanceTimersByTimeAsync(500)
+    await view.updateComplete
+    expect(button().disabled).toBe(false)
+    button().click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sent(fetch).at(-1)).toBe('POST /companion/api/joins/j7/remove')
+  } finally {
+    vi.useRealTimers()
+  }
+})

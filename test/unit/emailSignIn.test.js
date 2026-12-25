@@ -190,7 +190,7 @@ it('tells a waiting person to expect a family admin, once the password was right
   expect(onError).not.toHaveBeenCalled()
   expect(asked()).toHaveLength(1)
   expect(JSON.parse(asked()[0][1].body)).toEqual({username: email, password})
-  // Someone disabled for another reason sees the usual error, as in an outage.
+  // For someone disabled for another reason, a new password would not help.
   for (const other of [
     () => reply({waiting: false}),
     () => reply({error: 'join_unavailable'}, 410),
@@ -199,8 +199,19 @@ it('tells a waiting person to expect a family admin, once the password was right
   ]) {
     answer = other
     await submit('account_disabled')
-    await vi.waitFor(() => expect(notice()).toBe('Wrong username or password'))
+    await vi.waitFor(() =>
+      expect(notice()).toBe(
+        "This account can't open the family tree right now. If that's a mistake, please contact the person who invited you."
+      )
+    )
+    expect(form.querySelector('.forgot-password')).toBeNull()
   }
+  // Somebody else can try next, and may have lost a password.
+  form.elements.username.dispatchEvent(new Event('input'))
+  await vi.waitFor(() =>
+    expect(form.querySelector('.forgot-password')).toBeTruthy()
+  )
+  expect(notice()).toBe('')
   fetchMock.mockClear()
   // The API reports a wrong password for the same account as invalid_credentials.
   await submit('invalid_credentials')
@@ -214,6 +225,7 @@ it('registers the sign-in, reset, and invitation copy in the English catalog', (
     label,
     requiredMessage,
     resetMessage,
+    "This account can't open the family tree right now. If that's a mistake, please contact the person who invited you.",
     ambiguousMessageKey,
     'Next time, sign in with your email address and this password.',
     'Automatic sign-in failed. Sign in with your email address and this password.',

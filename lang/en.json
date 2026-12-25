@@ -54,7 +54,8 @@
   "Enter a valid email address.": "Enter a valid email address.",
   "Requesting a link…": "Requesting a link…",
   "Check your email.": "Check your email.",
-  "If you can join, a link will arrive shortly. Check spam or use your personal invitation.": "If you can join, a link will arrive shortly. Check spam or use your personal invitation.",
+  "If you can join, a link will arrive shortly. If you have a personal invitation, you can use that too.": "If you can join, a link will arrive shortly. If you have a personal invitation, you can use that too.",
+  "No email after two minutes? Look in your spam folder, then ask again. The newest email counts, and you can ask up to 4 times a day.": "No email after two minutes? Look in your spam folder, then ask again. The newest email counts, and you can ask up to 4 times a day.",
   "Already registered?": "Already registered?",
   "Send again": "Send again",
   "Too many attempts. Please try later.": "Too many attempts. Please try later.",
@@ -1235,5 +1236,6 @@
   "Hasn't said yet who they are in the tree.": "Hasn't said yet who they are in the tree.",
   "We're setting up your account. We'll email you as soon as it's ready.": "We're setting up your account. We'll email you as soon as it's ready.",
   "In your first week, somebody else needs to agree. You can still disagree or suggest a change.": "In your first week, somebody else needs to agree. You can still disagree or suggest a change.",
-  "an admin": "an admin"
+  "an admin": "an admin",
+  "This account can't open the family tree right now. If that's a mistake, please contact the person who invited you.": "This account can't open the family tree right now. If that's a mistake, please contact the person who invited you."
 }

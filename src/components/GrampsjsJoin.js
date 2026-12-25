@@ -503,10 +503,15 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       <h1 tabindex="-1">${this._('Check your email.')}</h1>
       <p>
         ${this._(
-          'If you can join, a link will arrive shortly. Check spam or use your personal invitation.'
+          'If you can join, a link will arrive shortly. If you have a personal invitation, you can use that too.'
         )}
       </p>
       <p>${this._('You can open the link on any phone or computer.')}</p>
+      <p>
+        ${this._(
+          'No email after two minutes? Look in your spam folder, then ask again. The newest email counts, and you can ask up to 4 times a day.'
+        )}
+      </p>
       ${this._fields
         ? html`<p>
             ${this._('Email address you entered:')}

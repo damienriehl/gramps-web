@@ -222,7 +222,7 @@ it('renders the offline inspection error and allows a manual retry', async () =>
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-it('validates inline, submits once with Enter, and permits resend only after ten minutes', async () => {
+it('validates inline, submits once with Enter, and permits resend only after two minutes', async () => {
   const fetch = vi
     .fn()
     .mockImplementationOnce(() =>
@@ -259,6 +259,8 @@ it('validates inline, submits once with Enter, and permits resend only after ten
   expect(view.renderRoot.textContent).toContain(
     'If you can join, a link will arrive shortly.'
   )
+  expect(view.renderRoot.textContent).toContain('No email after two minutes?')
+  expect(resendDelay).toBe(120000)
   expect(view.renderRoot.textContent).toContain(requestFields.email)
   expect(window.history.state.join).toEqual({token, sent: true})
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
@@ -795,6 +797,8 @@ it.each([
   "For example: your parents' or grandparents' names. Only the family admins can read it.",
   "We'll confirm you, usually the same day. We'll email you as soon as you're in.",
   "Select the person's own record.",
+  'If you can join, a link will arrive shortly. If you have a personal invitation, you can use that too.',
+  'No email after two minutes? Look in your spam folder, then ask again. The newest email counts, and you can ask up to 4 times a day.',
 ])('has a translatable string for %s', copy => {
   expect(english[copy]).toBe(copy)
 })

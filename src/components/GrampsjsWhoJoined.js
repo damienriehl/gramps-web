@@ -14,6 +14,10 @@ import {fireEvent} from '../util.js'
 
 const firstPage = 20
 
+// The answer puts another button in the same place, such as "Remove" after
+// "Let in". A shaky hand taps twice, so every button rests for this long.
+const QUIET = 1500
+
 const ways = {
   invitation: 'Came by personal invitation',
   auto: 'Came by the family link',
@@ -54,6 +58,7 @@ class GrampsjsWhoJoined extends GrampsjsAppStateMixin(LitElement) {
       _people: {state: true},
       _all: {state: true},
       _busy: {state: true},
+      _quiet: {state: true},
       _error: {state: true},
       _said: {state: true},
       _missing: {state: true},
@@ -164,7 +169,13 @@ class GrampsjsWhoJoined extends GrampsjsAppStateMixin(LitElement) {
     this._reset()
   }
 
+  disconnectedCallback() {
+    this._endQuiet()
+    super.disconnectedCallback()
+  }
+
   _reset() {
+    this._endQuiet()
     this._people = null
     this._all = false
     this._busy = ''
@@ -212,19 +223,33 @@ class GrampsjsWhoJoined extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  // One tap, no question first. The next tap undoes it.
+  _endQuiet() {
+    clearTimeout(this._quietTimer)
+    this._quiet = false
+  }
+
+  // One tap, no question first. A later tap undoes it.
   async _act(person, action) {
+    if (this._busy || this._quiet) return
     const path = `/${encodeURIComponent(person.id)}/${action}`
     if (!(await this._send(path, 'POST'))) return
+    this._quiet = true
+    this._quietTimer = setTimeout(() => this._wake(person.id), QUIET)
     const now = this._people.find(({id}) => id === person.id)
     const name = person.name || this._('Unknown')
     this._said = now?.access
       ? this._('%s can open the tree.', name)
       : this._("%s can't open the tree.", name)
     fireEvent(this, 'family-link:queue-changed')
+  }
+
+  // A button that rests can't hold the focus. Give it back, unless it moved on.
+  async _wake(id) {
+    this._endQuiet()
     await this.updateComplete
+    if (![null, document.body].includes(document.activeElement)) return
     this.renderRoot
-      .querySelector(`[data-join="${CSS.escape(person.id)}"] [data-action]`)
+      .querySelector(`[data-join="${CSS.escape(id)}"] [data-action]`)
       ?.focus()
   }
 
@@ -325,7 +350,7 @@ class GrampsjsWhoJoined extends GrampsjsAppStateMixin(LitElement) {
               data-action=${action}
               aria-label="${this._(actions[action])}: ${name ||
               this._('Unknown')}"
-              ?disabled=${Boolean(this._busy)}
+              ?disabled=${Boolean(this._busy) || this._quiet}
               @click=${() => this._act(person, action)}
               >${this._(actions[action])}</md-outlined-button
             >`
