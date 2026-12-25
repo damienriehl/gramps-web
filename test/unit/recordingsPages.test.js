@@ -357,6 +357,60 @@ describe('the recorder’s page', () => {
     expect(words(finish)).not.toMatch(/keeps|on this device/)
   })
 
+  it('asks once more before a story leaves the device for good', async () => {
+    await sharedOutbox().addStory({key: 'gone', account: `reader-${account}`})
+    await sharedOutbox().addPart({
+      story: 'gone',
+      take: 0,
+      seq: 0,
+      data: new ArrayBuffer(3),
+      ms: 4000,
+    })
+    const page = await open()
+    const discard = page.renderRoot.querySelector('grampsjs-story-discard')
+    await press(discard, '#discard')
+    expect(words(discard)).toContain(
+      "Delete this recording? It hasn't been sent, so nobody can restore it."
+    )
+    await press(discard, '#no')
+    expect(await sharedOutbox().story('gone')).toBeTruthy()
+    await press(discard, '#discard')
+    await press(discard, '#yes')
+    expect(await sharedOutbox().story('gone')).toBe(undefined)
+    expect(words(page)).toContain('Deleted from this device.')
+    expect(page.renderRoot.querySelector('.unfinished')).toBe(null)
+  })
+
+  it('offers to delete a story that is over and still waits here', async () => {
+    const key = 'stuck'
+    const page = await open()
+    await sharedOutbox().addStory({
+      key,
+      account: `reader-${account}`,
+      remoteId: 's5',
+      finished: true,
+    })
+    const part = {story: key, take: 0, data: new ArrayBuffer(3), ms: 4000}
+    await sharedOutbox().addPart({...part, seq: 0})
+    await sharedOutbox().addPart({...part, seq: 1})
+    await sharedOutbox().markSent({...part, seq: 0})
+    page._uploader.refused.set(key, 409)
+    await page._refresh()
+    await settle()
+    expect(words(page)).toContain('Your last story is waiting on this device.')
+    expect(page.renderRoot.querySelector('.go-on')).toBe(null)
+    await press(page, '.unfinished .finish')
+    const finish = page.renderRoot.querySelector('grampsjs-story-finish')
+    const discard = finish.renderRoot.querySelector('grampsjs-story-discard')
+    await press(discard, '#discard')
+    expect(words(discard)).toContain(
+      'For 30 days, a family admin can restore the part that was sent.'
+    )
+    await press(discard, '#yes')
+    expect(words(finish)).toContain('It’s no longer on this device.')
+    expect(await sharedOutbox().takes(key)).toEqual([])
+  })
+
   it('says that a story waits for its owner to be online and signed in', async () => {
     const page = await open()
     page._finishing = {key: 'waits'}

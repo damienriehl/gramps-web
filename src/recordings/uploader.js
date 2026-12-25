@@ -187,6 +187,7 @@ export class Uploader extends EventTarget {
 
   // One refused story does not hold up the others.
   async _guard(key) {
+    const before = await this._outbox.story(key)
     try {
       await this._sendStory(key)
     } catch (error) {
@@ -194,6 +195,11 @@ export class Uploader extends EventTarget {
       // Another tab was faster and has done it all.
       const row = await this._outbox.story(key)
       if (!row) return
+      // Thrown away meanwhile: that is what the next turn sends.
+      if (row.discarded && !before?.discarded) {
+        this._again = true
+        return
+      }
       this.refused.set(key, error.status)
       const {status, code, words} = error
       this._tell('refused', {key, id: row.remoteId, status, code, words})
@@ -203,6 +209,10 @@ export class Uploader extends EventTarget {
   async _sendStory(key) {
     let row = await this._outbox.story(key)
     if (!row) return
+    if (row.discarded) {
+      await this._throwAway(row)
+      return
+    }
     if (!row.synced) {
       const takes = await this._outbox.takes(key)
       // The camera may still be asking for leave.
@@ -211,6 +221,10 @@ export class Uploader extends EventTarget {
       for (const take of takes) await this._sendTake(row, take)
       row = await this._outbox.story(key)
       if (!row?.finished) return
+      if (row.discarded) {
+        this._again = true
+        return
+      }
       // Something recorded meanwhile goes first.
       if ((await this._outbox.takes(key)).some(take => !take.endSent)) {
         this._again = true
@@ -363,6 +377,25 @@ export class Uploader extends EventTarget {
     this._tell('saved', {key, id: remoteId})
   }
 
+  // The service deletes only what is saved, so the part that it has is saved
+  // first. Admins can restore it for as long as any other story.
+  async _throwAway({key, remoteId}) {
+    this._setState(SENDING)
+    const ask = path =>
+      this._request(storyPath(remoteId, path), {method: 'POST', body: {}})
+    try {
+      await ask('/finish').catch(error => {
+        if (error.status !== 409 || error.code === 'nothing_saved') throw error
+      })
+      const {can} = await this._load(remoteId)
+      if (!can?.includes('delete')) throw new RecordingsError(409)
+      await ask('/delete')
+    } catch (error) {
+      if (error.status !== 404 && error.code !== 'nothing_saved') throw error
+    }
+    await this._outbox.updateStory(key, () => null)
+  }
+
   // Who tells it, whom it is about, and Share, Keep private or Delete
   async _sendChoices(key) {
     const row = await this._outbox.story(key)
@@ -384,7 +417,7 @@ export class Uploader extends EventTarget {
     }
     // A choice made while these were on their way stays for the next turn.
     await this._outbox.updateStory(key, old => {
-      if (!old) return null
+      if (!old || old.discarded) return old
       const samePatch = JSON.stringify(old.patch) === JSON.stringify(patch)
       const sameAction = old.action === action
       if (samePatch && sameAction) return null
@@ -395,6 +428,28 @@ export class Uploader extends EventTarget {
       }
     })
     if (patch || action) this._tell('chosen', {key, id: remoteId, action: name})
+  }
+
+  // Takes a story off this device at once. What the service has of it goes as
+  // soon as there is a network.
+  async discard(key) {
+    this.refused.delete(key)
+    await this._outbox.updateStory(
+      key,
+      old =>
+        old?.remoteId
+          ? {
+              ...old,
+              finished: true,
+              synced: false,
+              patch: null,
+              action: null,
+              discarded: true,
+            }
+          : null,
+      {isEmptied: true}
+    )
+    this.wake()
   }
 
   // Writes the choice down first, so that it also counts without a network.

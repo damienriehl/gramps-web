@@ -5,6 +5,7 @@ import {
   holdStory,
   Outbox,
   unfinishedStories,
+  waitingStories,
 } from '../../src/recordings/outbox.js'
 import {
   canRecord,
@@ -1056,5 +1057,95 @@ describe('two tabs with the same story', () => {
     )
     await vi.waitFor(() => expect(uploader._running).toBe(null))
     expect(refused).not.toHaveBeenCalled()
+  })
+})
+
+describe('a story that is thrown away before it is sent', () => {
+  const offline = service => {
+    service.fail = () => new TypeError('Failed to fetch')
+  }
+  const gone = key =>
+    vi.waitFor(() => {
+      expect(factory.stores.stories.rows).toEqual([])
+      expect(factory.stores.takes.rows).toEqual([])
+      expect(parts(key)).toEqual([])
+    })
+
+  it('leaves nothing here, and nothing at the service', async () => {
+    const service = fakeService()
+    offline(service)
+    const {uploader} = uploaderFor(service)
+    const key = await recordStory()
+    expect(await waitingStories(outbox, 'rosa')).toMatchObject([{key}])
+    await uploader.discard(key)
+    await gone(key)
+    service.fail = null
+    uploader.wake()
+    await vi.waitFor(() => expect(uploader._running).toBe(null))
+    expect(service.calls).toEqual([])
+  })
+
+  // The service deletes only what is saved.
+  it('is saved and deleted at the service when a part had gone out', async () => {
+    const service = fakeService()
+    let isDown = false
+    service.fail = call =>
+      isDown || (call === 'PUT' && service.bucket.length)
+        ? new TypeError('Failed to fetch')
+        : null
+    const {uploader, saved, chosen} = uploaderFor(service)
+    const key = await recordStory()
+    await vi.waitFor(() =>
+      expect(parts(key).some(({row}) => row.sent)).toBe(true)
+    )
+    isDown = true
+    await uploader.discard(key)
+    // Its voice is off the device at once, whatever the network does.
+    expect(parts(key)).toEqual([])
+    expect(await waitingStories(outbox, 'rosa')).toEqual([])
+    service.calls.length = 0
+    isDown = false
+    await gone(key)
+    expect(service.calls).toEqual([
+      'POST /stories/s1/finish',
+      'GET /stories/s1',
+      'POST /stories/s1/delete',
+    ])
+    expect(saved).not.toHaveBeenCalled()
+    expect(chosen).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [409, 'nothing_saved'],
+    [404, 'not_found'],
+  ])('is done when the service has none of it: %s', async (status, error) => {
+    const service = fakeService()
+    service.fail = call =>
+      /finish$/.test(call) ? new RecordingsError(status, {error}) : null
+    const {uploader} = uploaderFor(service)
+    await outbox.addStory({key: 'k', account: 'rosa', remoteId: 's1'})
+    await uploader.discard('k')
+    await gone('k')
+    expect(uploader.refused.size).toBe(0)
+  })
+
+  it('does not come back with a part that was on its way', async () => {
+    const service = fakeService()
+    const {put} = service
+    let arrive
+    service.put = async (...asked) => {
+      await new Promise(resolve => {
+        arrive = resolve
+      })
+      return put(...asked)
+    }
+    const {uploader} = uploaderFor(service)
+    const key = await recordStory()
+    await vi.waitFor(() => expect(arrive).toBeTruthy())
+    await uploader.discard(key)
+    arrive()
+    await gone(key)
+    expect(service.calls).toContain('POST /stories/s1/delete')
+    expect(service.bucket).toHaveLength(1)
   })
 })

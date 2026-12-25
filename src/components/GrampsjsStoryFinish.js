@@ -14,6 +14,7 @@ import {sharedUploader, WAITING} from '../recordings/uploader.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
+import './GrampsjsStoryDiscard.js'
 import './GrampsjsStoryPlayer.js'
 import {storyProblem} from './GrampsjsStoryCard.js'
 
@@ -31,6 +32,11 @@ const done = {
     'A family admin will look at this before the family hears it.',
   ],
   delete: ['Deleted', 'A family admin can restore it for 30 days.'],
+  discard: ['Deleted', 'It’s no longer on this device.'],
+  discardPartly: [
+    'Deleted',
+    'It’s no longer on this device. For 30 days, a family admin can restore the part that was sent.',
+  ],
 }
 
 // After Stop: hear it, say who tells it and whom it is about, and share it.
@@ -346,8 +352,16 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
                 </p>`
               : nothing}`
         : html`<p class="quiet">
-            ${this._('You can share your story as soon as it is saved.')}
-          </p>`}
+              ${this._('You can share your story as soon as it is saved.')}
+            </p>
+            ${this.storyKey && !this.storyId
+              ? html`<grampsjs-story-discard
+                  .appState=${this.appState}
+                  storyKey=${this.storyKey}
+                  @story-discard:done=${({detail: {partly}}) =>
+                    this._end(partly ? 'discardPartly' : 'discard')}
+                ></grampsjs-story-discard>`
+              : nothing}`}
     `
   }
 
@@ -397,6 +411,10 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       this._refresh()
       return
     }
+    this._end(action)
+  }
+
+  _end(action) {
     this._choice = ''
     this._done = action
     fireEvent(this, 'story-finish:done', {action})

@@ -20,7 +20,11 @@ import {
   savedWords,
   spokenLength,
 } from '../recordings/format.js'
-import {sharedOutbox, unfinishedStories} from '../recordings/outbox.js'
+import {
+  sharedOutbox,
+  unfinishedStories,
+  waitingStories,
+} from '../recordings/outbox.js'
 import {
   canRecord,
   INTERRUPTED,
@@ -39,6 +43,7 @@ import {
 import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsImg.js'
 import {storyProblem} from '../components/GrampsjsStoryCard.js'
+import '../components/GrampsjsStoryDiscard.js'
 import '../components/GrampsjsStoryFinish.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
@@ -334,6 +339,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
       _spark: {state: true},
       _suggested: {state: true},
       _open: {state: true},
+      _discarded: {state: true},
       _mine: {state: true},
       _sums: {state: true},
       _waiting: {state: true},
@@ -354,6 +360,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._spark = null
     this._suggested = null
     this._open = []
+    // What to say about a story that was just thrown away
+    this._discarded = ''
     this._mine = []
     this._sums = {recordedMs: 0, savedMs: 0, waiting: 0}
     this._waiting = false
@@ -489,14 +497,20 @@ export class GrampsjsViewRecord extends GrampsjsView {
   // What is said to be saved follows what arrives.
   async _countOpen() {
     const rows = await Promise.all(
-      this._open.map(async row => ({
-        ...row,
-        ...(await sharedOutbox()
-          .summary(row.key)
-          .catch(() => ({}))),
-      }))
+      this._open.map(async row => {
+        const outbox = sharedOutbox()
+        const now = await outbox.story(row.key).catch(() => row)
+        // Sent, or thrown away in another tab
+        if (!now || now.synced || now.discarded) return null
+        return {
+          ...row,
+          ...(await outbox.summary(row.key).catch(() => ({}))),
+        }
+      })
     )
-    this._open = rows.filter(row => this._open.some(({key}) => key === row.key))
+    this._open = rows.filter(
+      row => row && this._open.some(({key}) => key === row.key)
+    )
   }
 
   async _describe() {
@@ -510,13 +524,15 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   async _refresh() {
     const account = this._account
-    if (this._able) {
-      const open = await unfinishedStories(sharedOutbox(), account).catch(
-        () => []
-      )
-      if (this._account !== account) return
-      this._open = open
-    }
+    const waiting = waitingStories(sharedOutbox(), account)
+    const partway = this._able
+      ? unfinishedStories(sharedOutbox(), account)
+      : Promise.resolve([])
+    const [open, sending] = await Promise.all(
+      [partway, waiting].map(rows => rows.catch(() => []))
+    )
+    if (this._account !== account) return
+    this._open = [...open, ...sending]
     const mine = await loadStories(this.appState.auth, {mine: 1}).catch(
       () => []
     )
@@ -691,22 +707,38 @@ export class GrampsjsViewRecord extends GrampsjsView {
     </p>`
   }
 
+  _unfinishedWords({finished, recordedMs, spark}) {
+    const _ = this._.bind(this)
+    if (finished)
+      return spark?.title
+        ? _('Your story about %s is waiting on this device.', spark.title)
+        : _('Your last story is waiting on this device.')
+    if (!recordedMs) return _('Your last story stopped right at its start.')
+    return spark?.title
+      ? _('Your story about %s stopped partway.', spark.title)
+      : _('Your last story stopped partway.')
+  }
+
+  // One that is over shows only while something keeps it here.
   _renderUnfinished() {
     const _ = this._.bind(this)
-    return this._open.map(
+    const rows = this._open.filter(
+      ({key, finished}) =>
+        !finished || this._waiting || this._uploader.refused.has(key)
+    )
+    return html`${this._discarded
+      ? html`<p class="note" role="status" tabindex="-1" id="discarded">
+          ${_(this._discarded)}
+        </p>`
+      : nothing}
+    ${rows.map(
       row => html`<div class="note waiting unfinished">
         <p>
-          <strong
-            >${!row.recordedMs
-              ? _('Your last story stopped right at its start.')
-              : row.spark?.title
-              ? _('Your story about %s stopped partway.', row.spark.title)
-              : _('Your last story stopped partway.')}</strong
-          >
+          <strong>${this._unfinishedWords(row)}</strong>
           ${savedWords(row, _)}
         </p>
         <div class="row">
-          ${this._paused
+          ${this._paused || row.finished
             ? nothing
             : html`<button
                 type="button"
@@ -723,8 +755,23 @@ export class GrampsjsViewRecord extends GrampsjsView {
             ${_('Finish it')}
           </button>
         </div>
+        <grampsjs-story-discard
+          .appState=${this.appState}
+          storyKey=${row.key}
+          @story-discard:done=${({detail}) => this._drop(row, detail)}
+        ></grampsjs-story-discard>
       </div>`
-    )
+    )}`
+  }
+
+  async _drop({key: gone}, {partly}) {
+    this._refusal = ''
+    this._open = this._open.filter(({key}) => key !== gone)
+    this._discarded = partly
+      ? 'Deleted from this device. For 30 days, a family admin can restore the part that was sent.'
+      : 'Deleted from this device.'
+    await this.updateComplete
+    this.renderRoot.querySelector('#discarded')?.focus()
   }
 
   _renderStage() {
@@ -1080,6 +1127,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
       this._describe()
     }
     this._refusal = ''
+    this._discarded = ''
     if (!recorder.key) {
       recorder.spark = this._spark
       if (!story && !(await this._askForStory())) return

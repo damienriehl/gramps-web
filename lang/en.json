@@ -1416,5 +1416,14 @@
   "Only you and family admins can hear it.": "Only you and family admins can hear it.",
   "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are.": "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are.",
   "Only you and family admins can hear it. After the storyteller’s death, admins wait six months before they may share it.": "Only you and family admins can hear it. After the storyteller’s death, admins wait six months before they may share it.",
-  "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are. After the storyteller’s death, admins wait six months before they may share it.": "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are. After the storyteller’s death, admins wait six months before they may share it."
+  "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are. After the storyteller’s death, admins wait six months before they may share it.": "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are. After the storyteller’s death, admins wait six months before they may share it.",
+  "Delete from this device": "Delete from this device",
+  "Deleted from this device.": "Deleted from this device.",
+  "It’s no longer on this device.": "It’s no longer on this device.",
+  "It’s no longer on this device. For 30 days, a family admin can restore the part that was sent.": "It’s no longer on this device. For 30 days, a family admin can restore the part that was sent.",
+  "Deleted from this device. For 30 days, a family admin can restore the part that was sent.": "Deleted from this device. For 30 days, a family admin can restore the part that was sent.",
+  "Delete this recording? It hasn't been sent, so nobody can restore it.": "Delete this recording? It hasn't been sent, so nobody can restore it.",
+  "Delete this recording? For 30 days, a family admin can restore the part that was sent. Nobody can restore the rest.": "Delete this recording? For 30 days, a family admin can restore the part that was sent. Nobody can restore the rest.",
+  "Your story about %s is waiting on this device.": "Your story about %s is waiting on this device.",
+  "Your last story is waiting on this device.": "Your last story is waiting on this device."
 }

@@ -3,7 +3,7 @@
 // the seconds that were never written here.
 //
 // stories: {key, account, remoteId, mode, spark, createdAt, finished, synced,
-//           patch, action}
+//           patch, action, discarded}
 // takes:   {story, n, remoteId, mime, kind, camera, ended, durationMs, parts,
 //           endSent, cut}
 // parts:   {story, take, seq, data, bytes, ms, sent, whole}, without data once
@@ -202,8 +202,9 @@ export class Outbox extends EventTarget {
   }
 
   // Reads and writes in one step. `change` gets the row and returns the new
-  // one, or null to drop the story with all that belongs to it.
-  async updateStory(key, change) {
+  // one, or null to drop the story with all that belongs to it. `isEmptied`
+  // keeps the story and drops what was recorded.
+  async updateStory(key, change, {isEmptied = false} = {}) {
     let row
     try {
       row = await this._run(
@@ -216,8 +217,8 @@ export class Outbox extends EventTarget {
             : kept
           const next = change(old) ?? null
           if (next) await result(stories.put(next))
-          else if (kept) {
-            stories.delete(key)
+          else if (kept) stories.delete(key)
+          if (isEmptied || (kept && !next)) {
             takes.delete(within(key))
             await result(parts.delete(within(key)))
           }
@@ -234,7 +235,7 @@ export class Outbox extends EventTarget {
       row = change(old) ?? null
       this._stories.set(key, row)
     }
-    if (!row) {
+    if (!row || isEmptied) {
       for (const [id, take] of this._takes) {
         if (take.story === key) this._takes.delete(id)
       }
@@ -333,7 +334,11 @@ export class Outbox extends EventTarget {
     if (this._overflow.has(partId(row))) this._overflow.set(partId(row), row)
     else {
       try {
-        await this._run(['parts'], 'readwrite', parts => result(parts.put(row)))
+        await this._run(['parts'], 'readwrite', async parts => {
+          // The person may have thrown the story away meanwhile.
+          const old = await result(parts.get([row.story, row.take, row.seq]))
+          if (old) await result(parts.put(row))
+        })
       } catch {
         this._overflow.set(partId(row), row)
       }
@@ -427,6 +432,17 @@ export function holdStory(key, locks = globalThis.navigator?.locks) {
       .request(`tell-a-story:${key}`, {ifAvailable: true}, hold)
       .catch(() => resolve(() => {}))
   })
+}
+
+// The stories of this account that are over and still wait here to be sent
+export async function waitingStories(outbox, account) {
+  const rows = (await outbox.stories(account)).filter(
+    ({finished, synced, discarded}) => finished && !synced && !discarded
+  )
+  const sums = await Promise.all(rows.map(({key}) => outbox.summary(key)))
+  return rows
+    .map((row, index) => ({...row, ...sums[index]}))
+    .filter(({parts}) => parts)
 }
 
 // The stories of this account that stopped partway and that no tab records
