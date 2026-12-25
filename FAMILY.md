@@ -43,6 +43,9 @@ docker build -f Dockerfile.family --build-arg GIT_REVISION="$(git rev-parse HEAD
 points for newcomers, photo reports, simpler suggestion forms, the family link card and the gray
 theme; it needs companion rc3.14.
 
+The next image also carries contact details for admins on a person page, and the question whether a
+relative knows somebody who waits. It needs a companion with schema 17.
+
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
 the translation template, and 14 `.po` catalogs with freshly compiled `.mo` files.

@@ -20,6 +20,7 @@ import {
 } from '../treeNews.js'
 import '@material/web/button/text-button.js'
 import './GrampsjsIcon.js'
+import './GrampsjsNewcomer.js'
 import './GrampsjsTimedelta.js'
 
 const NEWS_SHOWN = 6
@@ -440,6 +441,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
           : this._('Welcome')}
       </p>
       <slot name="welcome"></slot>
+      <grampsjs-newcomer .appState=${this.appState}></grampsjs-newcomer>
       <div class="cards">
         ${this._me
           ? this._renderPeople('my-page', 'My page', [this._me])
