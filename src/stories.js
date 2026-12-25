@@ -39,3 +39,20 @@ export const storyParagraphs = notes =>
     )
     .map(text => text.trim())
     .filter(Boolean)
+
+// The recording in which somebody tells the story: the first private sound file
+// of the event. Its attributes "Speaker" and "Seconds" describe it.
+export function storyClip(media) {
+  const clip = (media ?? []).find(
+    ({mime, private: isPrivate}) => isPrivate && mime?.startsWith('audio/')
+  )
+  if (!clip) return null
+  const attribute = name =>
+    clip.attribute_list?.find(({type}) => (type?.string ?? type) === name)
+      ?.value
+  return {
+    handle: clip.handle,
+    speaker: attribute('Speaker') ?? '',
+    seconds: Number(attribute('Seconds')) || 0,
+  }
+}
