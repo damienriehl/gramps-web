@@ -4,6 +4,7 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import {
   apiGetTokens,
+  doLogout,
   hasSavedSession,
   rateLimitBusy,
   rateLimitWaiting,
@@ -16,6 +17,7 @@ import {
   requestJoin,
 } from '../companionApi.js'
 import {companionStyles, focusCompanionMessage} from '../companionDisplay.js'
+import {CompanionStepHistory} from '../companionStepHistory.js'
 import {
   joinErrorMessage,
   joinTextLimit,
@@ -34,6 +36,9 @@ import {joinNames, renderOwnName, splitNames} from '../nameFields.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {storageIsTemporary} from '../storageFallback.js'
 import {fireEvent} from '../util.js'
+
+// The steps of somebody at a proven mailbox. The Back button moves among them.
+const mailboxSteps = ['choose', 'known', 'verify']
 
 const fieldMessages = {
   display_name: 'Enter your first and last name.',
@@ -108,6 +113,13 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           margin-block: 16px;
         }
 
+        .who {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0 8px;
+        }
+
         .people md-outlined-button {
           min-height: 56px;
         }
@@ -143,6 +155,8 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       _canResend: {state: true},
       _approval: {state: true},
       _auto: {state: true},
+      _choice: {state: true},
+      _naming: {state: true},
     }
   }
 
@@ -153,6 +167,14 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
     this._invalid = {}
     this._count = 0
+    this._people = []
+    this._history = new CompanionStepHistory(this, value => {
+      // The answer to a running request decides where to go next.
+      if (this._busy || !mailboxSteps.includes(this._step)) return
+      this._error = ''
+      this._invalid = {}
+      this._show(value)
+    })
   }
 
   disconnectedCallback() {
@@ -162,10 +184,25 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changed) {
-    if (changed.has('link')) this._inspect()
+    if (changed.has('link') && !this._isSameLink(changed.get('link')))
+      this._inspect()
     if (changed.has('_step') && this._step !== 'checking') {
       this.renderRoot.querySelector('h1')?.focus()
+    } else if (changed.has('_naming') && this._step === 'verify') {
+      this.renderRoot
+        .querySelector(this._naming ? '#display_name' : 'h1')
+        ?.focus()
     }
+  }
+
+  // The Back button makes the app read the link of this page again.
+  _isSameLink(before) {
+    return (
+      mailboxSteps.includes(this._step) &&
+      Boolean(before?.token) &&
+      before.token === this.link?.token &&
+      before.mode === this.link.mode
+    )
   }
 
   _startRequest() {
@@ -200,7 +237,6 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     }
     this.link.token = ''
     this._fields = undefined
-    this._password = undefined
     clearTimeout(this._resendTimer)
   }
 
@@ -224,7 +260,11 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     clearTimeout(this._resendTimer)
     this._step = 'checking'
     this._fields = undefined
-    this._password = undefined
+    this._people = []
+    this._you = null
+    this._person = null
+    this._choice = ''
+    this._naming = false
     this._count = 0
     const {link} = this
     try {
@@ -239,7 +279,13 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       this._approval = data.approval_required === true
       this._auto = data.auto === true
       this._account = data.email
+      this._typedName = data.name ?? ''
       this._canResend = false
+      if (link.mode === 'verify' && data.people?.length) {
+        this._meet(data)
+        return
+      }
+      this._start = 'verify'
       this._step =
         link.mode === 'request' && window.history.state?.join?.sent
           ? 'email'
@@ -276,7 +322,6 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     return this._(
       {
         verify: 'Setting up your account…',
-        choose: 'Setting up your account…',
         checking: 'Checking your link…',
         answer: 'Sending your answer…',
       }[this._step] ?? 'Requesting a link…'
@@ -295,6 +340,8 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
         return this._renderPending()
       case 'choose':
         return this._renderChoose()
+      case 'known':
+        return this._renderKnown()
       case 'answer':
         return this._renderQuestion()
       case 'answered':
@@ -314,12 +361,20 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           <h1 tabindex="-1">${this._("You're already signed in.")}</h1>
           <p>
             ${this._(
-              'To join with a different account, sign out and reopen the link.'
+              'Is this link for somebody else? Then sign out and go on. Whoever is signed in now can sign in again later.'
             )}
           </p>
-          <md-filled-button href="/" target="_self"
-            >${this._('Browse the tree')}</md-filled-button
-          >
+          <div class="actions">
+            <md-filled-button
+              id="sign-out"
+              ?disabled=${this._busy}
+              @click=${this._signOut}
+              >${this._('Sign out and go on')}</md-filled-button
+            >
+            <md-outlined-button href="/" target="_self"
+              >${this._('Browse the tree')}</md-outlined-button
+            >
+          </div>
         `
       case 'ready':
         return html`<h1 tabindex="-1">${this._('Your account is ready.')}</h1>`
@@ -433,7 +488,8 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  // Several relatives can share a mailbox, and each has an invitation.
+  // Couples often share a mailbox. The mailed link has proved it, so the page
+  // may name who is there.
   _renderChoose() {
     return html`
       <h1 tabindex="-1">
@@ -443,20 +499,91 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       </h1>
       <div class="people">
         ${this._people.map(
-          ({id, name}) => html`<md-outlined-button
-            data-person=${id}
-            ?disabled=${this._busy}
-            @click=${() => this._redeem(this._password, id)}
-            >${name || this._('Unknown')}</md-outlined-button
+          person => html`<md-outlined-button
+            data-person=${person.id}
+            @click=${() => this._choose(person)}
+            >${person.name || this._('Unknown')}</md-outlined-button
           >`
         )}
+        ${this._full
+          ? nothing
+          : html`<md-outlined-button
+              data-person="none"
+              @click=${() => this._choose(null)}
+              >${this._("I'm someone else")}</md-outlined-button
+            >`}
       </div>
-      <p>
-        ${this._(
-          'Somebody else? Open the family invitation again and use your own email address.'
-        )}
-      </p>
+      ${this._full
+        ? html`<p>
+            ${this._(
+              "Somebody else? This email address can't hold any more accounts. Open the family invitation again and use another one."
+            )}
+          </p>`
+        : nothing}
     `
+  }
+
+  _renderKnown() {
+    const {name, kind} = this._person
+    return html`
+      <h1 tabindex="-1">
+        ${name
+          ? this._('Hi, %s!', firstName(name))
+          : this._('You already have an account.')}
+      </h1>
+      ${kind === 'account'
+        ? html`<p>
+              ${this._(
+                'You already have an account. Sign in with this email address and your own password.'
+              )}
+            </p>
+            <p>
+              ${this._(
+                'Forgot it? Choose "Lost password?" on the next page. The email says for whom it is.'
+              )}
+            </p>`
+        : html`<p>
+            ${this._(
+              "You've already signed up. We'll email you as soon as your account is ready."
+            )}
+          </p>`}
+      <div class="actions">
+        ${kind === 'account' ? this._renderSignIn() : nothing}
+        ${this._renderNotMe()}
+      </div>
+    `
+  }
+
+  _renderNotMe() {
+    return html`<md-text-button
+      type="button"
+      id="not-me"
+      ?disabled=${this._busy}
+      @click=${() => {
+        if (this._start === 'choose') this._history.back()
+        else this._history.push('list')
+      }}
+      >${this._("That's not me")}</md-text-button
+    >`
+  }
+
+  // Somebody can open the mail that another person at the mailbox asked for.
+  _renderWho() {
+    if (this._naming) return nothing
+    const name = this._person?.name || (this._choice ? '' : this._typedName)
+    if (!name) return nothing
+    return html`<p class="who">
+      ${this._('This account is for %s.', name)}
+      ${this._people.length
+        ? this._renderNotMe()
+        : html`<md-text-button
+            type="button"
+            id="other-name"
+            ?disabled=${this._busy}
+            @click=${() => this._history.push('name')}
+            >${this._("That's not my name")}</md-text-button
+          >`}
+    </p>`
   }
 
   _renderQuestion() {
@@ -682,6 +809,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       <p>
         ${this._("You'll sign in with your email address and this password.")}
       </p>
+      ${this._renderWho()}
       <form
         novalidate
         @submit=${this._submitPassword}
@@ -698,6 +826,18 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           .value=${this._account ?? ''}
         />
         <div class="fields">
+          ${this._naming
+            ? html`<div class="field">
+                ${renderOwnName(this._.bind(this), {
+                  id: 'display_name',
+                  names: this._names,
+                  disabled: this._busy,
+                  invalid: this._invalid.display_name,
+                  hint: 'display_name-error',
+                })}
+                ${this._fieldError('display_name')}
+              </div>`
+            : nothing}
           <div class="field">
             <label for="password">${this._('Password')}</label>
             <input
@@ -734,6 +874,15 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           <md-filled-button type="submit" ?disabled=${this._busy}
             >${this._('Create my account')}</md-filled-button
           >
+          ${this._naming
+            ? html`<md-text-button
+                type="button"
+                id="back"
+                ?disabled=${this._busy}
+                @click=${() => this._history.back()}
+                >${this._('Back')}</md-text-button
+              >`
+            : nothing}
         </div>
       </form>
       <p>${this._("Didn't request this? Close this page.")}</p>
@@ -834,9 +983,24 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
   _submitPassword(event) {
     event.preventDefault()
     if (this._busy) return
-    const {password, confirmation} = event.currentTarget.elements
+    const {
+      password,
+      confirmation,
+      display_name: first,
+      last_name: last,
+    } = event.currentTarget.elements
     const length = textLength(password.value)
     this._error = ''
+    if (first) {
+      this._names = [first.value, last.value]
+      if (
+        !this._names.every(name => name.trim()) ||
+        !validJoinName(joinNames(...this._names))
+      ) {
+        this._showInvalid({display_name: fieldMessages.display_name})
+        return
+      }
+    }
     if (length < minimumPasswordLength) {
       this._showInvalid({password: 'Use at least 8 characters.'})
     } else if (length > 1024) {
@@ -844,8 +1008,63 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     } else if (password.value !== confirmation.value) {
       this._showInvalid({confirmation: 'Passwords do not match.'})
     } else {
-      this._redeem(password.value)
+      this._redeem(password.value, {
+        choice: this._choice,
+        name: first ? joinNames(...this._names) : '',
+      })
     }
+  }
+
+  // Somebody already uses this mailbox. Without a doubt there is no question.
+  _meet({people, full, you}) {
+    this._people = people
+    this._full = full === true
+    this._you = people.find(({id}) => id === you) ?? null
+    this._start = this._you ? 'verify' : 'choose'
+    this._busy = false
+    // After a step on this page, its entry now stands for the new beginning.
+    if (this._history.step() === null) this._show(null)
+    else this._history.push('start', true)
+  }
+
+  _choose(person) {
+    this._history.push(person?.id ?? 'none')
+  }
+
+  // Show what a history entry stands for: an ID, somebody else, another name,
+  // the list, or where this page began.
+  _show(entry) {
+    const value = entry === 'start' ? null : entry
+    const person = this._people.find(({id}) => id === value)
+    this._naming = ['none', 'name'].includes(value)
+    this._person = person ?? (this._naming ? null : this._you)
+    this._choice = value === 'none' ? value : this._person?.id ?? ''
+    if (value === 'list' || (!value && this._start === 'choose')) {
+      this._step = 'choose'
+      return
+    }
+    if (person && person.kind !== 'invitation') {
+      this._step = 'known'
+      return
+    }
+    this._step = 'verify'
+    if (value === 'name') this._names = ['', '']
+    if (value !== 'none') return
+    // A name that belongs to somebody here is not the name of somebody else.
+    const typed = firstName(this._typedName)
+    this._names = this._people.some(({name}) => firstName(name) === typed)
+      ? ['', '']
+      : splitNames(this._typedName)
+  }
+
+  // One phone for two. The link stays in this page's history entry.
+  async _signOut() {
+    this._busy = true
+    await this.appState.signout?.()
+    // Another tab can have signed in since this page opened.
+    if (hasSavedSession()) doLogout()
+    this._busy = false
+    this._inspect()
   }
 
   async _submitAnswer(event) {
@@ -873,7 +1092,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  async _redeem(password, choice) {
+  async _redeem(password, who) {
     if (this._busy || this._isSignedIn()) return
     const {token} = this.link
     const options = this._startRequest()
@@ -882,14 +1101,12 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
         token,
         password,
         options,
-        choice
+        who
       )
       if (options.signal.aborted) return
       if (status === 'choose' && Array.isArray(welcome.people)) {
-        // The link still works. Keep the password until they answer.
-        this._password = password
-        this._people = welcome.people
-        this._step = 'choose'
+        // Somebody took an account meanwhile. The link still works.
+        this._meet(welcome)
         return
       }
       if (status === 'pending') {
@@ -936,8 +1153,13 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       this._step = 'unavailable'
     } else if (error.code === 'join_paused') {
       this._step = 'paused'
+    } else if (error.code === 'mailbox_full') {
+      this._full = true
+      this._busy = false
+      this._history.push('list', true)
     } else if (error.status === 422 && this._step === 'verify') {
-      this._showInvalid({password: fieldMessages.password})
+      const field = error.field === 'display_name' ? error.field : 'password'
+      this._showInvalid({[field]: fieldMessages[field]})
     } else if (
       error.status === 422 &&
       this._step === 'request' &&

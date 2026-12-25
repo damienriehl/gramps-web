@@ -30,7 +30,8 @@
 #           newcomers, photo reports, the family link card and the gray theme; it needs companion rc3.14.
 # family.22 also carries the cards of "Which one is you?", which count at once; it needs companion rc3.15.
 # family.24 also carries sign-up without a wait, the answer page and "Who joined"; it needs companion rc3.15.1.
-# family.26 also carries tours, voices beside stories, contact details for admins and the question about a
+# family.26 also carries tours, voices beside stories, contact details for admins, accounts for relatives who share
+#           an email address, and the question about a
 #           newcomer; it needs companion rc3.16.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs

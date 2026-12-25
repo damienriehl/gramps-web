@@ -156,6 +156,54 @@ it('quotes the lost-password link in the error for ambiguous credentials', async
   )
 })
 
+it('asks which of two people with one password this is, then signs in by name', async () => {
+  const form = await openForm()
+  const view = form.getRootNode().host
+  let people = [
+    {username: 'join-his', name: 'Tom <b>Finch</b>'},
+    {username: 'join-hers', name: 'Ina Finch'},
+  ]
+  fetchMock.mockImplementation((url, options) => {
+    if (url === '/companion/api/join/who') return reply({people})
+    if (url.endsWith('/api/token/'))
+      return JSON.parse(options.body).username === email
+        ? reply({error: {type: 'ambiguous_credentials'}}, 403)
+        : reply({error: {type: 'account_disabled'}}, 403)
+    return reply({waiting: false})
+  })
+  form.elements.username.value = email
+  form.elements.password.value = password
+  form.requestSubmit()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain('Which of you is this?')
+  )
+  expect(view.renderRoot.querySelector('b')).toBeNull()
+  view.renderRoot.querySelector('[data-user="join-hers"]').click()
+  const tried = () =>
+    fetchMock.mock.calls
+      .filter(([url]) => url.endsWith('/api/token/'))
+      .map(([, options]) => JSON.parse(options.body))
+  await vi.waitFor(() =>
+    expect(tried().at(-1)).toEqual({username: 'join-hers', password})
+  )
+  // Whatever Gramps Web says about that account is said here, too.
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain(
+      "can't open the family tree right now"
+    )
+  )
+  view.renderRoot.querySelector('md-text-button').click()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.activeElement?.id).toBe('password')
+  )
+  // If only one of them is open, there is nothing to ask.
+  people = people.slice(0, 1)
+  view._signIn(email, password)
+  await vi.waitFor(() =>
+    expect(tried().at(-1)).toEqual({username: 'join-his', password})
+  )
+})
+
 it('tells a waiting person to expect a family admin, once the password was right', async () => {
   const form = await openForm()
   const notice = () =>

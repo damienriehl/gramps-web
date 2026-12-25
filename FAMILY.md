@@ -49,7 +49,8 @@ theme; it needs companion rc3.14.
 `family.24` also carries sign-up without a wait while the family link has an open window, the answer page
 and “Who joined” for admins; it needs companion rc3.15.1 and also works with rc3.15.
 
-`family.26` also carries tours and voices on the map, contact details for admins on a person page, and
+`family.26` also carries tours and voices on the map, contact details for admins on a person page,
+an account for each relative who shares an email address, and
 the question whether a relative knows somebody who waits; it needs companion rc3.16.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
