@@ -47,6 +47,7 @@ import {
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {firstName} from './firstName.js'
+import {clearAllIdentityDrafts} from './identityDraft.js'
 import {
   LOADING_STATE_INITIAL,
   LOADING_STATE_UNAUTHORIZED,
@@ -106,6 +107,7 @@ const MINIMUM_API_VERSION = '3.24.0'
 const GUEST_BAR_PAGES = ['home', 'tree', 'person']
 // How long a page may take to get back to its length after Back
 const SCROLL_RETURN_TIMEOUT = 4000
+const IDENTITY_REFRESH = 5000
 const SESSION_EXPIRED_KEY = 'grampsjs_session_expired'
 
 // Take a sign-up token out of the address bar at once. The history entry
@@ -802,9 +804,10 @@ export class GrampsJs extends LitElement {
     window.addEventListener('shortcuts:show', event =>
       this._handleShowShortcuts(event)
     )
-    document.addEventListener('visibilitychange', () =>
+    document.addEventListener('visibilitychange', () => {
       this._handleVisibilityChange()
-    )
+      this._refreshIdentity()
+    })
     window.addEventListener('online', () => this._handleOnline())
     window.addEventListener('token:refresh', () => this._handleRefresh(true))
     window.addEventListener('token:rate-limited', ({detail}) => {
@@ -911,6 +914,7 @@ export class GrampsJs extends LitElement {
       this._handleNotification.bind(this)
     )
     window.addEventListener('user:loggedout', this._handleLogout.bind(this))
+    window.addEventListener('focus', () => this._refreshIdentity())
   }
 
   // The browser restores the position of a page before its content is back, so
@@ -1345,6 +1349,27 @@ export class GrampsJs extends LitElement {
       .welcome=${this._welcome ?? ''}
       @identity:undone=${this._identityUndone}
     ></grampsjs-own-page-bar>`
+  }
+
+  // Another tab, or an admin, may have changed who this account is.
+  async _refreshIdentity() {
+    const {identity, auth, linkedPerson} = this.appState
+    const now = Date.now()
+    if (
+      document.visibilityState === 'hidden' ||
+      !identity ||
+      this._isGuest ||
+      !auth?.claims?.sub ||
+      now - (this._identityRefreshedAt ?? 0) < IDENTITY_REFRESH
+    )
+      return
+    this._identityRefreshedAt = now
+    const profile = await companionRequest(auth, '/me').catch(() => null)
+    if (!profile || this.appState.auth !== auth) return
+    const linked = profile.verified_link ? profile.person_handle : null
+    const known = identity.verified_link ? linkedPerson?.handle : null
+    if (linked === (known ?? null)) return
+    await Promise.all([this._loadLinkedPerson(), this._loadIdentity()])
   }
 
   async _identityUndone() {
@@ -1833,6 +1858,8 @@ export class GrampsJs extends LitElement {
     // provider; showing the login view here would re-enter the OIDC flow
     // before that happens (#1325).
     this._sessionExpired = !!e?.detail?.sessionExpired
+    // After an expired session the same relative goes on with the same words.
+    if (!this._sessionExpired) clearAllIdentityDrafts()
     if (!e?.detail?.redirecting) {
       this.loadingState = LOADING_STATE_UNAUTHORIZED
     }

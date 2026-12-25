@@ -13,6 +13,7 @@ import {
 import {
   introductionRelationships,
   relationshipsFor,
+  wideRelationships,
 } from '../companionIntroduction.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionStepHistory} from '../companionStepHistory.js'
@@ -146,6 +147,10 @@ class GrampsjsViewIdentity extends GrampsjsView {
           visibility: hidden;
         }
 
+        .line {
+          margin-block-end: 24px;
+        }
+
         .field input {
           min-height: 52px;
           border-radius: 12px;
@@ -167,6 +172,8 @@ class GrampsjsViewIdentity extends GrampsjsView {
       _findRelative: {state: true},
       _relative: {state: true},
       _relation: {state: true},
+      _wide: {state: true},
+      _line: {state: true},
       _names: {state: true},
       _introduction: {state: true},
       _claim: {state: true},
@@ -196,6 +203,8 @@ class GrampsjsViewIdentity extends GrampsjsView {
     this._findRelative = ''
     this._relative = null
     this._relation = null
+    this._wide = null
+    this._line = ''
     this._names = null
     this._error = ''
   }
@@ -250,6 +259,8 @@ class GrampsjsViewIdentity extends GrampsjsView {
     this._findRelative = draft.findRelative ?? ''
     this._relative = draft.relative ?? null
     this._relation = draft.relation ?? null
+    this._wide = draft.wide ?? null
+    this._line = draft.line ?? ''
     this._names = draft.names ?? null
     this._restoredStep = draft.step
   }
@@ -271,6 +282,8 @@ class GrampsjsViewIdentity extends GrampsjsView {
       findRelative: this._findRelative,
       relative: this._relative,
       relation: this._relation,
+      wide: this._wide,
+      line: this._line,
       names: this._names,
     })
   }
@@ -309,11 +322,18 @@ class GrampsjsViewIdentity extends GrampsjsView {
 
   _renderPage(identity) {
     if (this._claim?.linked || identity?.verified_link) {
-      return this._renderHeading("You're all set.")
+      const id = this.appState.linkedPerson?.gramps_id
+      return html`${this._renderHeading("You're all set.")}
+      ${id
+        ? html`<md-filled-button href="/person/${encodeURIComponent(id)}"
+            >${this._('Open my page')}</md-filled-button
+          >`
+        : nothing}`
     }
     if (identity === undefined) {
       return html`${this._renderHeading('Which one is you?')}
-        <p role="status">${this._('Loading…')}</p>`
+        <p role="status">${this._('Loading…')}</p>
+        ${this._renderSkip()}`
     }
     if (identity === null) {
       return html`${this._renderHeading('Which one is you?')}
@@ -425,31 +445,49 @@ class GrampsjsViewIdentity extends GrampsjsView {
         >
           <legend>${this._('%s is my', name)}</legend>
           <div class="chips">
-            ${relationshipsFor(gender).map(
-              value => html`<label>
-                <input
-                  type="radio"
-                  name="relation"
-                  value=${value}
-                  .checked=${this._relation === value}
-                  ?disabled=${this._busy}
-                  @change=${() => {
-                    this._relation = value
-                    this._save()
-                  }}
-                />
-                <grampsjs-icon
-                  aria-hidden="true"
-                  path=${mdiCheck}
-                  color="currentColor"
-                  width="18"
-                  height="18"
-                ></grampsjs-icon>
-                ${this._(introductionRelationships[value].label)}
-              </label>`
+            ${relationshipsFor(gender).map(value =>
+              this._renderChip(
+                'relation',
+                value,
+                introductionRelationships[value].label,
+                this._relation === value,
+                () => {
+                  this._relation = value
+                }
+              )
             )}
           </div>
         </fieldset>
+        ${this._relation === 'other'
+          ? html`<fieldset>
+                <legend>${this._('How exactly?')}</legend>
+                <div class="chips">
+                  ${wideRelationships.map(value =>
+                    this._renderChip(
+                      'wide',
+                      value,
+                      value,
+                      this._wide === value,
+                      () => {
+                        this._wide = value
+                      }
+                    )
+                  )}
+                </div>
+              </fieldset>
+              <div class="field line">
+                <label for="line"
+                  >${this._('Anything that helps us? (optional)')}</label
+                >
+                <input
+                  id="line"
+                  name="line"
+                  maxlength="300"
+                  .value=${this._line}
+                  ?disabled=${this._busy}
+                />
+              </div>`
+          : nothing}
         ${renderOwnName(this._.bind(this), {
           id: 'name',
           names: this._names ?? undefined,
@@ -473,10 +511,42 @@ class GrampsjsViewIdentity extends GrampsjsView {
     `
   }
 
+  _renderChip(name, value, label, checked, choose) {
+    return html`<label>
+      <input
+        type="radio"
+        name=${name}
+        value=${value}
+        .checked=${checked}
+        ?disabled=${this._busy}
+        @change=${() => {
+          choose()
+          this._save()
+        }}
+      />
+      <grampsjs-icon
+        aria-hidden="true"
+        path=${mdiCheck}
+        color="currentColor"
+        width="18"
+        height="18"
+      ></grampsjs-icon>
+      ${this._(label)}
+    </label>`
+  }
+
   _renderSettled(identity) {
     const waiting = this._waitingClaim
     const claimed = waiting?.person?.name
     const introduction = this._introduction ?? identity.introduction
+    if (waiting?.waits_for === 'help') {
+      return html`${this._renderHeading('Let us help you find your place.')}
+        <p id="identity-result">
+          ${this._("We'll be in touch today.")}
+          ${this._('You can look around now.')}
+        </p>
+        ${this._renderOnward('Choose somebody else')}`
+    }
     if (waiting) {
       return html`${this._renderHeading("We'll sort it out.")}
         <p id="identity-result">
@@ -560,13 +630,17 @@ class GrampsjsViewIdentity extends GrampsjsView {
   }
 
   _chooseRelative(person) {
-    if (person.handle !== this._relative?.handle) this._relation = null
+    if (person.handle !== this._relative?.handle) {
+      this._relation = null
+      this._wide = null
+    }
     this._relative = person
     this._history.push('details')
   }
 
   _edited({currentTarget: form}) {
     this._names = [form.elements.name.value, form.elements.last_name.value]
+    this._line = form.elements.line?.value ?? this._line
     if (this._invalid) this._error = ''
     this._invalid = null
     this._save()
@@ -609,7 +683,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
       relation,
       name,
       birth_year: null,
-      note: null,
+      note: relation === 'other' ? this._note : null,
     })
     if (!result) return
     this._sentTo = relative
@@ -618,6 +692,12 @@ class GrampsjsViewIdentity extends GrampsjsView {
     this._finish()
     fireEvent(this, 'identity:submitted', result)
     focusCompanionMessage(this, 'h1')
+  }
+
+  // For the admins, in one line
+  get _note() {
+    const parts = [this._wide, this._line.trim()].filter(Boolean)
+    return parts.length ? parts.join('. ') : null
   }
 
   // Nothing is left to keep. A later visit starts afresh.

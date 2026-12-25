@@ -46,6 +46,18 @@ export const introductionRelationships = {
   },
 }
 
+// The site stores these as "other", with the word itself in the note.
+export const wideRelationships = [
+  'Grandparent',
+  'Grandchild',
+  'Aunt or uncle',
+  'Cousin',
+  'Niece or nephew',
+  'In-law',
+  'Step relative',
+  'Half brother or sister',
+]
+
 const byGender = {
   female: ['mother', 'sister', 'wife', 'daughter', 'other'],
   male: ['father', 'brother', 'husband', 'son', 'other'],

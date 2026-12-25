@@ -374,7 +374,10 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     let message = 'Which one is you? It takes a moment.'
     let action = 'Find myself in the tree'
     if (identity?.claim) {
-      message = "We're sorting out who you are in the tree."
+      message =
+        identity.claim.waits_for === 'help'
+          ? 'Let us help you find your place.'
+          : "We're sorting out who you are in the tree."
       action = 'Choose somebody else'
     } else if (identity?.introduction?.state === 'open') {
       message = "Thank you. We'll add you to the tree."

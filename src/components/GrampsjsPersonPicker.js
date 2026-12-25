@@ -188,6 +188,16 @@ class GrampsjsPersonPicker extends GrampsjsAppStateMixin(LitElement) {
         line-height: 1.45;
       }
 
+      .hint {
+        margin: 0 0 12px;
+        color: var(--grampsjs-text-secondary-color);
+      }
+
+      .confirm p {
+        margin: 0 0 12px;
+        line-height: 1.45;
+      }
+
       .stale {
         opacity: 0.55;
       }
@@ -337,17 +347,22 @@ class GrampsjsPersonPicker extends GrampsjsAppStateMixin(LitElement) {
         if (this._more) {
           return this._('Many people have that name. Add a first name.')
         }
-        return this._found.length === 1
-          ? this._('1 person')
-          : this._('%s people', this._found.length)
+        if (this._found.length === 1) return this._('1 person')
+        return `${this._('%s people', this._found.length)}. ${
+          this.confirmLabel ? this._('Tap your card.') : ''
+        }`.trim()
       default:
         return ''
     }
   }
 
-  _renderCard(person) {
+  _renderCard(person, list) {
     const _ = this._.bind(this)
-    const chosen = this.selected?.handle === person.handle
+    const chosen =
+      list === this._activeList && this.selected?.handle === person.handle
+    const confirm = person.declined
+      ? _('Ask us to look again')
+      : this.confirmLabel
     const and = names => names.join(_(' and '))
     let life = ''
     if (person.born && person.dead && person.died) {
@@ -395,23 +410,36 @@ class GrampsjsPersonPicker extends GrampsjsAppStateMixin(LitElement) {
       </button>
       ${chosen && this.confirmLabel
         ? html`<div class="confirm">
+            ${person.declined
+              ? html`<p>
+                  ${_("An admin said this isn't you. Ask us to look again.")}
+                </p>`
+              : nothing}
             <md-filled-button
               ?disabled=${this.busy}
-              aria-label=${`${this.confirmLabel}: ${person.name}`}
+              aria-label=${`${confirm}: ${person.name}`}
               @click=${() => fireEvent(this, 'person-picker:picked', {person})}
-              >${this.confirmLabel}</md-filled-button
+              >${confirm}</md-filled-button
             >
           </div>`
         : nothing}
     </li>`
   }
 
-  _renderCards(people, label) {
+  // One card can stand among the guesses and again below the search. Only the
+  // nearer one opens.
+  get _activeList() {
+    return this._found?.some(({handle}) => handle === this.selected?.handle)
+      ? 'found'
+      : 'guesses'
+  }
+
+  _renderCards(people, label, list) {
     return html`<ul aria-label=${label}>
       ${repeat(
         people,
         person => person.handle,
-        person => this._renderCard(person)
+        person => this._renderCard(person, list)
       )}
     </ul>`
   }
@@ -421,13 +449,18 @@ class GrampsjsPersonPicker extends GrampsjsAppStateMixin(LitElement) {
       return html`<p role="status">${this._('Looking…')}</p>
         <div class="placeholder" aria-hidden="true"></div>`
     }
-    // A guess that the search found again appears once, where it was.
-    const guessed = new Set(this._guesses.map(({handle}) => handle))
-    const found = (this._found ?? []).filter(({handle}) => !guessed.has(handle))
+    const found = this._found ?? []
     const shown = this._all ? found : found.slice(0, SHOWN)
     return html`
       ${this._guesses.length
-        ? this._renderCards(this._guesses, this._('Suggested matches'))
+        ? html`${this.confirmLabel && this._guesses.length > 1
+            ? html`<p class="hint">${this._('Tap your card.')}</p>`
+            : nothing}
+          ${this._renderCards(
+            this._guesses,
+            this._('Suggested matches'),
+            'guesses'
+          )}`
         : nothing}
       <div class="search">
         <label for="find">${this.searchLabel}</label>
@@ -470,7 +503,7 @@ class GrampsjsPersonPicker extends GrampsjsAppStateMixin(LitElement) {
           : nothing}
         <div class=${this._status === 'busy' ? 'stale' : ''}>
           ${shown.length
-            ? this._renderCards(shown, this._('Search results'))
+            ? this._renderCards(shown, this._('Search results'), 'found')
             : nothing}
           ${shown.length < found.length
             ? html`<md-text-button

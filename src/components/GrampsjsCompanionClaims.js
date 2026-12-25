@@ -84,7 +84,12 @@ class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
         {signal: request.signal}
       )
       if (!request.signal.aborted) {
-        this._claims = claims.filter(claim => claim.state === 'claimed')
+        // An admin can take a mistaken yes back here at any time.
+        this._claims = claims.filter(
+          claim =>
+            claim.state === 'claimed' ||
+            (this._isAdmin && claim.state === 'confirmed' && claim.linked)
+        )
         this._status = 'loaded'
       }
     } catch (error) {
@@ -99,10 +104,6 @@ class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
     } finally {
       if (this._request === request) this._request = null
     }
-  }
-
-  _claimUpdated({detail: {claim}}) {
-    this._claims = this._claims.filter(entry => entry.id !== claim.id)
   }
 
   render() {
@@ -131,14 +132,13 @@ class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
     }
     return html`
       <section aria-labelledby="claims-heading">
-        <h3 id="claims-heading">${this._('Open identity claims')}</h3>
+        <h3 id="claims-heading">${this._('Who says this is them')}</h3>
         ${repeat(
           this._claims,
           claim => claim.id,
           claim => html`<grampsjs-companion-claim
             .claim=${claim}
             .appState=${this.appState}
-            @companion:claim-updated=${this._claimUpdated}
           ></grampsjs-companion-claim>`
         )}
       </section>

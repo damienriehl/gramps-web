@@ -55,6 +55,23 @@ function queueItem(item) {
         ]
       : []
   }
+  if (item?.kind === 'identity') {
+    // One object for each answer of the server, so that an answered card stays answered.
+    const {id, user_id: userId, person, author, holder, email, version} = item
+    const claim = {id, user_id: userId, person, author, holder, email, version}
+    return [
+      {
+        ...item,
+        claim: {
+          ...claim,
+          changes: item.changes,
+          past: item.past,
+          actions: item.actions,
+          state: item.actions?.length && !item.past ? 'claimed' : item.state,
+        },
+      },
+    ]
+  }
   return [item]
 }
 
@@ -297,6 +314,13 @@ class GrampsjsViewReview extends GrampsjsView {
     returnTarget?.focus()
   }
 
+  // The card says what happened and stays, so only the number changes.
+  _claimAnswered({detail: {action}}) {
+    if (!this._counts) return
+    const relatives = this._counts.relatives + (action === 'undo' ? 1 : -1)
+    this._counts = {...this._counts, relatives: Math.max(0, relatives)}
+  }
+
   _claimUpdated() {
     this._back()
     this._loadQueue()
@@ -474,17 +498,9 @@ class GrampsjsViewReview extends GrampsjsView {
     return html`<li class="identity">
       <grampsjs-companion-claim
         .appState=${this.appState}
-        .claim=${{
-          id: item.id,
-          user_id: item.user_id,
-          person: item.person,
-          author: item.author,
-          holder: item.holder,
-          email: item.email,
-          state: item.actions?.length ? 'claimed' : item.state,
-        }}
+        .claim=${item.claim}
         ?owner=${this._owner}
-        @companion:claim-updated=${() => this._loadQueue(true)}
+        @companion:claim-updated=${this._claimAnswered}
       ></grampsjs-companion-claim>
     </li>`
   }
