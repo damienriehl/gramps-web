@@ -582,6 +582,124 @@ await part('map', async () => {
   record('info', 'map problems', page.problems)
 })
 
+await part('tours', async () => {
+  const page = await signedIn('iPhone 15', {deviceScaleFactor: 1})
+  await page.goto('/map')
+  const panel = page.locator('grampsjs-map-tours')
+  const heading = panel.locator('h2')
+  const button = name => panel.getByRole('button', {name, exact: true})
+  await page.getByRole('button', {name: 'Tours', exact: true}).click()
+  await sleep(1500)
+  await shoot(page, 'tours-1-list')
+  check((await panel.locator('button.tour').count()) === 2, 'tours: two cards')
+  await panel.locator('button.tour').first().click()
+  await sleep(2500)
+  await shoot(page, 'tours-2-start')
+  // One of its six stops names a record that nobody can read.
+  check((await panel.locator('button.jump').count()) === 5, 'tours: five stops')
+  await button('Start the tour').click()
+  const names = []
+  for (let n = 0; n < 5; n += 1) {
+    await sleep(1800)
+    names.push(await heading.innerText())
+    await shoot(page, `tours-3-stop-${n + 1}`)
+    if (n < 4) await button('Next').click()
+  }
+  check(
+    names.join() ===
+      'Larkmoor,Saltgate,Appleby Cross,Larkmoor again,The old mill',
+    'tours: every stop in its order',
+    names
+  )
+  await inspect(page, 'tours')
+  await button('Back').click()
+  await button('Next').focus()
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await sleep(1500)
+  record('info', 'tours: after the arrow keys', await heading.innerText())
+  while ((await heading.innerText()) !== 'Larkmoor')
+    await button('Back').click()
+  await button('Read the story').click()
+  const voice = panel.locator('grampsjs-voice-clip button')
+  await voice.waitFor()
+  await voice.scrollIntoViewIfNeeded()
+  await shoot(page, 'tours-4-story')
+  await voice.click()
+  const state = () =>
+    panel
+      .locator('grampsjs-voice-clip')
+      .evaluate(({_state, _position}) => [_state, _position])
+  await sleep(4000)
+  await shoot(page, 'tours-5-playing')
+  const playing = await state()
+  check(
+    playing[0] === 'playing' && playing[1] > 0.5,
+    'tours: the voice plays',
+    playing
+  )
+  await panel
+    .getByRole('button', {name: 'Show Details'})
+    .or(panel.getByRole('link', {name: 'Show Details'}))
+    .first()
+    .click()
+  await page.waitForURL(/\/event\//)
+  await sleep(1500)
+  await shoot(page, 'tours-6-story-page')
+  const quiet = await page
+    .locator('grampsjs-voice-clip')
+    .first()
+    .evaluate(({_state}) => _state)
+    .catch(() => 'gone')
+  check(quiet !== 'playing', 'tours: the voice stops with the page', quiet)
+  await page.goBack()
+  await heading.waitFor()
+  await sleep(1500)
+  check(
+    (await heading.innerText()) === 'Larkmoor',
+    'tours: back at the same stop',
+    await heading.innerText()
+  )
+  await page.reload()
+  await heading.waitFor()
+  await sleep(2500)
+  check(
+    (await heading.innerText()) === 'Larkmoor',
+    'tours: the same stop after a reload'
+  )
+  await shoot(page, 'tours-7-back')
+  await button('Leave the tours').click()
+  await sleep(1500)
+  await shoot(page, 'tours-8-left')
+  check(
+    (await panel.count()) === 0 &&
+      (await page.getByPlaceholder('Search').first().isVisible()),
+    'tours: the map is back'
+  )
+  // Large text, and a wide screen with the panel beside the map
+  for (const [name, device, zoom] of [
+    ['large', 'iPhone SE', 1.6],
+    ['wide', 'Desktop Chrome', 1],
+  ]) {
+    const other = await signedIn(device, {deviceScaleFactor: 1})
+    await other.goto('/map')
+    await other.getByRole('button', {name: 'Tours', exact: true}).waitFor()
+    await sleep(1500)
+    if (zoom !== 1)
+      await other.evaluate(value => {
+        document.documentElement.style.zoom = value
+      }, zoom)
+    await shoot(other, `tours-9-${name}-map`)
+    await other.getByRole('button', {name: 'Tours', exact: true}).click()
+    await other.locator('button.tour').first().click()
+    await other.locator('button.jump').first().click()
+    await sleep(2500)
+    await shoot(other, `tours-9-${name}`)
+    if (zoom === 1) await inspect(other, `tours ${name}`)
+  }
+  record('info', 'tours problems', page.problems)
+})
+
 await part('search', async () => {
   const page = await signedIn()
   await page.goto('/search')

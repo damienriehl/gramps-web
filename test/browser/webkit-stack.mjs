@@ -1,5 +1,5 @@
 // A disposable copy of the family site for webkit.mjs, filled with invented people.
-// See webkit.md. Runs on the host and needs Docker and python3 with Pillow.
+// See webkit.md. Runs on the host and needs Docker, ffmpeg and python3 with Pillow.
 //   node webkit-stack.mjs up   STATE_FOLDER
 //   node webkit-stack.mjs down STATE_FOLDER
 import assert from 'node:assert/strict'
@@ -172,6 +172,55 @@ const firstNames =
 const surnames = 'Finch Heron Plover Sandpiper'.split(' ')
 export const person = number => `P${String(number).padStart(4, '0')}`
 
+const stories = [
+  ['S1', 'The kite field at Larkmoor', 1923, 3],
+  ['S2', 'The bell that rang by itself', 1931, 14],
+  ['S3', 'A cart full of apples', 1938, 25],
+  ['S4', 'The night of the lanterns', 1946, 3],
+]
+// The import drops the underscore of a handle. Two stops share a place, and one names a record that is not in the tree.
+const tours = {
+  tours: [
+    {
+      key: 'kites',
+      title: 'The kite road',
+      summary:
+        'Five stops across the plain, from the first kite to the last lantern.',
+      note: 'The mill is private land. Please look from the road.',
+      stops: [
+        ...stories.map(([id, title, year], n) => ({
+          event: id,
+          name: ['Larkmoor', 'Saltgate', 'Appleby Cross', 'Larkmoor again'][n],
+          years: String(year),
+          line: `${title}. Here the family stopped, and here the story begins.`,
+          sure: ['documented', 'likely', 'tree', 'documented'][n],
+          ...(n === 0 ? {basis: 'A letter of 1923 names the field.'} : {}),
+        })),
+        {
+          event: 'gone',
+          name: 'Nowhere',
+          line: 'Nobody can read this stop.',
+          sure: 'likely',
+        },
+        {
+          place: 'L0036',
+          name: 'The old mill',
+          line: 'Nobody knows where it stood, <b>only</b> that it had two wheels.',
+          sure: 'estimated',
+        },
+      ],
+    },
+    {
+      key: 'well',
+      title: 'One stop at the well',
+      summary: 'A very short tour.',
+      stops: [
+        {event: 'S2', name: 'The well', line: 'It is dry now.', sure: 'tree'},
+      ],
+    },
+  ],
+}
+
 function buildTree() {
   const tree = join(state, 'tree')
   const media = join(tree, 'media')
@@ -202,6 +251,13 @@ for x in range(100, 7000, 420):
 im.save(out + '/census.jpg', quality=85)
 `,
     media,
+  ])
+  // A rising tone stands for a voice.
+  run('ffmpeg', [
+    ...'-v error -f lavfi -i aevalsrc=0.2*sin(2*PI*(220+20*t)*t):d=21 -ac 1 -c:a aac'.split(
+      ' '
+    ),
+    ...['-b:a', '64k', '-movflags', '+faststart', join(media, 'voice.m4a')],
   ])
   const files = [
     ...Array.from({length: 8}, (_, n) => `photo-${n + 1}.jpg`),
@@ -295,6 +351,19 @@ im.save(out + '/census.jpg', quality=85)
         .join('')}</person>`
     )
   }
+  // Four stories, one of them with a recording, for the stops of a tour
+  stories.forEach(([id, title, year, where], n) => {
+    const at = `L${String(where).padStart(4, '0')}`
+    events.push(
+      `<event handle="_${id}" ${change} id="${id}"><type>Story</type><dateval val="${year}"/><place hlink="_${at}"/><description>${title}</description><noteref hlink="_N${n}"/>${
+        n === 0 ? '<objref hlink="_Ovoice"/>' : ''
+      }</event>`
+    )
+  })
+  const notes = stories.map(
+    ([, title], n) =>
+      `<note handle="_N${n}" ${change} id="N${n}" type="General"><text>${title}. They flew it for a week, until the wind tore two of them, and the neighbors laughed about it for years. Nobody kept the kites, but everybody kept the story.</text></note>`
+  )
   const places = Array.from({length: 200}, (_, n) => {
     const id = `L${String(n).padStart(4, '0')}`
     const lat = (36 + ((n * 7) % 13) + (n % 10) / 10).toFixed(4)
@@ -313,6 +382,15 @@ im.save(out + '/census.jpg', quality=85)
           : `Synthetic picture ${k + 1}`
       }"/><dateval val="19${40 + k}"/></object>`
   )
+  objects.push(
+    `<object handle="_Ovoice" ${change} id="Ovoice" priv="1"><file src="voice.m4a" mime="audio/mp4" checksum="${createHash(
+      'md5'
+    )
+      .update(readFileSync(join(media, 'voice.m4a')))
+      .digest(
+        'hex'
+      )}" description="Wren Finch tells it"/><attribute type="Speaker" value="Wren Finch"/><attribute type="Seconds" value="21"/></object>`
+  )
   const section = (name, rows) => `<${name}>${rows.join('\n')}</${name}>`
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE database PUBLIC "-//Gramps//DTD Gramps XML 1.7.2//EN" "http://gramps-project.org/xml/1.7.2/grampsxml.dtd">
@@ -322,6 +400,7 @@ ${section('events', events)}
 ${section('families', families)}
 ${section('places', places)}
 ${section('objects', objects)}
+${section('notes', notes)}
 </database>
 `
   writeFileSync(join(tree, 'tree.gramps'), gzipSync(xml))
@@ -429,6 +508,8 @@ python3 -m gramps_webapi --config /app/config/config.cfg search index-full >&2`
     ...['--gate-file', '/tmp/p/gate', '--output', '/tmp/p/link']
   )
   operator('guest-browsing', 'on', '--gate-file', '/tmp/p/gate')
+  privateFile('/tmp/p/tours', JSON.stringify(tours))
+  console.log(operator('tours', 'import', '--file', '/tmp/p/tours'))
   // One invitation for each run of the walk, so that it can be repeated.
   const invited = Array.from({length: 21}, (_, n) => ({
     email: `relative${n}@safari.test`,
