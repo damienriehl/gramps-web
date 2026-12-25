@@ -86,6 +86,7 @@ const words = element =>
 
 beforeEach(() => {
   account += 1
+  sessionStorage.clear()
   sent = []
   answers = {'/config': () => reply(on), '/stories': () => reply({stories: []})}
   vi.stubGlobal('fetch', async (url, {method, body, headers} = {}) => {
@@ -178,10 +179,8 @@ describe('the Record button', () => {
     const buttons = shown(home)
     expect(buttons).toHaveLength(1)
     const [button] = buttons
-    expect(button.slot).toBe(inside ? 'welcome' : '')
-    expect(button.previousElementSibling.localName).toBe(
-      'grampsjs-personal-home'
-    )
+    expect(button.parentElement.localName).toBe('grampsjs-personal-home')
+    expect(button.parentElement.slot).toBe(inside ? 'welcome' : '')
     expect(!!button.closest('grampsjs-member-home')).toBe(inside)
   })
 
@@ -197,6 +196,74 @@ describe('the Record button', () => {
       expect(shown(home)).toHaveLength(0)
     }
   )
+
+  // Home as it is while its pictures are on their way, and once they are there
+  const onHome = async ({isOnItsWay}) => {
+    const home = document.createElement('grampsjs-personal-home')
+    Object.defineProperty(home, 'isOnItsWay', {get: () => isOnItsWay})
+    const button = document.createElement('grampsjs-record-button')
+    button.appState = state()
+    home.append(button)
+    document.body.append(home)
+    await settle()
+    return button
+  }
+  const link = button => button.renderRoot.querySelector('a')
+  const answerLate = () => {
+    let answer
+    answers['/config'] = () =>
+      new Promise(resolve => {
+        answer = config => resolve(reply(config))
+      })
+    return config => answer(config)
+  }
+
+  it('comes while the pictures of Home are on their way', async () => {
+    const button = await onHome({isOnItsWay: true})
+    expect(button.hidden).toBe(false)
+    expect(link(button).getAttribute('href')).toBe('/record')
+  })
+
+  it('waits for the next visit when Home stands already', async () => {
+    const button = await onHome({isOnItsWay: false})
+    expect(button.hidden).toBe(true)
+    expect(link(button)).toBe(null)
+    button.visit += 1
+    await settle()
+    expect(button.hidden).toBe(false)
+    expect(link(button).getAttribute('href')).toBe('/record')
+  })
+
+  it('keeps its place from the start when it was there before', async () => {
+    await onHome({isOnItsWay: true})
+    document.body.replaceChildren()
+    forgetRecordingsConfig()
+    const answer = answerLate()
+    const button = await onHome({isOnItsWay: false})
+    expect(button.hidden).toBe(false)
+    expect(link(button).className).toContain('waits')
+    expect(link(button).hasAttribute('href')).toBe(false)
+    answer(on)
+    await settle()
+    expect(link(button).className).not.toContain('waits')
+    expect(link(button).getAttribute('href')).toBe('/record')
+  })
+
+  it('leaves no gap with the visit after the service went off', async () => {
+    await onHome({isOnItsWay: true})
+    document.body.replaceChildren()
+    forgetRecordingsConfig()
+    answers['/config'] = () => reply({enabled: false})
+    const button = await onHome({isOnItsWay: false})
+    // Nothing moves under the reader's eyes.
+    expect(button.hidden).toBe(false)
+    expect(link(button).hasAttribute('href')).toBe(false)
+    button.visit += 1
+    await settle()
+    expect(button.hidden).toBe(true)
+    document.body.replaceChildren()
+    expect((await onHome({isOnItsWay: true})).hidden).toBe(true)
+  })
 
   it('needs no pictures in the tree', async () => {
     const appState = state({dbInfo: {object_counts: {people: 0}}})

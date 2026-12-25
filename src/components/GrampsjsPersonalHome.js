@@ -486,6 +486,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     this._failed = new Set()
     this._leadIndex = 0
     this._reserveHeight = 0
+    this._reserveLead = 0
     this._held = false
     this._account = null
     this._watchers = new Map()
@@ -841,6 +842,13 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     const height = reserve ? reserve.getBoundingClientRect().height : 0
     this._held = this._busy && height > 0
     this._reserveHeight = this._held ? height : 0
+    // How far down the lead of the reserved space goes, its heading left out
+    const frame = reserve?.querySelector('.frame')
+    const end = reserve?.querySelector('.years')
+    this._reserveLead =
+      this._held && frame && end
+        ? end.getBoundingClientRect().bottom - frame.getBoundingClientRect().top
+        : 0
   }
 
   // What was drawn is counted as seen; a picture only once it has loaded
@@ -1098,6 +1106,14 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  // Whether something new can still find its place: nothing is on the screen yet,
+  // and nobody has scrolled or touched
+  get isOnItsWay() {
+    return !this._delivered && !this._gaveUp && !this._busy
+  }
+
+  // What stands inside this element, such as a button, comes right below the
+  // first large picture, or last if there is none.
   render() {
     if (this._view) {
       return this._held
@@ -1108,27 +1124,27 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     const unknown = this.appState?.linkedPerson === undefined
     return (this._waiting || unknown) && !this._gaveUp
       ? this._renderReserve()
-      : nothing
+      : html`<slot></slot>`
   }
 
   // The size of a finished lead, so that nothing moves when it arrives
   _renderReserve() {
-    return html`<div class="reserve" aria-hidden="true">
+    return html`<div class="reserve">
       <div class="bar"></div>
       <div class="frame"></div>
       <div class="line relation"></div>
       <div class="line name"></div>
       <div class="line years"></div>
+      <slot></slot>
       <div class="line more"></div>
     </div>`
   }
 
   // Nothing will come: the page background only, and the height
   _renderQuiet() {
-    return html`<div
-      class="quiet"
-      style="height: ${this._reserveHeight}px"
-    ></div>`
+    return html`<div class="quiet" style="height: ${this._reserveHeight}px">
+      <slot></slot>
+    </div>`
   }
 
   _leadOf(view) {
@@ -1167,6 +1183,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
       data-lead="${lead ? lead.media : nothing}"
     >
       ${heading} ${lead ? this._renderLead(lead, true) : nothing}
+      <slot></slot>
       ${this._expanded
         ? html`<div class="rest">
             ${small.length
@@ -1216,6 +1233,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       ${this._renderStories(stories, 'Stories from your family')}
       ${this._renderStories(storiesWider, 'Stories from the wider family')}
+      ${lead ? nothing : html`<slot></slot>`}
     `
   }
 
@@ -1231,7 +1249,10 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     const lines = held ? 'clamp' : ''
     return keyed(
       lead.media,
-      html`<figure class="lead">
+      html`<figure
+        class="lead"
+        style=${held ? `min-height: ${this._reserveLead}px` : nothing}
+      >
         <a
           class="picture"
           href="/person/${lead.id}"
@@ -1258,6 +1279,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
           <span class="name ${lines}">${lead.name}</span>
           ${line ? html`<span class="years ${lines}">${line}</span>` : nothing}
         </a>
+        ${held ? nothing : html`<slot></slot>`}
       </figure>`
     )
   }

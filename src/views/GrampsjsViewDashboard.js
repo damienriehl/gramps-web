@@ -43,6 +43,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     this.homePersonDetails = {}
     this.homePersonMissing = false
     this.homePersonGrampsId = ''
+    this._visit = 0
     this._handlePluginsChanged = () => this.requestUpdate()
   }
 
@@ -302,24 +303,33 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     `
   }
 
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (changed.has('active') && this.active) this._visit += 1
+  }
+
   // Under the greeting, or under the question of who the reader is
   _renderPersonalHome(inside) {
     const {linkedPerson} = this.appState
-    if (!PERSONAL_HOME || this._treeIsEmpty) return ''
     // while the link is unknown it holds the place of a linked reader
     if (inside !== (linkedPerson !== null)) return ''
+    if (!PERSONAL_HOME || this._treeIsEmpty) {
+      return html`<div slot="${inside ? 'welcome' : ''}">
+        ${this._renderRecordButton()}
+      </div>`
+    }
     return html`<grampsjs-personal-home
       slot="${inside ? 'welcome' : ''}"
       .appState="${this.appState}"
-    ></grampsjs-personal-home>`
+      >${this._renderRecordButton()}</grampsjs-personal-home
+    >`
   }
 
-  // Below the personal Home, by the same rule, but not only while that is on
-  _renderRecordButton(inside) {
-    if (inside !== (this.appState.linkedPerson !== null)) return ''
+  // The personal Home puts it below its first large picture.
+  _renderRecordButton() {
     return html`<grampsjs-record-button
-      slot="${inside ? 'welcome' : ''}"
       .appState="${this.appState}"
+      .visit=${this._visit}
       label="Tell a story"
       style="margin-block: 20px"
     ></grampsjs-record-button>`
@@ -339,9 +349,9 @@ export class GrampsjsViewDashboard extends GrampsjsView {
             .treeName="${getTreeName(this.appState)}"
             >${this._renderWelcome()}${this._renderPersonalHome(
               true
-            )}${this._renderRecordButton(true)}</grampsjs-member-home
+            )}</grampsjs-member-home
           >
-          ${this._renderPersonalHome(false)} ${this._renderRecordButton(false)}
+          ${this._renderPersonalHome(false)}
           ${this.appState.permissions?.canEdit
             ? this._renderEditorPanels()
             : this._renderMemberPanels()}

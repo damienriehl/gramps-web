@@ -222,7 +222,9 @@ describe('personal home', () => {
       '/event/E1'
     )
     expect(root.querySelector('.card')).toBeNull()
-    expect(root.querySelector('slot')).toBeNull()
+    // What stands inside comes right below the lead, and once only.
+    expect([...root.querySelectorAll('slot')]).toHaveLength(1)
+    expect(root.querySelector('.lead > a + slot')).not.toBeNull()
     expect(addSeen).toHaveBeenCalledOnce()
     expect(lists()).toHaveLength(5)
   })
@@ -947,7 +949,9 @@ describe('a busy reader', () => {
       expect(box.style.height).toBe('640px')
       expect(box.attributes).toHaveLength(2) // class and style only
       expect(box.textContent.trim()).toBe('')
-      expect(box.children).toHaveLength(0)
+      expect([...box.children].map(({localName}) => localName)).toEqual([
+        'slot',
+      ])
       expect(el.renderRoot.querySelector('.reserve')).toBeNull()
       expect(el.renderRoot.querySelector('[aria-busy], [aria-live]')).toBeNull()
       expect(el.renderRoot.querySelector('.frame, .bar, .line, svg')).toBeNull()
