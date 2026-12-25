@@ -94,6 +94,8 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       storyKey: {type: String},
       storyId: {type: String},
       spark: {attribute: false},
+      // stopped by itself at the longest a story may be
+      full: {type: Boolean},
       _story: {state: true},
       _sums: {state: true},
       _suggested: {state: true},
@@ -109,6 +111,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     this.storyKey = ''
     this.storyId = ''
     this.spark = null
+    this.full = false
     this._story = null
     this._sums = null
     this._suggested = null
@@ -205,6 +208,15 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     if (this._done) return this._renderDone()
     return html`
       <h1 tabindex="-1">${this._('Your story')}</h1>
+      ${this.full
+        ? html`<p class="note" role="status" id="full">
+            ${this._(
+              this._story
+                ? 'This recording reached 2 hours and is saved. You can start another.'
+                : 'This recording reached 2 hours.'
+            )}
+          </p>`
+        : ''}
       <div class="parts">
         <div class="listen">${this._renderListen()}</div>
         <grampsjs-story-credits

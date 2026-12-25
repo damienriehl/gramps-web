@@ -1396,5 +1396,9 @@
   "Your recordings (%s)": "Your recordings (%s)",
   "Your story": "Your story",
   "Your story about %s stopped partway.": "Your story about %s stopped partway.",
-  "Your story is still sending.": "Your story is still sending."
+  "Your story is still sending.": "Your story is still sending.",
+  "10 minutes left in this recording.": "10 minutes left in this recording.",
+  "This device keeps what isn’t saved yet.": "This device keeps what isn’t saved yet.",
+  "This recording reached 2 hours and is saved. You can start another.": "This recording reached 2 hours and is saved. You can start another.",
+  "This recording reached 2 hours.": "This recording reached 2 hours."
 }

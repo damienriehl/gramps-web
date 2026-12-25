@@ -132,8 +132,13 @@ export class StoryRecorder extends EventTarget {
     return this._camera?.getSettings?.().deviceId ?? null
   }
 
+  // "Default" is a second name for one of the microphones.
   get microphoneId() {
-    return this._audio?.getSettings?.().deviceId ?? null
+    const {deviceId, groupId} = this._audio?.getSettings?.() ?? {}
+    if (deviceId !== 'default') return deviceId ?? null
+    const group = groupId ?? this._defaultMicrophone?.groupId
+    const real = this.microphones.find(device => device.groupId === group)
+    return real?.deviceId ?? deviceId
   }
 
   // A phone names the side its camera is on. A webcam has none.
@@ -181,7 +186,7 @@ export class StoryRecorder extends EventTarget {
 
   // Starts a new story, or goes on with `story` from the outbox.
   // Has to come right after a tap, or a phone does not ask for the camera.
-  start({video = true, story = null} = {}) {
+  start({video = true, story = null, remoteId = null} = {}) {
     return this._next(async () => {
       if (![READY, INTERRUPTED].includes(this.state)) return
       const before = this.state
@@ -191,7 +196,7 @@ export class StoryRecorder extends EventTarget {
         await this._openDevices(video)
         this._report(step, 'ok')
         step = 'start'
-        if (!this.key) await this._openStory(story)
+        if (!this.key) await this._openStory(story, remoteId)
         this._beginTake()
       } catch (error) {
         this._release()
@@ -207,7 +212,7 @@ export class StoryRecorder extends EventTarget {
     })
   }
 
-  async _openStory(story) {
+  async _openStory(story, remoteId) {
     const key = story?.key ?? crypto.randomUUID()
     const release = await holdStory(key, this._locks)
     if (!release) throw Object.assign(new Error(), {problem: 'elsewhere'})
@@ -222,6 +227,7 @@ export class StoryRecorder extends EventTarget {
         account: this.account,
         mode: 'story',
         spark: this.spark,
+        remoteId,
       })
     }
     this.key = key
@@ -334,8 +340,12 @@ export class StoryRecorder extends EventTarget {
   // Names of cameras and microphones are known only after the person agreed.
   async _listDevices() {
     try {
-      const devices = (await this._media.enumerateDevices()).filter(isReal)
+      const all = await this._media.enumerateDevices()
+      const devices = all.filter(isReal)
       const of = kind => devices.filter(device => device.kind === kind)
+      this._defaultMicrophone = all.find(
+        ({kind, deviceId}) => kind === 'audioinput' && deviceId === 'default'
+      )
       this._change({
         cameras: of('videoinput'),
         microphones: of('audioinput'),

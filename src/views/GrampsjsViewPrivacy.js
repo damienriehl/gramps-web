@@ -11,6 +11,10 @@ export class GrampsjsViewPrivacy extends GrampsjsView {
     return [
       super.styles,
       css`
+        :host {
+          display: block;
+        }
+
         article {
           max-width: 40rem;
           font-size: 1.0625rem;

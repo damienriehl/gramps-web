@@ -26,6 +26,24 @@ export function actionFor(choice, can = []) {
   return choice === 'share' && can.includes('send') ? 'send' : null
 }
 
+// Asks for a new story before the camera is asked for. Answers its id, or null
+// when nobody answers: recording needs no network. Throws the service's words
+// if it wants no more stories today.
+export async function openStory(auth, spark) {
+  try {
+    const {id} = await recordingsRequest(auth, '/stories', {
+      method: 'POST',
+      body: {mode: 'story', spark},
+      timeout: 3000,
+    })
+    return id ?? null
+  } catch (error) {
+    const isRefusal = error instanceof RecordingsError && error.words
+    if (isRefusal && (isFinal(error) || error.status === 429)) throw error
+    return null
+  }
+}
+
 export class Uploader extends EventTarget {
   constructor(
     auth,
@@ -163,6 +181,7 @@ export class Uploader extends EventTarget {
       body: {mode: row.mode, spark: row.spark},
       idempotencyKey: row.key,
     })
+    if (!id) throw new RecordingsError(502)
     await this._outbox.updateStory(
       row.key,
       old => old && {...old, remoteId: id}

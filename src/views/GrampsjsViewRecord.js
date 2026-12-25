@@ -29,12 +29,16 @@ import {
   StoryRecorder,
 } from '../recordings/recorder.js'
 import {recordingStyles} from '../recordings/styles.js'
-import {sharedUploader, WAITING} from '../recordings/uploader.js'
+import {openStory, sharedUploader, WAITING} from '../recordings/uploader.js'
 import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsImg.js'
-import '../components/GrampsjsStoryCard.js'
+import {storyProblem} from '../components/GrampsjsStoryCard.js'
 import '../components/GrampsjsStoryFinish.js'
 import {GrampsjsView} from './GrampsjsView.js'
+
+// How long one story may be, and when the page says that it ends soon
+const LONGEST = 2 * 3600 * 1000
+const WARNING = 10 * 60 * 1000
 
 // Why recording did not start, after "Nothing was recorded."
 const problems = {
@@ -326,6 +330,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
       _sums: {state: true},
       _waiting: {state: true},
       _finishing: {state: true},
+      _asking: {state: true},
+      _refusal: {state: true},
       _tick: {state: true},
     }
   }
@@ -342,6 +348,10 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._sums = {recordedMs: 0, savedMs: 0, waiting: 0}
     this._waiting = false
     this._finishing = null
+    this._asking = false
+    // The service's own words when it takes no more
+    this._refusal = ''
+    this._opened = null
     this._tick = 0
     this._recorder = null
     this._warn = event => {
@@ -411,6 +421,10 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._waiting = this._uploader.state === WAITING
     this._uploader.addEventListener('state', ({detail}) => {
       this._waiting = detail.state === WAITING
+    })
+    this._uploader.addEventListener('refused', ({detail}) => {
+      if (detail.key === this._recorder?.key)
+        this._refusal = storyProblem(detail, this._.bind(this))
     })
     sharedOutbox().addEventListener('change', ({detail}) => {
       if (detail.key === this._recorder?.key) this._count()
@@ -484,6 +498,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (running && !this._timer) {
       this._timer = setInterval(() => {
         this._tick += 1
+        if (recorder.elapsedMs >= LONGEST) this._stop({full: true})
       }, 500)
     } else if (!running) {
       clearInterval(this._timer)
@@ -564,6 +579,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
         storyKey=${this._finishing.key ?? ''}
         storyId=${this._finishing.id ?? ''}
         .spark=${this._finishing.spark ?? null}
+        ?full=${this._finishing.full}
         @story-finish:done=${() => this._refresh()}
         @story-finish:another=${this._another}
       ></grampsjs-story-finish>`
@@ -687,7 +703,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     return html`<button
       type="button"
       class="record"
-      ?disabled=${recorder.state === STARTING}
+      ?disabled=${this._asking || recorder.state === STARTING}
       @click=${() => this._start()}
     >
       <span class="dot" aria-hidden="true"></span>
@@ -698,7 +714,9 @@ export class GrampsjsViewRecord extends GrampsjsView {
   _renderReady() {
     const recorder = this._recorder
     return html`
-      ${this._renderProblem(recorder.problem)}
+      ${this._refusal
+        ? html`<p class="note" role="alert" id="refusal">${this._refusal}</p>`
+        : this._renderProblem(recorder.problem)}
       ${recorder.state === STARTING
         ? html`<p role="status">
             ${this._(
@@ -784,15 +802,35 @@ export class GrampsjsViewRecord extends GrampsjsView {
       ${paused
         ? this._renderPaused()
         : html`<p id="saved">
-              ${_('Saved so far: %s', spokenLength(savedMs, _))}
+              ${savedMs >= 1000
+                ? _('Saved so far: %s', spokenLength(savedMs, _))
+                : nothing}
               ${this._waiting && recordedMs > savedMs
                 ? html`<br />${_(
                       'No connection. The rest is on this device, still sending.'
                     )}`
                 : nothing}
             </p>
-            ${this._renderFull()} ${this._renderControls()}`}
+            ${this._renderLimits()} ${this._renderControls()}`}
     `
+  }
+
+  _renderLimits() {
+    const ends = LONGEST - this._recorder.elapsedMs <= WARNING
+    return html`${this._renderFull()}
+      <div role="status">
+        ${ends
+          ? html`<p class="note" id="ends-soon">
+              ${this._('10 minutes left in this recording.')}
+            </p>`
+          : nothing}
+      </div>
+      ${this._refusal
+        ? html`<p class="note" role="alert" id="refusal">
+            ${this._refusal}
+            ${this._('This device keeps what isn’t saved yet.')}
+          </p>`
+        : nothing}`
   }
 
   _renderFull() {
@@ -824,7 +862,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
       >
         ${this._('Continue your story')}
       </button>
-      <button type="button" id="finish" @click=${this._stop}>
+      <button type="button" id="finish" @click=${() => this._stop()}>
         ${this._('Finish it')}
       </button>`
   }
@@ -850,7 +888,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
             ${this._(cameraProblems[cameraProblem])}
           </p>`
         : nothing}
-      <button type="button" class="stop" @click=${this._stop}>
+      <button type="button" class="stop" @click=${() => this._stop()}>
         <grampsjs-icon
           path=${mdiStop}
           color="#fff"
@@ -968,18 +1006,40 @@ export class GrampsjsViewRecord extends GrampsjsView {
       this._suggested = null
       this._describe()
     }
-    if (!recorder.key) recorder.spark = this._spark
-    await recorder.start({video: !this._voiceOnly, story})
+    this._refusal = ''
+    if (!recorder.key) {
+      recorder.spark = this._spark
+      if (!story && !(await this._askForStory())) return
+    }
+    const remoteId = this._opened
+    await recorder.start({video: !this._voiceOnly, story, remoteId})
     if (recorder.state === RECORDING) {
+      this._opened = null
       this._open = this._open.filter(({key}) => key !== recorder.key)
       this._count()
     }
   }
 
-  async _stop() {
+  // An id that was not used, because the camera was refused, serves the next try.
+  async _askForStory() {
+    if (this._asking) return false
+    if (this._opened) return true
+    this._asking = true
+    try {
+      this._opened = await openStory(this.appState.auth, this._spark)
+      return true
+    } catch (error) {
+      this._refusal = error.words
+      return false
+    } finally {
+      this._asking = false
+    }
+  }
+
+  async _stop({full = false} = {}) {
     const recorder = this._recorder
     const key = await recorder.stop()
-    this._finishing = {key, spark: recorder.spark}
+    this._finishing = {key, spark: recorder.spark, full}
   }
 
   async _finishLater(row) {
@@ -992,6 +1052,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
   }
 
   _another() {
+    this._refusal = ''
     this._finishing = null
     this._renew()
     this._refresh()

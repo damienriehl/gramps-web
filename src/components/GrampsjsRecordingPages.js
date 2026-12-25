@@ -1,4 +1,4 @@
-import {html, LitElement, nothing} from 'lit'
+import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import '../views/GrampsjsViewNewStories.js'
@@ -7,6 +7,18 @@ import '../views/GrampsjsViewRecord.js'
 
 // The pages /record, /new-stories and /privacy
 class GrampsjsRecordingPages extends GrampsjsAppStateMixin(LitElement) {
+  static get styles() {
+    return css`
+      .page {
+        display: none;
+      }
+
+      .page[active] {
+        display: block;
+      }
+    `
+  }
+
   render() {
     const page = this.appState.path?.page
     // Stays once it was open: it keeps a paused recording.
@@ -14,19 +26,21 @@ class GrampsjsRecordingPages extends GrampsjsAppStateMixin(LitElement) {
     return html`
       ${this._recorded
         ? html`<grampsjs-view-record
+            class="page"
             ?active=${page === 'record'}
-            ?hidden=${page !== 'record'}
             .appState=${this.appState}
           ></grampsjs-view-record>`
         : nothing}
       ${page === 'new-stories'
         ? html`<grampsjs-view-new-stories
+            class="page"
             active
             .appState=${this.appState}
           ></grampsjs-view-new-stories>`
         : nothing}
       ${page === 'privacy'
         ? html`<grampsjs-view-privacy
+            class="page"
             active
             .appState=${this.appState}
           ></grampsjs-view-privacy>`
