@@ -123,6 +123,12 @@ class GrampsjsViewReview extends GrampsjsView {
           margin-bottom: 6px;
           padding: 10px;
         }
+        .identity {
+          margin-bottom: 6px;
+          padding: 4px 12px 12px;
+          border: 1px solid var(--companion-border);
+          border-radius: 6px;
+        }
         .row-meta {
           font-size: 0.875em;
         }
@@ -341,24 +347,6 @@ class GrampsjsViewReview extends GrampsjsView {
         @companion:introduction-done=${this._claimUpdated}
       ></grampsjs-companion-introduction>`
     }
-    if (item.kind === 'identity') {
-      return html`<grampsjs-companion-claim
-        .appState=${this.appState}
-        .claim=${{
-          id: item.id,
-          user_id: item.user_id,
-          person: item.person,
-          author: item.author,
-          display_name: item.display_name,
-          state:
-            this._view === 'relatives' &&
-            ['pending', 'tentative'].includes(item.state)
-              ? 'claimed'
-              : item.state,
-        }}
-        @companion:claim-updated=${this._claimUpdated}
-      ></grampsjs-companion-claim>`
-    }
     return html`<grampsjs-companion-item
       .appState=${this.appState}
       .itemId=${item.id}
@@ -481,8 +469,29 @@ class GrampsjsViewReview extends GrampsjsView {
     </li>`
   }
 
+  // Who somebody is takes one tap, so the answers stand in the list itself.
+  _renderIdentityRow(item) {
+    return html`<li class="identity">
+      <grampsjs-companion-claim
+        .appState=${this.appState}
+        .claim=${{
+          id: item.id,
+          user_id: item.user_id,
+          person: item.person,
+          author: item.author,
+          holder: item.holder,
+          email: item.email,
+          state: item.actions?.length ? 'claimed' : item.state,
+        }}
+        ?owner=${this._owner}
+        @companion:claim-updated=${() => this._loadQueue(true)}
+      ></grampsjs-companion-claim>
+    </li>`
+  }
+
   _renderRow(item) {
     if (item.guestClaim || item.rosterReview) return this._renderSignUpRow(item)
+    if (item.kind === 'identity') return this._renderIdentityRow(item)
     const {introduction} = item
     const report = isReport(item)
     const translate = this._.bind(this)

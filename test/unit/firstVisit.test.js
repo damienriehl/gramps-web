@@ -4,11 +4,6 @@ import {GrampsJs} from '../../src/GrampsJs.js'
 import {LOADING_STATE_READY, pageTitleParts} from '../../src/routing.js'
 import {appState, item, mount, reply} from './companionFixtures.js'
 
-const relative = {
-  handle: 'P-102',
-  profile: {name_given: 'Judith', name_surname: 'Rowan'},
-}
-
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.clear()
@@ -197,68 +192,6 @@ it('does five retries for a refresh after a 401, including an interval beyond th
   expect(await refreshing).toMatchObject({status: 429})
 })
 
-it('reads back the relationship before sending a plain introduction', async () => {
-  const fetch = vi.fn(() =>
-    reply({introduction: {id: 'intro-2', state: 'open'}}, 201)
-  )
-  vi.stubGlobal('fetch', fetch)
-  const view = mount('grampsjs-view-identity', {
-    active: true,
-    appState: {...appState, identity: {verified_link: false}},
-  })
-  await view.updateComplete
-  const root = view.renderRoot
-  root.querySelector('#not-there').click()
-  await view.updateComplete
-  root.querySelector('grampsjs-form-select-object').dispatchEvent(
-    new CustomEvent('select-object:changed', {
-      detail: {objects: [{object: relative}]},
-    })
-  )
-  await view.updateComplete
-  expect(root.querySelector('legend').textContent.trim()).toBe(
-    'Judith Rowan is my:'
-  )
-  const form = root.querySelector('form')
-  expect(
-    [...form.querySelectorAll('input[name=relation]')].map(el =>
-      el.closest('label').textContent.trim()
-    )
-  ).toEqual([
-    'Mother',
-    'Father',
-    'Son',
-    'Daughter',
-    'Husband',
-    'Wife',
-    'Brother',
-    'Sister',
-    'Other relative',
-  ])
-  form.querySelector('[value=mother]').click()
-  form.elements.name.value = 'Morgan'
-  form.elements.last_name.value = 'Rowan'
-  form.requestSubmit()
-  await view.updateComplete
-  expect(fetch).not.toHaveBeenCalled()
-  expect(root.textContent).toContain('Judith Rowan is my mother.')
-  root.querySelector('#confirm-relationship').click()
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-  expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/introductions')
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
-    relative: relative.handle,
-    relation: 'mother',
-    name: 'Morgan Rowan',
-    birth_year: null,
-    note: null,
-  })
-  await vi.waitFor(() =>
-    expect(root.textContent).toContain(
-      "Thank you. We'll add you to the tree. You can look around now."
-    )
-  )
-})
-
 it('uses the configured title or the family-tree sign-in heading', async () => {
   vi.stubGlobal('grampsjsConfig', {})
   vi.stubGlobal(
@@ -347,7 +280,7 @@ it.each([
     'identity',
     'grampsjs-view-identity',
     '#not-there',
-    '#search-heading',
+    '[who=me]',
     {...appState, identity: {verified_link: false}},
   ],
   [

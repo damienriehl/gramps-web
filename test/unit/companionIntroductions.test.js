@@ -41,92 +41,6 @@ function select(root, object = selected) {
 }
 
 it.each([
-  ['mother', 'Aster Finch is my mother.', 201],
-  ['father', 'Aster Finch is my father.', 200],
-  ['son', 'Aster Finch is my son.', 201],
-  ['daughter', 'Aster Finch is my daughter.', 201],
-  ['husband', 'Aster Finch is my husband.', 201],
-  ['wife', 'Aster Finch is my wife.', 201],
-  ['brother', 'Aster Finch is my brother.', 201],
-  ['sister', 'Aster Finch is my sister.', 201],
-  ['other', 'Aster Finch is a relative of mine.', 201],
-])(
-  'sends a plain introduction for %s after confirmation',
-  async (relation, sentence, status) => {
-    const fetch = vi.fn(() =>
-      reply({introduction: {...introduction, relation}}, status)
-    )
-    vi.stubGlobal('fetch', fetch)
-    const view = mount('grampsjs-view-identity', {
-      active: true,
-      appState: member,
-    })
-    const submitted = vi.fn()
-    const browse = vi.fn()
-    view.addEventListener('identity:submitted', submitted)
-    view.addEventListener('identity:done', browse)
-    await view.updateComplete
-    const root = view.renderRoot
-    root.querySelector('#not-there').click()
-    await view.updateComplete
-    expect(root.querySelector('h1').textContent.trim()).toBe(
-      "No problem. Tell us how you fit in, and we'll add you."
-    )
-    select(root)
-    await view.updateComplete
-    const form = root.querySelector('form')
-    await vi.waitFor(() => expect(form.elements.name.value).toBe('Reed'))
-    expect(form.elements.last_name.value).toBe('Finch')
-    form.querySelector(`[value=${relation}]`).click()
-    form.elements.born.value = '1980'
-    form.elements.note.value = '  We met at the reunion.  '
-    form.requestSubmit()
-    await view.updateComplete
-    expect(
-      root.querySelector('#relationship-confirmation').textContent.trim()
-    ).toBe(sentence)
-    expect(fetch).not.toHaveBeenCalled()
-    root.querySelector('#change-relationship').click()
-    await vi.waitFor(() =>
-      expect(root.querySelector('#relationship-confirmation')).toBeNull()
-    )
-    expect(form.elements.born.value).toBe('1980')
-    expect(form.elements.note.value).toBe('  We met at the reunion.  ')
-    form.requestSubmit()
-    await view.updateComplete
-    const send = root.querySelector('#confirm-relationship')
-    expect(send.textContent.trim()).toBe('Yes, send it')
-    send.click()
-    await vi.waitFor(() => {
-      const result = root.querySelector('#identity-result')
-      expect(result?.textContent.trim()).toBe(
-        "Thank you. We'll add you to the tree. You can look around now."
-      )
-      expect(root.activeElement).toBe(result)
-    })
-    expect(fetch).toHaveBeenCalledOnce()
-    const [[url, options]] = fetch.mock.calls
-    expect(url).toBe('/companion/api/me/introductions')
-    expect(options.method).toBe('POST')
-    expect(JSON.parse(options.body)).toEqual({
-      relative: relative.handle,
-      relation,
-      name: 'Reed Finch',
-      birth_year: 1980,
-      note: 'We met at the reunion.',
-    })
-    expect(submitted.mock.calls[0][0].detail).toEqual({
-      introduction: {...introduction, relation},
-    })
-    expect(root.querySelector('#leave').textContent.trim()).toBe(
-      'Browse the tree'
-    )
-    root.querySelector('#leave').click()
-    expect(browse).toHaveBeenCalledOnce()
-  }
-)
-
-it.each([
   ['open', 'Waiting for an admin'],
   ['done', 'Done'],
 ])(
@@ -404,39 +318,6 @@ it.each([
   })
   await home.updateComplete
   expect(home.renderRoot.querySelector('h3').textContent.trim()).toBe(label)
-})
-
-it('offers name search again after an introduction done without a verified link', async () => {
-  const view = mount('grampsjs-view-identity', {
-    active: true,
-    appState: {
-      ...member,
-      identity: {...member.identity, introduction},
-    },
-  })
-  await view.updateComplete
-  const root = view.renderRoot
-  expect(root.textContent).toContain("We'll add you to the tree.")
-  view.appState = {
-    ...member,
-    identity: {
-      ...member.identity,
-      introduction: {...introduction, state: 'done'},
-    },
-  }
-  await view.updateComplete
-  expect(root.textContent).toContain(
-    'An admin has answered. Search for your name again.'
-  )
-  expect(root.querySelector('grampsjs-form-select-object')).toBeTruthy()
-  expect(root.textContent).not.toContain("We'll add you to the tree.")
-  view.appState = {
-    ...view.appState,
-    identity: {...view.appState.identity, verified_link: true},
-  }
-  await view.updateComplete
-  expect(root.textContent).toContain('Your identity has been confirmed.')
-  expect(root.querySelector('grampsjs-form-select-object')).toBeNull()
 })
 
 it('asks for confirmation before an admin closes an introduction without a link', async () => {

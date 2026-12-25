@@ -1,5 +1,5 @@
 import {css, html, nothing} from 'lit'
-import {mdiCheck, mdiMagnify} from '@mdi/js'
+import {mdiCheck} from '@mdi/js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
@@ -9,18 +9,32 @@ import {
   companionErrorMessage,
   companionStyles,
   focusCompanionMessage,
-  renderCompanionState,
 } from '../companionDisplay.js'
-import {introductionRelationships} from '../companionIntroduction.js'
+import {
+  introductionRelationships,
+  relationshipsFor,
+} from '../companionIntroduction.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionStepHistory} from '../companionStepHistory.js'
 import {companionOnboardingStyles} from '../companionOnboardingStyles.js'
+import {firstName} from '../firstName.js'
+import {
+  clearIdentityDraft,
+  readIdentityDraft,
+  saveIdentityDraft,
+} from '../identityDraft.js'
 import {joinNames, renderOwnName, splitNames} from '../nameFields.js'
-import {fireEvent, objectDescription} from '../util.js'
-import '../components/GrampsjsFormSelectObject.js'
+import {fireEvent} from '../util.js'
 import '../components/GrampsjsGuestIdentity.js'
 import '../components/GrampsjsIcon.js'
+import '../components/GrampsjsPersonPicker.js'
 import {GrampsjsView} from './GrampsjsView.js'
+
+const claimErrors = {
+  person_died:
+    'The tree says that %s has died. Please choose somebody else, or tell us how you fit in.',
+  already_linked: 'You already have your place in the tree.',
+}
 
 class GrampsjsViewIdentity extends GrampsjsView {
   static get styles() {
@@ -28,57 +42,80 @@ class GrampsjsViewIdentity extends GrampsjsView {
       companionStyles,
       companionOnboardingStyles,
       css`
-        .candidates {
+        .onboarding {
+          font-size: 17px;
+          line-height: 1.45;
+        }
+
+        h1 {
+          font-size: clamp(26px, 7vw, 32px);
+          line-height: 1.2;
+        }
+
+        h1:focus,
+        p:focus {
+          outline: none;
+        }
+
+        .others {
           display: grid;
+          justify-items: start;
           gap: 8px;
-          margin-block: 0 20px;
-          padding: 0;
-          list-style: none;
+          margin-block-start: 24px;
         }
 
-        .candidate {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          padding: 8px 12px;
-          border: 1px solid var(--md-sys-color-outline-variant);
-          border-radius: 4px;
+        md-filled-button,
+        md-outlined-button,
+        md-text-button {
+          --md-filled-button-container-height: 48px;
+          --md-outlined-button-container-height: 48px;
+          --md-text-button-container-height: 48px;
+          --md-filled-button-label-text-size: 16px;
+          --md-outlined-button-label-text-size: 16px;
+          --md-text-button-label-text-size: 16px;
         }
 
-        section {
-          margin-block: 20px;
+        .note {
+          padding: 12px 16px;
+          border-radius: 12px;
+          background: var(--md-sys-color-secondary-container);
+          color: var(--md-sys-color-on-secondary-container);
         }
 
         fieldset {
-          border: 1px solid var(--md-sys-color-outline);
-          border-radius: 4px;
+          min-inline-size: 0;
+          margin: 0 0 24px;
+          padding: 0;
+          border: 0;
         }
 
-        .radio-choices {
+        legend {
+          margin-block-end: 12px;
+          padding: 0;
+          font-size: 20px;
+          font-weight: var(--grampsjs-font-weight-medium);
+          overflow-wrap: anywhere;
+        }
+
+        .chips {
           display: flex;
           flex-wrap: wrap;
-          gap: 8px;
-          min-inline-size: 0;
+          gap: 10px;
         }
 
-        .radio-choices label {
+        .chips label {
           position: relative;
           box-sizing: border-box;
           display: inline-flex;
           align-items: center;
-          gap: 8px;
-          min-height: 44px;
-          min-width: 44px;
-          padding-inline: 14px;
+          min-height: 48px;
+          padding-inline: 28px;
           border: 1px solid var(--md-sys-color-outline);
-          border-radius: 22px;
-          color: var(--md-sys-color-on-surface);
+          border-radius: 24px;
           cursor: pointer;
         }
 
-        .radio-choices input {
+        .chips input {
           appearance: none;
           position: absolute;
           inset: 0;
@@ -87,33 +124,36 @@ class GrampsjsViewIdentity extends GrampsjsView {
           cursor: inherit;
         }
 
-        .radio-choices label:has(input:checked) {
+        .chips label:has(input:checked) {
+          border-color: var(--md-sys-color-primary);
           background: var(--md-sys-color-primary-container);
           color: var(--md-sys-color-on-primary-container);
         }
 
-        .radio-choices label:has(input:focus-visible) {
-          outline: 3px solid var(--companion-accent);
+        .chips label:has(input:focus-visible) {
+          outline: 3px solid var(--md-sys-color-primary);
           outline-offset: 2px;
         }
 
-        .radio-choices label:not(:has(input:checked)) grampsjs-icon {
-          display: none;
+        /* The check stands in the margin, so no chip moves when one is tapped */
+        .chips grampsjs-icon {
+          position: absolute;
+          inset-inline-start: 7px;
+          line-height: 0;
         }
 
-        .radio-choices label:has(input:disabled) {
-          cursor: default;
+        .chips label:not(:has(input:checked)) grampsjs-icon {
+          visibility: hidden;
         }
 
-        [aria-invalid='true'],
-        fieldset[aria-describedby='identity-error'] {
-          border-color: var(--md-sys-color-error);
+        .field input {
+          min-height: 52px;
+          border-radius: 12px;
+          font-size: 18px;
         }
 
-        grampsjs-form-select-object {
-          --md-filled-button-container-height: 44px;
-          --md-outlined-button-container-height: 44px;
-          --md-filled-text-field-input-text-size: 16px;
+        #identity-error {
+          color: var(--md-sys-color-error);
         }
       `,
     ]
@@ -121,42 +161,43 @@ class GrampsjsViewIdentity extends GrampsjsView {
 
   static get properties() {
     return {
-      _matchedPerson: {state: true},
       _step: {state: true},
-      _draft: {state: true},
+      _find: {state: true},
+      _selected: {state: true},
+      _findRelative: {state: true},
       _relative: {state: true},
       _relation: {state: true},
       _names: {state: true},
-      _note: {state: true},
-      _birthYear: {state: true},
       _introduction: {state: true},
+      _claim: {state: true},
+      _again: {state: true},
       _busy: {state: true},
-      _submitted: {state: true},
-      _submitError: {state: true},
-      _invalidInput: {state: true},
+      _error: {state: true},
+      _invalid: {state: true},
     }
   }
 
   constructor() {
     super()
+    this._reset()
     this._history = new CompanionStepHistory(this, step => {
       this._step = step
-      this._submitError = ''
-      this._invalidInput = null
-      if (!step) {
-        this._draft = null
-        this._relative = null
-        this._relation = null
-      }
-      const target = {
-        confirm: this._draft
-          ? '#relationship-confirmation'
-          : '#relationship-heading',
-        relationship: '#relationship-heading',
-        'write-in': '#write-in-heading',
-      }[step]
-      focusCompanionMessage(this, target ?? '#search-heading')
+      this._error = ''
+      this._invalid = null
+      this._save()
+      focusCompanionMessage(this, 'h1')
     })
+  }
+
+  _reset() {
+    this._step = null
+    this._find = ''
+    this._selected = null
+    this._findRelative = ''
+    this._relative = null
+    this._relation = null
+    this._names = null
+    this._error = ''
   }
 
   firstUpdated() {
@@ -165,27 +206,94 @@ class GrampsjsViewIdentity extends GrampsjsView {
   }
 
   willUpdate(changed) {
-    const introduction = this.appState.identity?.introduction
+    const {auth, identity} = this.appState
+    const account = auth?.claims?.sub
+    if (account !== this._account) {
+      this._account = account
+      this._reset()
+      this._restore(auth)
+    }
+    // Somebody who left by a link comes back without the history of these steps.
+    if (this.active && changed.has('active') && this._step) {
+      if (this._history.step() === null) {
+        this._restoredStep = this._step
+        this._step = null
+      }
+    }
     if (
       changed.has('appState') &&
-      introduction?.state === 'done' &&
-      this._introduction?.id === introduction.id
+      identity?.introduction?.state === 'done' &&
+      this._introduction?.id === identity.introduction.id
     ) {
       this._introduction = null
-      this._submitted = false
-      this._history.push(null, true)
     }
   }
 
   updated(changed) {
     super.updated(changed)
+    if (this.active && this._restoredStep && !this._isSettled) this._resume()
     if (this._retrying && changed.has('appState')) {
       this._retrying = false
       focusCompanionMessage(
         this,
-        '#identity-load-error, #identity-result, #search-heading'
+        this.appState.identity ? 'h1' : '#identity-load-error'
       )
     }
+  }
+
+  // Words from before a reload or a visit elsewhere. The steps become history
+  // entries again, so that Back still goes one step back.
+  _restore(auth) {
+    const draft = readIdentityDraft(auth)
+    this._find = draft.find ?? ''
+    this._selected = draft.selected ?? null
+    this._findRelative = draft.findRelative ?? ''
+    this._relative = draft.relative ?? null
+    this._relation = draft.relation ?? null
+    this._names = draft.names ?? null
+    this._restoredStep = draft.step
+  }
+
+  _resume() {
+    const step = this._restoredStep
+    this._restoredStep = null
+    this._loadName()
+    this._history.push('relative')
+    if (step === 'details' && this._relative) this._history.push('details')
+  }
+
+  _save() {
+    if (!this._account || this._done) return
+    saveIdentityDraft(this.appState.auth, {
+      step: this._step,
+      find: this._find,
+      selected: this._selected,
+      findRelative: this._findRelative,
+      relative: this._relative,
+      relation: this._relation,
+      names: this._names,
+    })
+  }
+
+  // The server's last word, or what this page heard since
+  get _waitingClaim() {
+    const claim = this._claim ?? this.appState.identity?.claim
+    return claim?.state === 'claimed' && !claim.linked ? claim : null
+  }
+
+  get _isSettled() {
+    if (this._again) return false
+    const {identity} = this.appState
+    const introduction = this._introduction ?? identity?.introduction
+    return Boolean(
+      !identity ||
+        identity.verified_link ||
+        this._claim?.linked ||
+        this._waitingClaim ||
+        introduction?.state === 'open' ||
+        identity.writeInPending ||
+        identity.report
+    )
   }
 
   renderContent() {
@@ -194,360 +302,236 @@ class GrampsjsViewIdentity extends GrampsjsView {
         .appState=${this.appState}
       ></grampsjs-guest-identity>`
     }
-    const {identity} = this.appState
-    const introduction = this._introduction ?? identity?.introduction
-    const openIntroduction = introduction?.state === 'open'
-    const pending =
-      openIntroduction ||
-      this._submitted ||
-      identity?.writeInPending ||
-      identity?.report ||
-      identity?.claim?.state === 'claimed'
-    const verified =
-      identity?.verified_link || identity?.claim?.state === 'confirmed'
-    const choosingRelative = this._step === 'write-in' && !pending && !verified
-    return html`
-      <div class="onboarding" aria-busy=${!!this._busy}>
-        <h1 id=${choosingRelative ? 'write-in-heading' : nothing} tabindex="-1">
-          ${this._(
-            choosingRelative
-              ? "No problem. Tell us how you fit in, and we'll add you."
-              : "Let's find you in the tree."
-          )}
-        </h1>
-        ${this._renderIdentity(identity, pending, verified, introduction)}
-        <div class="actions">
-          <md-text-button
-            id="leave"
-            aria-describedby=${pending || verified
-              ? nothing
-              : 'skip-explanation'}
-            ?disabled=${this._busy}
-            @click=${this._done}
-          >
-            ${this._(pending || verified ? 'Browse the tree' : 'Skip for now')}
-          </md-text-button>
-        </div>
-        ${pending || verified
-          ? ''
-          : html`<p id="skip-explanation">
-              ${this._('You can look around now and do this later.')}
-            </p>`}
-      </div>
-    `
+    return html`<div class="onboarding" aria-busy=${!!this._busy}>
+      ${this._renderPage(this.appState.identity)}
+    </div>`
   }
 
-  _renderIdentity(identity, pending, verified, introduction) {
+  _renderPage(identity) {
+    if (this._claim?.linked || identity?.verified_link) {
+      return this._renderHeading("You're all set.")
+    }
     if (identity === undefined) {
-      return html`<p role="status">${this._('Loading…')}</p>`
+      return html`${this._renderHeading('Which one is you?')}
+        <p role="status">${this._('Loading…')}</p>`
     }
     if (identity === null) {
-      return html`
+      return html`${this._renderHeading('Which one is you?')}
         <p id="identity-load-error" role="alert" tabindex="-1">
           ${this._('Could not load identity matching.')}
         </p>
         <md-outlined-button @click=${this._retryIdentity}>
           ${this._('Try again')}
         </md-outlined-button>
-      `
+        ${this._renderSkip()}`
     }
-    if (verified) {
-      return html`<p id="identity-result" role="status" tabindex="-1">
-        ${this._('Your identity has been confirmed.')}
-      </p>`
-    }
-    if (pending) {
-      const writeInState = identity.writeInState
-      return html`<p id="identity-result" role="status" tabindex="-1">
-        ${introduction?.state === 'open'
-          ? this._(
-              "Thank you. We'll add you to the tree. You can look around now."
-            )
-          : html`
-              ${['applied', 'validated-needs-review'].includes(writeInState)
-                ? renderCompanionState({state: writeInState}, this._.bind(this))
-                : ''}
-              ${writeInState === 'applied'
-                ? ''
-                : this._(
-                    identity.report
-                      ? 'We received your relationship report. A reviewer will place you in the tree. You can browse the tree while you wait.'
-                      : 'We received your match. It is waiting for confirmation. You can browse the tree while you wait.'
-                  )}
-            `}
-      </p>`
-    }
-
-    return html`
-      ${introduction?.state === 'done' && !this._step
-        ? html`<p id="identity-result" role="status" tabindex="-1">
-            ${this._('An admin has answered. Search for your name again.')}
-          </p>`
-        : ''}
-      ${identity.claim?.state === 'rejected'
-        ? html`<p role="status">
-            ${this._(
-              'Your previous match was rejected. You can submit a different match.'
-            )}
-          </p>`
-        : ''}
-      ${this._step ? this._renderWriteIn() : this._renderSearch(identity)}
-      ${this._submitError && !this._step ? this._renderSubmitError() : ''}
-    `
+    if (this._isSettled) return this._renderSettled(identity)
+    if (this._step === 'details' && this._relative) return this._renderDetails()
+    if (this._step) return this._renderRelative()
+    return this._renderWhich(identity)
   }
 
-  _renderSearch(identity) {
+  _renderHeading(text, ...values) {
+    return html`<h1 tabindex="-1">${this._(text, ...values)}</h1>`
+  }
+
+  _renderWhich(identity) {
+    const {declined} = identity
     return html`
-      <section aria-labelledby="search-heading">
-        <h2 id="search-heading" tabindex="-1">
-          ${this._('Search for your name')}
-        </h2>
-        <grampsjs-form-select-object
-          .appState=${this.appState}
-          objectType="person"
-          label=${this._('Search')}
-          .iconPath=${mdiMagnify}
-          primary
-          ?disabled=${this._busy}
-          @select-object:changed=${({detail}) => {
-            this._matchedPerson = detail.objects[0]?.object
-            this._submitError = ''
-          }}
-        ></grampsjs-form-select-object>
-        ${this._matchedPerson
-          ? html`<div class="actions">
-              <span id="search-person"
-                >${this._personName(this._matchedPerson)}</span
-              >
-              <md-filled-button
-                aria-describedby="search-person"
-                ?disabled=${this._busy}
-                @click=${() => this._claim(this._matchedPerson.handle)}
-                >${this._('This is me')}</md-filled-button
-              >
-            </div>`
-          : ''}
-        ${identity.candidates?.length
-          ? this._renderCandidates(identity.candidates)
-          : ''}
-        <md-text-button
+      ${this._renderHeading('Which one is you?')}
+      ${declined
+        ? html`<p class="note">
+            ${declined.name
+              ? this._(
+                  'It turns out that %s is somebody else. Could you look once more?',
+                  declined.name
+                )
+              : this._(
+                  'It turns out that this was somebody else. Could you look once more?'
+                )}
+          </p>`
+        : nothing}
+      ${this._renderError()}
+      <grampsjs-person-picker
+        .appState=${this.appState}
+        who="me"
+        searchLabel=${this._('Look for your name')}
+        confirmLabel=${this._('This is me')}
+        .find=${this._find}
+        .selected=${this._selected}
+        ?busy=${this._busy}
+        @person-picker:changed=${({detail}) => {
+          if ('find' in detail) this._find = detail.find
+          if ('selected' in detail) this._selected = detail.selected
+          this._save()
+        }}
+        @person-picker:picked=${({detail}) => this._sayIAm(detail.person)}
+      ></grampsjs-person-picker>
+      <div class="others">
+        <md-outlined-button
           id="not-there"
           ?disabled=${this._busy}
           @click=${this._startIntroduction}
+          >${this._("I don't see myself")}</md-outlined-button
         >
-          ${this._("I'm not there")}
-        </md-text-button>
-      </section>
+        ${this._renderSkip()}
+      </div>
     `
   }
 
-  _renderCandidates(candidates) {
+  _renderSkip() {
+    return html`<md-text-button
+      id="leave"
+      ?disabled=${this._busy}
+      @click=${this._leave}
+      >${this._('Skip for now')}</md-text-button
+    >`
+  }
+
+  _renderRelative() {
     return html`
-      <ul class="candidates" aria-label=${this._('Suggested matches')}>
-        ${candidates.map(
-          (person, index) => html` <li class="candidate">
-            <div id="candidate-${index}">
-              <strong>${person.name}</strong>
-              ${person.years ? html`<span>${person.years}</span>` : ''}
-            </div>
-            <md-filled-button
-              aria-describedby="candidate-${index}"
-              ?disabled=${this._busy}
-              @click=${() => this._claim(person.handle)}
-              >${this._('This is me')}</md-filled-button
-            >
-          </li>`
-        )}
-      </ul>
+      ${this._renderHeading('Who is your closest relative here?')}
+      <p>${this._("Pick one, and we'll add you beside them.")}</p>
+      <grampsjs-person-picker
+        .appState=${this.appState}
+        who="relative"
+        searchLabel=${this._('Look for a parent, brother, sister or partner')}
+        .find=${this._findRelative}
+        @person-picker:changed=${({detail}) => {
+          if ('find' in detail) this._findRelative = detail.find
+          this._save()
+        }}
+        @person-picker:picked=${({detail}) =>
+          this._chooseRelative(detail.person)}
+      ></grampsjs-person-picker>
+      <div class="others">
+        <md-text-button id="back" @click=${() => this._history.back()}
+          >${this._('Go back')}</md-text-button
+        >
+        ${this._renderSkip()}
+      </div>
     `
   }
 
-  _renderWriteIn() {
-    const confirm = this._step === 'confirm' && this._draft
-    const choosingRelative = this._step === 'write-in'
-    const name = this._relative && this._personName(this._relative)
+  _renderDetails() {
+    const {name, gender} = this._relative
     return html`
-      <section aria-labelledby="write-in-heading" ?hidden=${!choosingRelative}>
-        <grampsjs-form-select-object
-          .appState=${this.appState}
-          objectType="person"
-          label=${this._('Choose a relative in the tree')}
-          ?disabled=${this._busy}
-          @select-object:changed=${({detail}) =>
-            this._chooseRelative(detail.objects[0]?.object)}
-        ></grampsjs-form-select-object>
-        <div class="actions">
-          ${name
-            ? html`<md-filled-button
-                ?disabled=${this._busy}
-                aria-describedby="chosen-relative"
-                @click=${() => this._history.push('relationship')}
-                >${this._('Continue')}</md-filled-button
-              >`
-            : ''}
-          <md-text-button
-            id="back-to-search"
-            ?disabled=${this._busy}
-            @click=${() => this._history.back()}
-          >
-            ${this._('Back to name search')}
-          </md-text-button>
-        </div>
-        ${name ? html`<p id="chosen-relative">${name}</p>` : ''}
-      </section>
-      ${this._relative
-        ? html` <section
-            aria-labelledby="relationship-heading"
-            ?hidden=${choosingRelative || Boolean(confirm)}
-          >
-            <form
-              novalidate
-              @submit=${this._prepareIntroduction}
-              @input=${this._draftChanged}
-              @keydown=${this._handleFormKeydown}
-            >
-              <div class="fields">${this._renderRelationshipFields(name)}</div>
-              ${confirm || choosingRelative ? '' : this._renderSubmitError()}
-              <div class="actions">
-                <md-filled-button type="submit" ?disabled=${this._busy}>
-                  ${this._('Continue')}
-                </md-filled-button>
-                <md-text-button
-                  id="back-to-relative"
+      ${this._renderHeading('Tell us how you fit in')}
+      <form novalidate @submit=${this._send} @input=${this._edited}>
+        <fieldset
+          aria-describedby=${this._invalid === 'relation'
+            ? 'identity-error'
+            : nothing}
+        >
+          <legend>${this._('%s is my', name)}</legend>
+          <div class="chips">
+            ${relationshipsFor(gender).map(
+              value => html`<label>
+                <input
+                  type="radio"
+                  name="relation"
+                  value=${value}
+                  .checked=${this._relation === value}
                   ?disabled=${this._busy}
-                  @click=${() => this._history.back()}
-                >
-                  ${this._('Go back')}
-                </md-text-button>
-              </div>
-            </form>
-          </section>`
-        : ''}
-      ${confirm ? this._renderRelationshipConfirmation(name) : ''}
-    `
-  }
-
-  _chooseRelative(person) {
-    if (this._busy) return
-    if (person?.handle !== this._relative?.handle) {
-      this._relative = person
-      this._relation = null
-      this._draftChanged()
-    }
-    if (person && this._step === 'write-in') {
-      this._history.push('relationship')
-    }
-  }
-
-  _renderRelationshipFields(name) {
-    return html`
-      <fieldset
-        class="radio-choices"
-        aria-describedby=${this._invalidInput === 'relation'
-          ? 'identity-error'
-          : nothing}
-      >
-        <legend id="relationship-heading" tabindex="-1">
-          ${this._('%s is my:', name)}
-        </legend>
-        ${Object.entries(introductionRelationships).map(
-          ([value, {label}]) => html`
-            <label>
-              <input
-                type="radio"
-                name="relation"
-                value=${value}
-                .checked=${this._relation === value}
-                ?disabled=${this._busy}
-                @change=${() => {
-                  this._relation = value
-                }}
-              />
-              <grampsjs-icon
-                aria-hidden="true"
-                path=${mdiCheck}
-                color="currentColor"
-                width="18"
-                height="18"
-              ></grampsjs-icon>
-              ${this._(label)}
-            </label>
-          `
-        )}
-      </fieldset>
-      ${renderOwnName(this._.bind(this), {
-        id: 'name',
-        names: this._names,
-        disabled: this._busy,
-        invalid: this._invalidInput === '#name',
-      })}
-      <div class="field">
-        <label for="born">${this._('Birth year (optional)')}</label>
-        <input
-          id="born"
-          name="born"
-          type="number"
-          inputmode="numeric"
-          step="1"
-          autocomplete="bday-year"
-          .value=${this._birthYear ?? ''}
-          @input=${event => {
-            this._birthYear = event.target.value
-          }}
-          aria-invalid=${this._invalidInput === '#born'}
-          ?disabled=${this._busy}
-        />
-      </div>
-      <div class="field">
-        <label for="note"
-          >${this._('Anything that helps us place you? (optional)')}</label
-        >
-        <textarea
-          id="note"
-          name="note"
-          maxlength="2000"
-          .value=${this._note ?? ''}
-          @input=${event => {
-            this._note = event.target.value
-          }}
-          aria-invalid=${this._invalidInput === '#note'}
-          ?disabled=${this._busy}
-        ></textarea>
-      </div>
-    `
-  }
-
-  _renderRelationshipConfirmation(name) {
-    return html`
-      <section aria-labelledby="relationship-confirmation">
-        <h2 id="relationship-confirmation" tabindex="-1">
-          ${this._(introductionRelationships[this._relation].sentence, name)}
-        </h2>
-        ${this._renderSubmitError()}
+                  @change=${() => {
+                    this._relation = value
+                    this._save()
+                  }}
+                />
+                <grampsjs-icon
+                  aria-hidden="true"
+                  path=${mdiCheck}
+                  color="currentColor"
+                  width="18"
+                  height="18"
+                ></grampsjs-icon>
+                ${this._(introductionRelationships[value].label)}
+              </label>`
+            )}
+          </div>
+        </fieldset>
+        ${renderOwnName(this._.bind(this), {
+          id: 'name',
+          names: this._names ?? undefined,
+          disabled: this._busy,
+          invalid: this._invalid === '#name',
+        })}
+        ${this._renderError()}
         <div class="actions">
-          <md-filled-button
-            id="confirm-relationship"
-            ?disabled=${this._busy}
-            @click=${() => this._submit('/me/introductions', this._draft)}
-            >${this._('Yes, send it')}</md-filled-button
+          <md-filled-button type="submit" ?disabled=${this._busy}
+            >${this._('Add me')}</md-filled-button
           >
-          <md-outlined-button
-            id="change-relationship"
+          <md-text-button
+            id="back"
+            type="button"
             ?disabled=${this._busy}
             @click=${() => this._history.back()}
-            >${this._('Change')}</md-outlined-button
+            >${this._('Change relative')}</md-text-button
           >
         </div>
-      </section>
+      </form>
     `
   }
 
-  _renderSubmitError() {
-    return this._submitError
+  _renderSettled(identity) {
+    const waiting = this._waitingClaim
+    const claimed = waiting?.person?.name
+    const introduction = this._introduction ?? identity.introduction
+    if (waiting) {
+      return html`${this._renderHeading("We'll sort it out.")}
+        <p id="identity-result">
+          ${waiting.waits_for === 'declined'
+            ? this._("We'll ask in the family about %s.", claimed)
+            : this._('Somebody already signed in as %s.', claimed)}
+          ${this._('You can look around now.')}
+        </p>
+        ${this._renderOnward('Choose somebody else')}`
+    }
+    const relative = introduction?.relative
+    const name = firstName(
+      introduction?.name ?? joinNames(...(this._names ?? []))
+    )
+    return html`${name
+        ? this._renderHeading('Thank you, %s!', name)
+        : this._renderHeading('Thank you!')}
+      <p id="identity-result">
+        ${relative
+          ? this._("We'll add you beside %s.", relative.name)
+          : this._("We'll add you to the tree.")}
+        ${this._('You can look around now.')}
+      </p>
+      ${this._renderOnward('Look for myself again', this._sentTo)}`
+  }
+
+  _renderOnward(again, person) {
+    return html`<div class="others">
+      <md-filled-button id="leave" @click=${this._leave}
+        >${this._('Look around')}</md-filled-button
+      >
+      ${person?.gramps_id
+        ? html`<md-outlined-button
+            href="/person/${encodeURIComponent(person.gramps_id)}"
+            >${this._('Open the page of %s', person.name)}</md-outlined-button
+          >`
+        : nothing}
+      <md-text-button
+        id="again"
+        @click=${() => {
+          this._again = true
+          this._claim = null
+          focusCompanionMessage(this, 'h1')
+        }}
+        >${this._(again)}</md-text-button
+      >
+    </div>`
+  }
+
+  _renderError() {
+    return this._error
       ? html`<p id="identity-error" role="alert" tabindex="-1">
-          ${this._submitError}
+          ${this._error}
         </p>`
-      : ''
+      : nothing
   }
 
   _retryIdentity() {
@@ -555,8 +539,13 @@ class GrampsjsViewIdentity extends GrampsjsView {
     fireEvent(this, 'identity:retry')
   }
 
-  async _startIntroduction() {
-    this._history.push('write-in')
+  _startIntroduction() {
+    this._loadName()
+    this._history.push('relative')
+  }
+
+  // The account knows the name already.
+  async _loadName() {
     if (this._names) return
     const {auth, apiGet} = this.appState
     try {
@@ -566,93 +555,92 @@ class GrampsjsViewIdentity extends GrampsjsView {
         this._names = splitNames([...name].slice(0, 200).join(''))
       }
     } catch {
-      // The relative can enter their name if the profile is unavailable.
+      // The relative can type their name if the profile is unavailable.
     }
   }
 
-  _personName(person) {
-    return objectDescription('person', person, this.appState.i18n.strings)
+  _chooseRelative(person) {
+    if (person.handle !== this._relative?.handle) this._relation = null
+    this._relative = person
+    this._history.push('details')
   }
 
-  _handleFormKeydown(event) {
-    if (
-      event.key === 'Enter' &&
-      event.target.tagName === 'INPUT' &&
-      event.target.type !== 'radio'
-    ) {
-      event.preventDefault()
-      event.currentTarget.requestSubmit()
-    }
+  _edited({currentTarget: form}) {
+    this._names = [form.elements.name.value, form.elements.last_name.value]
+    if (this._invalid) this._error = ''
+    this._invalid = null
+    this._save()
   }
 
-  _claim(person) {
-    this._submit('/me/identity/claim', {person})
+  async _sayIAm(person) {
+    const result = await this._post('/me/identity/claim', {
+      person: person.handle,
+    })
+    if (!result) return
+    this._claim = {...result.claim, person: result.claim.person ?? person}
+    this._again = false
+    this._finish()
+    fireEvent(this, 'identity:submitted', {...result, person})
+    focusCompanionMessage(this, 'h1')
   }
 
-  _prepareIntroduction(event) {
+  async _send(event) {
     event.preventDefault()
-    if (this._busy || !this._relative || this._step !== 'relationship') return
-
+    if (this._busy) return
     const form = event.currentTarget
-    const selected = form.querySelector('[name="relation"]:checked')?.value
-    if (!Object.hasOwn(introductionRelationships, selected)) {
-      this._showMissing('relation', 'Choose your relationship')
+    const relation = form.querySelector('[name="relation"]:checked')?.value
+    this._names = [form.elements.name.value, form.elements.last_name.value]
+    const name = joinNames(...this._names)
+    if (!Object.hasOwn(introductionRelationships, relation ?? '')) {
+      this._showMissing('relation', 'Tap how you are related.')
       return
     }
-    const names = [form.elements.name.value, form.elements.last_name.value]
-    const name = joinNames(...names)
-    const note = form.elements.note.value.trim()
-    const {born} = form.elements
-    if (!names.every(part => part.trim())) {
-      this._showMissing('#name', 'Enter your first and last name.')
+    if (!name) {
+      this._showMissing('#name', 'Please type your name.')
       return
     }
     if ([...name].length > 200) {
       this._showMissing('#name', 'Enter a name of 200 characters or fewer.')
       return
     }
-    if (
-      !born.validity.valid ||
-      (born.value && !Number.isSafeInteger(born.valueAsNumber))
-    ) {
-      this._showMissing('#born', 'Enter a valid birth year.')
-      return
-    }
-    if ([...note].length > 1000) {
-      this._showMissing('#note', 'Enter a note of 1,000 characters or fewer.')
-      return
-    }
-    this._names = names
-    this._birthYear = born.value
-    this._note = form.elements.note.value
-    this._relation = selected
-    this._draft = {
-      relative: this._relative.handle,
-      relation: selected,
+    const relative = this._relative
+    const result = await this._post('/me/introductions', {
+      relative: relative.handle,
+      relation,
       name,
-      birth_year: born.value ? born.valueAsNumber : null,
-      note: note || null,
-    }
-    this._history.push('confirm')
+      birth_year: null,
+      note: null,
+    })
+    if (!result) return
+    this._sentTo = relative
+    this._introduction = result.introduction
+    this._again = false
+    this._finish()
+    fireEvent(this, 'identity:submitted', result)
+    focusCompanionMessage(this, 'h1')
   }
 
-  _draftChanged() {
-    this._draft = null
-    if (this._invalidInput) this._submitError = ''
-    this._invalidInput = null
+  // Nothing is left to keep. A later visit starts afresh.
+  _finish() {
+    clearIdentityDraft(this.appState.auth)
+    const names = this._names
+    this._reset()
+    this._names = names
+    if (this._history.step()) this._history.push(null, true)
+    clearIdentityDraft(this.appState.auth)
   }
 
   _showMissing(field, message) {
-    this._invalidInput = field
-    this._submitError = this._(message)
+    this._invalid = field
+    this._error = this._(message)
     focusCompanionMessage(this, '#identity-error')
   }
 
-  async _submit(path, body) {
-    if (this._busy || this._submitted) return
+  async _post(path, body) {
+    if (this._busy) return null
     this._busy = true
-    this._submitError = ''
-    this._invalidInput = null
+    this._error = ''
+    this._invalid = null
     const {auth} = this.appState
     const account = auth.claims?.sub
     const isCurrent = () =>
@@ -661,30 +649,26 @@ class GrampsjsViewIdentity extends GrampsjsView {
       account === auth.claims?.sub
     try {
       const result = await companionRequest(auth, path, {method: 'POST', body})
-      if (!isCurrent()) return
-      this._introduction = result.introduction
-      this._submitted = true
-      fireEvent(this, 'identity:submitted', result)
-      focusCompanionMessage(this, '#identity-result')
+      return isCurrent() ? result : null
     } catch (error) {
-      if (
-        !isCurrent() ||
-        (path === '/me/introductions' && this._draft !== body)
-      )
-        return
-      this._submitError =
-        path === '/me/introductions'
-          ? companionErrorMessage(error, this._.bind(this))
-          : error.status === 422 && error.message
-          ? error.message
-          : this._('Could not submit your match. Try again.')
+      if (!isCurrent()) return null
+      if (claimErrors[error.code]) {
+        this._error = this._(claimErrors[error.code], this._selected?.name)
+      } else if ([401, 429].includes(error.status)) {
+        this._error = companionErrorMessage(error, this._.bind(this))
+      } else {
+        this._error = this._(
+          "That didn't work. Nothing is lost. Please try again."
+        )
+      }
       focusCompanionMessage(this, '#identity-error')
+      return null
     } finally {
       this._busy = false
     }
   }
 
-  _done() {
+  _leave() {
     if (!this._busy) fireEvent(this, 'identity:done')
   }
 }

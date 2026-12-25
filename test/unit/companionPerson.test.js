@@ -350,8 +350,9 @@ test('allows one-tap agree and take back using the shown revision', async () => 
 })
 
 test.each([
-  ['unlinked', /linked your account to you in the tree/],
+  ['unlinked', /told us who you are in the tree/],
   ['own_person', /another account of yours/],
+  ['unconfirmed', /an admin has to confirm first/],
 ])('says why an Agree would not count (%s)', async (refusal, words) => {
   const refused = item({
     fact: 'birth',

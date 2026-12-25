@@ -369,15 +369,25 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
 
   // For someone who is not linked to a person in the tree
   _renderFit() {
-    if (this.appState.linkedPerson !== null) return nothing
+    const {linkedPerson, identity} = this.appState
+    if (linkedPerson !== null) return nothing
+    let message = 'Which one is you? It takes a moment.'
+    let action = 'Find myself in the tree'
+    if (identity?.claim) {
+      message = "We're sorting out who you are in the tree."
+      action = 'Choose somebody else'
+    } else if (identity?.introduction?.state === 'open') {
+      message = "Thank you. We'll add you to the tree."
+      action = 'Look for myself again'
+    }
     return html`<section class="card fit" id="fit">
-      <p>${this._("We haven't found you in the tree yet.")}</p>
+      <p>${this._(message)}</p>
       <a class="row" href="/identity">
         <grampsjs-icon
           path="${mdiAccountPlus}"
           color="currentColor"
         ></grampsjs-icon>
-        <span>${this._('Tell us how you fit in')}</span>
+        <span>${this._(action)}</span>
       </a>
     </section>`
   }

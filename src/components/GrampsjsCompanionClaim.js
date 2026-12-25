@@ -1,7 +1,6 @@
 import {LitElement, html, nothing} from 'lit'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
-import '@material/web/button/text-button.js'
 import {companionRequest} from '../companionApi.js'
 import {
   companionAuthorName,
@@ -20,7 +19,8 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       claim: {attribute: false},
-      _rejecting: {state: true},
+      // Only an owner can take a person from one account and give them to another
+      owner: {type: Boolean},
       _busy: {state: true},
       _error: {state: true},
     }
@@ -30,16 +30,34 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
     const {claim} = this
     if (!claim) return ''
     const {name, years} = claim.person ?? {}
+    const {holder} = claim
+    const account = companionAuthorName(
+      claim.author ?? claim,
+      this._.bind(this)
+    )
+    const person = name ?? this._('Unknown')
     return html`
       <article aria-label=${this._('Identity claim')} aria-busy=${!!this._busy}>
-        <p>
-          ${this._(
-            '%s claims to be %s.',
-            companionAuthorName(claim.author ?? claim, this._.bind(this)),
-            name ?? this._('Unknown')
-          )}
-          ${years ? html` · ${years}` : ''}
+        <p id="says">
+          <strong>${this._('%s says they are %s.', account, person)}</strong>
+          ${years ? html` ${this._('(%s)', years)}` : ''}
+          ${claim.email ? html`<br />${claim.email}` : ''}
         </p>
+        ${holder
+          ? html`<p>
+              ${this._(
+                '%s signed in as %s before.',
+                holder.email ?? holder.display_name,
+                person
+              )}
+              ${this.owner
+                ? this._(
+                    'If you say yes, %s has to choose again.',
+                    holder.email ?? holder.display_name
+                  )
+                : this._('Only the owner can say yes to this.')}
+            </p>`
+          : ''}
         ${claim.state === 'claimed' ? this._renderActions(claim) : ''}
         ${this._error
           ? html`<p id="claim-error" role="alert" tabindex="-1">
@@ -51,83 +69,34 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderActions(claim) {
-    if (this._rejecting) {
-      return html`
-        <form @submit=${this._reject}>
-          <div class="field">
-            <label for="note">${this._('Rejection note (required)')}</label>
-            <textarea
-              id="note"
-              name="note"
-              required
-              ?disabled=${this._busy}
-            ></textarea>
-          </div>
-          <div class="actions">
-            <md-outlined-button type="submit" ?disabled=${this._busy}
-              >${this._('Reject')}</md-outlined-button
-            >
-            <md-text-button ?disabled=${this._busy} @click=${this._cancelReject}
-              >${this._('Cancel')}</md-text-button
-            >
-          </div>
-        </form>
-      `
-    }
-    const {user_id: userId, person: claimedPerson} = claim
+    const {user_id: userId, person: claimedPerson, holder} = claim
     const person = claimedPerson?.handle
-    const canConfirm = Boolean(userId && person)
+    const canConfirm = Boolean(userId && person && (!holder || this.owner))
     return html`
       <div class="actions">
-        <md-filled-button
-          id="confirm"
-          ?disabled=${this._busy || !canConfirm}
-          aria-describedby=${canConfirm ? nothing : 'confirm-unavailable'}
-          @click=${canConfirm
-            ? () => this._decide(claim, 'confirm', {user_id: userId, person})
-            : nothing}
-          >${this._('Confirm')}</md-filled-button
-        >
+        ${canConfirm
+          ? html`<md-filled-button
+              id="confirm"
+              ?disabled=${this._busy}
+              aria-describedby="says"
+              @click=${() =>
+                this._decide(claim, holder ? 'transfer' : 'confirm', {
+                  user_id: userId,
+                  person,
+                  ...(holder && {from_user_id: holder.user_id}),
+                })}
+              >${this._("Yes, that's right")}</md-filled-button
+            >`
+          : nothing}
         <md-outlined-button
           id="reject"
           ?disabled=${this._busy}
-          @click=${this._startReject}
-          >${this._('Reject')}</md-outlined-button
+          aria-describedby="says"
+          @click=${() => this._decide(claim, 'reject', {})}
+          >${this._('Not them')}</md-outlined-button
         >
       </div>
-      ${canConfirm
-        ? nothing
-        : html`<p id="confirm-unavailable">
-            ${this._(
-              'This claim is missing an applicant ID or a person handle and cannot be confirmed.'
-            )}
-          </p>`}
     `
-  }
-
-  async _startReject() {
-    this._rejecting = true
-    this._error = ''
-    await this.updateComplete
-    this.renderRoot.getElementById('note')?.focus()
-  }
-
-  async _cancelReject() {
-    this._rejecting = false
-    this._error = ''
-    await this.updateComplete
-    this.renderRoot.getElementById('reject')?.focus()
-  }
-
-  _reject(event) {
-    event.preventDefault()
-    const note = event.currentTarget.elements.note.value.trim()
-    if (!note) {
-      this._error = this._('A rejection note is required.')
-      focusCompanionMessage(this, '#claim-error')
-      return
-    }
-    this._decide(this.claim, 'reject', {note})
   }
 
   async _decide(renderedClaim, action, body) {

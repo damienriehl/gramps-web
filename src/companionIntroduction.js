@@ -46,6 +46,15 @@ export const introductionRelationships = {
   },
 }
 
+const byGender = {
+  female: ['mother', 'sister', 'wife', 'daughter', 'other'],
+  male: ['father', 'brother', 'husband', 'son', 'other'],
+}
+
+// The tree knows most relatives' gender, so it asks only what can be true.
+export const relationshipsFor = gender =>
+  byGender[gender] ?? Object.keys(introductionRelationships)
+
 export function isIntroduction(item) {
   return item.id.startsWith('intro-')
 }

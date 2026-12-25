@@ -46,6 +46,7 @@ import {
 } from './companionJoin.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
+import {firstName} from './firstName.js'
 import {
   LOADING_STATE_INITIAL,
   LOADING_STATE_UNAUTHORIZED,
@@ -70,6 +71,7 @@ import './components/GrampsjsFirstRun.js'
 import './components/GrampsjsIcon.js'
 import './components/GrampsjsFormRegister.js'
 import './components/GrampsjsGuestBar.js'
+import './components/GrampsjsOwnPageBar.js'
 import './components/GrampsjsInvite.js'
 import './components/GrampsjsJoin.js'
 import './components/GrampsjsLogin.js'
@@ -185,6 +187,7 @@ export class GrampsJs extends LitElement {
     this._drawerOpen = false
     // a Guest was confirmed and just got full access
     this._upgraded = false
+    this._welcome = ''
     this._metadataConfirmed = false
     // where the reader was on each page, by its path
     this._scrollPositions = new Map()
@@ -695,7 +698,7 @@ export class GrampsJs extends LitElement {
           ></grampsjs-app-bar>
 
           <main>
-            ${this._renderGuestBar()}
+            ${this._renderGuestBar()} ${this._renderOwnPageBar()}
             <grampsjs-tab-bar .appState="${this.appState}"></grampsjs-tab-bar>
             <grampsjs-dna-tab-bar
               .appState="${this.appState}"
@@ -1218,6 +1221,7 @@ export class GrampsJs extends LitElement {
     if (path !== '/identity' && this.appState?.path?.page === 'identity') {
       this._identityController?.abort()
     }
+    if (!path.startsWith('/person/')) this._welcome = ''
 
     if (path.includes('/oidc/callback')) {
       handleOIDCCallback(msg => this._showError(msg))
@@ -1319,8 +1323,45 @@ export class GrampsJs extends LitElement {
       .status=${status}
       @guest-bar:close=${() => {
         this._upgraded = false
+        this._welcome = ''
       }}
     ></grampsjs-guest-bar>`
+  }
+
+  _renderOwnPageBar() {
+    const {identity, linkedPerson, path} = this.appState
+    if (
+      !identity?.undo ||
+      Date.parse(identity.undo.until) < Date.now() ||
+      path.page !== 'person' ||
+      !linkedPerson ||
+      path.pageId !== linkedPerson.gramps_id
+    ) {
+      return ''
+    }
+    return html`<grampsjs-own-page-bar
+      .appState=${this.appState}
+      .claimId=${identity.undo.claim_id}
+      .welcome=${this._welcome ?? ''}
+      @identity:undone=${this._identityUndone}
+    ></grampsjs-own-page-bar>`
+  }
+
+  async _identityUndone() {
+    this._welcome = ''
+    this._updateAppState({identity: undefined})
+    await Promise.all([this._loadLinkedPerson(), this._loadIdentity()])
+    this._handleNav({detail: {path: 'identity', replace: true}})
+  }
+
+  // The site took a relative's word. Their own page opens, and says so.
+  async _openOwnPage(person) {
+    this._welcome = firstName(person?.first_name || person?.name)
+    await Promise.all([this._loadLinkedPerson(), this._loadIdentity()])
+    const id = person?.gramps_id ?? this.appState.linkedPerson?.gramps_id
+    if (this.appState.path.page === 'identity' && id) {
+      this._handleNav({detail: {path: `person/${id}`, replace: true}})
+    }
   }
 
   _guestClaimChanged({detail: {claim}}) {
@@ -1401,14 +1442,9 @@ export class GrampsJs extends LitElement {
     const remembered = localStorage.getItem(key)
     const introduction = profile?.introduction
     const browsing = offer && this.appState.path?.page !== 'identity'
-    const useProfile =
-      browsing &&
-      (profile?.verified_link === true ||
-        (profile?.verified_link === false &&
-          (introduction ||
-            (remembered && !remembered.startsWith('write-in:')))))
+    const useProfile = browsing && profile?.verified_link === true
     const identity = useProfile
-      ? {verified_link: profile.verified_link, required: false}
+      ? {verified_link: true, required: false, undo: profile.undo}
       : await companionRequest(auth, '/me/identity', {signal}).catch(() => null)
     if (!isCurrent()) return
     const eligible = identity?.verified_link === false && !identity.claim
@@ -1433,16 +1469,18 @@ export class GrampsJs extends LitElement {
     if (!isCurrent()) return
     const requiresIdentity =
       identity?.required === undefined ? eligible : identity.required === true
+    // An admin has said who they are not. That is worth asking once more.
+    const answer = identity?.declined && `declined:${identity.declined.id}`
     if (
       offer &&
-      requiresIdentity &&
-      !introduction &&
-      !remembered &&
+      (answer
+        ? remembered !== answer
+        : requiresIdentity && !introduction && !remembered) &&
       !['identity', 'invite', 'join', 'login'].includes(
         this.appState.path?.page
       )
     ) {
-      localStorage.setItem(key, 'seen')
+      localStorage.setItem(key, answer || 'seen')
       this._handleNav({detail: {path: 'identity'}})
     } else if (
       eligible &&
@@ -1461,9 +1499,13 @@ export class GrampsJs extends LitElement {
     })
   }
 
-  _identitySubmitted({detail: {claim, introduction}}) {
+  _identitySubmitted({detail: {claim, introduction, person}}) {
     const key = this._identityKey()
     if (!key) return
+    if (claim?.linked) {
+      this._openOwnPage(person)
+      return
+    }
     this._identityController?.abort()
     this._identityRequest += 1
     this._updateAppState({
@@ -1784,6 +1826,7 @@ export class GrampsJs extends LitElement {
     this._identityReturnPath = ''
     this._role = undefined
     this._upgraded = false
+    this._welcome = ''
     this._updateAppState({linkedPerson: null, identity: undefined})
     this._metadataConfirmed = false
     // On an OIDC logout the browser is about to leave for the identity
@@ -1980,6 +2023,7 @@ export class GrampsJs extends LitElement {
     } else if (guest && !localStorage.getItem(key)) {
       localStorage.setItem(key, 'new')
       this._upgraded = false
+      this._welcome = ''
     }
     const role = JSON.stringify([key, guest])
     const changed = this._role !== undefined && this._role !== role

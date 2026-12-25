@@ -25,9 +25,11 @@ import './GrampsjsCompanionDisagreements.js'
 // second one.
 const voteRefusals = {
   unlinked:
-    'Your Agree will count once an admin has linked your account to you in the tree. Until then, you can still disagree or suggest a change.',
+    'Your Agree will count once you have told us who you are in the tree. Until then, you can still disagree or suggest a change.',
   own_person:
     'This suggestion came from another account of yours, so somebody else has to agree.',
+  unconfirmed:
+    'For a death, an admin has to confirm first who you are. You can still disagree or write a comment.',
 }
 
 const labels = {
