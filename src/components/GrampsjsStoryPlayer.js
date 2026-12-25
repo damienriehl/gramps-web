@@ -1,0 +1,443 @@
+import {css, html, LitElement} from 'lit'
+import {mdiPause, mdiPlay} from '@mdi/js'
+
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {clock} from '../recordings/format.js'
+import {reportOutcome} from '../recordings/api.js'
+import {findMoment, openTake, startOf, takeId} from '../recordings/playback.js'
+import {recordingStyles} from '../recordings/styles.js'
+import './GrampsjsIcon.js'
+
+const IDLE = 'idle'
+const LOADING = 'loading'
+const LOADED = 'loaded'
+const PLAYING = 'playing'
+const FAILED = 'failed'
+
+// Only one story plays at a time.
+let playing = null
+
+// Plays the takes of a story one after the other, as one recording.
+class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
+  static get styles() {
+    return [
+      recordingStyles,
+      css`
+        :host {
+          display: block;
+        }
+
+        video {
+          display: block;
+          width: 100%;
+          max-height: min(56vh, 560px);
+          margin-block-end: 12px;
+          border-radius: 12px;
+          background: #1c1c1c;
+        }
+
+        video[hidden] {
+          display: none;
+        }
+
+        .controls {
+          display: grid;
+          grid-template-columns: auto minmax(0, 1fr);
+          align-items: center;
+          gap: 4px 14px;
+        }
+
+        .play {
+          width: 64px;
+          min-height: 64px;
+          padding: 0;
+          border-color: var(--md-sys-color-primary);
+          border-radius: 50%;
+          background: var(--md-sys-color-primary);
+        }
+
+        .play:hover {
+          background: color-mix(
+            in srgb,
+            var(--md-sys-color-primary) 88%,
+            black
+          );
+        }
+
+        input {
+          width: 100%;
+          height: 44px;
+          margin: 0;
+          accent-color: var(--md-sys-color-primary);
+        }
+
+        .time {
+          font-variant-numeric: tabular-nums;
+        }
+
+        p {
+          margin: 8px 0 0;
+        }
+
+        p:empty {
+          display: none;
+        }
+      `,
+    ]
+  }
+
+  static get properties() {
+    return {
+      story: {attribute: false},
+      // gets the first take before anybody taps, so that a phone starts at once
+      eager: {type: Boolean},
+      _state: {state: true},
+      _progress: {state: true},
+      _position: {state: true},
+      _index: {state: true},
+    }
+  }
+
+  constructor() {
+    super()
+    this.story = null
+    this.eager = false
+    this._reset()
+  }
+
+  _reset() {
+    this._abort?.abort()
+    this._abort = new AbortController()
+    this._sources?.forEach(source =>
+      source.then(
+        ({release}) => release(),
+        () => {}
+      )
+    )
+    this._sources = new Map()
+    this._index = 0
+    this._position = 0
+    this._progress = 0
+    this._state = IDLE
+    this._shown = null
+  }
+
+  disconnectedCallback() {
+    this._pause()
+    super.disconnectedCallback()
+    this._reset()
+    if (playing === this) playing = null
+  }
+
+  get _takes() {
+    return this.story?.takes?.filter(take => take.duration_ms !== 0) ?? []
+  }
+
+  get _media() {
+    return this.renderRoot.querySelector('video')
+  }
+
+  get _length() {
+    return startOf(this._takes, this._takes.length) || this.story?.duration_ms
+  }
+
+  willUpdate(changed) {
+    const before = changed.get('story')
+    if (changed.has('story') && before && before.id !== this.story?.id) {
+      this._reset()
+    }
+  }
+
+  updated(changed) {
+    if (
+      this.eager &&
+      (changed.has('story') || changed.has('eager')) &&
+      this._takes.length &&
+      this._state === IDLE
+    ) {
+      this._show(0, 0).catch(() => {})
+    }
+  }
+
+  render() {
+    const running = this._state === PLAYING
+    const busy = this._state === LOADING
+    const length = this._length ?? 0
+    const picture = this._takes[this._index]?.kind === 'video'
+    return html`
+      <!-- Inline, or an iPhone opens its own full-screen player -->
+      <video
+        playsinline
+        webkit-playsinline
+        preload="auto"
+        ?hidden=${!picture || this._state === IDLE}
+        aria-label=${this._('The recording')}
+        @playing=${() => {
+          this._state = PLAYING
+          this._report('ok')
+        }}
+        @waiting=${() => {
+          if (!this._media.paused) this._state = LOADING
+        }}
+        @pause=${this._paused}
+        @timeupdate=${this._moved}
+        @ended=${this._ended}
+        @error=${this._failed}
+      ></video>
+      <div class="controls">
+        <button
+          type="button"
+          class="play"
+          aria-label=${this._(running || busy ? 'Pause' : 'Play')}
+          aria-busy=${busy}
+          @click=${this._toggle}
+        >
+          <grampsjs-icon
+            path=${running || busy ? mdiPause : mdiPlay}
+            color="var(--md-sys-color-on-primary)"
+            width="34"
+            height="34"
+            aria-hidden="true"
+          ></grampsjs-icon>
+        </button>
+        <div>
+          <input
+            type="range"
+            min="0"
+            max=${length}
+            step="1000"
+            .value=${String(this._position)}
+            aria-label=${this._('Position in the recording')}
+            aria-valuetext=${this._(
+              '%s of %s',
+              clock(this._position),
+              clock(length)
+            )}
+            @input=${this._seek}
+          />
+          <span class="time">${clock(this._position)} / ${clock(length)}</span>
+        </div>
+      </div>
+      <p role="status">${this._statusText()}</p>
+    `
+  }
+
+  _statusText() {
+    if (this._state === LOADING && this._progress < 1) {
+      return this._progress
+        ? this._('Getting the recording… %s%', Math.round(this._progress * 100))
+        : this._('Getting the recording…')
+    }
+    if (this._state === LOADED && this._wanted) {
+      return this._("It's ready. Tap Play.")
+    }
+    if (this._state === FAILED) {
+      return this._(
+        "This recording doesn't play yet. Please try again in a few minutes."
+      )
+    }
+    return ''
+  }
+
+  _source(index) {
+    if (!this._sources.has(index)) {
+      const source = openTake(
+        this.appState.auth,
+        this.story.id,
+        takeId(this._takes[index]),
+        {
+          signal: this._abort.signal,
+          onProgress: share => {
+            if (index === this._index) this._progress = share
+          },
+        }
+      )
+      this._sources.set(index, source)
+      source.catch(() => this._sources.delete(index))
+    }
+    return this._sources.get(index)
+  }
+
+  // Puts a take into the player at `ms`, without starting it. One at a time:
+  // a tap can come while the first take is still on its way.
+  _show(index, ms) {
+    const turn = (this._turn ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => this._put(index, ms))
+    this._turn = turn
+    return turn
+  }
+
+  async _put(index, ms) {
+    const {signal} = this._abort
+    this._index = index
+    this._progress = 0
+    if (this._state !== PLAYING) this._state = LOADING
+    try {
+      const {url} = await this._source(index)
+      if (signal.aborted || this._index !== index) return false
+      const media = this._media
+      if (this._shown !== index) {
+        this._shown = index
+        media.src = url
+        await this._measured(media)
+      }
+      if (ms || media.currentTime) media.currentTime = ms / 1000
+      this._progress = 1
+      if (this._state === LOADING) this._state = LOADED
+      return true
+    } catch (error) {
+      if (!signal.aborted) {
+        this._state = FAILED
+        this._report('failed')
+      }
+      throw error
+    }
+  }
+
+  // A recording straight from a browser does not say how long it is, and then
+  // it cannot jump. Going past the end makes the player find out.
+  async _measured(media) {
+    const heard = (name, patience) =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, patience)
+        const end = action => () => {
+          clearTimeout(timer)
+          action()
+        }
+        media.addEventListener(name, end(resolve), {once: true})
+        media.addEventListener('error', end(reject), {once: true})
+      })
+    if (media.readyState < 1) await heard('loadedmetadata', 15000)
+    if (media.duration === Infinity) {
+      this._measuring = true
+      const known = heard('durationchange', 3000)
+      media.currentTime = 1e10
+      await known
+      media.currentTime = 0
+      this._measuring = false
+    }
+  }
+
+  _toggle() {
+    if (this._state === PLAYING || (this._state === LOADING && this._wanted)) {
+      this._pause()
+    } else this._play()
+  }
+
+  async _play() {
+    if (playing !== this) playing?._pause()
+    playing = this
+    this._wanted = true
+    // Right after the tap when it is there already: a phone insists on that.
+    if (this._shown === this._index && this._state !== FAILED) {
+      await this._start()
+      return
+    }
+    if (this._state === FAILED) {
+      this._shown = null
+      this._sources.delete(this._index)
+    }
+    const from = this._position - startOf(this._takes, this._index)
+    try {
+      if ((await this._show(this._index, from)) && this._wanted) {
+        await this._start()
+      }
+    } catch {
+      // The status line says so.
+    }
+  }
+
+  async _start() {
+    try {
+      await this._media.play()
+      if (this._index + 1 < this._takes.length) {
+        this._source(this._index + 1).catch(() => {})
+      }
+    } catch (error) {
+      // The tap was too long ago for this phone, so it takes another one.
+      if (error?.name === 'NotAllowedError') this._state = LOADED
+    }
+  }
+
+  _pause() {
+    this._wanted = false
+    this._media?.pause()
+    if ([PLAYING, LOADING].includes(this._state)) {
+      this._state = this._shown === this._index ? LOADED : IDLE
+    }
+  }
+
+  _paused() {
+    if (this._state === PLAYING && !this._media.ended) this._state = LOADED
+  }
+
+  _moved() {
+    if (this._measuring || this._shown !== this._index) return
+    this._position =
+      startOf(this._takes, this._index) + this._media.currentTime * 1000
+  }
+
+  async _ended() {
+    if (this._measuring) return
+    if (this._index + 1 >= this._takes.length) {
+      this._wanted = false
+      this._position = 0
+      this._index = 0
+      this._state = IDLE
+      if (this._takes.length === 1) {
+        this._media.currentTime = 0
+        this._state = LOADED
+      }
+      return
+    }
+    this._position = startOf(this._takes, this._index + 1)
+    try {
+      if (await this._show(this._index + 1, 0)) await this._start()
+    } catch {
+      // The status line says so.
+    }
+  }
+
+  async _seek(event) {
+    const {index, ms} = findMoment(this._takes, Number(event.target.value))
+    this._position = startOf(this._takes, index) + ms
+    if (this._shown === index) {
+      this._media.currentTime = ms / 1000
+      return
+    }
+    if (this._shown === null && !this._wanted) {
+      this._index = index
+      return
+    }
+    try {
+      if ((await this._show(index, ms)) && this._wanted) await this._start()
+    } catch {
+      // The status line says so.
+    }
+  }
+
+  // The address of a processed file runs out after ten minutes.
+  _failed() {
+    if (this._shown === null) return
+    const again = this._retriedAt !== this._index
+    this._retriedAt = this._index
+    this._shown = null
+    this._sources.delete(this._index)
+    if (again && this._wanted) this._play()
+    else {
+      this._state = FAILED
+      this._report('failed')
+    }
+  }
+
+  // Once for each story and result
+  _report(result) {
+    const said = `${this.story?.id} ${result}`
+    if (this._said === said) return
+    this._said = said
+    reportOutcome(this.appState.auth, 'playback', result)
+  }
+}
+
+customElements.define('grampsjs-story-player', GrampsjsStoryPlayer)

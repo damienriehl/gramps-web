@@ -1,0 +1,1004 @@
+import {css, html, nothing} from 'lit'
+import {
+  mdiCameraFlip,
+  mdiMicrophone,
+  mdiStop,
+  mdiVideo,
+  mdiVideoOff,
+} from '@mdi/js'
+
+import {
+  loadStories,
+  recordingsConfig,
+  reportOutcome,
+} from '../recordings/api.js'
+import {
+  clock,
+  describeSpark,
+  readSpark,
+  savedWords,
+  spokenLength,
+} from '../recordings/format.js'
+import {sharedOutbox, unfinishedStories} from '../recordings/outbox.js'
+import {
+  canRecord,
+  INTERRUPTED,
+  RECORDING,
+  STARTING,
+  STOPPED,
+  StoryRecorder,
+} from '../recordings/recorder.js'
+import {recordingStyles} from '../recordings/styles.js'
+import {sharedUploader, WAITING} from '../recordings/uploader.js'
+import '../components/GrampsjsIcon.js'
+import '../components/GrampsjsImg.js'
+import '../components/GrampsjsStoryCard.js'
+import '../components/GrampsjsStoryFinish.js'
+import {GrampsjsView} from './GrampsjsView.js'
+
+// Why recording did not start, after "Nothing was recorded."
+const problems = {
+  missing: 'No microphone found. Connect one first.',
+  busy: 'Close other apps that use the camera or microphone first.',
+  elsewhere: 'Another tab is recording this story.',
+  silent: 'The microphone or camera gave no sound or picture.',
+}
+
+const cameraProblems = {
+  refused: 'The camera isn’t allowed, so this records your voice only.',
+  missing: 'No camera found, so this records your voice only.',
+  busy: 'The camera didn’t start, so this records your voice only.',
+  lost: 'The camera stopped. Your voice is still recording.',
+}
+
+const interruptions = {
+  call: 'Something else took the microphone, such as a phone call.',
+  microphone: 'The microphone was disconnected.',
+  asleep: 'This device went to sleep.',
+  left: 'You opened another page.',
+}
+
+// How to allow the microphone, by the device in hand
+export function permissionHelp(agent, touchPoints = 0) {
+  if (/iPhone|iPad/.test(agent) || (/Mac/.test(agent) && touchPoints > 1)) {
+    return 'On an iPhone: tap the button at the left of the address, choose Website Settings, and allow Camera and Microphone.'
+  }
+  if (/Android/.test(agent)) {
+    return 'On Android: tap the icon at the left of the address, choose Permissions, and allow Camera and Microphone.'
+  }
+  return 'On a computer: click the icon beside the address and allow the camera and microphone for this site.'
+}
+
+// The page behind every Record button. It keeps its recording while the person
+// looks at another page of the site and comes back.
+export class GrampsjsViewRecord extends GrampsjsView {
+  static get styles() {
+    return [
+      super.styles,
+      recordingStyles,
+      css`
+        :host {
+          line-height: 1.45;
+          font-size: 1.0625rem;
+        }
+
+        h1 {
+          margin: 0 0 6px;
+          line-height: 1.2;
+        }
+
+        .about {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          margin: 0 0 20px;
+        }
+
+        .about grampsjs-img {
+          flex: none;
+          width: 48px;
+        }
+
+        .desk {
+          display: grid;
+          gap: 24px;
+          max-width: 40rem;
+        }
+
+        .desk > * {
+          min-width: 0;
+        }
+
+        /* One frame for the button, the picture and the voice, so that nothing
+           jumps when recording starts */
+        .stage {
+          position: relative;
+          display: grid;
+          place-items: center;
+          min-height: 300px;
+          overflow: hidden;
+          border-radius: 24px;
+          background: var(--recording-panel);
+        }
+
+        .stage video {
+          display: block;
+          width: 100%;
+          max-height: 46vh;
+          object-fit: contain;
+          background: #1c1c1c;
+        }
+
+        .stage video.mirror {
+          transform: scaleX(-1);
+        }
+
+        .record {
+          display: grid;
+          place-content: center;
+          justify-items: center;
+          gap: 8px;
+          width: 11.5rem;
+          height: 11.5rem;
+          margin: 28px;
+          padding: 0;
+          border: 0;
+          border-radius: 50%;
+          outline: 3px solid var(--recording-red);
+          outline-offset: 7px;
+          background: var(--recording-red);
+          color: #fff;
+          font-size: 1.75rem;
+          font-weight: var(--grampsjs-font-weight-heading);
+        }
+
+        .record:hover {
+          background: #a91f1f;
+        }
+
+        .record:focus-visible {
+          outline: 4px solid var(--md-sys-color-primary);
+          outline-offset: 8px;
+        }
+
+        .record .dot {
+          width: 30px;
+          height: 30px;
+          border-radius: 50%;
+          background: #fff;
+        }
+
+        .voice {
+          display: grid;
+          place-items: center;
+          width: 9rem;
+          height: 9rem;
+          border-radius: 50%;
+          background: var(--md-sys-color-surface);
+          box-shadow: 0 0 0 calc(var(--level, 0) * 48px)
+            color-mix(in srgb, var(--recording-red) 22%, transparent);
+          color: var(--recording-red);
+          transition: box-shadow 90ms linear;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .voice {
+            box-shadow: 0 0 0 10px
+              color-mix(in srgb, var(--recording-red) 22%, transparent);
+            transition: none;
+          }
+        }
+
+        .side {
+          display: grid;
+          gap: 18px;
+          align-content: start;
+        }
+
+        .side p {
+          margin: 0;
+        }
+
+        .time {
+          display: flex;
+          align-items: center;
+          gap: 14px;
+          font-size: 2.5rem;
+          font-weight: var(--grampsjs-font-weight-heading);
+          font-variant-numeric: tabular-nums;
+          line-height: 1.1;
+        }
+
+        .time .dot {
+          flex: none;
+          width: 18px;
+          height: 18px;
+          border-radius: 50%;
+          background: var(--recording-red);
+        }
+
+        .time.paused .dot {
+          background: var(--md-sys-color-outline);
+        }
+
+        .stop {
+          width: 100%;
+          min-height: 76px;
+          border: 0;
+          border-radius: 38px;
+          background: var(--recording-red);
+          color: #fff;
+          font-size: 1.5rem;
+          font-weight: var(--grampsjs-font-weight-heading);
+        }
+
+        .stop:hover {
+          background: #a91f1f;
+        }
+
+        fieldset {
+          min-inline-size: 0;
+          margin: 0;
+          padding: 0;
+          border: 0;
+        }
+
+        legend {
+          margin-block-end: 8px;
+          padding: 0;
+          font-weight: var(--grampsjs-font-weight-medium);
+        }
+
+        .side a:not(.button) {
+          text-decoration: underline;
+        }
+
+        .waiting {
+          display: grid;
+          gap: 12px;
+          max-width: 46rem;
+          margin-block-end: 24px;
+        }
+
+        .waiting p {
+          margin: 0;
+        }
+
+        .mine {
+          max-width: 46rem;
+          margin-block-start: 40px;
+        }
+
+        summary {
+          width: fit-content;
+          min-height: 44px;
+          line-height: 44px;
+          font-weight: var(--grampsjs-font-weight-medium);
+          cursor: pointer;
+        }
+
+        ul {
+          display: grid;
+          gap: 16px;
+          margin: 12px 0 0;
+          padding: 0;
+          list-style: none;
+        }
+
+        @media (min-width: 900px) {
+          .desk {
+            grid-template-columns: minmax(0, 1.7fr) minmax(18rem, 1fr);
+            gap: 40px;
+            max-width: 76rem;
+          }
+
+          .stage {
+            min-height: min(60vh, 520px);
+          }
+
+          .stage video {
+            max-height: 66vh;
+          }
+
+          .record {
+            width: 14rem;
+            height: 14rem;
+            font-size: 2.125rem;
+          }
+
+          .side {
+            align-content: center;
+          }
+        }
+      `,
+    ]
+  }
+
+  static get properties() {
+    return {
+      _config: {state: true},
+      _able: {state: true},
+      _voiceOnly: {state: true},
+      _spark: {state: true},
+      _suggested: {state: true},
+      _open: {state: true},
+      _mine: {state: true},
+      _sums: {state: true},
+      _waiting: {state: true},
+      _finishing: {state: true},
+      _tick: {state: true},
+    }
+  }
+
+  constructor() {
+    super()
+    this._config = undefined
+    this._able = undefined
+    this._voiceOnly = false
+    this._spark = null
+    this._suggested = null
+    this._open = []
+    this._mine = []
+    this._sums = {recordedMs: 0, savedMs: 0, waiting: 0}
+    this._waiting = false
+    this._finishing = null
+    this._tick = 0
+    this._recorder = null
+    this._warn = event => {
+      if (this._recorder?.state !== RECORDING) return
+      event.preventDefault()
+      event.returnValue = ''
+    }
+  }
+
+  // The page also has to hear that it is no longer the one on the screen.
+  shouldUpdate(changed) {
+    return this.active || changed.has('active')
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('beforeunload', this._warn)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('beforeunload', this._warn)
+    this._recorder?.interrupt('left')
+    clearInterval(this._timer)
+    this._closeMeter()
+    super.disconnectedCallback()
+  }
+
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (!changed.has('active')) return
+    if (this.active) this._arrive()
+    else this._recorder?.interrupt('left')
+  }
+
+  async _arrive() {
+    const {auth} = this.appState
+    const {search} = window.location
+    // A paused story waits here for the person to come back.
+    if (this._recorder?.key && this._recorder.state !== STOPPED) return
+    this._spark = readSpark(search)
+    this._suggested = null
+    this._finishing = null
+    const id = new URLSearchParams(search).get('story')
+    this._config ??= await recordingsConfig(auth)
+    if (!this._config) return
+    if (id) this._finishing = {id}
+    if (this._able === undefined) {
+      this._able = await canRecord()
+      if (!this._able) reportOutcome(auth, 'start', 'unsupported')
+    }
+    this._uploader = sharedUploader(auth)
+    this._listen()
+    this._uploader.wake()
+    this._renew()
+    this._describe()
+    this._refresh()
+  }
+
+  // The service can pause one kind of phone and leave the rest running.
+  get _paused() {
+    return this._config.can_record === false
+  }
+
+  _listen() {
+    if (this._heard) return
+    this._heard = true
+    this._waiting = this._uploader.state === WAITING
+    this._uploader.addEventListener('state', ({detail}) => {
+      this._waiting = detail.state === WAITING
+    })
+    sharedOutbox().addEventListener('change', ({detail}) => {
+      if (detail.key === this._recorder?.key) this._count()
+      if (this._open.some(({key}) => key === detail.key)) this._countOpen()
+    })
+  }
+
+  async _count() {
+    const {key} = this._recorder
+    const sums = await sharedOutbox()
+      .summary(key)
+      .catch(() => null)
+    if (sums && key === this._recorder.key) this._sums = sums
+  }
+
+  // What is said to be saved follows what arrives.
+  async _countOpen() {
+    const rows = await Promise.all(
+      this._open.map(async row => ({
+        ...row,
+        ...(await sharedOutbox()
+          .summary(row.key)
+          .catch(() => ({}))),
+      }))
+    )
+    this._open = rows.filter(row => this._open.some(({key}) => key === row.key))
+  }
+
+  async _describe() {
+    const spark = this._spark
+    if (!spark) return
+    const found = await describeSpark(this.appState, spark).catch(() => null)
+    if (this._spark !== spark || !found) return
+    this._suggested = found
+    spark.title = found.title
+  }
+
+  async _refresh() {
+    if (this._able) {
+      this._open = await unfinishedStories(
+        sharedOutbox(),
+        this.appState.auth.claims.sub
+      ).catch(() => [])
+    }
+    const mine = await loadStories(this.appState.auth, {mine: 1}).catch(
+      () => []
+    )
+    this._mine = mine.filter(({state}) => state === 'saved')
+  }
+
+  // A recorder for the next story
+  _renew() {
+    const {part_ms: partMs, max_part_bytes: maxPartBytes} = this._config
+    const recorder = new StoryRecorder({
+      account: this.appState.auth.claims.sub,
+      spark: this._spark,
+      ...(partMs ? {partMs} : {}),
+      ...(maxPartBytes ? {maxPartBytes} : {}),
+    })
+    recorder.addEventListener('change', () => this._recorderChanged(recorder))
+    recorder.addEventListener('outcome', ({detail: {step, result}}) =>
+      reportOutcome(this.appState.auth, step, result)
+    )
+    this._recorder = recorder
+    this._sums = {recordedMs: 0, savedMs: 0, waiting: 0}
+  }
+
+  _recorderChanged(recorder) {
+    if (recorder !== this._recorder) return
+    const running = recorder.state === RECORDING
+    if (running && !this._timer) {
+      this._timer = setInterval(() => {
+        this._tick += 1
+      }, 500)
+    } else if (!running) {
+      clearInterval(this._timer)
+      this._timer = null
+    }
+    this.requestUpdate()
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    const {stream, state} = this._recorder ?? {}
+    const picture = this.renderRoot.querySelector('.stage video')
+    if (picture && picture.srcObject !== stream) {
+      picture.srcObject = stream
+      picture.play().catch(() => {})
+    }
+    if (this.renderRoot.querySelector('.voice') && state === RECORDING) {
+      this._openMeter(stream)
+    } else this._closeMeter()
+    // The button that had the focus is gone, so the next one gets it.
+    if (state === this._lastState) return
+    const before = this._lastState
+    this._lastState = state
+    if (state === RECORDING) this.renderRoot.querySelector('.stop')?.focus()
+    if (state === INTERRUPTED && before === RECORDING) {
+      this.renderRoot.querySelector('#go-on')?.focus()
+    }
+  }
+
+  // ---- How loud the voice is, for a recording without a picture ----
+
+  _openMeter(stream) {
+    if (this._metered === stream) return
+    this._closeMeter()
+    this._metered = stream
+    try {
+      const context = new AudioContext()
+      this._context = context
+      const analyser = context.createAnalyser()
+      analyser.fftSize = 512
+      context.createMediaStreamSource(stream).connect(analyser)
+      const samples = new Float32Array(analyser.fftSize)
+      const measure = () => {
+        analyser.getFloatTimeDomainData(samples)
+        const power = samples.reduce((sum, value) => sum + value * value, 0)
+        const level = Math.min(1, Math.sqrt(power / samples.length) * 5)
+        this.renderRoot
+          .querySelector('.voice')
+          ?.style.setProperty('--level', level.toFixed(2))
+        this._frame = requestAnimationFrame(measure)
+      }
+      measure()
+    } catch {
+      // The recording does not depend on it.
+    }
+  }
+
+  _closeMeter() {
+    cancelAnimationFrame(this._frame)
+    this._context?.close().catch(() => {})
+    this._context = null
+    this._metered = null
+  }
+
+  // ---- What the page shows ----
+
+  renderContent() {
+    if (this._config === null) {
+      return html`<h1>${this._('Tell a story')}</h1>
+        <p>${this._("Recording isn't available right now.")}</p>`
+    }
+    if (!this._config || !this._recorder) {
+      return html`<p role="status">${this._('Loading…')}</p>`
+    }
+    if (this._finishing) {
+      return html`<grampsjs-story-finish
+        .appState=${this.appState}
+        storyKey=${this._finishing.key ?? ''}
+        storyId=${this._finishing.id ?? ''}
+        .spark=${this._finishing.spark ?? null}
+        @story-finish:done=${() => this._refresh()}
+        @story-finish:another=${this._another}
+      ></grampsjs-story-finish>`
+    }
+    const {state} = this._recorder
+    const started = [RECORDING, INTERRUPTED].includes(state)
+    const ready = this._able && !this._paused
+    return html`
+      <h1>${this._('Tell a story')}</h1>
+      ${ready || started ? this._renderAbout() : this._renderUnable()}
+      ${started ? '' : this._renderUnfinished()}
+      ${ready || started
+        ? html`<div class="desk">
+            <div class="stage">${this._renderStage()}</div>
+            <div class="side">
+              ${started ? this._renderRunning() : this._renderReady()}
+            </div>
+          </div>`
+        : ''}
+      <p class="hidden-words" role="status">${this._sayState()}</p>
+      ${started ? '' : this._renderMine()}
+    `
+  }
+
+  _renderAbout() {
+    const {title, people} = this._suggested ?? {}
+    if (!title) return nothing
+    const picture =
+      this._spark.type === 'photo'
+        ? {handle: this._spark.handle}
+        : people?.[0]?.picture
+    return html`<p class="about">
+      ${picture
+        ? html`<grampsjs-img
+            handle=${picture.handle}
+            .rect=${picture.rect ?? []}
+            size="48"
+            ?circle=${this._spark.type === 'person'}
+            square
+            mime=""
+          ></grampsjs-img>`
+        : nothing}
+      <span>${this._('About %s', title)}</span>
+    </p>`
+  }
+
+  _renderUnable() {
+    if (this._able) {
+      return html`<p class="note waiting" id="paused">
+        ${this._(
+          'Recording is paused on this kind of phone for now. Your saved stories are safe.'
+        )}
+      </p>`
+    }
+    return html`<p class="note waiting" id="unable">
+      <strong>${this._("Recording doesn't work in this browser yet.")}</strong>
+      ${this._('Try Safari on an iPhone, or Chrome on Android.')}
+    </p>`
+  }
+
+  _renderUnfinished() {
+    const _ = this._.bind(this)
+    return this._open.map(
+      row => html`<div class="note waiting unfinished">
+        <p>
+          <strong
+            >${row.spark?.title
+              ? _('Your story about %s stopped partway.', row.spark.title)
+              : _('Your last story stopped partway.')}</strong
+          >
+          ${savedWords(row, _)}
+        </p>
+        <div class="row">
+          ${this._paused
+            ? nothing
+            : html`<button
+                type="button"
+                class="go-on"
+                @click=${() => this._start({story: row})}
+              >
+                ${_('Continue your story')}
+              </button>`}
+          <button
+            type="button"
+            class="finish"
+            @click=${() => this._finishLater(row)}
+          >
+            ${_('Finish it')}
+          </button>
+        </div>
+      </div>`
+    )
+  }
+
+  _renderStage() {
+    const recorder = this._recorder
+    if (recorder.state === RECORDING) {
+      if (!recorder.hasVideo) {
+        return html`<div class="voice" aria-hidden="true">
+          <grampsjs-icon
+            path=${mdiMicrophone}
+            color="currentColor"
+            width="64"
+            height="64"
+          ></grampsjs-icon>
+        </div>`
+      }
+      const side = recorder.stream.getVideoTracks()[0]?.getSettings?.()
+      return html`<video
+        class=${side?.facingMode === 'environment' ? '' : 'mirror'}
+        autoplay
+        .muted=${true}
+        playsinline
+        webkit-playsinline
+        aria-label=${this._('What the camera sees')}
+      ></video>`
+    }
+    if (recorder.state === INTERRUPTED) {
+      return html`<strong>${this._('Paused')}</strong>`
+    }
+    return html`<button
+      type="button"
+      class="record"
+      ?disabled=${recorder.state === STARTING}
+      @click=${() => this._start()}
+    >
+      <span class="dot" aria-hidden="true"></span>
+      ${this._('Record')}
+    </button>`
+  }
+
+  _renderReady() {
+    const recorder = this._recorder
+    return html`
+      ${this._renderProblem(recorder.problem)}
+      ${recorder.state === STARTING
+        ? html`<p role="status">
+            ${this._(
+              'Your browser may ask to use the camera and microphone. Choose Allow.'
+            )}
+          </p>`
+        : nothing}
+      ${this._renderKind()}
+      ${this._config.first_notice
+        ? html`<p id="first-time">
+              ${this._(
+                "You and family admins hear this right away, and everyone else hears it only after it's shared."
+              )}
+              <a href="/privacy" target="_blank" rel="noopener"
+                >${this._('Privacy policy')}<span class="hidden-words">
+                  ${this._('(opens in a new tab)')}</span
+                ></a
+              >
+            </p>
+            <p>
+              ${this._(
+                'Please tell the people near you that you’re recording.'
+              )}
+            </p>`
+        : nothing}
+    `
+  }
+
+  _renderProblem(problem) {
+    if (!problem) return nothing
+    const _ = this._.bind(this)
+    return html`<div class="note" role="alert" id="problem">
+        <strong
+          >${this._recorder.state === INTERRUPTED
+            ? _("Recording didn't start again.")
+            : _("Recording didn't start. Nothing was recorded.")}</strong
+        >
+        ${problem === 'refused'
+          ? html`<br />${_('The microphone isn’t allowed on this site yet.')}
+              ${_(
+                permissionHelp(navigator.userAgent, navigator.maxTouchPoints)
+              )}`
+          : _(problems[problem] ?? problems.busy)}
+      </div>
+      <div>
+        <button type="button" id="try-again" @click=${() => this._start()}>
+          ${_('Try again')}
+        </button>
+      </div>`
+  }
+
+  _renderKind() {
+    const choice = (voice, icon, words) => html`<button
+      type="button"
+      aria-pressed=${this._voiceOnly === voice}
+      @click=${() => {
+        this._voiceOnly = voice
+      }}
+    >
+      <grampsjs-icon
+        path=${icon}
+        color="currentColor"
+        aria-hidden="true"
+      ></grampsjs-icon>
+      ${this._(words)}
+    </button>`
+    return html`<div class="row" role="group" aria-label=${this._('Record')}>
+      ${choice(false, mdiVideo, 'Video')}
+      ${choice(true, mdiMicrophone, 'Audio only')}
+    </div>`
+  }
+
+  _renderRunning() {
+    const recorder = this._recorder
+    const paused = recorder.state === INTERRUPTED
+    const _ = this._.bind(this)
+    const {savedMs, recordedMs} = this._sums
+    return html`
+      <div class="time ${paused ? 'paused' : ''}" role="timer">
+        <span class="dot" aria-hidden="true"></span>
+        ${clock(recorder.elapsedMs)}
+      </div>
+      ${paused
+        ? this._renderPaused()
+        : html`<p id="saved">
+              ${_('Saved so far: %s', spokenLength(savedMs, _))}
+              ${this._waiting && recordedMs > savedMs
+                ? html`<br />${_(
+                      'No connection. The rest is on this device, still sending.'
+                    )}`
+                : nothing}
+            </p>
+            ${this._renderFull()} ${this._renderControls()}`}
+    `
+  }
+
+  _renderFull() {
+    if (!this._recorder.full) return nothing
+    return html`<p class="note" role="alert">
+      ${this._(
+        'This device is almost full. Keep this page open until everything is saved.'
+      )}
+    </p>`
+  }
+
+  _renderPaused() {
+    const {reason, problem} = this._recorder
+    return html`${problem
+        ? this._renderProblem(problem)
+        : html`<div class="note" role="alert" id="stopped">
+            <strong
+              >${this._('Recording stopped.')}
+              ${savedWords(this._sums, this._.bind(this))}</strong
+            >
+            ${this._(interruptions[reason] ?? '')}
+          </div>`}
+      ${this._renderFull()}
+      <button
+        type="button"
+        class="main"
+        id="go-on"
+        @click=${() => this._start()}
+      >
+        ${this._('Continue your story')}
+      </button>
+      <button type="button" id="finish" @click=${this._stop}>
+        ${this._('Finish it')}
+      </button>`
+  }
+
+  _renderControls() {
+    const recorder = this._recorder
+    const {cameraProblem, hasVideo, canFlip} = recorder
+    const tool = (id, icon, words, act) => html`<button
+      type="button"
+      id=${id}
+      @click=${act}
+    >
+      <grampsjs-icon
+        path=${icon}
+        color="currentColor"
+        aria-hidden="true"
+      ></grampsjs-icon>
+      ${this._(words)}
+    </button>`
+    return html`
+      ${cameraProblem && !hasVideo
+        ? html`<p class="note" role="status" id="camera-problem">
+            ${this._(cameraProblems[cameraProblem])}
+          </p>`
+        : nothing}
+      <button type="button" class="stop" @click=${this._stop}>
+        <grampsjs-icon
+          path=${mdiStop}
+          color="#fff"
+          width="34"
+          height="34"
+          aria-hidden="true"
+        ></grampsjs-icon>
+        ${this._('Stop')}
+      </button>
+      <div class="row">
+        ${hasVideo && canFlip
+          ? tool('flip', mdiCameraFlip, 'Flip camera', () => recorder.flip())
+          : nothing}
+        ${hasVideo
+          ? tool('rest', mdiVideoOff, 'Rest the camera', () =>
+              recorder.restCamera()
+            )
+          : tool('camera', mdiVideo, 'Turn the camera on', () =>
+              recorder.bringCameraBack()
+            )}
+      </div>
+      ${hasVideo && !canFlip
+        ? this._renderDevices(
+            'Camera',
+            recorder.cameras,
+            recorder.cameraId,
+            device => recorder.useCamera(device)
+          )
+        : nothing}
+      ${window.matchMedia('(pointer: coarse)').matches
+        ? nothing
+        : this._renderDevices(
+            'Microphone',
+            recorder.microphones,
+            recorder.microphoneId,
+            device => recorder.useMicrophone(device)
+          )}
+    `
+  }
+
+  // A laptop with a second camera or microphone shows them all.
+  _renderDevices(title, devices, current, use) {
+    if (devices.length < 2) return nothing
+    return html`<fieldset class="devices">
+      <legend>${this._(title)}</legend>
+      <div class="row">
+        ${devices.map(
+          ({deviceId, label}, index) => html`<button
+            type="button"
+            aria-pressed=${deviceId === current}
+            @click=${() => use(deviceId)}
+          >
+            ${label.replace(/\s*\([\da-f]{4}:[\da-f]{4}\)$/i, '') ||
+            `${this._(title)} ${index + 1}`}
+          </button>`
+        )}
+      </div>
+    </fieldset>`
+  }
+
+  _renderMine() {
+    const isAdmin = Boolean(this.appState.permissions?.canEdit)
+    if (!this._mine.length && !isAdmin) return nothing
+    return html`<div class="mine">
+      ${isAdmin
+        ? html`<p>
+            <a class="button" href="/new-stories"
+              >${this._('New stories from the family')}</a
+            >
+          </p>`
+        : nothing}
+      ${this._mine.length
+        ? html`<details
+            ?open=${this._paused || !this._able}
+            @story:changed=${this._mineChanged}
+          >
+            <summary>
+              ${this._('Your recordings (%s)', this._mine.length)}
+            </summary>
+            <ul>
+              ${this._mine.map(
+                story => html`<li>
+                  <grampsjs-story-card
+                    .appState=${this.appState}
+                    .story=${story}
+                  ></grampsjs-story-card>
+                </li>`
+              )}
+            </ul>
+          </details>`
+        : nothing}
+    </div>`
+  }
+
+  _mineChanged({detail: {id, story}}) {
+    this._mine = this._mine.flatMap(old => {
+      if (old.id !== id) return [old]
+      return story?.state === 'saved' ? [story] : []
+    })
+  }
+
+  // Said aloud when it changes, and not with every second of the timer
+  _sayState() {
+    const {state, hasVideo} = this._recorder
+    if (state !== RECORDING) return ''
+    return this._(hasVideo ? 'Recording video' : 'Recording audio')
+  }
+
+  // ---- What the person does ----
+
+  async _start({story} = {}) {
+    const recorder = this._recorder
+    if (story) {
+      this._spark = story.spark
+      this._suggested = null
+      this._describe()
+    }
+    if (!recorder.key) recorder.spark = this._spark
+    await recorder.start({video: !this._voiceOnly, story})
+    if (recorder.state === RECORDING) {
+      this._open = this._open.filter(({key}) => key !== recorder.key)
+      this._count()
+    }
+  }
+
+  async _stop() {
+    const recorder = this._recorder
+    const key = await recorder.stop()
+    this._finishing = {key, spark: recorder.spark}
+  }
+
+  async _finishLater(row) {
+    this._open = this._open.filter(({key}) => key !== row.key)
+    await sharedOutbox().updateStory(
+      row.key,
+      old => old && {...old, finished: true}
+    )
+    this._finishing = {key: row.key, spark: row.spark}
+  }
+
+  _another() {
+    this._finishing = null
+    this._renew()
+    this._refresh()
+    if (new URLSearchParams(window.location.search).has('story')) {
+      window.history.replaceState({}, '', '/record')
+    }
+  }
+}
+
+customElements.define('grampsjs-view-record', GrampsjsViewRecord)

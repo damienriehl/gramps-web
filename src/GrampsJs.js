@@ -636,6 +636,11 @@ export class GrampsJs extends LitElement {
         ></grampsjs-join>`
       case 'login':
         return this._renderLogin()
+      case 'privacy':
+        return html`<grampsjs-view-privacy
+          active
+          .appState=${this.appState}
+        ></grampsjs-view-privacy>`
       case 'firstrun':
         return this._renderFirstRun()
       case 'create-tree':

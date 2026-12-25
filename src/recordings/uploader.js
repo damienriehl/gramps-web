@@ -183,7 +183,8 @@ export class Uploader extends EventTarget {
         method: 'POST',
         body: {seq: part.seq, bytes: part.bytes},
       })
-      await this._put(target, part.data)
+      // An earlier try may have arrived although its answer did not.
+      if (!target.done) await this._put(target, part.data)
       await this._request(`${path}/${part.seq}/done`, {
         method: 'POST',
         body: {},

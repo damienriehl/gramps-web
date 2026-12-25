@@ -1,0 +1,73 @@
+// ============================================================================
+// THE PRIVACY POLICY, word for word as its owner approved it, in Markdown.
+// The page /privacy shows exactly this text and nothing else. A test compares
+// it with the approved version, so a change here needs a new approval first.
+// ============================================================================
+export const privacyPolicy = `# Privacy on our family site
+
+This site is for our family. It isn't public, shows no ads, and sells nothing about anyone.
+
+## Who can see what
+
+- **People who aren't signed in** can't see any part of the family tree.
+- **People waiting for approval** see at most two stories we chose, about relatives who have died.
+- **Relatives who are signed in** can see the tree, its photos and documents, and living relatives.
+- **People who join through the family link** get in at once until December 31, 2026, and we check them afterwards. From January 1, 2027, we check them first.
+- **Family admins** can see everything on the site, correct it, and undo changes.
+
+Only family admins can see living relatives' contact details. We cover details that someone could misuse, such as Social Security numbers.
+
+## When you record a story
+
+- **Right away,** you and family admins can hear it.
+- **After it's shared,** confirmed relatives can hear it too. That means people we invited or whom an admin or our reviewer has confirmed. If you don't choose, an admin may share it.
+- **We save as you talk,** so a lost connection doesn't lose your story. Parts are saved before you tap Stop.
+- **We keep** the video or sound, who told it, who it's about, and what you were looking at when you tapped Record.
+- **Other people nearby** may be recorded too. Please tell them first.
+
+If someone else records you, their account controls the story. You can still hide it, make it private, or ask an admin for help.
+
+## Keeping a story private
+
+"Keep private during my lifetime" means only you, the storyteller, and family admins can hear it. After the storyteller dies, admins wait at least six months. Then they may share it with the family.
+
+## If a story is about you
+
+You can tap "Hide this story about me." The family stops seeing it at once, and an admin decides what happens next. A parent can do this for a child under 18.
+
+## Deleting a story
+
+1. It disappears from the family's view at once.
+2. For 30 days, family admins can still hear it and restore it. We do this because people sometimes delete by accident.
+3. After 30 days, we erase the recording from the site, its storage, and our home copy. The names attached to it can stay in our home backup for up to 30 more days.
+
+If you want a story erased sooner, ask an admin.
+
+## Where things are kept
+
+- **The family tree** is on our own rented server. We keep seven daily copies on Damien's home computer and encrypted copies at Cloudflare. A detail removed from the tree can stay in the encrypted copies for up to about a year.
+- **Recordings** are in private storage at Cloudflare, with a second copy on Damien's home computer. They aren't part of the site's backups.
+- **Links to recordings** stop working after 10 minutes, so a copied link soon goes dead.
+
+## Companies and tools we use
+
+- **Cloudflare** carries the site's traffic, stores backups and recordings, and sends our sign-up email.
+- **Resend** sends password reset email. Personal invitations come from Damien's own Gmail.
+- **Map services** send map pictures to your browser, so they can see your internet address.
+- **AI tools** helped us prepare the tree, such as by transcribing old family interviews. Those transcripts were made on Damien's own computer.
+- **Claude,** an AI tool made by Anthropic, helps us check new sign-ups. It doesn't receive your recordings.
+
+When someone signs up, Claude can see:
+
+- the name they typed, how they say they're related, and their answer if we ask a question
+- the relative they chose, and likely matches from the tree with names, years, and parents, including living people
+- the part of their email address after the @, but not the full address
+
+Claude can let someone in, ask a question, pause an account, or remove its access. An admin can undo any of those.
+
+## Your choices
+
+You can ask a family admin to correct something, hide it, close your account, or explain what we keep about you.
+
+If this policy changes in a way that matters, we'll say so on the site.
+`

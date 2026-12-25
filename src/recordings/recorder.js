@@ -15,6 +15,8 @@ const HEARTBEAT = 1000
 // How long the microphone may be silenced before it counts as a call
 const MUTE_PATIENCE = 1500
 const STOP_PATIENCE = 3000
+// An iPhone can say that it records and give nothing.
+const DATA_PATIENCE = 10000
 
 // Every relative's phone can play MP4 before the processed file exists, so it
 // comes first. An iPhone records nothing else.
@@ -157,12 +159,17 @@ export class StoryRecorder extends EventTarget {
   }
 
   get _stallAfter() {
-    return this.partMs * 3 + 5000
+    return Math.max(DATA_PATIENCE, this.partMs * 2.5)
   }
 
   _change(fields) {
     Object.assign(this, fields)
     this.dispatchEvent(new CustomEvent('change'))
+  }
+
+  // How a step went, for the service's record of phones that fail
+  _report(step, result) {
+    this.dispatchEvent(new CustomEvent('outcome', {detail: {step, result}}))
   }
 
   // One change after the other, however fast somebody taps
@@ -179,15 +186,21 @@ export class StoryRecorder extends EventTarget {
       if (![READY, INTERRUPTED].includes(this.state)) return
       const before = this.state
       this._change({state: STARTING, problem: null, cameraProblem: null})
+      let step = 'permission'
       try {
         await this._openDevices(video)
+        this._report(step, 'ok')
+        step = 'start'
         if (!this.key) await this._openStory(story)
         this._beginTake()
       } catch (error) {
         this._release()
-        this._change({state: before, problem: error.problem ?? 'busy'})
+        const problem = error.problem ?? 'busy'
+        this._report(step, problem === 'refused' ? 'refused' : 'failed')
+        this._change({state: before, problem})
         return
       }
+      this._report('start', 'ok')
       this._watch()
       this._change({state: RECORDING, reason: null})
       this._listDevices()
@@ -397,10 +410,12 @@ export class StoryRecorder extends EventTarget {
   }
 
   _addData(take, blob) {
+    if (!blob?.size) return
     const ms = this._span(take)
     take.cutAt = this._now()
-    if (!blob?.size) return
     take.ms += ms
+    if (!this._gotData) this._report('part', 'ok')
+    this._gotData = true
     // The service takes parts up to a size. Joined in order, the pieces of a
     // larger one are the same file.
     const pieces = Math.ceil(blob.size / this.maxPartBytes)
@@ -628,7 +643,13 @@ export class StoryRecorder extends EventTarget {
     await this._endTake()
     this._release()
     this._unwatch()
-    this._change({state: INTERRUPTED, reason})
+    if (reason === 'stalled') this._report('part', 'failed')
+    // Nothing came at all, so there is nothing to go on with.
+    if (!this._pastMs) this._change({state: READY, problem: 'silent'})
+    else {
+      this._report('interruption', reason === 'stalled' ? 'failed' : 'ok')
+      this._change({state: INTERRUPTED, reason})
+    }
   }
 
   // Never waits for the network. Answers the key of the story.
@@ -643,6 +664,7 @@ export class StoryRecorder extends EventTarget {
         old => old && {...old, finished: true}
       )
       this._releaseStory?.()
+      this._report('finish', this._pastMs ? 'ok' : 'failed')
       this._change({state: STOPPED})
       return this.key
     })

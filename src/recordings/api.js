@@ -106,6 +106,20 @@ async function fetchConfig(auth) {
   return readAnswer(response)
 }
 
+// An iPad says that it is a Mac, and only the page can tell.
+const isDisguisedIpad = ({userAgent = '', maxTouchPoints = 0} = {}) =>
+  /Macintosh/.test(userAgent) && maxTouchPoints > 1
+
+// Tells the service how a step went, so that a kind of phone that fails can be
+// paused. Nobody waits for it, and it may fail.
+export function reportOutcome(auth, step, result) {
+  const hint = isDisguisedIpad(globalThis.navigator) ? {hint: 'ios'} : {}
+  recordingsRequest(auth, '/outcome', {
+    method: 'POST',
+    body: {step, result, ...hint},
+  }).catch(() => {})
+}
+
 // Straight to the bucket, with the address and headers that the service gave.
 export async function putPart({url, headers}, bytes, signal) {
   const all = combineAbortSignals(signal, AbortSignal.timeout(120000))

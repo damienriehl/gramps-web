@@ -50,6 +50,12 @@ export function selectPreReadyView(
   // Invitation links also work when another account is already signed in.
   if (page === 'invite') return {view: 'invite'}
   if (page === 'join') return {view: 'join'}
+  // The policy is for everybody. A signed-in reader sees it inside the app.
+  if (
+    page === 'privacy' &&
+    ![LOADING_STATE_INITIAL, LOADING_STATE_READY].includes(loadingState)
+  )
+    return {view: 'privacy'}
   switch (loadingState) {
     case LOADING_STATE_INITIAL:
       return {view: 'initial'}
@@ -156,6 +162,9 @@ export const PAGE_TITLES = {
   settings: 'Settings',
   help: 'Help',
   anniversaries: 'Anniversaries',
+  record: 'Tell a story',
+  'new-stories': 'New stories',
+  privacy: 'Privacy policy',
 }
 
 // The only pages a Guest can use. The API refuses them the data of the others,
@@ -173,6 +182,8 @@ const GUEST_PAGES = new Set([
   'bookmarks',
   'identity',
   'help',
+  'record',
+  'privacy',
   'invite',
   'join',
   'login',

@@ -6,6 +6,7 @@ import {personName} from '../personName.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
 import '../components/GrampsjsPerson.js'
+import '../components/GrampsjsStories.js'
 import {isTechnicalType} from '../technicalRecords.js'
 
 export class GrampsjsViewPerson extends GrampsjsViewObject {
@@ -141,6 +142,10 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         ?edit="${this.edit}"
         ?canEdit="${this.canEdit}"
       ></grampsjs-person>
+      <grampsjs-stories
+        .appState=${this.appState}
+        person=${this._data.handle}
+      ></grampsjs-stories>
     `
   }
 }

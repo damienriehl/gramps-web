@@ -1,0 +1,153 @@
+import {css, html, LitElement} from 'lit'
+
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {recordingsRequest} from '../recordings/api.js'
+import {
+  findPerson,
+  person,
+  personForService,
+  samePerson,
+} from '../recordings/format.js'
+import {recordingStyles} from '../recordings/styles.js'
+import {fireEvent} from '../util.js'
+import './GrampsjsStoryPeople.js'
+
+const MOST_FACES = 6
+
+// "Who's telling this?" and "Who is it about?". Fires `story-credits:changed`
+// with {storyteller, subjects}, also for what it filled in by itself.
+class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
+  static get styles() {
+    return [
+      recordingStyles,
+      css`
+        :host {
+          display: grid;
+          align-content: start;
+          gap: 32px;
+        }
+      `,
+    ]
+  }
+
+  static get properties() {
+    return {
+      // names that the story already has
+      story: {attribute: false},
+      // {people, only}: those on the page that the recording started from
+      suggested: {attribute: false},
+      // fill in the first storyteller and the only person of that page
+      fill: {type: Boolean},
+      _teller: {state: true},
+      _subjects: {state: true},
+      _tellers: {state: true},
+    }
+  }
+
+  constructor() {
+    super()
+    this.story = null
+    this.suggested = null
+    this.fill = false
+    this._teller = null
+    this._subjects = []
+    this._tellers = []
+    // once somebody tapped, nothing fills in by itself any more
+    this._touched = false
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    if (!this._asked) this._load()
+  }
+
+  async _load() {
+    this._asked = true
+    let tellers = []
+    try {
+      const answer = await recordingsRequest(
+        this.appState.auth,
+        '/storytellers'
+      )
+      tellers = answer.people.map(person).filter(Boolean)
+    } catch {
+      const {handle} = this.appState.linkedPerson ?? {}
+      const self = handle && (await findPerson(this.appState, handle))
+      tellers = self ? [self] : []
+    }
+    this._tellers = tellers.slice(0, MOST_FACES)
+    // The first one is the person who is signed in.
+    if (this.fill && !this._teller && this._tellers.length) {
+      ;[this._teller] = this._tellers
+      this._tell()
+    }
+  }
+
+  willUpdate(changed) {
+    if (changed.has('story') && this.story && !this._touched) {
+      this._teller = person(this.story.storyteller) ?? this._teller
+      const subjects = (this.story.subjects ?? []).map(person).filter(Boolean)
+      if (subjects.length) this._subjects = subjects
+    }
+    if (changed.has('suggested') && this.suggested && this.fill) {
+      const {people, only} = this.suggested
+      if (only && !this._subjects.length && !this._touched) {
+        this._subjects = people
+        this._tell()
+      }
+    }
+  }
+
+  render() {
+    const suggested = this.suggested?.people ?? []
+    return html`
+      <grampsjs-story-people
+        class="teller"
+        .appState=${this.appState}
+        question=${this._("Who's telling this?")}
+        .people=${this._tellers}
+        .selected=${this._teller ? [this._teller] : []}
+        anyName
+        @story-people:changed=${({detail}) => {
+          ;[this._teller] = detail.people
+          this._touched = true
+          this._tell()
+        }}
+      ></grampsjs-story-people>
+      <grampsjs-story-people
+        class="about"
+        .appState=${this.appState}
+        question=${this._('Who is it about?')}
+        .people=${[
+          ...suggested,
+          ...(this._past ?? []).filter(
+            one => !suggested.some(other => samePerson(one, other))
+          ),
+        ]}
+        .selected=${this._subjects}
+        multiple
+        @story-people:changed=${({detail}) => {
+          // Somebody taken off by mistake can be put back with a tap.
+          this._past = [
+            ...(this._past ?? []),
+            ...this._subjects.filter(
+              one => !this._past?.some(other => samePerson(one, other))
+            ),
+          ]
+          this._subjects = detail.people
+          this._touched = true
+          this._tell()
+        }}
+      ></grampsjs-story-people>
+    `
+  }
+
+  _tell() {
+    fireEvent(this, 'story-credits:changed', {
+      storyteller: this._teller && personForService(this._teller),
+      subjects: this._subjects.map(personForService),
+    })
+  }
+}
+
+customElements.define('grampsjs-story-credits', GrampsjsStoryCredits)

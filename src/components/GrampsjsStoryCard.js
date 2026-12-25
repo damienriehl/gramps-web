@@ -1,0 +1,352 @@
+import {css, html, LitElement, nothing} from 'lit'
+
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {
+  loadStory,
+  recordingsRequest,
+  storyAction,
+  storyPath,
+} from '../recordings/api.js'
+import {describeSpark, person, sparkWords} from '../recordings/format.js'
+import {recordingStyles} from '../recordings/styles.js'
+import {fireEvent, intlLocale} from '../util.js'
+import './GrampsjsImg.js'
+import './GrampsjsStoryActions.js'
+import './GrampsjsStoryCredits.js'
+import './GrampsjsStoryPlayer.js'
+
+const states = {
+  undecided: 'Not shared yet',
+  sent: 'Sent by a visitor',
+  private: 'Private',
+  held: 'Held by an admin',
+  hidden: 'Hidden by a person in the story',
+}
+
+export const storyProblem = (error, translate) =>
+  error?.words ||
+  translate(
+    error?.status
+      ? 'That didn’t work. Please try again.'
+      : 'No connection. Please try again when you’re back online.'
+  )
+
+// One story: who tells it, what it is about, the player, and what this person
+// may do with it. Fires `story:changed` after an action.
+class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
+  static get styles() {
+    return [
+      recordingStyles,
+      css`
+        :host {
+          display: block;
+        }
+
+        article {
+          display: grid;
+          gap: 16px;
+          padding: 20px;
+          border: 1px solid var(--recording-line);
+          border-radius: 16px;
+        }
+
+        article > * {
+          min-width: 0;
+        }
+
+        h3 {
+          margin: 0;
+          font-size: 1.25rem;
+          line-height: 1.3;
+        }
+
+        p {
+          margin: 4px 0 0;
+        }
+
+        .state {
+          display: inline-block;
+          margin-block-end: 6px;
+          padding: 2px 12px;
+          border-radius: 14px;
+          background: var(--recording-panel);
+          font-size: 0.9375rem;
+        }
+
+        .spark {
+          justify-content: flex-start;
+          gap: 14px;
+          width: fit-content;
+          padding: 6px 12px 6px 6px;
+          border-color: transparent;
+          border-radius: 12px;
+          color: var(--grampsjs-color-link-font);
+          text-align: start;
+        }
+
+        .spark.bare {
+          padding-inline-start: 0;
+        }
+
+        .spark grampsjs-img {
+          flex: none;
+          width: 56px;
+        }
+
+        [role='alert'] {
+          margin: 0;
+        }
+      `,
+    ]
+  }
+
+  static get properties() {
+    return {
+      story: {attribute: false},
+      // on this person's own page, their name is not repeated
+      page: {type: String},
+      _busy: {state: true},
+      _error: {state: true},
+      _editing: {state: true},
+      _suggested: {state: true},
+    }
+  }
+
+  constructor() {
+    super()
+    this.story = null
+    this.page = ''
+    this._busy = false
+    this._error = ''
+    this._editing = false
+    this._suggested = null
+  }
+
+  // A list may leave out the takes.
+  willUpdate(changed) {
+    const {story} = this
+    if (!changed.has('story') || !story || story.takes) return
+    loadStory(this.appState.auth, story.id).then(
+      whole => {
+        if (this.story === story) this.story = {takes: [], ...story, ...whole}
+      },
+      () => {}
+    )
+  }
+
+  render() {
+    const {story} = this
+    if (!story) return nothing
+    const teller = person(story.storyteller)
+    const recorder = person(story.recorder)
+    const others =
+      recorder?.name && recorder.name !== teller?.name ? recorder.name : ''
+    const about = (story.subjects ?? [])
+      .map(person)
+      .filter(one => one?.name && one.handle !== this.page)
+    const state =
+      story.state === 'deleted'
+        ? this._deletedWords()
+        : this._(states[story.visibility] ?? '')
+    const name = teller?.name
+      ? this._('Told by %s', teller.name)
+      : this._('Storyteller not named yet')
+    return html`<article aria-label=${name}>
+      <div>
+        ${state ? html`<span class="state">${state}</span>` : nothing}
+        <h3>${name}</h3>
+        ${about.length
+          ? html`<p>
+              ${this._('About %s', about.map(one => one.name).join(', '))}
+            </p>`
+          : nothing}
+        <p class="quiet">
+          ${others
+            ? `${this._('Recorded by %s', others)}, `
+            : ''}${this._date()}
+        </p>
+      </div>
+      ${this._renderSpark()}
+      ${story.state === 'deleted' && !story.takes?.length
+        ? nothing
+        : html`<grampsjs-story-player
+            .appState=${this.appState}
+            .story=${story}
+          ></grampsjs-story-player>`}
+      ${this._error
+        ? html`<p role="alert" class="error">${this._error}</p>`
+        : nothing}
+      ${this._editing ? this._renderCredits() : this._renderActions()}
+    </article>`
+  }
+
+  _date() {
+    const date = new Date(this.story.created_at)
+    return Number.isNaN(date.getTime())
+      ? ''
+      : date.toLocaleDateString(intlLocale(this.appState.i18n?.lang), {
+          dateStyle: 'long',
+        })
+  }
+
+  _deletedWords() {
+    const left = Math.ceil(
+      (new Date(this.story.purge_at).getTime() - Date.now()) / 86400000
+    )
+    return left > 0
+      ? this._('Deleted. %s days left to restore it.', left)
+      : this._('Deleted')
+  }
+
+  _renderSpark() {
+    const {spark} = this.story
+    if (!spark?.type || spark.handle === this.page) return nothing
+    const words = sparkWords[spark.type]
+    if (!words) return nothing
+    const picture = spark.type === 'photo'
+    return html`<button
+      type="button"
+      class="spark ${picture ? '' : 'bare'}"
+      @click=${this._openSpark}
+    >
+      ${picture
+        ? html`<grampsjs-img
+            handle=${spark.handle}
+            size="56"
+            square
+            mime=""
+            aria-hidden="true"
+          ></grampsjs-img>`
+        : nothing}
+      <span
+        >${this._(words)}${!picture && spark.title
+          ? `: ${spark.title}`
+          : ''}</span
+      >
+    </button>`
+  }
+
+  // The site's addresses use other ids than the recording does.
+  async _openSpark() {
+    const found = await describeSpark(this.appState, this.story.spark).catch(
+      () => null
+    )
+    if (found) fireEvent(this, 'nav', {path: found.path})
+    else this._error = this._('This page is not open to you.')
+  }
+
+  _renderActions() {
+    const can = this.story.can ?? []
+    const mayName = can.includes('edit')
+    return html`
+      ${mayName
+        ? html`<div>
+            <button
+              type="button"
+              class="plain"
+              id="credits"
+              @click=${this._edit}
+            >
+              ${this._(
+                this.story.storyteller
+                  ? 'Change who tells it or who it’s about'
+                  : 'Name the storyteller'
+              )}
+            </button>
+          </div>`
+        : nothing}
+      <grampsjs-story-actions
+        .appState=${this.appState}
+        .can=${can}
+        ?busy=${this._busy}
+        @story:action=${this._act}
+      ></grampsjs-story-actions>
+    `
+  }
+
+  _edit() {
+    this._editing = true
+    this._names = null
+    const {spark} = this.story
+    if (spark?.type) {
+      describeSpark(this.appState, spark).then(
+        found => {
+          this._suggested = found
+        },
+        () => {}
+      )
+    }
+  }
+
+  _renderCredits() {
+    return html`<grampsjs-story-credits
+        .appState=${this.appState}
+        .story=${this.story}
+        .suggested=${this._suggested}
+        @story-credits:changed=${({detail}) => {
+          this._names = detail
+        }}
+      ></grampsjs-story-credits>
+      <div class="row">
+        <button
+          type="button"
+          class="main"
+          id="save"
+          ?disabled=${this._busy}
+          @click=${this._saveNames}
+        >
+          ${this._('Save')}
+        </button>
+        <button
+          type="button"
+          @click=${() => {
+            this._editing = false
+          }}
+        >
+          ${this._('Go back')}
+        </button>
+      </div>`
+  }
+
+  async _saveNames() {
+    if (this._names) {
+      const saved = await this._do(() =>
+        recordingsRequest(this.appState.auth, storyPath(this.story.id), {
+          method: 'PATCH',
+          body: this._names,
+        })
+      )
+      if (!saved) return
+    }
+    this._editing = false
+  }
+
+  async _act({detail}) {
+    const {id} = this.story
+    await this._do(() => storyAction(this.appState.auth, id, detail.action))
+  }
+
+  // Asks for the story again: its state decides what may happen next. A story
+  // that is gone for this person leaves the page.
+  async _do(step) {
+    const {id} = this.story
+    this._busy = true
+    this._error = ''
+    try {
+      await step()
+      const story = await loadStory(this.appState.auth, id).catch(error => {
+        if (error.status === 404) return null
+        throw error
+      })
+      fireEvent(this, 'story:changed', {id, story})
+      return true
+    } catch (error) {
+      this._error = storyProblem(error, this._.bind(this))
+      return false
+    } finally {
+      this._busy = false
+    }
+  }
+}
+
+customElements.define('grampsjs-story-card', GrampsjsStoryCard)
