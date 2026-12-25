@@ -21,11 +21,23 @@ const tagRules = encodeURIComponent(
 )
 
 export const PEOPLE_URL =
-  '/api/people/?keys=handle,gramps_id,family_list,parent_family_list,media_list'
+  '/api/people/?keys=handle,gramps_id,family_list,parent_family_list,media_list,death_ref_index'
 export const FAMILIES_URL =
   '/api/families/?keys=handle,father_handle,mother_handle,child_ref_list'
 export const STORIES_URL = `/api/events/?rules=${tagRules}&extend=note_list,tag_list&profile=participants`
 export const MEDIA_URL = `/api/media/?rules=${tagRules}&extend=tag_list`
+
+export const TAGS_URL = '/api/tags/?keys=handle,name'
+
+// The handles of the two tags, each only when exactly one tag has that name
+export function tagHandles(tags) {
+  const list = Array.isArray(tags) ? tags : []
+  const one = name => {
+    const found = list.filter(t => t?.name === name)
+    return found.length === 1 && found[0].handle ? found[0].handle : null
+  }
+  return {home: one(HOME_TAG), lead: one(LEAD_TAG)}
+}
 
 export const detailsUrl = (handles, lang) =>
   `/api/people/?handles=${handles
@@ -37,8 +49,9 @@ export const detailsUrl = (handles, lang) =>
 const UP_LIMIT = 6
 const DOWN_LIMIT = 4
 
-const hasTag = (item, tag) =>
-  (item?.extended?.tags ?? []).some(({name}) => name === tag)
+// Items are checked by the handle of the tag, never by its name
+const hasTag = (item, handle) =>
+  !!handle && (item?.extended?.tags ?? []).some(t => t?.handle === handle)
 
 // ---- who is near the reader --------------------------------------------
 
@@ -125,17 +138,56 @@ function nearby(graph, start, spouseSide) {
   )
 }
 
-// Everyone below the reader, and their husbands and wives
-function descendantsOf(graph, me) {
+// Everyone below the reader or below a husband or wife of the reader, and
+// their husbands and wives. Children are found from both sides: the
+// families of the parent, the families that name the parent, and every
+// parent family of the child.
+function descendantsOf(graph, people, families, me) {
+  const kids = new Map()
+  const add = (parent, child) => {
+    if (!parent || !child) return
+    if (!kids.has(parent)) kids.set(parent, new Set())
+    kids.get(parent).add(child)
+  }
+  const married = new Map()
+  const marry = (a, b) => {
+    if (!a || !b || a === b) return
+    if (!married.has(a)) married.set(a, new Set())
+    married.get(a).add(b)
+  }
+  const family = new Map()
+  families.forEach(f => f?.handle && family.set(f.handle, f))
+  const link = f => {
+    ;[f.father_handle, f.mother_handle].forEach(parent =>
+      (f.child_ref_list ?? []).forEach(c => add(parent, c?.ref))
+    )
+    marry(f.father_handle, f.mother_handle)
+    marry(f.mother_handle, f.father_handle)
+  }
+  families.forEach(f => f && link(f))
+  people.forEach(p => {
+    if (!p?.handle) return
+    ;(p.parent_family_list ?? []).forEach(h => {
+      const f = family.get(h)
+      if (!f) return
+      add(f.father_handle, p.handle)
+      add(f.mother_handle, p.handle)
+    })
+  })
+  const spouses = handle =>
+    [...(married.get(handle) ?? [])].filter(h => graph.person.has(h))
+  const roots = [me, ...spouses(me)]
+  const rootSet = new Set(roots)
   const below = new Set()
-  let row = [me]
+  let row = roots
   while (row.length > 0) {
     row = row
-      .flatMap(graph.children)
-      .filter(h => h !== me && !below.has(h) && below.add(h))
+      .flatMap(h => [...(kids.get(h) ?? [])])
+      .filter(h => graph.person.has(h) && !rootSet.has(h) && !below.has(h))
+      .filter(h => below.add(h))
   }
   const all = new Set(below)
-  below.forEach(h => graph.spouses(h).forEach(s => s !== me && all.add(s)))
+  below.forEach(h => spouses(h).forEach(s => !rootSet.has(s) && all.add(s)))
   return all
 }
 
@@ -247,16 +299,24 @@ const byHandle = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 /*
 The pictures and stories of the reader's own family and of the wider tree.
-`me` is the reader's person handle, or null. A picture of someone below the
-reader (or married to them) carries descendant: true and is never a lead. It
-may still be a small picture, if the caller finds that this person has died,
-by hasDied on the details. Nothing about the reader appears.
+`me` is the reader's person handle, or null. Pictures and story faces show
+only people with a death on record (death_ref_index of 0 or more). Descendants
+of the reader and their spouses never appear, because a parent should not meet
+a picture of a child who died. A picture with no such person is left out, in
+the wider tree too. Nothing about the reader appears.
 */
-export function deriveHome({people, families, stories, media, me}) {
+export function deriveHome({people, families, stories, media, me, tags}) {
+  const empty = () => ({
+    own: {pictures: [], stories: []},
+    wider: {pictures: [], stories: []},
+  })
+  const homeTag = tags?.home ?? null
+  const leadTag = tags?.lead ?? null
+  if (!homeTag) return empty()
   const graph = buildGraph(people ?? [], families ?? [])
   const tagged = new Map()
   ;(media ?? []).forEach(m => {
-    if (m?.handle && /^image\//.test(m.mime ?? '') && hasTag(m, HOME_TAG)) {
+    if (m?.handle && /^image\//.test(m.mime ?? '') && hasTag(m, homeTag)) {
       tagged.set(m.handle, m)
     }
   })
@@ -267,8 +327,18 @@ export function deriveHome({people, families, stories, media, me}) {
     })
   )
 
-  const reader = graph.person.has(me) ? me : null
-  const below = reader ? descendantsOf(graph, reader) : new Set()
+  // a reader that is not in the tree is not an unlinked reader
+  if (me && !graph.person.has(me)) return empty()
+  const reader = me || null
+  const below = reader
+    ? descendantsOf(graph, people ?? [], families ?? [], reader)
+    : new Set()
+  // only a person with a death on record gives a picture or a face
+  const shows = h =>
+    h !== reader &&
+    !below.has(h) &&
+    Number.isInteger(graph.person.get(h)?.death_ref_index) &&
+    graph.person.get(h).death_ref_index >= 0
   const order = []
   if (reader) {
     const placed = new Set()
@@ -295,7 +365,7 @@ export function deriveHome({people, families, stories, media, me}) {
       mime: m.mime,
       person: handle,
       rect: Array.isArray(ref.rect) ? ref.rect : null,
-      lead: hasTag(m, LEAD_TAG) && !descendant,
+      lead: hasTag(m, leadTag) && !descendant,
       up: entry ? entry.up : null,
       spouseSide: entry ? entry.spouseSide : false,
       others: links.get(mediaHandle).length - 1,
@@ -314,7 +384,7 @@ export function deriveHome({people, families, stories, media, me}) {
   const wider = {pictures: [], stories: []}
   const claimed = new Set()
   order.forEach(entry => {
-    if (entry.handle === reader) return
+    if (!shows(entry.handle)) return
     ;(graph.person.get(entry.handle).media_list ?? []).forEach(({ref}) => {
       if (!tagged.has(ref) || claimed.has(ref)) return
       claimed.add(ref)
@@ -327,7 +397,7 @@ export function deriveHome({people, families, stories, media, me}) {
   const rest = []
   links.forEach((handles, mediaHandle) => {
     if (claimed.has(mediaHandle)) return
-    const candidates = handles.filter(h => h !== reader)
+    const candidates = handles.filter(shows)
     if (candidates.length === 0) return
     const [first] = candidates
       .map(h => [h, score(h)])
@@ -350,14 +420,14 @@ export function deriveHome({people, families, stories, media, me}) {
   // gives no face.
   const hasRect = r => Array.isArray(r?.rect) && r.rect.length === 4
   const face = handle => {
-    if (handle === reader || below.has(handle)) return null
+    if (!shows(handle)) return null
     const refs = (graph.person.get(handle).media_list ?? []).filter(r =>
       tagged.has(r?.ref)
     )
     const alone = r => links.get(r.ref).length === 1
     const ref =
       refs.find(hasRect) ??
-      refs.find(r => alone(r) && hasTag(tagged.get(r.ref), LEAD_TAG)) ??
+      refs.find(r => alone(r) && hasTag(tagged.get(r.ref), leadTag)) ??
       refs.find(alone)
     if (!ref) return null
     const {checksum, mime} = tagged.get(ref.ref)
@@ -370,7 +440,7 @@ export function deriveHome({people, families, stories, media, me}) {
   }
   const staged = []
   ;(stories ?? []).forEach(event => {
-    if (!event?.handle || !hasTag(event, HOME_TAG)) return
+    if (!event?.handle || !hasTag(event, homeTag)) return
     if (!storyText(event) || isPainful(event)) return
     const handles = [
       ...new Set(
@@ -438,6 +508,14 @@ const last = ([d, m, y]) =>
 // that end is open or the date does not say.
 function dateBounds(date) {
   if (!date || typeof date !== 'object') return null
+  // only plain Gregorian dates: other calendars, dual dates and new-year
+  // shifts count as unknown
+  const {calendar, newyear} = date
+  if (calendar !== undefined && calendar !== 0 && calendar !== 'Gregorian')
+    return null
+  if (newyear !== undefined && newyear !== 0) return null
+  if (Array.isArray(date.dateval) && (date.dateval[3] || date.dateval[7]))
+    return null
   let mod = date.modifier ?? 0
   if (typeof mod === 'string') mod = MODIFIERS[mod.toLowerCase()]
   const val = Array.isArray(date.dateval) ? date.dateval : null
@@ -489,7 +567,7 @@ const todayKey = date =>
 
 // Died at 18 or older, at least six months ago. Raw birth and death events
 // with years only: a date that leaves it open fails.
-export function leadAllowed(person, today = new Date()) {
+export function leadAllowed(person, today = new Date(), {bornBy} = {}) {
   const birth = eventAt(person, person?.birth_ref_index)
   const death = eventAt(person, person?.death_ref_index)
   if (!birth || !death) return false
@@ -500,6 +578,7 @@ export function leadAllowed(person, today = new Date()) {
   const born = dateBounds(birth.date)
   const died = dateBounds(death.date)
   if (!born || !died || born[1] === null || died[0] === null) return false
+  if (bornBy !== undefined && born[1] > bornBy * 10000 + 1231) return false
   if (died[1] === null || sixMonthsAfter(died[1]) > todayKey(today))
     return false
   return died[0] >= born[1] + 180000
@@ -543,8 +622,8 @@ const oncePerPerson = list => {
 }
 
 // seen: the handles of readSeen, as arrays or sets. A person shows once in
-// each list; the caller leaves out the lead's person among the pictures, and
-// asks hasDied for a picture with descendant: true.
+// each list; the caller leaves out the lead's person among the pictures.
+// deriveHome already leaves out the living and the reader's descendants.
 export function pickVisit({own, wider}, seen) {
   const seenPictures = asSet(seen?.pictures)
   const seenStories = asSet(seen?.stories)
