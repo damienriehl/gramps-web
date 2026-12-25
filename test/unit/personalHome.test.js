@@ -8,6 +8,7 @@ import {
   addSeen,
   clearSeen,
   deriveHome,
+  tagHandles,
   detailsUrl,
   hasDied,
   isPainful,
@@ -30,18 +31,23 @@ const person = (handle, parentFamily, families = [], media = []) => ({
   family_list: families,
   parent_family_list: parentFamily ? [parentFamily] : [],
   media_list: media.map(m => (typeof m === 'string' ? {ref: m} : m)),
+  death_ref_index: 0,
 })
+const living = p => ({...p, death_ref_index: -1})
 const family = (handle, father, mother, children = []) => ({
   handle,
   father_handle: father,
   mother_handle: mother,
   child_ref_list: children.map(ref => ({ref})),
 })
+const tagRef = name => ({name, handle: `tag-${name}`})
+const TAGS = {home: `tag-${HOME_TAG}`, lead: `tag-${LEAD_TAG}`}
+const home = args => deriveHome({tags: TAGS, ...args})
 const photo = (handle, tags = [HOME_TAG], mime = 'image/jpeg') => ({
   handle,
   mime,
   checksum: `sum-${handle}`,
-  extended: {tags: tags.map(name => ({name}))},
+  extended: {tags: tags.map(tagRef)},
 })
 const story = (
   handle,
@@ -51,7 +57,7 @@ const story = (
 ) => ({
   handle,
   description,
-  extended: {tags: tags.map(name => ({name})), notes: []},
+  extended: {tags: tags.map(tagRef), notes: []},
   profile: {participants: {people: people.map(h => ({person: {handle: h}}))}},
 })
 
@@ -90,7 +96,7 @@ function tree(extra = {}) {
 const derive = (extra, more = {}) => {
   const {people, families} = tree(extra)
   const all = ['m1', 'm2', 'm3', 'm4']
-  return deriveHome({
+  return home({
     people,
     families,
     stories: [],
@@ -127,9 +133,9 @@ describe('deriveHome: nearness', () => {
   })
 
   it('breaks a tie of distance by the smaller up', () => {
-    const {own} = derive({kit: ['m1'], sam: ['m2'], oscar: ['m3']})
-    // kit: 0 up 1 down = 1; sam 2 (up 1); oscar 2 (up 2)
-    expect(who(own.pictures)).toEqual(['kit', 'sam', 'oscar'])
+    const {own} = derive({sam: ['m2'], oscar: ['m3']})
+    // sam 2 (up 1); oscar 2 (up 2)
+    expect(who(own.pictures)).toEqual(['sam', 'oscar'])
   })
 
   it('puts spouses of relatives half a step behind', () => {
@@ -150,7 +156,7 @@ describe('deriveHome: nearness', () => {
 
   it('puts the reader’s spouse and their family after all of the reader’s own', () => {
     const {own} = derive({wen: ['m1'], per: ['m2'], cy: ['m3'], kit: ['m4']})
-    expect(who(own.pictures)).toEqual(['kit', 'cy', 'wen', 'per'])
+    expect(who(own.pictures)).toEqual(['cy', 'wen', 'per'])
     expect(own.pictures.filter(p => p.spouseSide).map(p => p.person)).toEqual([
       'wen',
       'per',
@@ -158,18 +164,18 @@ describe('deriveHome: nearness', () => {
   })
 
   it('ends on loops in the data', () => {
-    const {people, families} = tree({frank: ['m1']})
+    const {people, families} = tree({per: ['m1']})
     // Oscar becomes a child of Kit's family: a loop up and down
     people.find(p => p.handle === 'oscar').parent_family_list = ['f7']
     families.find(f => f.handle === 'f7').child_ref_list.push({ref: 'oscar'})
-    const {own} = deriveHome({
+    const {own} = home({
       people,
       families,
       stories: [],
       media: [photo('m1')],
       me: 'robin',
     })
-    expect(who(own.pictures)).toEqual(['frank'])
+    expect(who(own.pictures)).toEqual(['per'])
   })
 
   it('limits the way up to six and down to four', () => {
@@ -184,7 +190,7 @@ describe('deriveHome: nearness', () => {
       )
       if (i > 0) families.push(family(`g${i}`, `p${i}`, null, [`p${i - 1}`]))
     }
-    const {own} = deriveHome({
+    const {own} = home({
       people,
       families,
       stories: [],
@@ -195,12 +201,13 @@ describe('deriveHome: nearness', () => {
     expect(own.pictures.at(-1).ancestor).toBe(true)
   })
 
-  it('leaves the own list empty when the reader is not in the lists', () => {
-    for (const me of [null, 'nobody']) {
-      const {own, wider} = derive({frank: ['m1']}, {me})
-      expect(own.pictures).toEqual([])
-      expect(wider.pictures.map(p => p.person)).toEqual(['frank'])
-    }
+  it('shows the wider family to an unlinked reader, nothing to an unknown one', () => {
+    const {own, wider} = derive({frank: ['m1']}, {me: null})
+    expect(own.pictures).toEqual([])
+    expect(wider.pictures.map(p => p.person)).toEqual(['frank'])
+    const gone = derive({frank: ['m1']}, {me: 'nobody'})
+    expect(gone.own.pictures).toEqual([])
+    expect(gone.wider.pictures).toEqual([])
   })
 })
 
@@ -241,7 +248,7 @@ describe('deriveHome: pictures', () => {
     const {people, families} = tree({
       frank: ['m1', 'm2', 'm3', 'm4'],
     })
-    const {own} = deriveHome({
+    const {own} = home({
       people,
       families,
       stories: [],
@@ -264,12 +271,12 @@ describe('deriveHome: pictures', () => {
       per: ['m4'],
     })
     const media = [
-      {...photo('m1'), extended: {tags: [{name: HOME_TAG}, {name: LEAD_TAG}]}},
+      {...photo('m1'), extended: {tags: [tagRef(HOME_TAG), tagRef(LEAD_TAG)]}},
       photo('m2'),
       photo('m3'),
       photo('m4'),
     ]
-    const {own} = deriveHome({
+    const {own} = home({
       people,
       families,
       stories: [],
@@ -284,13 +291,13 @@ describe('deriveHome: pictures', () => {
     expect(by.per.spouseSide).toBe(true)
   })
 
-  it('marks descendants and never makes them leads', () => {
+  it('leaves out descendants, even dead ones', () => {
     const {people, families} = tree({kit: ['m1'], lou: ['m2'], frank: ['m3']})
     const media = ['m1', 'm2', 'm3'].map(h => ({
       ...photo(h),
-      extended: {tags: [{name: HOME_TAG}, {name: LEAD_TAG}]},
+      extended: {tags: [tagRef(HOME_TAG), tagRef(LEAD_TAG)]},
     }))
-    const {own} = deriveHome({
+    const {own} = home({
       people,
       families,
       stories: [],
@@ -298,13 +305,13 @@ describe('deriveHome: pictures', () => {
       me: 'robin',
     })
     const by = Object.fromEntries(own.pictures.map(p => [p.person, p]))
-    expect(by.kit).toMatchObject({descendant: true, lead: false})
-    expect(by.lou).toMatchObject({descendant: true, lead: false})
+    expect(by.kit).toBeUndefined()
+    expect(by.lou).toBeUndefined()
     expect(by.frank.lead).toBe(true)
     expect(by.frank.descendant).toBeUndefined()
   })
 
-  it('knows a descendant beyond the reach of own', () => {
+  it('leaves out a descendant beyond the reach of own', () => {
     const people = [person('r', null, ['a']), person('c1', 'a', ['b'])]
     const names = ['c2', 'c3', 'c4', 'c5', 'c6']
     let parent = 'c1'
@@ -319,24 +326,19 @@ describe('deriveHome: pictures', () => {
     })
     // c6 is five steps below r; give c1 a family linking to c2 only once
     people[1].family_list = ['fam0']
-    const {own, wider} = deriveHome({
+    const {own, wider} = home({
       people,
       families,
       stories: [],
       media: [
         {
           ...photo('m1'),
-          extended: {tags: [{name: HOME_TAG}, {name: LEAD_TAG}]},
+          extended: {tags: [tagRef(HOME_TAG), tagRef(LEAD_TAG)]},
         },
       ],
       me: 'r',
     })
-    const all = [...own.pictures, ...wider.pictures]
-    expect(all.length).toBeGreaterThan(0)
-    all.forEach(p => {
-      expect(p.descendant).toBe(true)
-      expect(p.lead).toBe(false)
-    })
+    expect([...own.pictures, ...wider.pictures]).toEqual([])
   })
 
   it('leaves the rest to wider, sorted by descendants, then handle', () => {
@@ -367,7 +369,7 @@ describe('deriveHome: pictures', () => {
       family('x', 'k1', null, ['g1']),
       family('s', 'small', null, ['k3']),
     ]
-    const {wider} = deriveHome({
+    const {wider} = home({
       people,
       families,
       stories: [],
@@ -395,7 +397,7 @@ describe('deriveHome: pictures', () => {
       family('u', 'x', 'y', ['z']),
       family('v', 'rival', null, ['w1', 'w2', 'w3']),
     ]
-    const {wider} = deriveHome({
+    const {wider} = home({
       people,
       families,
       stories: [],
@@ -421,7 +423,7 @@ describe('deriveHome: stories', () => {
       story('s9', ['zed']),
       story('s8', ['ada'], ''),
     ]
-    const {own, wider} = deriveHome({
+    const {own, wider} = home({
       people,
       families,
       stories,
@@ -441,7 +443,7 @@ describe('deriveHome: stories', () => {
       cy: ['m2'],
     })
     const stories = [story('a', ['cy']), story('b', ['frank', 'robin', 'cy'])]
-    const {own} = deriveHome({
+    const {own} = home({
       people,
       families,
       stories,
@@ -465,7 +467,7 @@ describe('deriveHome: stories', () => {
       mona: ['alone2'],
     })
     const faceOf = (handle, media) =>
-      deriveHome({
+      home({
         people,
         families,
         stories: [story('a', [handle])],
@@ -483,7 +485,7 @@ describe('deriveHome: stories', () => {
     expect(faceOf('cy', [photo('alone')]).rect).toBeNull()
     // a rect beats a lone picture
     const both = tree({cy: ['alone', {ref: 'group', rect}], sam: ['group']})
-    const out = deriveHome({
+    const out = home({
       people: both.people,
       families: both.families,
       stories: [story('a', ['cy'])],
@@ -495,7 +497,7 @@ describe('deriveHome: stories', () => {
 
   it('shows no face of the reader or of a descendant', () => {
     const {people, families} = tree({robin: ['m1'], kit: ['m2']})
-    const {own} = deriveHome({
+    const {own} = home({
       people,
       families,
       stories: [story('a', ['robin', 'kit'])],
@@ -1063,8 +1065,7 @@ describe('deriveHome speed', () => {
       ...people.slice(0, 600).map((_, i) => photo(`m${i}`)),
       ...Array.from({length: 200}, (_, i) => photo(`n${i * 5}`)),
     ]
-    const run = () =>
-      deriveHome({people, families, stories: [], media, me: 'c500'})
+    const run = () => home({people, families, stories: [], media, me: 'c500'})
     run()
     const start = performance.now()
     const out = run()
@@ -1074,5 +1075,256 @@ describe('deriveHome speed', () => {
     )
     // it catches quadratic growth, not a slow machine
     expect(took).toBeLessThan(1000)
+  })
+})
+
+describe('privacy: only people with a death on record', () => {
+  const setup = ({alive = [], extra = {}, stories = [], noKey = []} = {}) => {
+    const {people, families} = tree(extra)
+    const out = people.map(p => {
+      if (alive.includes(p.handle)) return living(p)
+      if (noKey.includes(p.handle)) {
+        const {death_ref_index: _, ...rest} = p
+        return rest
+      }
+      return p
+    })
+    return home({
+      people: out,
+      families,
+      stories,
+      media: ['m1', 'm2', 'm3'].map(h => photo(h)),
+      me: 'robin',
+    })
+  }
+  const all = out => [...out.own.pictures, ...out.wider.pictures]
+
+  it('asks for death_ref_index', () => {
+    expect(PEOPLE_URL).toContain('death_ref_index')
+  })
+
+  it('gives a group picture to the dead grandfather, not the living aunt', () => {
+    // ada is nearer than oscar, but she is living
+    const out = setup({
+      alive: ['ada'],
+      extra: {ada: ['m1'], oscar: ['m1']},
+    })
+    expect(out.own.pictures.map(p => p.person)).toEqual(['oscar'])
+    expect(out.wider.pictures).toEqual([])
+  })
+
+  it('leaves out a picture of living people only, wider too', () => {
+    const out = setup({
+      alive: ['ada', 'oscar', 'stranger'],
+      extra: {ada: ['m1'], oscar: ['m1'], stranger: ['m2'], zed: ['m2']},
+      noKey: ['zed'],
+    })
+    expect(all(out)).toEqual([])
+  })
+
+  it('counts a missing death_ref_index as living', () => {
+    const out = setup({noKey: ['oscar'], extra: {oscar: ['m1']}})
+    expect(all(out)).toEqual([])
+  })
+
+  it('gives no face to a living person', () => {
+    const out = setup({
+      alive: ['frank'],
+      extra: {frank: ['m1'], oscar: ['m2']},
+      stories: [story('a', ['frank', 'oscar'])],
+    })
+    expect(out.own.stories[0].people).toEqual(['frank', 'oscar'])
+    expect(Object.keys(out.own.stories[0].faces)).toEqual(['oscar'])
+  })
+
+  it('shows the dead grandparent, not the dead child of the reader', () => {
+    const out = setup({extra: {kit: ['m1'], oscar: ['m1']}})
+    expect(all(out).map(p => p.person)).toEqual(['oscar'])
+  })
+
+  it('shows a dead person of the wider tree', () => {
+    const out = setup({extra: {zed: ['m1'], stranger: ['m1']}, alive: ['zed']})
+    expect(out.wider.pictures.map(p => p.person)).toEqual(['stranger'])
+  })
+})
+
+describe('privacy: descendants, the reader, tags', () => {
+  const leadPhoto = h => ({
+    ...photo(h),
+    extended: {tags: [tagRef(HOME_TAG), tagRef(LEAD_TAG)]},
+  })
+  const run = (people, families, media, me = 'robin', more = {}) =>
+    home({people, families, stories: [], media, me, ...more})
+  const everyone = out => [...out.own.pictures, ...out.wider.pictures]
+
+  it('finds children from the family of either parent and every parent family', () => {
+    const {people, families} = tree()
+    const robin = people.find(p => p.handle === 'robin')
+    // a family that robin's family_list lacks
+    families.push(family('f9', 'robin', null, ['late']))
+    // a child listed only by its own parent_family_list
+    families.push(family('f10', 'wen', 'per'))
+    people.push({
+      ...person('late', 'f9', [], ['m1']),
+    })
+    people.push({
+      ...person('second', 'f6', [], ['m2']),
+      parent_family_list: ['f6', 'f10'],
+    })
+    people.push(person('stepkid', 'f10', ['f11'], ['m3']))
+    people.push(person('stepwed', null, ['f11'], ['m4']))
+    families.push(family('f11', 'stepkid', 'stepwed'))
+    expect(robin.family_list).not.toContain('f9')
+    const out = run(people, families, ['m1', 'm2', 'm3', 'm4'].map(leadPhoto))
+    const by = Object.fromEntries(everyone(out).map(p => [p.person, p]))
+    ;['late', 'stepkid', 'stepwed'].forEach(h => {
+      expect(by[h], h).toBeUndefined()
+    })
+  })
+
+  it('marks a deep descendant of the reader, wider part included', () => {
+    const people = [person('me', null, ['a0'], [])]
+    const families = []
+    let prev = 'me'
+    for (let i = 1; i <= 7; i += 1) {
+      families.push(family(`a${i - 1}`, prev, null, [`d${i}`]))
+      people.push(person(`d${i}`, `a${i - 1}`, [`a${i}`], [`m${i}`]))
+      prev = `d${i}`
+    }
+    people.find(p => p.handle === 'me').family_list = ['a0']
+    const out = run(
+      people,
+      families,
+      Array.from({length: 7}, (_, i) => leadPhoto(`m${i + 1}`)),
+      'me'
+    )
+    expect(everyone(out)).toEqual([])
+  })
+
+  it('gives no story face to a descendant', () => {
+    const {people, families} = tree()
+    families.push(family('f9', 'robin', null, ['late']))
+    people.push(person('late', 'f9', [], ['m1']))
+    const out = run(people, families, [photo('m1')], 'robin', {
+      stories: [story('e1', ['late'])],
+    })
+    expect(out.own.stories[0]?.faces ?? {}).toEqual({})
+  })
+
+  it('shows nothing when the reader is not in the list', () => {
+    const {people, families} = tree()
+    const out = run(people, families, [photo('m1')], 'ghost', {
+      stories: [story('e1', ['frank'])],
+    })
+    expect(out.own).toEqual({pictures: [], stories: []})
+    expect(out.wider).toEqual({pictures: [], stories: []})
+  })
+
+  it('keeps showing the wider family to a reader that is null', () => {
+    const {people, families} = tree({frank: ['m1']})
+    const out = run(people, families, [photo('m1')], null)
+    expect(out.wider.pictures.length).toBe(1)
+  })
+
+  it('checks items by the handle of the tag, not by its name', () => {
+    const {people, families} = tree({frank: ['m1', 'm2']})
+    const fake = {
+      ...photo('m2'),
+      extended: {tags: [{name: HOME_TAG, handle: 'other'}]},
+    }
+    const out = run(people, families, [photo('m1'), fake], 'robin')
+    expect(everyone(out).map(p => p.media)).toEqual(['m1'])
+  })
+
+  it('shows nothing without exactly one Home tag, and no lead without one lead tag', () => {
+    const {people, families} = tree({frank: ['m1']})
+    const media = [leadPhoto('m1')]
+    const none = run(people, families, media, 'robin', {tags: {}})
+    expect(everyone(none)).toEqual([])
+    const noLead = run(people, families, media, 'robin', {
+      tags: {home: TAGS.home, lead: null},
+    })
+    expect(everyone(noLead).length).toBe(1)
+    expect(everyone(noLead)[0].lead).toBe(false)
+  })
+})
+
+describe('tagHandles', () => {
+  it('needs exactly one tag of each name', () => {
+    const t = (name, handle) => ({name, handle})
+    expect(
+      tagHandles([t(HOME_TAG, 'h'), t(LEAD_TAG, 'l'), t('x', 'x')])
+    ).toEqual({home: 'h', lead: 'l'})
+    expect(
+      tagHandles([t(HOME_TAG, 'h'), t(HOME_TAG, 'h2'), t(LEAD_TAG, 'l')])
+    ).toEqual({home: null, lead: 'l'})
+    expect(
+      tagHandles([t(HOME_TAG, 'h'), t(LEAD_TAG, 'l'), t(LEAD_TAG, 'm')])
+    ).toEqual({home: 'h', lead: null})
+    expect(tagHandles(null)).toEqual({home: null, lead: null})
+  })
+})
+
+describe('leadAllowed: born by, calendars', () => {
+  const day = (y, m = 1, d = 1, extra = {}) => ({
+    dateval: [d, m, y, false],
+    year: y,
+    ...extra,
+  })
+  it('wants a birth certainly in 1930 or earlier', () => {
+    const old = withDates(day(1930, 12, 31), day(1980))
+    expect(leadAllowed(old, today, {bornBy: 1930})).toBe(true)
+    expect(
+      leadAllowed(withDates(day(1931), day(1990)), today, {bornBy: 1930})
+    ).toBe(false)
+    expect(leadAllowed(withDates(day(1931), day(1990)), today)).toBe(true)
+    // about 1930 may be 1931
+    expect(
+      leadAllowed(withDates(day(1930, 1, 1, {modifier: 3}), day(1990)), today, {
+        bornBy: 1930,
+      })
+    ).toBe(false)
+    // open on the late end
+    expect(
+      leadAllowed(withDates(day(1900, 1, 1, {modifier: 2}), day(1990)), today, {
+        bornBy: 1930,
+      })
+    ).toBe(false)
+  })
+  it('counts a date in another calendar as unknown', () => {
+    const ok = day(1900)
+    expect(leadAllowed(withDates({...ok, calendar: 1}, day(1980)), today)).toBe(
+      false
+    )
+    expect(leadAllowed(withDates(ok, {...day(1980), calendar: 2}), today)).toBe(
+      false
+    )
+    expect(
+      leadAllowed(withDates({...ok, calendar: 'Hebrew'}, day(1980)), today)
+    ).toBe(false)
+    expect(
+      leadAllowed(withDates({...ok, calendar: 'Gregorian'}, day(1980)), today)
+    ).toBe(true)
+    expect(leadAllowed(withDates({...ok, calendar: 0}, day(1980)), today)).toBe(
+      true
+    )
+  })
+  it('counts a dual-dated or new-year-shifted date as unknown', () => {
+    const ok = day(1900)
+    expect(
+      leadAllowed(
+        withDates({...ok, dateval: [1, 1, 1900, true]}, day(1980)),
+        today
+      )
+    ).toBe(false)
+    expect(leadAllowed(withDates({...ok, newyear: 3}, day(1980)), today)).toBe(
+      false
+    )
+    expect(leadAllowed(withDates(ok, {...day(1980), newyear: 3}), today)).toBe(
+      false
+    )
+    expect(leadAllowed(withDates({...ok, newyear: 0}, day(1980)), today)).toBe(
+      true
+    )
   })
 })

@@ -13,7 +13,10 @@ import {extname, join, resolve} from 'node:path'
 const [folder] = process.argv.slice(2)
 assert(folder, 'Name a folder for the screenshots.')
 await mkdir(folder, {recursive: true})
-const {chromium} = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
+const playwright = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
+// BROWSER=webkit runs the walk in WebKit
+const engine = playwright[process.env.BROWSER ?? 'chromium']
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const person = (handle, given, born, died, extra = {}) => ({
   handle,
@@ -83,11 +86,11 @@ const tree = () => {
     parent_family_list: ['f2'],
     media_list: media(['vera']),
   })
-  const tobin = person('tobin', 'Tobin', 1962, null, {
+  const tobin = person('tobin', 'Tobin', 1962, 2021, {
     parent_family_list: ['f3'],
     media_list: media(['tobin']),
   })
-  const wren = person('wren', 'Wren', 1993, null, {
+  const wren = person('wren', 'Wren', 1993, 2019, {
     parent_family_list: ['f1'],
     media_list: media(['wren']),
   })
@@ -116,10 +119,9 @@ const tree = () => {
     ],
   }
 }
-const tags = lead => [
-  {name: 'Home page'},
-  ...(lead ? [{name: 'Home page lead'}] : []),
-]
+const homeTag = {name: 'Home page', handle: 'tag-home'}
+const leadTag = {name: 'Home page lead', handle: 'tag-lead'}
+const tags = lead => [homeTag, ...(lead ? [leadTag] : [])]
 const medium = (handle, lead) => ({
   handle,
   gramps_id: `M-${handle}`,
@@ -206,6 +208,7 @@ const scenarios = {
   unlinked: {linked: null},
   wider: {linked: 'lone'},
   failure: {fail: true},
+  'user-fails': {linked: null, userFails: true},
 }
 
 const types = {
@@ -229,7 +232,7 @@ const server = createServer(async (request, response) => {
 await new Promise(_resolve => server.listen(0, '127.0.0.1', _resolve))
 const origin = `http://127.0.0.1:${server.address().port}`
 
-function answer(url, scenario, log) {
+function answer(url, scenario, log, state) {
   const {pathname, searchParams} = url
   const {people, families} = tree()
   const linked = 'linked' in scenario ? scenario.linked : 'me'
@@ -237,7 +240,18 @@ function answer(url, scenario, log) {
     pathname.startsWith('/api/media/') &&
     /thumbnail|cropped|file/.test(pathname)
   ) {
-    return {raw: face(pathname.split('/')[3])}
+    const handle = pathname.split('/')[3]
+    if (
+      scenario.badLead &&
+      !state.bad &&
+      ['hale', 'edda'].includes(handle) &&
+      /thumbnail\/600/.test(pathname)
+    ) {
+      // the first large picture answers 404, once
+      state.bad = handle
+      return {status: 404, json: {}}
+    }
+    return {raw: face(handle)}
   }
   if (pathname === '/api/token/refresh/') {
     return {json: {access_token: scenario.guest ? guestToken : token}}
@@ -255,6 +269,7 @@ function answer(url, scenario, log) {
     }
   }
   if (pathname === '/api/users/-/') {
+    if (scenario.userFails) return {status: 500, json: {}}
     return {
       json: {
         name: 'rowan',
@@ -276,6 +291,7 @@ function answer(url, scenario, log) {
       json: handles ? people.filter(p => handles.includes(p.handle)) : people,
     }
   }
+  if (pathname === '/api/tags/') return {json: [homeTag, leadTag]}
   if (pathname === '/api/families/') return {json: families}
   if (pathname === '/api/events/') return {json: stories}
   if (pathname === '/api/media/') {
@@ -307,6 +323,10 @@ async function run(browser, scenario, viewport, wanted) {
   })
   context.setDefaultTimeout(WAIT)
   const log = []
+  const state = {}
+  state.gate = new Promise(resolve => {
+    state.release = resolve
+  })
   const bearer = scenario.guest ? guestToken : token
   await context.addInitScript(value => {
     localStorage.setItem(
@@ -321,11 +341,19 @@ async function run(browser, scenario, viewport, wanted) {
   await context.route(
     u => u.pathname.startsWith('/api/') && u.origin === origin,
     async route => {
-      const {
-        raw,
-        json,
-        status = 200,
-      } = answer(new URL(route.request().url()), scenario, log)
+      const asked = new URL(route.request().url())
+      if (scenario.slowLink && asked.pathname === '/api/users/-/') {
+        await sleep(scenario.slowLink)
+      }
+      if (
+        scenario.hold &&
+        asked.pathname === '/api/people/' &&
+        asked.searchParams.get('handles') &&
+        asked.searchParams.get('profile') === 'self'
+      ) {
+        await state.gate
+      }
+      const {raw, json, status = 200} = answer(asked, scenario, log, state)
       if (raw) {
         await route.fulfill({status, contentType: 'image/svg+xml', body: raw})
       } else {
@@ -342,7 +370,7 @@ async function run(browser, scenario, viewport, wanted) {
   page.on('pageerror', error => problems.push(error.message))
   await page.goto('/')
   await page.locator(wanted).waitFor()
-  return {page, context, log, problems}
+  return {page, context, log, problems, state}
 }
 
 // Where the last panel of the dashboard starts, from the top of the page
@@ -387,12 +415,12 @@ const check = async (name, label, viewport) => {
   )
   try {
     const before = await below(page)
-    if (name === 'failure') {
+    if (name === 'failure' || name === 'user-fails') {
       await page.waitForLoadState('networkidle', {timeout: WAIT})
       assert.equal(
         await inHome(page, 'section').count(),
         0,
-        'a failed request shows nothing'
+        `${name}: a failed request shows nothing`
       )
     } else {
       await inHome(page, 'section').first().waitFor()
@@ -502,7 +530,118 @@ const guest = async () => {
   }
 }
 
-const browser = await chromium.launch()
+const phone = {width: 390, height: 844}
+const topOfLast = page =>
+  page
+    .locator('grampsjs-view-dashboard .dashboard > :last-child')
+    .evaluate(el => el.getBoundingClientRect().top)
+
+// The link answers after 9 s: nothing appears and nothing moves
+const slowLink = async () => {
+  const {page, context, problems} = await run(
+    browser,
+    {slowLink: 9000},
+    phone,
+    'grampsjs-view-dashboard'
+  )
+  try {
+    // what Home itself takes of the page, before and after the link comes
+    const taken = () =>
+      page
+        .locator('grampsjs-personal-home')
+        .evaluateAll(list => list.map(el => el.getBoundingClientRect().height))
+    await sleep(8600)
+    const settled = await taken()
+    await sleep(2400)
+    const end = await taken()
+    assert.equal(await inHome(page, 'section, .reserve').count(), 0)
+    assert.deepEqual(end, settled, 'slow link: Home changed its height')
+    assert(
+      end.every(h => h === 0),
+      `slow link: Home takes ${end} px, not 0`
+    )
+    assert.deepEqual(problems, [], 'slow link: page errors')
+    return `slow link: Home takes ${end.length ? end : 'no'} px, moved 0px`
+  } finally {
+    await context.close()
+  }
+}
+
+// A reader who scrolls 300 px while the details are held back
+const busyReader = async () => {
+  const {page, context, state, problems} = await run(
+    browser,
+    {hold: true},
+    phone,
+    'grampsjs-member-home'
+  )
+  try {
+    await inHome(page, '.reserve').waitFor()
+    await page.mouse.move(200, 400)
+    await page.mouse.wheel(0, 300)
+    await page.waitForFunction(() => window.scrollY >= 250)
+    // wait until the (smooth) scroll has come to rest
+    await page.waitForFunction(
+      () =>
+        new Promise(resolve => {
+          const y = window.scrollY
+          setTimeout(() => resolve(window.scrollY === y), 300)
+        })
+    )
+    const before = await topOfLast(page)
+    state.release()
+    await inHome(page, '.held .lead').waitFor()
+    await picturesLoaded(page)
+    await sleep(500)
+    const after = await topOfLast(page)
+    assert(
+      Math.abs(after - before) <= 2,
+      `busy reader: a tile moved ${after - before}px`
+    )
+    assert.equal(await inHome(page, '.mosaic').count(), 0, 'only the lead')
+    await page.screenshot({path: join(folder, 'personal-home-busy-phone.png')})
+    await inHome(page, 'button.more').click()
+    await inHome(page, '.rest .story').first().waitFor()
+    const focused = await page
+      .locator('grampsjs-personal-home')
+      .evaluate(host => !!host.shadowRoot.activeElement?.closest('.rest'))
+    assert(focused, 'focus goes to a new link')
+    assert.deepEqual(problems, [], 'busy reader: page errors')
+    return `busy reader: a tile moved ${after - before}px`
+  } finally {
+    await context.close()
+  }
+}
+
+// A lead whose thumbnail answers 404: the next lead shows
+const brokenLead = async () => {
+  const {page, context, state, problems} = await run(
+    browser,
+    {badLead: true},
+    phone,
+    'grampsjs-member-home'
+  )
+  try {
+    await inHome(page, '.lead').waitFor()
+    await sleep(3000)
+    await picturesLoaded(page)
+    assert(state.bad, 'the first lead answered 404')
+    const shown = await inHome(page, '.lead grampsjs-img').getAttribute(
+      'handle'
+    )
+    assert.notEqual(shown, state.bad, 'the next lead shows')
+    const loaded = await inHome(page, '.lead grampsjs-img').evaluate(
+      el => el.shadowRoot.querySelector('img')?.naturalWidth > 0
+    )
+    assert(loaded, 'the next lead has loaded, no broken symbol')
+    assert.deepEqual(problems, [], 'broken lead: page errors')
+    return `lead ${state.bad} 404, ${shown} shown`
+  } finally {
+    await context.close()
+  }
+}
+
+const browser = await engine.launch()
 try {
   const jobs = []
   for (const [label, viewport] of [
@@ -513,7 +652,15 @@ try {
       jobs.push(check(name, label, viewport))
     }
   }
-  const results = await Promise.allSettled([...jobs, reload(), guest()])
+  const results = await Promise.allSettled([
+    ...jobs,
+    reload(),
+    guest(),
+    slowLink(),
+    busyReader(),
+    brokenLead(),
+  ])
+  results.slice(-3).forEach(r => console.log(r.value ?? r.reason?.message))
   const failed = results.filter(r => r.status === 'rejected')
   failed.forEach(r => console.error(r.reason?.stack ?? r.reason))
   assert.equal(failed.length, 0, `${failed.length} checks failed`)
