@@ -1041,6 +1041,28 @@ describe('the length of a take that nobody ended', () => {
   })
 })
 
+describe('a store that does not open for a while', () => {
+  it('is not taken for a lost connection', async () => {
+    const service = fakeService()
+    const {uploader, saved} = uploaderFor(service)
+    const states = []
+    uploader.addEventListener('state', ({detail}) => states.push(detail.state))
+    const real = outbox._runOnce
+    let isBroken = true
+    outbox._runOnce = function runOnce(...step) {
+      return isBroken
+        ? Promise.reject(named('UnknownError'))
+        : real.apply(this, step)
+    }
+    uploader.wake()
+    await vi.waitFor(() => expect(states).toContain('stuck'))
+    isBroken = false
+    await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(states).not.toContain('waiting')
+  })
+})
+
 describe('two tabs with the same story', () => {
   const closed = () =>
     new RecordingsError(409, {error: 'closed', message: 'It is finished.'})

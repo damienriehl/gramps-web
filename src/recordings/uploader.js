@@ -2,7 +2,7 @@
 // until everything is there. It knows nothing of the camera or of the page.
 import {SessionExpiredError} from '../api.js'
 import {putPart, recordingsRequest, RecordingsError, storyPath} from './api.js'
-import {sharedOutbox} from './outbox.js'
+import {sharedOutbox, StoreError} from './outbox.js'
 
 const FIRST_WAIT = 1000
 const LONGEST_WAIT = 30000
@@ -10,6 +10,8 @@ const LONGEST_WAIT = 30000
 export const IDLE = 'idle'
 export const SENDING = 'sending'
 export const WAITING = 'waiting'
+// The device's storage does not answer. The line may be good.
+export const STUCK = 'stuck'
 // Something is on its way for long: a slow line, or one that is dead
 export const SLOW = 'slow'
 const SLOW_AFTER = 8000
@@ -159,7 +161,8 @@ export class Uploader extends EventTarget {
           this._again = false
           break
         }
-        this._setState(WAITING, error.words)
+        if (error instanceof StoreError) this._setState(STUCK)
+        else this._setState(WAITING, error.words)
         this._again = true
         await this._pause(Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** tries))
         tries += 1

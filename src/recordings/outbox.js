@@ -76,6 +76,14 @@ const askToStay = event => {
   event.returnValue = ''
 }
 
+// The device's own storage failed, which says nothing about the network.
+export class StoreError extends Error {
+  constructor(cause) {
+    super(cause?.message, {cause})
+    this.name = cause?.name ?? 'StoreError'
+  }
+}
+
 export class Outbox extends EventTarget {
   constructor(factory = globalThis.indexedDB) {
     super()
@@ -119,9 +127,11 @@ export class Outbox extends EventTarget {
     try {
       return await this._runOnce(...step)
     } catch (error) {
-      if (error?.name === 'QuotaExceededError') throw error
+      if (error?.name === 'QuotaExceededError') throw new StoreError(error)
       this._opening = null
-      return this._runOnce(...step)
+      return this._runOnce(...step).catch(again => {
+        throw new StoreError(again)
+      })
     }
   }
 
