@@ -225,6 +225,13 @@ describe('the tours on the map', () => {
     await view.updateComplete
     expect(panel(view)).toBeNull()
     expect(view._placesForMap.length).toBe(2)
+    // so does a click on a number of pins, which show behind the list of tours
+    button(view).click()
+    await view.updateComplete
+    view._handleMapClusterClicked({detail: {handles: ['larkmoor', 'mill']}})
+    await view.updateComplete
+    expect(panel(view)).toBeNull()
+    expect(view.renderRoot.querySelector('.place-list')).not.toBeNull()
   })
 
   it('has the tours even if they came while another page was open', async () => {

@@ -1011,6 +1011,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   // Lists places that the map cannot tell apart, or all that it shows.
   _showPlaceList(handles, name) {
+    this._setTourPlace(null)
     this._placeVectors.cancel()
     this._hoveredPlace = ''
     if (!this._personFilter) this._valueSearch = ''
