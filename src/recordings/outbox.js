@@ -5,8 +5,11 @@
 // stories: {key, account, remoteId, mode, spark, createdAt, finished, synced,
 //           patch, action}
 // takes:   {story, n, remoteId, mime, kind, camera, ended, durationMs, parts,
-//           endSent}
-// parts:   {story, take, seq, data, bytes, ms, sent}, without data once sent
+//           endSent, cut}
+// parts:   {story, take, seq, data, bytes, ms, sent, whole}, without data once
+//           sent. `whole` is for MP4: see FragmentWalker.
+import {playableMs} from './mp4.js'
+
 const NAME = 'tell-a-story'
 const VERSION = 1
 
@@ -51,6 +54,22 @@ const walk = (store, range, visit) =>
 
 const takeKey = ({story, n}) => JSON.stringify([story, n])
 const partId = ({story, take, seq}) => JSON.stringify([story, take, seq])
+
+// `cut` is a take that the browser did not bring to its end. Otherwise all its
+// parts together are a whole file.
+function measure(rows, {ended = false, cut = false} = {}) {
+  const parts = [...rows].sort((a, b) => a.seq - b.seq)
+  const all = parts.reduce((sum, {ms}) => sum + ms, 0)
+  const isWhole = ended && !cut
+  const gap = parts.findIndex(({sent}) => !sent)
+  const sent = gap < 0 ? parts : parts.slice(0, gap)
+  const safe = isWhole && gap < 0 ? all : playableMs(sent)
+  return {
+    recordedMs: ended && cut ? playableMs(parts) ?? all : all,
+    savedMs: safe ?? 0,
+    isUnsure: safe === null,
+  }
+}
 
 const askToStay = event => {
   event.preventDefault()
@@ -322,43 +341,60 @@ export class Outbox extends EventTarget {
     this._changed(part.story)
   }
 
-  // How much of a story, or of one take, is recorded and how much is safe
+  // How much of a story, or of one take, is recorded and how much is safe.
+  // Safe is what plays although nothing else arrives.
   async summary(key, take) {
     const range = take === undefined ? within(key) : within(key, take)
-    const sums = {recordedMs: 0, savedMs: 0, parts: 0, waiting: 0}
-    const count = part => {
-      sums.parts += 1
-      sums.recordedMs += part.ms
-      if (part.sent) sums.savedMs += part.ms
-      else sums.waiting += 1
+    const found = new Map()
+    const add = ({take: n, seq, ms, sent, whole}) => {
+      if (!found.has(n)) found.set(n, [])
+      found.get(n).push({seq, ms, sent, whole})
     }
     const counted = new Set()
     await this._run(['parts'], 'readonly', parts =>
       walk(parts, range, part => {
         const id = partId(part)
         counted.add(id)
-        count(this._overflow.get(id) ?? part)
+        add(this._overflow.get(id) ?? part)
       })
     )
     for (const [id, part] of this._overflow) {
-      if (counted.has(id)) continue
-      if (part.story === key && (take === undefined || part.take === take)) {
-        count(part)
-      }
+      const isMine =
+        part.story === key && (take === undefined || part.take === take)
+      if (isMine && !counted.has(id)) add(part)
+    }
+    const sums = {
+      recordedMs: 0,
+      savedMs: 0,
+      parts: 0,
+      waiting: 0,
+      isUnsure: false,
+      plays: false,
+    }
+    const takes = await this.takes(key)
+    for (const [n, parts] of found) {
+      const row = takes.find(one => one.n === n)
+      const {recordedMs, savedMs, isUnsure} = measure(parts, row)
+      sums.recordedMs += recordedMs
+      sums.savedMs += savedMs
+      sums.parts += parts.length
+      sums.waiting += parts.filter(({sent}) => !sent).length
+      sums.isUnsure ||= isUnsure
+      sums.plays ||= parts.some(({whole}) => whole)
     }
     return sums
   }
 
-  // A take whose tab closed never heard that it ended.
+  // A take whose tab closed never heard that it ended, and its last seconds
+  // may not play.
   async closeTakes(key) {
     const open = (await this.takes(key)).filter(take => !take.ended)
     for (const {n} of open) {
-      const {parts, recordedMs} = await this.summary(key, n)
-      await this.updateTake(key, n, {
-        ended: true,
-        parts,
-        durationMs: recordedMs,
-      })
+      await this.updateTake(key, n, {ended: true, cut: true})
+      const {parts, recordedMs, plays} = await this.summary(key, n)
+      // Something short does play, so it must not count as nothing.
+      const durationMs = recordedMs || (plays ? 1000 : 0)
+      await this.updateTake(key, n, {parts, durationMs})
     }
   }
 }
@@ -402,7 +438,7 @@ export async function unfinishedStories(outbox, account, locks) {
     if (release) {
       await outbox.closeTakes(row.key)
       const summary = await outbox.summary(row.key)
-      if (summary.recordedMs) free.push({...row, ...summary})
+      if (summary.parts) free.push({...row, ...summary})
       else if (!row.remoteId) await outbox.updateStory(row.key, () => null)
       release()
     }

@@ -17,6 +17,7 @@ import {
 } from '../../src/recordings/recorder.js'
 import {actionFor, Uploader} from '../../src/recordings/uploader.js'
 import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
+import {box, file, fragment} from './mp4Boxes.js'
 
 class Track {
   constructor(kind, settings = {}) {
@@ -69,7 +70,7 @@ class Recorder {
   stop() {
     this.state = 'inactive'
     queueMicrotask(() => {
-      this.give('last')
+      this.give(this.lastPart ?? 'last')
       this.onstop()
     })
   }
@@ -342,8 +343,10 @@ describe('after a closed tab', () => {
     const first = recorderFor()
     await first.start()
     later(4000)
-    recorders[0].give('one')
-    await vi.waitFor(() => expect(texts(first.key)).toHaveLength(1))
+    recorders[0].give(file(box('ftyp'), box('moov'), fragment()))
+    later(4000)
+    recorders[0].give(fragment())
+    await vi.waitFor(() => expect(texts(first.key)).toHaveLength(2))
     // The tab is gone: nothing stops the recorder.
     const [found] = await unfinishedStories(outbox, 'rosa', null)
     expect(found).toMatchObject({key: first.key, recordedMs: 4000})
@@ -354,7 +357,7 @@ describe('after a closed tab', () => {
     await second.stop()
     const takes = await outbox.takes(first.key)
     expect(takes.map(take => [take.n, take.ended, take.parts])).toEqual([
-      [0, true, 1],
+      [0, true, 2],
       [1, true, 1],
     ])
   })
@@ -891,5 +894,74 @@ describe('a device without room', () => {
       'last',
     ])
     await vi.waitFor(() => expect(leave()).toBe(false))
+  })
+})
+
+describe('what is said to be saved of an MP4', () => {
+  // Sends some of the parts, and tells what the outbox then counts
+  const record = async (...given) => {
+    const recorder = recorderFor()
+    await recorder.start()
+    for (const bytes of given) {
+      later(4000)
+      recorders.at(-1).give(bytes)
+    }
+    await vi.waitFor(() =>
+      expect(parts(recorder.key)).toHaveLength(given.length)
+    )
+    return recorder
+  }
+  const send = async (key, count) => {
+    for (let left = count; left; left -= 1)
+      await outbox.markSent(await outbox.nextPart(key, 0))
+  }
+  const start = () => [box('ftyp'), box('moov')]
+
+  it('counts a fragment only once all of it is there', async () => {
+    const long = fragment(5000)
+    const [head, tail] = [long.slice(0, 3000), long.slice(3000)]
+    const {key} = await record(file(...start(), head), file(tail, head), tail)
+    await send(key, 1)
+    // The phone said "saved" here, and nothing would have played.
+    expect(await outbox.summary(key)).toMatchObject({savedMs: 0, waiting: 2})
+    await send(key, 1)
+    expect((await outbox.summary(key)).savedMs).toBe(4000)
+    await send(key, 1)
+    expect((await outbox.summary(key)).savedMs).toBe(8000)
+    expect((await outbox.summary(key)).recordedMs).toBe(12000)
+  })
+
+  it('counts everything once the recording has come to its end', async () => {
+    const recorder = await record(file(...start(), fragment()))
+    const {key} = recorder
+    recorders.at(-1).lastPart = fragment()
+    await recorder.stop()
+    await send(key, 1)
+    expect((await outbox.summary(key)).savedMs).toBe(0)
+    await send(key, 1)
+    const sums = await outbox.summary(key)
+    expect(sums.savedMs).toBe(sums.recordedMs)
+  })
+
+  it('claims no seconds when it cannot read the boxes', async () => {
+    const {key} = await record('no boxes at all', 'more of it')
+    await send(key, 2)
+    expect(await outbox.summary(key)).toMatchObject({
+      savedMs: 0,
+      isUnsure: true,
+      waiting: 0,
+    })
+  })
+
+  it('tells after a lost tab only of what plays', async () => {
+    const [head] = [fragment(5000).slice(0, 3000)]
+    const {key} = await record(file(...start(), fragment()), fragment(), head)
+    const [found] = await unfinishedStories(outbox, 'rosa', null)
+    expect(found).toMatchObject({key, recordedMs: 4000, parts: 3})
+    expect((await outbox.takes(key))[0]).toMatchObject({
+      cut: true,
+      durationMs: 4000,
+      parts: 3,
+    })
   })
 })

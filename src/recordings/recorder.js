@@ -1,6 +1,7 @@
 // Records a story as a list of takes. A take ends when the camera, the
 // microphone or the kind of recording changes, or when something interrupts it.
 // Everything goes to the outbox, so recording and Stop need no network.
+import {FragmentWalker} from './mp4.js'
 import {holdStory, sharedOutbox} from './outbox.js'
 
 export const READY = 'ready'
@@ -389,6 +390,9 @@ export class StoryRecorder extends EventTarget {
       ms: 0,
       cutAt: this._now(),
       mime: wanted,
+      walker: /mp4/.test(recorder.mimeType || wanted)
+        ? new FragmentWalker()
+        : null,
     }
     this._takes += 1
     this._take = take
@@ -438,14 +442,16 @@ export class StoryRecorder extends EventTarget {
       const {seq} = take
       take.seq += 1
       this._write(async () => {
+        const data = await slice.arrayBuffer().catch(() => slice)
         const kept = await this._outbox.addPart({
           story: this.key,
           take: take.n,
           seq,
           // The bytes are safer in the store than a reference to them, but a
           // reference is better than nothing.
-          data: await slice.arrayBuffer().catch(() => slice),
+          data,
           ms: ms / pieces,
+          ...(take.walker ? {whole: take.walker.add(data)} : {}),
         })
         if (!kept) this.full = true
       })
@@ -479,7 +485,11 @@ export class StoryRecorder extends EventTarget {
     }
     take.stopping = true
     await new Promise(resolve => {
-      const timer = setTimeout(resolve, STOP_PATIENCE)
+      const timer = setTimeout(() => {
+        // Its last part never came.
+        take.isCut = true
+        resolve()
+      }, STOP_PATIENCE)
       const done = () => {
         clearTimeout(timer)
         resolve()
@@ -499,6 +509,7 @@ export class StoryRecorder extends EventTarget {
     this._write(() =>
       this._outbox.updateTake(this.key, take.n, {
         ended: true,
+        cut: Boolean(take.isCut),
         parts: take.seq,
         durationMs: take.ms,
       })

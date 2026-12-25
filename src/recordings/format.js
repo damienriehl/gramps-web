@@ -141,7 +141,10 @@ export const fullWords = ({userAgent = ''} = globalThis.navigator ?? {}) =>
 
 // "The first 4 minutes are saved." Only what the service has confirmed counts
 // as saved. The rest is still on this device.
-export function savedWords({savedMs = 0, recordedMs = 0}, translate) {
+export function savedWords(
+  {savedMs = 0, recordedMs = 0, isUnsure = false, waiting = 1},
+  translate
+) {
   const saved = Math.floor(savedMs / 1000)
   const minutes = Math.floor(saved / 60)
   const parts = []
@@ -150,7 +153,8 @@ export function savedWords({savedMs = 0, recordedMs = 0}, translate) {
     const length = spokenLength(savedMs, translate)
     parts.push(translate('The first %s are saved.', length))
   }
-  if (recordedMs - savedMs > 1) {
+  // A part that has arrived but does not play yet needs no words.
+  if (recordedMs - savedMs > 1 && waiting && !(isUnsure && parts.length)) {
     parts.push(
       translate(
         parts.length

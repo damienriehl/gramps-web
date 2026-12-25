@@ -695,7 +695,9 @@ export class GrampsjsViewRecord extends GrampsjsView {
       row => html`<div class="note waiting unfinished">
         <p>
           <strong
-            >${row.spark?.title
+            >${!row.recordedMs
+              ? _('Your last story stopped right at its start.')
+              : row.spark?.title
               ? _('Your story about %s stopped partway.', row.spark.title)
               : _('Your last story stopped partway.')}</strong
           >
@@ -856,6 +858,9 @@ export class GrampsjsViewRecord extends GrampsjsView {
         : html`<p id="saved">
               ${savedMs >= 1000
                 ? _('Saved so far: %s', spokenLength(savedMs, _))
+                : ''}
+              ${savedMs < 1000 && recordedMs && !this._waiting
+                ? _('Saving…')
                 : nothing}
               ${this._waiting && recordedMs > savedMs
                 ? html`<br />${this._told || !this._keeps()
