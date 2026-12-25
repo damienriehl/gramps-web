@@ -299,11 +299,15 @@ const byHandle = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
 /*
 The pictures and stories of the reader's own family and of the wider tree.
-`me` is the reader's person handle, or null. Pictures and story faces show
-only people with a death on record (death_ref_index of 0 or more). Descendants
-of the reader and their spouses never appear, because a parent should not meet
-a picture of a child who died. A picture with no such person is left out, in
-the wider tree too. Nothing about the reader appears.
+`me` is the reader's person handle, or null. A picture is named by, and a story
+face shows, only a person with a death on record (death_ref_index of 0 or more)
+who is not the reader and not below the reader. Below means descendants and
+stepchildren of the reader and of the reader's spouses, and their spouses. A
+picture linked to a descendant who died is dropped entirely, and so is a story
+that names one, in the own family and the wider tree alike, so a parent never
+meets a child who died, even in a group photograph. A living descendant in a
+group does not drop it. A picture with no allowed person is left out. Nothing
+about the reader appears.
 */
 export function deriveHome({people, families, stories, media, me, tags}) {
   const empty = () => ({
@@ -333,6 +337,20 @@ export function deriveHome({people, families, stories, media, me, tags}) {
   const below = reader
     ? descendantsOf(graph, people ?? [], families ?? [], reader)
     : new Set()
+  // a descendant who died: no picture or story that includes them appears
+  const lost = new Set(
+    [...below].filter(
+      h =>
+        Number.isInteger(graph.person.get(h)?.death_ref_index) &&
+        graph.person.get(h).death_ref_index >= 0
+    )
+  )
+  links.forEach((handles, m) => {
+    if (handles.some(h => lost.has(h))) {
+      links.delete(m)
+      tagged.delete(m)
+    }
+  })
   // only a person with a death on record gives a picture or a face
   const shows = h =>
     h !== reader &&
@@ -442,13 +460,11 @@ export function deriveHome({people, families, stories, media, me, tags}) {
   ;(stories ?? []).forEach(event => {
     if (!event?.handle || !hasTag(event, homeTag)) return
     if (!storyText(event) || isPainful(event)) return
-    const handles = [
-      ...new Set(
-        (event.profile?.participants?.people ?? [])
-          .map(p => p?.person?.handle ?? p?.handle)
-          .filter(h => graph.person.has(h))
-      ),
-    ]
+    const named = (event.profile?.participants?.people ?? []).map(
+      p => p?.person?.handle ?? p?.handle
+    )
+    if (named.some(h => lost.has(h))) return
+    const handles = [...new Set(named.filter(h => graph.person.has(h)))]
     if (handles.length === 0) return
     const faces = {}
     handles.forEach(h => {

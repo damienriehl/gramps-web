@@ -203,7 +203,8 @@ const member = (permissions, sub = 'rowan') =>
 const token = member(['ViewPrivate'])
 const guestToken = member([], 'guest')
 const scenarios = {
-  linked: {},
+  // the details are held back until the reserved space has been measured
+  linked: {hold: true},
   'no-lead': {leadTag: false},
   unlinked: {linked: null},
   wider: {linked: 'lone'},
@@ -269,7 +270,10 @@ function answer(url, scenario, log, state) {
     }
   }
   if (pathname === '/api/users/-/') {
-    if (scenario.userFails) return {status: 500, json: {}}
+    if (scenario.userFails) {
+      state.userFailed = true
+      return {status: 500, json: {}}
+    }
     return {
       json: {
         name: 'rowan',
@@ -309,7 +313,8 @@ function answer(url, scenario, log, state) {
   return {json: []}
 }
 
-const WAIT = 5000
+const WAIT = 20000
+const JOBS = Math.max(1, Number(process.env.JOBS) || 4)
 
 // Playwright's CSS selectors reach into open shadow roots
 const inHome = (page, selector) =>
@@ -343,7 +348,9 @@ async function run(browser, scenario, viewport, wanted) {
     async route => {
       const asked = new URL(route.request().url())
       if (scenario.slowLink && asked.pathname === '/api/users/-/') {
+        state.linkAsked = Date.now()
         await sleep(scenario.slowLink)
+        state.linkAnswered = true
       }
       if (
         scenario.hold &&
@@ -373,12 +380,6 @@ async function run(browser, scenario, viewport, wanted) {
   return {page, context, log, problems, state}
 }
 
-// Where the last panel of the dashboard starts, from the top of the page
-const below = page =>
-  page
-    .locator('grampsjs-view-dashboard .dashboard > :last-child')
-    .evaluate(el => el.getBoundingClientRect().top + window.scrollY)
-
 // Every picture of Home has loaded and its frame has followed it
 const picturesLoaded = page =>
   page.waitForFunction(
@@ -405,38 +406,132 @@ const picturesLoaded = page =>
     {timeout: WAIT}
   )
 
+// While the details are held back, Home shows its reserved space. When the
+// details arrive, what is on the screen stays where it is: the heading, the
+// lead's frame, and the end of the lead's texts. Nothing here depends on speed.
+const TOLERANCE = 4
+const measure = page =>
+  page.locator('grampsjs-personal-home').evaluate(host => {
+    const top = el => el.getBoundingClientRect().top + window.scrollY
+    const root = host.shadowRoot
+    const box = el => {
+      const r = el.getBoundingClientRect()
+      return {
+        top: r.top + window.scrollY,
+        bottom: r.bottom + window.scrollY,
+        width: r.width,
+        height: r.height,
+      }
+    }
+    const reserve = root.querySelector('.reserve')
+    const lead = root.querySelector('.lead')
+    // Home sits inside the member's greeting: the next element is the panel
+    // after it
+    const next =
+      host.nextElementSibling ??
+      host.closest('grampsjs-member-home')?.nextElementSibling
+    const ends = lead
+      ? [...lead.querySelectorAll('.relation, .name, .years')].map(
+          el => box(el).bottom
+        )
+      : []
+    return {
+      heading: top(
+        root.querySelector('.reserve .bar') ?? root.querySelector('h2')
+      ),
+      frame: box(
+        root.querySelector('.reserve .frame') ??
+          root.querySelector('.lead .frame')
+      ),
+      end: reserve ? box(reserve).bottom : null,
+      textsEnd: ends.length ? Math.max(...ends) : null,
+      next: next ? top(next) : null,
+      innerHeight: window.innerHeight,
+    }
+  })
+
+async function keepsPlace(page, state, label, viewport) {
+  await inHome(page, '.reserve .frame').waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  const reserved = await measure(page)
+  state.release()
+  await inHome(page, '.lead').waitFor()
+  await inHome(page, '#pictures-title').waitFor()
+  await picturesLoaded(page)
+  await page.evaluate(() => document.fonts.ready)
+  const shown = await measure(page)
+  const near = (a, b, what) =>
+    assert(
+      Math.abs(a - b) <= TOLERANCE,
+      `${label}: ${what} moved from ${a} to ${b}`
+    )
+  near(reserved.heading, shown.heading, 'the heading')
+  near(reserved.frame.top, shown.frame.top, 'the top of the lead picture')
+  near(reserved.frame.width, shown.frame.width, 'the width of the lead picture')
+  near(
+    reserved.frame.height,
+    shown.frame.height,
+    'the height of the lead picture'
+  )
+  assert(
+    shown.textsEnd <= reserved.end + TOLERANCE,
+    `${label}: the lead's texts end at ${shown.textsEnd}, below the reserve's end at ${reserved.end}`
+  )
+  const share = reserved.next / viewport.height
+  if (label === 'phone') {
+    assert(
+      share >= 0.85,
+      `${label}: the next element starts at ${Math.round(
+        share * 100
+      )}% of the screen while held`
+    )
+  }
+  return `${label}: heading ${reserved.heading}->${shown.heading}, frame top ${
+    reserved.frame.top
+  }->${shown.frame.top}, ${reserved.frame.width}x${reserved.frame.height}->${
+    shown.frame.width
+  }x${shown.frame.height}, texts end ${shown.textsEnd} (reserve ends ${
+    reserved.end
+  }), next element at ${reserved.next} = ${Math.round(share * 100)}% of ${
+    viewport.height
+  }`
+}
+
 const check = async (name, label, viewport) => {
   const scenario = scenarios[name]
-  const {page, context, problems} = await run(
+  const {page, context, problems, log, state} = await run(
     browser,
     scenario,
     viewport,
     'grampsjs-member-home'
   )
+  let moved = ''
   try {
-    const before = await below(page)
     if (name === 'failure' || name === 'user-fails') {
+      // wait for the failing answer itself, then for the page to go quiet
+      const failed =
+        name === 'failure'
+          ? () => log.some(u => u.startsWith('/api/people/'))
+          : () => state.userFailed
+      for (let i = 0; i < WAIT / 50 && !failed(); i += 1) await sleep(50)
+      assert(failed(), `${name}: the failing request was made`)
       await page.waitForLoadState('networkidle', {timeout: WAIT})
       assert.equal(
         await inHome(page, 'section').count(),
         0,
         `${name}: a failed request shows nothing`
       )
+    } else if (name === 'linked') {
+      moved = await keepsPlace(page, state, label, viewport)
     } else {
       await inHome(page, 'section').first().waitFor()
       await picturesLoaded(page)
     }
-    const after = await below(page)
     const scroll = await page.evaluate(
       () => document.documentElement.scrollWidth - innerWidth
     )
     assert(scroll <= 0, `${name} ${label}: horizontal scroll of ${scroll}px`)
     if (name === 'linked') {
-      // the space was kept while loading, so the content below does not move
-      assert(
-        Math.abs(after - before) < 24,
-        `${label}: content below moved ${after - before}px`
-      )
       await inHome(page, '.lead').waitFor()
       assert(
         (await inHome(page, '.small').count()) >= 5,
@@ -459,6 +554,7 @@ const check = async (name, label, viewport) => {
       fullPage: true,
     })
     assert.deepEqual(problems, [], `${name} ${label}: page errors`)
+    return moved
   } finally {
     await context.close()
   }
@@ -469,7 +565,7 @@ const check = async (name, label, viewport) => {
 const reload = async () => {
   const {page, context} = await run(
     browser,
-    scenarios.linked,
+    {},
     {width: 390, height: 844},
     'grampsjs-member-home'
   )
@@ -538,7 +634,7 @@ const topOfLast = page =>
 
 // The link answers after 9 s: nothing appears and nothing moves
 const slowLink = async () => {
-  const {page, context, problems} = await run(
+  const {page, context, problems, state} = await run(
     browser,
     {slowLink: 9000},
     phone,
@@ -550,9 +646,14 @@ const slowLink = async () => {
       page
         .locator('grampsjs-personal-home')
         .evaluateAll(list => list.map(el => el.getBoundingClientRect().height))
-    await sleep(8600)
+    // measured 8 s after the link was asked, 1 s before it answers
+    while (!state.linkAsked) await sleep(20)
+    await sleep(Math.max(0, state.linkAsked + 8000 - Date.now()))
+    assert(!state.linkAnswered, 'slow link: the link answered too early')
     const settled = await taken()
-    await sleep(2400)
+    while (!state.linkAnswered) await sleep(50)
+    await page.waitForLoadState('networkidle', {timeout: WAIT})
+    await sleep(1500)
     const end = await taken()
     assert.equal(await inHome(page, 'section, .reserve').count(), 0)
     assert.deepEqual(end, settled, 'slow link: Home changed its height')
@@ -567,6 +668,26 @@ const slowLink = async () => {
   }
 }
 
+// The page rests when its scroll position and the last panel stay put for
+// 300 ms, counted on the page's own clock
+const restsStill = page =>
+  page.waitForFunction(() => {
+    const find = (root, selector) =>
+      root.querySelector(selector) ??
+      [...root.querySelectorAll('*')]
+        .map(el => el.shadowRoot && find(el.shadowRoot, selector))
+        .find(Boolean) ??
+      null
+    const last = find(document, '.dashboard > :last-child')
+    const now = [window.scrollY, last?.getBoundingClientRect().top].join()
+    const state = (window.__still ??= {at: performance.now(), now})
+    if (state.now !== now) {
+      state.now = now
+      state.at = performance.now()
+    }
+    return performance.now() - state.at >= 300
+  })
+
 // A reader who scrolls 300 px while the details are held back
 const busyReader = async () => {
   const {page, context, state, problems} = await run(
@@ -580,19 +701,12 @@ const busyReader = async () => {
     await page.mouse.move(200, 400)
     await page.mouse.wheel(0, 300)
     await page.waitForFunction(() => window.scrollY >= 250)
-    // wait until the (smooth) scroll has come to rest
-    await page.waitForFunction(
-      () =>
-        new Promise(resolve => {
-          const y = window.scrollY
-          setTimeout(() => resolve(window.scrollY === y), 300)
-        })
-    )
+    await restsStill(page)
     const before = await topOfLast(page)
     state.release()
     await inHome(page, '.held .lead').waitFor()
     await picturesLoaded(page)
-    await sleep(500)
+    await restsStill(page)
     const after = await topOfLast(page)
     assert(
       Math.abs(after - before) <= 2,
@@ -623,7 +737,23 @@ const brokenLead = async () => {
   )
   try {
     await inHome(page, '.lead').waitFor()
-    await sleep(3000)
+    // the lead whose picture failed gives way to the next one
+    await page.waitForFunction(
+      () => {
+        const find = (root, selector) =>
+          root.querySelector(selector) ??
+          [...root.querySelectorAll('*')]
+            .map(el => el.shadowRoot && find(el.shadowRoot, selector))
+            .find(Boolean) ??
+          null
+        const img = find(document, 'grampsjs-personal-home')
+          ?.shadowRoot?.querySelector('.lead grampsjs-img')
+          ?.shadowRoot?.querySelector('img')
+        return img?.complete && img.naturalWidth > 0
+      },
+      null,
+      {timeout: WAIT}
+    )
     await picturesLoaded(page)
     assert(state.bad, 'the first lead answered 404')
     const shown = await inHome(page, '.lead grampsjs-img').getAttribute(
@@ -649,18 +779,27 @@ try {
     ['wide', {width: 1280, height: 900}],
   ]) {
     for (const name of Object.keys(scenarios)) {
-      jobs.push(check(name, label, viewport))
+      jobs.push(() => check(name, label, viewport))
     }
   }
-  const results = await Promise.allSettled([
-    ...jobs,
-    reload(),
-    guest(),
-    slowLink(),
-    busyReader(),
-    brokenLead(),
-  ])
-  results.slice(-3).forEach(r => console.log(r.value ?? r.reason?.message))
+  const all = [...jobs, reload, guest, slowLink, busyReader, brokenLead]
+  // at most JOBS scenarios at once, so that a loaded box stays fair to all
+  const results = new Array(all.length)
+  let next = 0
+  const worker = async () => {
+    while (next < all.length) {
+      const i = next
+      next += 1
+      results[i] = await all[i]().then(
+        value => ({status: 'fulfilled', value}),
+        reason => ({status: 'rejected', reason})
+      )
+    }
+  }
+  await Promise.all(Array.from({length: JOBS}, worker))
+  results
+    .filter(r => r.status === 'fulfilled' && r.value)
+    .forEach(r => console.log(r.value))
   const failed = results.filter(r => r.status === 'rejected')
   failed.forEach(r => console.error(r.reason?.stack ?? r.reason))
   assert.equal(failed.length, 0, `${failed.length} checks failed`)

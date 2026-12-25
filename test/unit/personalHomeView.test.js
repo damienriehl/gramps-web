@@ -1093,6 +1093,28 @@ describe('a picture that fails', () => {
   })
 })
 
+describe('sign-out writes nothing more to the seen memory', () => {
+  it('drops a queued picture when local data is cleared', async () => {
+    const el = await mount()
+    el._countPicture('m1')
+    addSeen.mockClear()
+    window.dispatchEvent(new Event('local-data:cleared'))
+    await vi.advanceTimersByTimeAsync(1000)
+    const pictures = () => addSeen.mock.calls.flatMap(c => c[1].pictures ?? [])
+    expect(pictures()).toEqual([])
+  })
+
+  it('writes nothing when the element is removed right after', async () => {
+    const el = await mount()
+    el._countPicture('m1')
+    addSeen.mockClear()
+    window.dispatchEvent(new Event('local-data:cleared'))
+    el.remove()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(addSeen.mock.calls.flatMap(c => c[1].pictures ?? [])).toEqual([])
+  })
+})
+
 describe('leaving Home', () => {
   it('ends every listener and timer', async () => {
     const added = []

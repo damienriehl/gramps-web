@@ -491,7 +491,14 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     this._watchers = new Map()
     this._pending = null
     this._scrollBase = new WeakMap()
-    this._handleReset = () => this._restart()
+    this._handleReset = () => {
+      // nothing is written to the seen memory after sign-out
+      this._queue = []
+      clearTimeout(this._seenTimer)
+      this._seenTimer = null
+      this._seen = null
+      this._restart()
+    }
     this._handleChanged = () => {
       forget()
       this._restart()
