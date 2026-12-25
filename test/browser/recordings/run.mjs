@@ -458,6 +458,51 @@ const steps = {
     await context.close()
   },
 
+  // A disk so full that the browser cannot open its database
+  async 'the store does not open around Stop'() {
+    const {context, page} = await visit('relative', {
+      init: () => {
+        const {open} = IDBFactory.prototype
+        const {transaction} = IDBDatabase.prototype
+        IDBFactory.prototype.open = function openStore(...asked) {
+          if (!window.noStore) return open.apply(this, asked)
+          const request = {error: new DOMException('Full disk', 'UnknownError')}
+          setTimeout(() => request.onerror?.())
+          return request
+        }
+        IDBDatabase.prototype.transaction = function begin(...asked) {
+          if (!window.noStore) return transaction.apply(this, asked)
+          throw new DOMException('Closed', 'InvalidStateError')
+        }
+      },
+    })
+    const setStore = isGone =>
+      page.evaluate(value => {
+        window.noStore = value
+      }, isGone)
+    await start(page)
+    const story = newest()
+    await recordFor(page, 4)
+    await setStore(true)
+    await recordFor(page, 5)
+    const length = await ms(page)
+    await stop(page)
+    await page.locator('#full-device').waitFor()
+    assert.equal(await page.getByText('No connection').count(), 0)
+    await shoot(page, 'store-closed')
+    await page.waitForTimeout(3000)
+    await setStore(false)
+    await until('the end', () => story.state === 'saved', 40000)
+    await act(page, 'Share')
+    await until('Share', () => story.visibility === 'shared')
+    const [take] = story.takes
+    assert.equal(stored(story), take.expected_parts)
+    assert(take.duration_ms >= length, `${take.duration_ms} of ${length} ms`)
+    assert.equal(await page.locator('#full-device').count(), 0)
+    assert.deepEqual(page.problems, [])
+    await context.close()
+  },
+
   // A phone that plays no WebM gets the file that the home computer makes.
   async 'play a story once it is converted'() {
     const {context, page} = await visit('relative', {

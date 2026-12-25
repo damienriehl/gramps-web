@@ -6,6 +6,8 @@ import {sharedOutbox, StoreError} from './outbox.js'
 
 const FIRST_WAIT = 1000
 const LONGEST_WAIT = 30000
+// For the device's own storage. The person is asked to keep the page open.
+const LONGEST_STORE_WAIT = 4000
 
 export const IDLE = 'idle'
 export const SENDING = 'sending'
@@ -164,7 +166,8 @@ export class Uploader extends EventTarget {
         if (error instanceof StoreError) this._setState(STUCK)
         else this._setState(WAITING, error.words)
         this._again = true
-        await this._pause(Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** tries))
+        const longest = this.state === STUCK ? LONGEST_STORE_WAIT : LONGEST_WAIT
+        await this._pause(Math.min(longest, FIRST_WAIT * 2 ** tries))
         tries += 1
       }
     }
@@ -436,11 +439,26 @@ export class Uploader extends EventTarget {
     if (patch || action) this._tell('chosen', {key, id: remoteId, action: name})
   }
 
+  // What a person decided waits until the store can be read again.
+  async _change(...what) {
+    for (;;) {
+      if (!this._isSignedIn) throw new SessionExpiredError()
+      try {
+        await this._outbox.updateStory(...what)
+        return
+      } catch (error) {
+        if (!(error instanceof StoreError)) throw error
+        this._setState(STUCK)
+        await this._wait(FIRST_WAIT)
+      }
+    }
+  }
+
   // Takes a story off this device at once. What the service has of it goes as
   // soon as there is a network.
   async discard(key) {
     this.refused.delete(key)
-    await this._outbox.updateStory(
+    await this._change(
       key,
       old =>
         old?.remoteId
@@ -461,24 +479,29 @@ export class Uploader extends EventTarget {
   // Writes the choice down first, so that it also counts without a network.
   // The id alone is enough for a story that has gone out.
   async choose({key, id}, {patch, action}) {
-    if (!this._isSignedIn) throw new SessionExpiredError()
     // Two people on one device can each choose for the same story.
     const rowKey = key || `${this.account}:${id}`
     this.refused.delete(rowKey)
-    await this._outbox.updateStory(rowKey, old => ({
-      ...(old ?? {
-        key: rowKey,
-        account: this.account,
-        remoteId: id,
-        createdAt: Date.now(),
-        finished: true,
-        synced: true,
-        patch: null,
-        action: null,
-      }),
-      ...(patch ? {patch: {...old?.patch, ...patch}} : {}),
-      ...(action ? {action} : {}),
-    }))
+    let isNowhere = false
+    await this._change(rowKey, old => {
+      isNowhere = !old && !id
+      if (isNowhere) return null
+      return {
+        ...(old ?? {
+          key: rowKey,
+          account: this.account,
+          remoteId: id,
+          createdAt: Date.now(),
+          finished: true,
+          synced: true,
+          patch: null,
+          action: null,
+        }),
+        ...(patch ? {patch: {...old?.patch, ...patch}} : {}),
+        ...(action ? {action} : {}),
+      }
+    })
+    if (isNowhere) throw new RecordingsError(404)
     this.wake()
   }
 }

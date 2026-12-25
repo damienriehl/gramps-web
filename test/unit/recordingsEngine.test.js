@@ -891,6 +891,158 @@ describe('a browser that refuses every write', () => {
   })
 })
 
+// Chrome cannot open its store on a phone that is really full.
+describe('a store that cannot be opened', () => {
+  const close = () => {
+    factory.db.closed = true
+  }
+  const recordPart = async (recorder, text) => {
+    later(4000)
+    recorders.at(-1).give(text)
+    await recorder._writes
+  }
+  const times = {
+    'before Stop': async recorder => {
+      await recordPart(recorder, 'one')
+      close()
+      await recordPart(recorder, 'two')
+      return recorder.stop()
+    },
+    'during Stop': async recorder => {
+      await recordPart(recorder, 'one')
+      await recordPart(recorder, 'two')
+      const stopped = recorder.stop()
+      close()
+      return stopped
+    },
+    'after Stop': async recorder => {
+      await recordPart(recorder, 'one')
+      await recordPart(recorder, 'two')
+      const key = await recorder.stop()
+      close()
+      return key
+    },
+  }
+
+  it.each(Object.entries(times))('loses nothing: %s', async (_name, record) => {
+    const service = fakeService()
+    let isOffline = true
+    service.fail = () => (isOffline ? new TypeError('offline') : null)
+    const {uploader, chosen} = uploaderFor(service)
+    const recorder = recorderFor()
+    await recorder.start()
+    const key = await record(recorder)
+    expect(recorder.state).toBe(STOPPED)
+    const patch = {storyteller: {person: 'p1'}}
+    await uploader.choose({key, id: ''}, {patch})
+    await uploader.choose({key, id: ''}, {action: 'share'})
+    isOffline = false
+    uploader.wake()
+    await vi.waitFor(() => expect(uploader.state).toBe('stuck'))
+    expect(service.calls).not.toContain('POST /stories/s1/finish')
+
+    factory.db.closed = false
+    await vi.waitFor(() => expect(chosen).toHaveBeenCalled())
+    expect(service.bucket.map(([, text]) => text)).toEqual([
+      'one',
+      'two',
+      'last',
+    ])
+    expect(service.ends).toEqual([{duration_ms: 8000, parts: 3}])
+    expect(service.patch).toEqual(patch)
+    expect(service.calls).toContain('POST /stories/s1/share')
+    expect(service.calls.filter(call => call === 'POST /stories')).toHaveLength(
+      1
+    )
+    await vi.waitFor(() => expect(factory.stores.stories.rows).toEqual([]))
+    expect(parts(key)).toEqual([])
+    expect(outbox.isLoose()).toBe(false)
+  })
+
+  it('keeps what it holds of a story that it cannot look up', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    await recordPart(recorder, 'one')
+    const other = new Outbox(factory)
+    await other.ready()
+    close()
+    await expect(other.story(recorder.key)).rejects.toThrow()
+    await other.addPart({
+      story: recorder.key,
+      take: 0,
+      seq: 1,
+      data: new TextEncoder().encode('two').buffer,
+      ms: 4000,
+    })
+    const change = vi.fn(old => old && {...old, finished: true})
+    await expect(other.updateStory(recorder.key, change)).rejects.toThrow()
+    await expect(
+      other.updateTake(recorder.key, 0, {ended: true})
+    ).rejects.toThrow()
+    factory.db.closed = false
+    expect(await other.summary(recorder.key)).toMatchObject({parts: 2})
+    await recorder.stop()
+  })
+
+  it('waits with a choice until it can look the story up', async () => {
+    const service = fakeService()
+    service.fail = () => new TypeError('offline')
+    const key = await recordStory()
+    // Another page of the site
+    outbox = new Outbox(factory)
+    const {uploader} = uploaderFor(service)
+    close()
+    const chosen = uploader.choose({key, id: ''}, {action: 'share'})
+    await vi.waitFor(() => expect(uploader.state).toBe('stuck'))
+    factory.db.closed = false
+    await chosen
+    expect(await outbox.story(key)).toMatchObject({
+      key,
+      finished: true,
+      synced: false,
+      action: 'share',
+    })
+    uploader._auth.claims = {}
+    uploader.wake()
+  })
+
+  it('makes no row for a story that is nowhere', async () => {
+    const {uploader} = uploaderFor(fakeService())
+    await expect(
+      uploader.choose({key: 'gone', id: ''}, {action: 'share'})
+    ).rejects.toMatchObject({status: 404})
+    expect(await outbox.stories('rosa')).toEqual([])
+  })
+
+  it.each(['story', 'stories', 'updateStory'])(
+    'brings back nothing that another tab has sent: %s',
+    async read => {
+      const recorder = recorderFor()
+      await recorder.start()
+      await recordPart(recorder, 'one')
+      close()
+      await recordPart(recorder, 'two')
+      const key = await recorder.stop()
+      expect(outbox.isLoose(key)).toBe(true)
+      factory.db.closed = false
+      await new Outbox(factory).updateStory(key, () => null)
+      const change = vi.fn(old => old ?? null)
+      const found = {
+        story: () => outbox.story(key),
+        stories: async () => (await outbox.stories('rosa'))[0],
+        updateStory: async () => {
+          await outbox.updateStory(key, change)
+          return change.mock.calls[0][0]
+        },
+      }
+      expect(await found[read]()).toBe(undefined)
+      expect(outbox.isLoose()).toBe(false)
+      expect(await outbox.takes(key)).toEqual([])
+      expect(factory.stores.stories.rows).toEqual([])
+    }
+  )
+})
+
 describe('a device without room', () => {
   const leave = () => {
     const event = new Event('beforeunload', {cancelable: true})

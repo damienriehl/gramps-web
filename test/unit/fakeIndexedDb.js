@@ -20,8 +20,9 @@ export const FakeKeyRange = {
 
 export function fakeIndexedDb() {
   const stores = {}
-  // full: no room for a recording. locked: not even for a word
-  const db = {full: false, locked: false, close() {}}
+  // full: no room for a recording. locked: not even for a word.
+  // closed: the browser cannot even open it
+  const db = {full: false, locked: false, closed: false, close() {}}
   const answer = work => {
     const request = {}
     queueMicrotask(() => {
@@ -92,6 +93,7 @@ export function fakeIndexedDb() {
     }
   }
   db.transaction = () => {
+    if (db.closed) throw new Error('InvalidStateError')
     const transaction = {objectStore: access}
     // Real transactions end only after their requests.
     const {port1, port2} = new MessageChannel()
@@ -108,6 +110,11 @@ export function fakeIndexedDb() {
     open() {
       const request = {result: db}
       queueMicrotask(() => {
+        if (db.closed) {
+          request.error = new Error('UnknownError')
+          request.onerror()
+          return
+        }
         if (!stores.stories) request.onupgradeneeded()
         request.onsuccess()
       })

@@ -94,6 +94,10 @@ export class Outbox extends EventTarget {
     // that is over is null here.
     this._stories = new Map()
     this._takes = new Map()
+    // What the store last held of them, for when it cannot be read. Only then:
+    // another tab may have changed or deleted them.
+    this._knownStories = new Map()
+    this._knownTakes = new Map()
   }
 
   ready() {
@@ -165,6 +169,35 @@ export class Outbox extends EventTarget {
     else globalThis.removeEventListener?.('beforeunload', askToStay)
   }
 
+  // Takes note of what the store holds, and answers what counts. A story that
+  // was there and is gone was sent or deleted, perhaps in another tab, so
+  // nothing of it stays in memory either.
+  _see(key, kept) {
+    if (kept) this._knownStories.set(key, kept)
+    else if (this._knownStories.has(key)) this._forget(key)
+    return this._stories.has(key) ? this._stories.get(key) ?? undefined : kept
+  }
+
+  // The same without the store. Throws `error` if this page never knew: a
+  // failed read is not a missing story.
+  _recall(key, error) {
+    if (this._stories.has(key)) return this._stories.get(key) ?? undefined
+    if (this._knownStories.has(key)) return this._knownStories.get(key)
+    throw error
+  }
+
+  _forget(key) {
+    this._stories.delete(key)
+    this._knownStories.delete(key)
+    this._forgetTakes(key)
+  }
+
+  _forgetTakes(key) {
+    for (const rows of [this._takes, this._knownTakes, this._overflow]) {
+      for (const [id, {story}] of rows) if (story === key) rows.delete(id)
+    }
+  }
+
   _changed(key) {
     this._guardLeaving()
     this.dispatchEvent(new CustomEvent('change', {detail: {key}}))
@@ -184,6 +217,7 @@ export class Outbox extends EventTarget {
       await this._run(['stories'], 'readwrite', stories =>
         result(stories.put(row))
       )
+      this._knownStories.set(row.key, row)
     } catch {
       this._stories.set(row.key, row)
     }
@@ -192,28 +226,37 @@ export class Outbox extends EventTarget {
   }
 
   async story(key) {
-    if (this._stories.has(key)) return this._stories.get(key) ?? undefined
-    return this._run(['stories'], 'readonly', stories =>
-      result(stories.get(key))
-    )
+    let kept
+    try {
+      kept = await this._run(['stories'], 'readonly', stories =>
+        result(stories.get(key))
+      )
+    } catch (error) {
+      return this._recall(key, error)
+    }
+    return this._see(key, kept)
   }
 
   async stories(account) {
     const rows = await this._run(['stories'], 'readonly', stories =>
       result(stories.getAll())
     )
-    const all = [
-      ...rows.filter(({key}) => !this._stories.has(key)),
-      ...[...this._stories.values()].filter(Boolean),
-    ]
-    return all
-      .filter(row => row.account === account)
+    const kept = new Map(rows.map(row => [row.key, row]))
+    const keys = new Set([
+      ...kept.keys(),
+      ...this._stories.keys(),
+      ...this._knownStories.keys(),
+    ])
+    return [...keys]
+      .map(key => this._see(key, kept.get(key)))
+      .filter(row => row?.account === account)
       .sort((a, b) => a.createdAt - b.createdAt)
   }
 
   // Reads and writes in one step. `change` gets the row and returns the new
   // one, or null to drop the story with all that belongs to it. `isEmptied`
-  // keeps the story and drops what was recorded.
+  // keeps the story and drops what was recorded. Throws if the store cannot be
+  // read and this page does not know the story: then nothing has changed.
   async updateStory(key, change, {isEmptied = false} = {}) {
     let row
     try {
@@ -222,10 +265,7 @@ export class Outbox extends EventTarget {
         'readwrite',
         async (stories, takes, parts) => {
           const kept = await result(stories.get(key))
-          const old = this._stories.has(key)
-            ? this._stories.get(key) ?? undefined
-            : kept
-          const next = change(old) ?? null
+          const next = change(this._see(key, kept)) ?? null
           if (next) await result(stories.put(next))
           else if (kept) stories.delete(key)
           if (isEmptied || (kept && !next)) {
@@ -236,23 +276,14 @@ export class Outbox extends EventTarget {
         }
       )
       this._stories.delete(key)
-    } catch {
+      if (row) this._knownStories.set(key, row)
+      else this._forget(key)
+    } catch (error) {
       // The browser refused the write. This page still knows.
-      const kept = await this.story(key).catch(() => undefined)
-      const old = this._stories.has(key)
-        ? this._stories.get(key) ?? undefined
-        : kept
-      row = change(old) ?? null
+      row = change(this._recall(key, error)) ?? null
       this._stories.set(key, row)
     }
-    if (!row || isEmptied) {
-      for (const [id, take] of this._takes) {
-        if (take.story === key) this._takes.delete(id)
-      }
-      for (const [id, part] of this._overflow) {
-        if (part.story === key) this._overflow.delete(id)
-      }
-    }
+    if (!row || isEmptied) this._forgetTakes(key)
     this._changed(key)
     return row
   }
@@ -261,6 +292,7 @@ export class Outbox extends EventTarget {
     const rows = await this._run(['takes'], 'readonly', takes =>
       result(takes.getAll(within(key)))
     )
+    for (const row of rows) this._knownTakes.set(takeKey(row), row)
     const here = [...this._takes.values()].filter(({story}) => story === key)
     return [
       ...rows.filter(row => !here.some(({n}) => n === row.n)),
@@ -279,6 +311,7 @@ export class Outbox extends EventTarget {
     }
     try {
       await this._run(['takes'], 'readwrite', takes => result(takes.put(row)))
+      this._knownTakes.set(takeKey(row), row)
     } catch {
       this._takes.set(takeKey(row), row)
     }
@@ -288,17 +321,19 @@ export class Outbox extends EventTarget {
   async updateTake(key, n, fields) {
     const id = takeKey({story: key, n})
     try {
-      await this._run(['takes'], 'readwrite', async takes => {
+      const row = await this._run(['takes'], 'readwrite', async takes => {
         const old = this._takes.get(id) ?? (await result(takes.get([key, n])))
-        if (old) await result(takes.put({...old, ...fields}))
+        const next = old && {...old, ...fields}
+        if (next) await result(takes.put(next))
+        return next
       })
       this._takes.delete(id)
-    } catch {
-      const kept = (await this.takes(key).catch(() => [])).find(
-        take => take.n === n
-      )
-      const old = this._takes.get(id) ?? kept
-      if (old) this._takes.set(id, {...old, ...fields})
+      if (row) this._knownTakes.set(id, row)
+      else this._knownTakes.delete(id)
+    } catch (error) {
+      const old = this._takes.get(id) ?? this._knownTakes.get(id)
+      if (!old) throw error
+      this._takes.set(id, {...old, ...fields})
     }
     this._changed(key)
   }

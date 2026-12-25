@@ -206,7 +206,9 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   async _count() {
     this.requestUpdate()
     if (this.storyId) return
-    this._sums = await this._outbox.summary(this.storyKey).catch(() => null)
+    this._sums = await this._outbox
+      .summary(this.storyKey)
+      .catch(() => this._sums)
   }
 
   async _load() {
@@ -399,10 +401,15 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   async _choose(action) {
     this._choice = action
     this._problem = ''
-    await this._uploader.choose(
-      {key: this.storyKey, id: this.storyId},
-      {action}
-    )
+    try {
+      await this._uploader.choose(
+        {key: this.storyKey, id: this.storyId},
+        {action}
+      )
+    } catch (error) {
+      this._choice = ''
+      this._problem = storyProblem(error, this._.bind(this))
+    }
   }
 
   _chosen({action}) {
