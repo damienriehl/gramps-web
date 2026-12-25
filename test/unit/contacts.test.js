@@ -172,20 +172,23 @@ it('copies one contact', async () => {
 })
 
 it.each([
-  [{status: 422}, 'Type an email address or a phone number.'],
+  [{status: 422}, 'Type an email address or a phone number.', false],
   [
     {status: 409, body: {error: 'contact_exists'}},
     'This person has this contact already.',
+    false,
   ],
   [
     {status: 409, body: {error: 'conflict'}},
     'This changed in the meantime. Refresh and look again.',
+    true,
   ],
-])('keeps what was typed after a refusal', async (answer, message) => {
+])('keeps what was typed after a refusal', async (answer, message, stale) => {
   const {press, save, root} = await open([[], answer])
   await press('.toggle')
   await press('#add')
   await save('nonsense')
   expect(root.querySelector('[role=alert]').textContent.trim()).toBe(message)
   expect(root.querySelector('input').value).toBe('nonsense')
+  expect(Boolean(root.querySelector('#refresh'))).toBe(stale)
 })

@@ -33,6 +33,7 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
       _editing: {state: true},
       _busy: {state: true},
       _error: {state: true},
+      _stale: {state: true},
       _said: {state: true},
     }
   }
@@ -152,8 +153,12 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
           margin-block-start: 12px;
         }
 
+        #contact-said {
+          margin-block-start: 12px;
+        }
+
         [role='alert'] {
-          margin-block-start: 8px;
+          margin-block-start: 12px;
           color: var(--md-sys-color-error);
         }
       `,
@@ -172,6 +177,8 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
     this._editing = null
     this._busy = false
     this._error = ''
+    // Whether loading the list again can help
+    this._stale = false
     this._said = ''
   }
 
@@ -208,6 +215,7 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
     } catch (error) {
       if (!current()) return false
       this._error = this._message(error)
+      this._stale = error.status !== 422 && error.code !== 'contact_exists'
       focusCompanionMessage(this, '#contact-error')
       return false
     } finally {
@@ -356,15 +364,17 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
         ? html`<p id="contact-error" role="alert" tabindex="-1">
               ${this._error}
             </p>
-            <md-text-button
-              id="refresh"
-              ?disabled=${this._busy}
-              @click=${() => {
-                this._editing = null
-                this._send()
-              }}
-              >${this._('Refresh')}</md-text-button
-            >`
+            ${this._stale
+              ? html`<md-text-button
+                  id="refresh"
+                  ?disabled=${this._busy}
+                  @click=${() => {
+                    this._editing = null
+                    this._send()
+                  }}
+                  >${this._('Refresh')}</md-text-button
+                >`
+              : nothing}`
         : nothing}
     </section>`
   }
