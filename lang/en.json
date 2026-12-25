@@ -1186,5 +1186,7 @@
   "Grandparent": "Grandparent",
   "Grandchild": "Grandchild",
   "Cousin": "Cousin",
-  "In-law": "In-law"
+  "In-law": "In-law",
+  "You joined after this was suggested, so somebody else needs to agree. You can still disagree or suggest a change.": "You joined after this was suggested, so somebody else needs to agree. You can still disagree or suggest a change.",
+  "Somebody else needs to agree.": "Somebody else needs to agree."
 }

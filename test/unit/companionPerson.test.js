@@ -353,6 +353,8 @@ test.each([
   ['unlinked', /told us who you are in the tree/],
   ['own_person', /another account of yours/],
   ['unconfirmed', /an admin has to confirm first/],
+  ['too_new', /You joined after this was suggested/],
+  ['a_reason_from_later', /^\s*Somebody else needs to agree\.\s*$/],
 ])('says why an Agree would not count (%s)', async (refusal, words) => {
   const refused = item({
     fact: 'birth',
