@@ -403,6 +403,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
   _forget() {
     this._recorder?.interrupt('left')
     this._account = null
+    this._opened = null
+    this._nextKey = null
     this._recorder = null
     this._uploader = null
     this._config = undefined
@@ -1083,9 +1085,15 @@ export class GrampsjsViewRecord extends GrampsjsView {
       if (!story && !(await this._askForStory())) return
     }
     const remoteId = this._opened
-    await recorder.start({video: !this._voiceOnly, story, remoteId})
+    await recorder.start({
+      video: !this._voiceOnly,
+      story,
+      remoteId,
+      key: this._nextKey,
+    })
     if (recorder.state === RECORDING) {
       this._opened = null
+      this._nextKey = null
       this._open = this._open.filter(({key}) => key !== recorder.key)
       this._count()
     }
@@ -1096,8 +1104,13 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (this._asking) return false
     if (this._opened) return true
     this._asking = true
+    this._nextKey ??= crypto.randomUUID()
     try {
-      this._opened = await openStory(this.appState.auth, this._spark)
+      this._opened = await openStory(
+        this.appState.auth,
+        this._spark,
+        this._nextKey
+      )
       return true
     } catch (error) {
       this._refusal = error.words

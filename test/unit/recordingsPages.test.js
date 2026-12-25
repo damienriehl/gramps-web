@@ -51,7 +51,8 @@ const reply = (data, status = 200) =>
 const state = (extra = {}) => ({
   auth: {
     claims: {sub: `reader-${account}`},
-    getValidAccessToken: async () => 'token',
+    getValidAccessToken: async () =>
+      `e30.${btoa(JSON.stringify({sub: `reader-${account}`}))}.x`,
   },
   i18n: {strings, lang: 'en'},
   permissions: {canEdit: false, canViewPrivate: true},
@@ -370,6 +371,36 @@ describe('the recorder’s page', () => {
     expect(words(finish)).toContain(
       "Your choice is on this device, and it counts when you're online and signed in here."
     )
+  })
+
+  it('asks again under the same key after a lost answer', async () => {
+    let asked = 0
+    answers['/stories'] = () => {
+      asked += 1
+      return asked === 1
+        ? Promise.reject(new TypeError('offline'))
+        : reply({id: 's7'}, 201)
+    }
+    const page = await open()
+    page._voiceOnly = true
+    asked = 0
+    await press(page, '.record')
+    page._recorder._addData(page._recorder._take, new Blob(['one']))
+    const posts = () =>
+      sent.filter(({path, method}) => path === '/stories' && method === 'POST')
+    await vi.waitFor(() => expect(posts()).toHaveLength(2))
+    const [first, second] = posts().map(
+      ({headers}) => headers['Idempotency-Key']
+    )
+    expect(first).toBe(page._recorder.key)
+    expect(second).toBe(first)
+    await vi.waitFor(() =>
+      expect(sent.some(({path}) => /takes$/.test(path))).toBe(true)
+    )
+    const take = sent.find(({path}) => /takes$/.test(path))
+    // The service allows no other characters.
+    expect(take.headers['Idempotency-Key']).toMatch(/^[A-Za-z0-9._~-]{1,128}$/)
+    expect(take.headers['Idempotency-Key']).toBe(`${first}.0`)
   })
 
   it('warns before the longest story and then saves it', async () => {

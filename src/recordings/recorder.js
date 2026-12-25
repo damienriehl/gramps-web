@@ -200,7 +200,7 @@ export class StoryRecorder extends EventTarget {
 
   // Starts a new story, or goes on with `story` from the outbox.
   // Has to come right after a tap, or a phone does not ask for the camera.
-  start({video = true, story = null, remoteId = null} = {}) {
+  start({video = true, story = null, remoteId = null, key = null} = {}) {
     return this._next(async () => {
       if (![READY, INTERRUPTED].includes(this.state)) return
       const before = this.state
@@ -210,7 +210,7 @@ export class StoryRecorder extends EventTarget {
         await this._openDevices(video)
         this._report(step, 'ok')
         step = 'start'
-        if (!this.key) await this._openStory(story, remoteId)
+        if (!this.key) await this._openStory(story, remoteId, key)
         this._beginTake()
       } catch (error) {
         this._release()
@@ -226,8 +226,8 @@ export class StoryRecorder extends EventTarget {
     })
   }
 
-  async _openStory(story, remoteId) {
-    const key = story?.key ?? crypto.randomUUID()
+  async _openStory(story, remoteId, wanted) {
+    const key = story?.key ?? wanted ?? crypto.randomUUID()
     const release = await holdStory(key, this._locks)
     if (!release) throw Object.assign(new Error(), {problem: 'elsewhere'})
     this._releaseStory = release
