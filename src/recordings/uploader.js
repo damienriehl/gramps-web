@@ -1,0 +1,306 @@
+// Sends the outbox to the service, one part after the other, and tries again
+// until everything is there. It knows nothing of the camera or of the page.
+import {SessionExpiredError} from '../api.js'
+import {putPart, recordingsRequest, RecordingsError, storyPath} from './api.js'
+import {sharedOutbox} from './outbox.js'
+
+const FIRST_WAIT = 1000
+const LONGEST_WAIT = 30000
+
+export const IDLE = 'idle'
+export const SENDING = 'sending'
+export const WAITING = 'waiting'
+
+// The service will say the same thing again, however often it is asked.
+const isFinal = error =>
+  error instanceof RecordingsError &&
+  !error.bucket &&
+  error.status >= 400 &&
+  error.status < 500 &&
+  ![401, 408, 425, 429].includes(error.status)
+
+// The action that a choice stands for. A visitor's Share only ever sends the
+// story to the family's admins.
+export function actionFor(choice, can = []) {
+  if (can.includes(choice)) return choice
+  return choice === 'share' && can.includes('send') ? 'send' : null
+}
+
+export class Uploader extends EventTarget {
+  constructor(
+    auth,
+    {
+      outbox = sharedOutbox(),
+      put = putPart,
+      request = recordingsRequest,
+      wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
+    } = {}
+  ) {
+    super()
+    this._auth = auth
+    this._outbox = outbox
+    this._put = put
+    this._request = (path, options) => request(auth, path, options)
+    this._wait = wait
+    this.state = IDLE
+    // Stories that the service refused, with the status it gave
+    this.refused = new Map()
+    this._again = false
+    outbox.addEventListener('change', () => {
+      this._again = true
+      this._start()
+    })
+    globalThis.addEventListener?.('online', () => this.wake())
+  }
+
+  get account() {
+    return this._auth?.claims?.sub
+  }
+
+  // Tries at once instead of waiting for the next turn
+  wake() {
+    this._again = true
+    this._skip?.()
+    this._start()
+  }
+
+  retryRefused() {
+    this.refused.clear()
+    this.wake()
+  }
+
+  _tell(name, detail) {
+    this.dispatchEvent(new CustomEvent(name, {detail}))
+  }
+
+  _setState(state) {
+    if (this.state === state) return
+    this.state = state
+    this._tell('state', {state})
+  }
+
+  _start() {
+    if (this._running) return
+    this._running = this._drain().finally(() => {
+      this._running = null
+      if (this._again) this._start()
+    })
+  }
+
+  async _drain() {
+    let tries = 0
+    while (this._again) {
+      this._again = false
+      try {
+        await this._sendAll()
+        tries = 0
+      } catch (error) {
+        if (error instanceof SessionExpiredError || !this.account) {
+          this._again = false
+          break
+        }
+        this._setState(WAITING)
+        this._again = true
+        await this._pause(Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** tries))
+        tries += 1
+      }
+    }
+    this._setState(IDLE)
+  }
+
+  async _pause(ms) {
+    await Promise.race([
+      this._wait(ms * (0.75 + Math.random() / 2)),
+      new Promise(resolve => {
+        this._skip = resolve
+      }),
+    ])
+    this._skip = null
+  }
+
+  async _sendAll() {
+    for (const {key} of await this._outbox.stories(this.account)) {
+      if (!this.refused.has(key)) await this._guard(key)
+    }
+  }
+
+  // One refused story does not hold up the others.
+  async _guard(key) {
+    try {
+      await this._sendStory(key)
+    } catch (error) {
+      if (!isFinal(error)) throw error
+      this.refused.set(key, error.status)
+      this._tell('refused', {key, status: error.status, words: error.words})
+    }
+  }
+
+  async _sendStory(key) {
+    let row = await this._outbox.story(key)
+    if (!row) return
+    if (!row.synced) {
+      const takes = await this._outbox.takes(key)
+      // The camera may still be asking for leave.
+      if (!takes.length) return
+      if (!row.remoteId) row = await this._openStory(row)
+      for (const take of takes) await this._sendTake(row, take)
+      row = await this._outbox.story(key)
+      if (!row?.finished) return
+      // Something recorded meanwhile goes first.
+      if ((await this._outbox.takes(key)).some(take => !take.endSent)) {
+        this._again = true
+        return
+      }
+      await this._finish(row)
+    }
+    await this._sendChoices(key)
+  }
+
+  async _openStory(row) {
+    this._setState(SENDING)
+    const {id} = await this._request('/stories', {
+      method: 'POST',
+      body: {mode: row.mode, spark: row.spark},
+      idempotencyKey: row.key,
+    })
+    await this._outbox.updateStory(
+      row.key,
+      old => old && {...old, remoteId: id}
+    )
+    return {...row, remoteId: id}
+  }
+
+  async _sendTake(row, take) {
+    if (take.endSent) return
+    let {remoteId} = take
+    for (;;) {
+      const part = await this._outbox.nextPart(row.key, take.n)
+      if (!part) break
+      this._setState(SENDING)
+      remoteId ??= await this._openTake(row, take)
+      const path = this._takePath(row, remoteId, '/parts')
+      const target = await this._request(path, {
+        method: 'POST',
+        body: {seq: part.seq, bytes: part.bytes},
+      })
+      await this._put(target, part.data)
+      await this._request(`${path}/${part.seq}/done`, {
+        method: 'POST',
+        body: {},
+      })
+      await this._outbox.markSent(part)
+    }
+    // Read again: it may have ended while its parts were on their way.
+    const now = (await this._outbox.takes(row.key)).find(({n}) => n === take.n)
+    if (!now?.ended) return
+    if (await this._outbox.nextPart(row.key, take.n)) {
+      this._again = true
+      return
+    }
+    if (now.parts) {
+      await this._request(this._takePath(row, remoteId, '/end'), {
+        method: 'POST',
+        body: {duration_ms: Math.round(now.durationMs), parts: now.parts},
+      })
+    }
+    await this._outbox.updateTake(row.key, take.n, {endSent: true})
+  }
+
+  _takePath(row, take, rest) {
+    return storyPath(row.remoteId, `/takes/${encodeURIComponent(take)}${rest}`)
+  }
+
+  async _openTake(row, {n, mime, kind, camera}) {
+    const {take} = await this._request(storyPath(row.remoteId, '/takes'), {
+      method: 'POST',
+      body: {mime, kind, camera, question_index: null, question_text: null},
+      idempotencyKey: `${row.key}:${n}`,
+    })
+    const remoteId = take?.id ?? take
+    await this._outbox.updateTake(row.key, n, {remoteId})
+    return remoteId
+  }
+
+  async _load(id) {
+    const answer = await this._request(storyPath(id))
+    return answer.story ?? answer
+  }
+
+  async _finish({key, remoteId}) {
+    this._setState(SENDING)
+    try {
+      await this._request(storyPath(remoteId, '/finish'), {
+        method: 'POST',
+        body: {},
+      })
+    } catch (error) {
+      // The answer to an earlier try may have got lost on its way.
+      if (error.status !== 409) throw error
+      if ((await this._load(remoteId)).state !== 'saved') throw error
+    }
+    await this._outbox.updateStory(key, old => old && {...old, synced: true})
+    this._tell('saved', {key, id: remoteId})
+  }
+
+  // Who tells it, whom it is about, and Share, Keep private or Delete
+  async _sendChoices(key) {
+    const row = await this._outbox.story(key)
+    if (!row) return
+    const {patch, action, remoteId} = row
+    if (patch) {
+      await this._request(storyPath(remoteId), {method: 'PATCH', body: patch})
+    }
+    let name = null
+    if (action) {
+      name = actionFor(action, (await this._load(remoteId)).can)
+      if (!name) throw new RecordingsError(409)
+      await this._request(storyPath(remoteId, `/${name}`), {
+        method: 'POST',
+        body: {},
+      })
+    }
+    // A choice made while these were on their way stays for the next turn.
+    await this._outbox.updateStory(key, old => {
+      if (!old) return null
+      const samePatch = JSON.stringify(old.patch) === JSON.stringify(patch)
+      const sameAction = old.action === action
+      if (samePatch && sameAction) return null
+      return {
+        ...old,
+        patch: samePatch ? null : old.patch,
+        action: sameAction ? null : old.action,
+      }
+    })
+    if (patch || action) this._tell('chosen', {key, id: remoteId, action: name})
+  }
+
+  // Writes the choice down first, so that it also counts without a network.
+  // The id alone is enough for a story that has gone out.
+  async choose({key, id}, {patch, action}) {
+    const rowKey = key ?? id
+    this.refused.delete(rowKey)
+    await this._outbox.updateStory(rowKey, old => ({
+      ...(old ?? {
+        key: rowKey,
+        account: this.account,
+        remoteId: id,
+        createdAt: Date.now(),
+        finished: true,
+        synced: true,
+        patch: null,
+        action: null,
+      }),
+      ...(patch ? {patch: {...old?.patch, ...patch}} : {}),
+      ...(action ? {action} : {}),
+    }))
+    this.wake()
+  }
+}
+
+// One uploader per account and page. It keeps sending while the person reads on.
+const uploaders = new Map()
+export function sharedUploader(auth) {
+  const account = auth?.claims?.sub
+  if (!uploaders.has(account)) uploaders.set(account, new Uploader(auth))
+  return uploaders.get(account)
+}

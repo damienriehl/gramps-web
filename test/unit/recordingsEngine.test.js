@@ -1,0 +1,538 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {RecordingsError} from '../../src/recordings/api.js'
+import {
+  holdStory,
+  Outbox,
+  unfinishedStories,
+} from '../../src/recordings/outbox.js'
+import {
+  canRecord,
+  INTERRUPTED,
+  pickMime,
+  READY,
+  RECORDING,
+  STOPPED,
+  StoryRecorder,
+} from '../../src/recordings/recorder.js'
+import {actionFor, Uploader} from '../../src/recordings/uploader.js'
+import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
+
+class Track {
+  constructor(kind, settings = {}) {
+    Object.assign(this, {kind, readyState: 'live', muted: false})
+    this.getSettings = () => settings
+  }
+
+  stop() {
+    this.readyState = 'ended'
+  }
+}
+
+class Stream {
+  constructor(tracks) {
+    this.tracks = tracks
+  }
+
+  getAudioTracks() {
+    return this.tracks.filter(({kind}) => kind === 'audio')
+  }
+
+  getVideoTracks() {
+    return this.tracks.filter(({kind}) => kind === 'video')
+  }
+}
+
+let recorders
+class Recorder {
+  static isTypeSupported(type) {
+    return ['video/mp4', 'audio/mp4'].includes(type)
+  }
+
+  constructor(stream, options) {
+    Object.assign(this, {stream, state: 'inactive', mimeType: options.mimeType})
+    recorders.push(this)
+  }
+
+  start() {
+    this.state = 'recording'
+  }
+
+  give(text) {
+    this.ondataavailable({data: new Blob(text ? [text] : [])})
+  }
+
+  requestData() {
+    this.give('flushed')
+  }
+
+  stop() {
+    this.state = 'inactive'
+    queueMicrotask(() => {
+      this.give('last')
+      this.onstop()
+    })
+  }
+}
+
+const named = name => Object.assign(new Error(name), {name})
+const phone = {
+  getUserMedia: vi.fn(),
+  enumerateDevices: async () => [
+    {kind: 'videoinput', deviceId: 'front', label: 'Front'},
+    {kind: 'videoinput', deviceId: 'back', label: 'Back'},
+    {kind: 'audioinput', deviceId: 'default', label: 'Default'},
+    {kind: 'audioinput', deviceId: 'mic', label: 'Microphone'},
+  ],
+}
+
+let outbox
+let clock
+let factory
+const recorderFor = options =>
+  new StoryRecorder({
+    account: 'rosa',
+    outbox,
+    media: phone,
+    Recorder,
+    Stream,
+    wakeLock: null,
+    locks: null,
+    partMs: 4000,
+    now: () => clock,
+    ...options,
+  })
+const later = ms => {
+  clock += ms
+}
+const parts = key =>
+  factory.stores.parts.rows.filter(({row}) => row.story === key)
+const texts = key =>
+  parts(key).map(({row}) => [
+    row.take,
+    row.seq,
+    new TextDecoder().decode(new Uint8Array(row.data ?? [])),
+  ])
+
+beforeEach(() => {
+  vi.stubGlobal('IDBKeyRange', FakeKeyRange)
+  recorders = []
+  clock = 1000
+  factory = fakeIndexedDb()
+  outbox = new Outbox(factory)
+  phone.getUserMedia.mockReset()
+  phone.getUserMedia.mockImplementation(async ({audio, video}) => {
+    const facingMode = video?.facingMode?.ideal ?? 'user'
+    return new Stream([
+      ...(audio ? [new Track('audio', {deviceId: 'mic'})] : []),
+      ...(video ? [new Track('video', {facingMode})] : []),
+    ])
+  })
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('the format', () => {
+  it('prefers MP4 and falls back to WebM', () => {
+    const only = (...types) => ({
+      isTypeSupported: type => types.includes(type),
+    })
+    expect(pickMime('video', only('video/mp4', 'video/webm'))).toBe('video/mp4')
+    expect(pickMime('audio', only('audio/webm;codecs=opus'))).toBe(
+      'audio/webm;codecs=opus'
+    )
+    expect(pickMime('video', only())).toBe(null)
+  })
+
+  it.each([
+    ['everything is there', {}, true],
+    ['no MediaRecorder', {MediaRecorder: undefined}, false],
+    [
+      'no usable format',
+      {MediaRecorder: {isTypeSupported: () => false}},
+      false,
+    ],
+    ['no camera interface', {navigator: {}}, false],
+    ['an insecure page', {isSecureContext: false}, false],
+  ])('says whether it can record: %s', async (_name, scope, able) => {
+    const whole = {
+      isSecureContext: true,
+      navigator: {mediaDevices: phone},
+      MediaRecorder: Recorder,
+    }
+    expect(await canRecord({scope: {...whole, ...scope}, outbox})).toBe(able)
+  })
+
+  it('cannot record without storage on the device', async () => {
+    const broken = new Outbox({
+      open() {
+        throw new Error('SecurityError')
+      },
+    })
+    const scope = {navigator: {mediaDevices: phone}, MediaRecorder: Recorder}
+    expect(await canRecord({scope, outbox: broken})).toBe(false)
+  })
+})
+
+describe('recording', () => {
+  it('writes parts in order and never waits for a network to stop', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    expect(recorder.state).toBe(RECORDING)
+    later(4000)
+    recorders[0].give('one')
+    later(4000)
+    recorders[0].give('two')
+    later(1000)
+    expect(recorder.elapsedMs).toBe(9000)
+    const key = await recorder.stop()
+    expect(recorder.state).toBe(STOPPED)
+    expect(texts(key)).toEqual([
+      [0, 0, 'one'],
+      [0, 1, 'two'],
+      [0, 2, 'last'],
+    ])
+    const [take] = await outbox.takes(key)
+    expect(take).toMatchObject({
+      mime: 'video/mp4',
+      kind: 'video',
+      camera: 'front',
+      ended: true,
+      parts: 3,
+      durationMs: 9000,
+    })
+    expect((await outbox.story(key)).finished).toBe(true)
+  })
+
+  it('cuts a part that is larger than the service takes', async () => {
+    const recorder = recorderFor({maxPartBytes: 4})
+    await recorder.start()
+    later(4000)
+    recorders[0].give('123456789')
+    const key = await recorder.stop()
+    expect(texts(key).map(([, , text]) => text)).toEqual([
+      '1234',
+      '5678',
+      '9',
+      'last',
+    ])
+  })
+
+  it('makes a take for each camera and keeps the voice in between', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    await vi.waitFor(() => expect(recorder.canFlip).toBe(true))
+    expect(recorder.microphones.map(({deviceId}) => deviceId)).toEqual(['mic'])
+    await recorder.flip()
+    await recorder.restCamera()
+    expect(recorder.hasVideo).toBe(false)
+    await recorder.bringCameraBack()
+    const key = await recorder.stop()
+    const takes = await outbox.takes(key)
+    expect(takes.map(({kind, camera}) => `${kind} ${camera}`)).toEqual([
+      'video front',
+      'audio none',
+      'video back',
+      'audio none',
+      'video back',
+    ])
+  })
+
+  it('goes back to the first camera if the other one does not open', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    phone.getUserMedia.mockRejectedValueOnce(named('NotReadableError'))
+    await recorder.flip()
+    expect(recorder.hasVideo).toBe(true)
+    expect(recorder.facing).toBe('user')
+    await recorder.stop()
+  })
+
+  it.each([
+    ['NotAllowedError', 'refused'],
+    ['NotFoundError', 'missing'],
+    ['NotReadableError', 'busy'],
+  ])('records the voice alone after %s', async (name, reason) => {
+    phone.getUserMedia.mockRejectedValueOnce(named(name))
+    const recorder = recorderFor()
+    await recorder.start()
+    expect(recorder.state).toBe(RECORDING)
+    expect(recorder.cameraProblem).toBe(reason)
+    const [take] = await outbox.takes(await recorder.stop())
+    expect(take).toMatchObject({kind: 'audio', mime: 'audio/mp4'})
+  })
+
+  it('can be tried again after the microphone was refused', async () => {
+    phone.getUserMedia
+      .mockRejectedValueOnce(named('NotAllowedError'))
+      .mockRejectedValueOnce(named('NotAllowedError'))
+    const recorder = recorderFor()
+    await recorder.start()
+    expect(recorder.state).toBe(READY)
+    expect(recorder.problem).toBe('refused')
+    await recorder.start()
+    expect(recorder.state).toBe(RECORDING)
+    await recorder.stop()
+  })
+
+  it('waits after a call and goes on with the same story', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    later(5000)
+    const [voice] = recorders[0].stream.getAudioTracks()
+    voice.muted = true
+    voice.onmute()
+    await vi.waitFor(() => expect(recorder.state).toBe(INTERRUPTED), 3000)
+    expect(recorder.reason).toBe('call')
+    expect(voice.readyState).toBe('ended')
+    later(60000)
+    await recorder.start()
+    expect(recorder.state).toBe(RECORDING)
+    later(2000)
+    const takes = await outbox.takes(await recorder.stop())
+    expect(takes.map(take => take.durationMs)).toEqual([5000, 2000])
+  })
+
+  it('counts a closed laptop as an interruption, and not its hours', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    later(4000)
+    recorders[0].give('before')
+    later(3 * 60 * 60 * 1000)
+    await vi.waitFor(() => expect(recorder.state).toBe(INTERRUPTED), 3000)
+    expect(recorder.reason).toBe('asleep')
+    expect(recorder.elapsedMs).toBe(8000)
+  })
+
+  it('goes on in a new take when the recorder gives up', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    later(6000)
+    recorders[0].state = 'inactive'
+    recorders[0].onerror()
+    recorders[0].give('rest')
+    recorders[0].onstop()
+    await vi.waitFor(() => expect(recorders).toHaveLength(2))
+    expect(recorder.state).toBe(RECORDING)
+    const key = await recorder.stop()
+    expect(texts(key)).toEqual([
+      [0, 0, 'rest'],
+      [1, 0, 'last'],
+    ])
+  })
+
+  it('keeps recording on a full phone', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    factory.db.full = true
+    later(4000)
+    recorders[0].give('kept in memory')
+    await vi.waitFor(() => expect(recorder.full).toBe(true))
+    const key = await recorder.stop()
+    expect((await outbox.nextPart(key, 0)).seq).toBe(0)
+    expect((await outbox.summary(key)).waiting).toBe(2)
+  })
+})
+
+describe('after a closed tab', () => {
+  it('offers the story, closes its take, and continues it', async () => {
+    const first = recorderFor()
+    await first.start()
+    later(4000)
+    recorders[0].give('one')
+    await vi.waitFor(() => expect(texts(first.key)).toHaveLength(1))
+    // The tab is gone: nothing stops the recorder.
+    const [found] = await unfinishedStories(outbox, 'rosa', null)
+    expect(found).toMatchObject({key: first.key, recordedMs: 4000})
+    expect(await unfinishedStories(outbox, 'leo', null)).toEqual([])
+    const second = recorderFor()
+    await second.start({story: found})
+    expect(second.elapsedMs).toBe(4000)
+    await second.stop()
+    const takes = await outbox.takes(first.key)
+    expect(takes.map(take => [take.n, take.ended, take.parts])).toEqual([
+      [0, true, 1],
+      [1, true, 1],
+    ])
+  })
+
+  it('leaves a story alone that another tab records', async () => {
+    const held = new Set()
+    const locks = {
+      async request(name, _options, run) {
+        if (held.has(name)) return run(null)
+        held.add(name)
+        await run({name})
+        return held.delete(name)
+      },
+    }
+    const recorder = recorderFor({locks})
+    await recorder.start()
+    later(4000)
+    recorders[0].give('one')
+    expect(await holdStory(recorder.key, locks)).toBe(null)
+    expect(await unfinishedStories(outbox, 'rosa', locks)).toEqual([])
+    await recorder.stop()
+    await vi.waitFor(() => expect(held.size).toBe(0))
+  })
+})
+
+// ---- Sending ----
+
+function fakeService() {
+  const service = {
+    calls: [],
+    story: {state: 'recording', can: ['share', 'private', 'delete']},
+    fail: null,
+    bucket: [],
+  }
+  service.request = async (_auth, path, {method = 'GET', body} = {}) => {
+    const call = `${method} ${path}`
+    const failure = service.fail?.(call)
+    if (failure) throw failure
+    service.calls.push(call)
+    if (call === 'POST /stories') return {id: 's1'}
+    if (/takes$/.test(path)) return {take: `t-${body.camera}`}
+    if (/parts$/.test(path)) return {url: `${path}:${body.seq}`, headers: {}}
+    if (/finish$/.test(path)) service.story.state = 'saved'
+    if (method === 'PATCH') service.patch = body
+    return {...service.story}
+  }
+  service.put = async ({url}, data) => {
+    const failure = service.fail?.('PUT')
+    if (failure) throw failure
+    service.bucket.push([url, new TextDecoder().decode(data)])
+  }
+  return service
+}
+
+function uploaderFor(service) {
+  const uploader = new Uploader(
+    {claims: {sub: 'rosa'}},
+    {
+      outbox,
+      request: service.request,
+      put: service.put,
+      wait: () =>
+        new Promise(resolve => {
+          setTimeout(resolve, 1)
+        }),
+    }
+  )
+  const heard = {saved: vi.fn(), chosen: vi.fn()}
+  for (const name of Object.keys(heard)) {
+    uploader.addEventListener(name, ({detail}) => heard[name](detail))
+  }
+  return {uploader, ...heard}
+}
+
+async function recordStory() {
+  const recorder = recorderFor()
+  await recorder.start()
+  later(4000)
+  recorders.at(-1).give('one')
+  return recorder.stop()
+}
+
+describe('sending', () => {
+  it('sends the parts in order, ends the take, and finishes', async () => {
+    const service = fakeService()
+    const {saved} = uploaderFor(service)
+    const key = await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledWith({key, id: 's1'}))
+    expect(service.bucket.map(([, text]) => text)).toEqual(['one', 'last'])
+    expect(service.calls).toEqual([
+      'POST /stories',
+      'POST /stories/s1/takes',
+      'POST /stories/s1/takes/t-front/parts',
+      'POST /stories/s1/takes/t-front/parts/0/done',
+      'POST /stories/s1/takes/t-front/parts',
+      'POST /stories/s1/takes/t-front/parts/1/done',
+      'POST /stories/s1/takes/t-front/end',
+      'POST /stories/s1/finish',
+    ])
+    await vi.waitFor(() => expect(factory.stores.stories.rows).toEqual([]))
+    expect(parts(key)).toEqual([])
+  })
+
+  it('gets everything through a broken network', async () => {
+    const service = fakeService()
+    let left = 12
+    service.fail = () => {
+      left -= 1
+      return left > 0 && left % 2 ? new TypeError('Failed to fetch') : null
+    }
+    const {saved} = uploaderFor(service)
+    await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect([...new Set(service.bucket.map(([, text]) => text))]).toEqual([
+      'one',
+      'last',
+    ])
+    expect(service.calls.filter(call => /end$/.test(call))).toHaveLength(1)
+  })
+
+  it('asks for a new address when the old one has run out', async () => {
+    const service = fakeService()
+    let refused = false
+    service.fail = call => {
+      if (call !== 'PUT' || refused) return null
+      refused = true
+      return Object.assign(new RecordingsError(403), {bucket: true})
+    }
+    const {saved} = uploaderFor(service)
+    await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(service.bucket).toHaveLength(2)
+  })
+
+  it('keeps a refused story and goes on with the next one', async () => {
+    const service = fakeService()
+    let refused = false
+    service.fail = call => {
+      if (call !== 'POST /stories' || refused) return null
+      refused = true
+      return new RecordingsError(422)
+    }
+    const {uploader, saved} = uploaderFor(service)
+    const first = await recordStory()
+    await vi.waitFor(() => expect(uploader.refused.get(first)).toBe(422))
+    await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(1))
+    expect(parts(first)).toHaveLength(2)
+    uploader.retryRefused()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps a choice that was made without a network', async () => {
+    const service = fakeService()
+    let offline = true
+    service.fail = () => (offline ? new TypeError('offline') : null)
+    const {uploader, chosen} = uploaderFor(service)
+    const key = await recordStory()
+    const storyteller = {handle: 'h1', name: 'Rosa Finch'}
+    await uploader.choose({key}, {patch: {storyteller}, action: 'share'})
+    offline = false
+    uploader.wake()
+    await vi.waitFor(() =>
+      expect(chosen).toHaveBeenCalledWith({key, id: 's1', action: 'share'})
+    )
+    expect(service.patch).toEqual({storyteller})
+    expect(service.calls.at(-1)).toBe('POST /stories/s1/share')
+  })
+
+  it('sends a visitor’s story only to the admins', async () => {
+    expect(actionFor('share', ['send', 'delete'])).toBe('send')
+    expect(actionFor('share', ['share'])).toBe('share')
+    expect(actionFor('private', ['send'])).toBe(null)
+    const service = fakeService()
+    service.story.can = ['send', 'delete']
+    const {uploader, chosen} = uploaderFor(service)
+    await uploader.choose({id: 's9'}, {action: 'share'})
+    await vi.waitFor(() => expect(chosen).toHaveBeenCalled())
+    expect(service.calls).toContain('POST /stories/s9/send')
+    expect(service.calls).not.toContain('POST /stories/s9/share')
+  })
+})
