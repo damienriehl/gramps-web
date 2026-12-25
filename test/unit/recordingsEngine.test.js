@@ -682,3 +682,117 @@ describe('another account on the same device', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('what the service answers', () => {
+  it('ends every take with all its parts before it shares', async () => {
+    const service = fakeService()
+    let isOffline = true
+    service.fail = () => (isOffline ? new TypeError('offline') : null)
+    const {uploader, chosen} = uploaderFor(service)
+    const recorder = recorderFor()
+    await recorder.start()
+    later(4000)
+    recorders.at(-1).give('one')
+    // A second take, as after a call
+    await recorder.interrupt('left')
+    await vi.waitFor(() => expect(recorder.state).toBe(INTERRUPTED))
+    await recorder.start({video: false})
+    later(4000)
+    recorders.at(-1).give('two')
+    const key = await recorder.stop()
+    const takes = await outbox.takes(key)
+    expect(takes).toHaveLength(2)
+    await uploader.choose({key}, {action: 'share'})
+    expect(service.calls).toEqual([])
+
+    isOffline = false
+    uploader.wake()
+    await vi.waitFor(() => expect(chosen).toHaveBeenCalled())
+    const posts = service.calls.filter(call => call.startsWith('POST'))
+    const where = end => posts.findIndex(call => end.test(call))
+    const lastEnd = posts.findLastIndex(call => /end$/.test(call))
+    expect(service.ends.map(({parts: count}) => count)).toEqual(
+      takes.map(({parts: count}) => count)
+    )
+    expect(lastEnd).toBeLessThan(where(/finish$/))
+    expect(where(/finish$/)).toBeLessThan(where(/share$/))
+    expect(where(/share$/)).toBe(posts.length - 1)
+  })
+
+  it('tells what became of a shared story, not what was asked', async () => {
+    const service = fakeService()
+    service.story.visibility = 'held'
+    const {uploader, chosen} = uploaderFor(service)
+    const key = await recordStory()
+    await uploader.choose({key}, {action: 'share'})
+    await vi.waitFor(() =>
+      expect(chosen).toHaveBeenCalledWith({key, id: 's1', action: 'held'})
+    )
+  })
+
+  const losing = times => {
+    const service = fakeService()
+    let left = times
+    service.fail = call => {
+      if (!/done$/.test(call) || !left) return null
+      left -= 1
+      return new RecordingsError(409, {
+        error: 'not_uploaded',
+        message: 'Again.',
+      })
+    }
+    return service
+  }
+
+  it('announces and sends a part again that did not arrive', async () => {
+    const service = losing(2)
+    const {uploader, saved} = uploaderFor(service)
+    const refused = vi.fn()
+    uploader.addEventListener('refused', refused)
+    await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(service.bucket.map(([, text]) => text)).toEqual([
+      'one',
+      'one',
+      'one',
+      'last',
+    ])
+    expect(service.calls.filter(call => /parts$/.test(call))).toHaveLength(4)
+    expect(refused).not.toHaveBeenCalled()
+  })
+
+  it('goes on trying after a pause when a part keeps getting lost', async () => {
+    const service = losing(9)
+    const {uploader, saved} = uploaderFor(service)
+    const refused = vi.fn()
+    uploader.addEventListener('refused', refused)
+    await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(refused).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['refused', 409, 'closed'],
+    ['refused', 409, 'too_late'],
+    ['refused', 409, 'storage_full'],
+    ['state', 429, 'daily_limit'],
+    ['state', 502, 'upstream_unavailable'],
+  ])('passes on the words by %s: %s %s', async (name, status, error) => {
+    const service = fakeService()
+    service.fail = call =>
+      /takes$/.test(call)
+        ? new RecordingsError(status, {error, message: 'In plain words.'})
+        : null
+    const {uploader} = uploaderFor(service)
+    const words = vi.fn()
+    uploader.addEventListener(name, ({detail}) => words(detail.words))
+    const key = await recordStory()
+    await vi.waitFor(() =>
+      expect(words).toHaveBeenCalledWith('In plain words.')
+    )
+    expect((await outbox.summary(key)).waiting).toBe(2)
+    // Nothing goes on in the next test.
+    uploader._auth.claims = {}
+    uploader.wake()
+  })
+})

@@ -11,6 +11,8 @@
 //   curl localhost:8790/mock -d '{"off":true}'          the service is off
 //   curl localhost:8790/mock -d '{"can_record":false}'  this phone is paused
 //   curl localhost:8790/mock -d '{"down":true}'         it answers 502
+//   curl localhost:8790/mock -d '{"held":true}'         an admin looks before Share counts
+//   curl localhost:8790/mock -d '{"lose":2}'            the next two parts get lost
 import {readFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {extname, join, resolve} from 'node:path'
@@ -291,7 +293,11 @@ export function createService({partMs = 4000} = {}) {
       parts: parts.length,
     })),
     hides: me.role > 2 ? story.hides : undefined,
-    recorder: {person: story.recorder.person, name: story.recorder.name},
+    recorder: {
+      person: story.recorder.person,
+      name: story.recorder.name,
+      you: isMine(me, story),
+    },
     duration_ms: story.takes.reduce((sum, {duration_ms: ms}) => sum + ms, 0),
     can: can(me, story),
   })
@@ -370,6 +376,7 @@ export function createService({partMs = 4000} = {}) {
     if (!rules[action](me, story))
       throw new Refused(403, 'forbidden', 'You cannot do that with this story.')
     if (TO[action]) story.visibility = TO[action]
+    if (action === 'share' && settings.held) story.visibility = 'held'
     if (action === 'hide')
       story.hides = [
         {
@@ -435,7 +442,7 @@ export function createService({partMs = 4000} = {}) {
       if (settings.full)
         throw new Refused(
           429,
-          'too_many_requests',
+          'daily_limit',
           'That is enough for one day. Please come back tomorrow.'
         )
       return {id: newStory(me, body).id}
@@ -575,7 +582,10 @@ export async function startSite({port = 0, host = '127.0.0.1', partMs} = {}) {
     if (pathname.startsWith('/bucket/')) {
       const row = bucket.get(pathname.slice(8))
       if (request.method === 'PUT' && row) {
-        row.data = await readBody(request)
+        const data = await readBody(request)
+        // A part that got lost although the bucket said yes
+        if (settings.lose > 0) settings.lose -= 1
+        else row.data = data
         return response.end()
       }
       if (row?.data) return response.end(row.data)
@@ -636,8 +646,8 @@ export async function startSite({port = 0, host = '127.0.0.1', partMs} = {}) {
       response.end('{}')
     })
   })
-  await new Promise(ready => {
-    server.listen(port, host, ready)
+  await new Promise(_resolve => {
+    server.listen(port, host, _resolve)
   })
   return {
     ...service,

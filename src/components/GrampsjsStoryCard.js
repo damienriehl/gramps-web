@@ -210,6 +210,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
 
   // The words only. What this person may do is the service's answer alone.
   get _isToldByReader() {
+    if (this.story.recorder?.you) return false
     const teller = person(this.story.storyteller)?.handle
     return Boolean(teller) && teller === this.appState.linkedPerson?.handle
   }
@@ -286,6 +287,13 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         ?busy=${this._busy}
         @story:action=${this._act}
       ></grampsjs-story-actions>
+      ${this.story.visibility === 'held' && !can.includes('share')
+        ? html`<p class="quiet" id="held">
+            ${this._(
+              'A family admin will look at this before the family hears it.'
+            )}
+          </p>`
+        : nothing}
       ${this._isToldByReader &&
       !['share', 'private', 'delete'].some(action => can.includes(action))
         ? html`<p class="quiet" id="ask">

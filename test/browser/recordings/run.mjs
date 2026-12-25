@@ -523,6 +523,28 @@ const steps = {
     await context.close()
   },
 
+  async 'parts get lost, and an admin looks first'() {
+    const {context, page} = await visit('relative')
+    await start(page)
+    site.settings.lose = 2
+    await recordFor(page, 6)
+    await stop(page)
+    const share = page.getByRole('button', {name: 'Share', exact: true})
+    await share.waitFor()
+    const [take] = newest().takes
+    assert.equal(site.settings.lose, 0)
+    assert.equal(stored({takes: [take]}), take.expected_parts)
+    site.settings.held = true
+    await share.click()
+    await has(
+      page,
+      'A family admin will look at this before the family hears it.'
+    )
+    assert.equal(newest().visibility, 'held')
+    await shoot(page, 'held')
+    await context.close()
+  },
+
   async 'a visitor sends a story'() {
     const {context, page} = await visit('visitor')
     await start(page, '/record')
@@ -617,7 +639,8 @@ const steps = {
       'part ok',
       'part failed',
       'finish ok',
-      'playback ok',
+      // from the other steps
+      ...(process.env.ONLY ? [] : ['playback ok']),
     ])
       assert(said.includes(outcome), `reports ${outcome}`)
   },
@@ -742,6 +765,8 @@ for (const [name, step] of Object.entries(steps)) {
       down: false,
       dead: false,
       can_record: true,
+      held: false,
+      lose: 0,
     })
     try {
       await step()

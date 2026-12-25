@@ -22,6 +22,10 @@ const isFinal = error =>
   error.status < 500 &&
   ![401, 408, 425, 429].includes(error.status)
 
+// A part that did not arrive whole goes out again at once.
+const RESEND = ['not_uploaded', 'wrong_size', 'replaced']
+const MOST_TRIES = 4
+
 // The action that a choice stands for. A visitor's Share only ever sends the
 // story to the family's admins.
 export function actionFor(choice, can = []) {
@@ -77,6 +81,8 @@ export class Uploader extends EventTarget {
     }
     this._wait = wait
     this.state = IDLE
+    // What the service said, if it answers but cannot take more right now
+    this.words = ''
     // Stories that the service refused, with the status it gave
     this.refused = new Map()
     this._again = false
@@ -123,10 +129,11 @@ export class Uploader extends EventTarget {
     this.dispatchEvent(new CustomEvent(name, {detail}))
   }
 
-  _setState(state) {
-    if (this.state === state) return
+  _setState(state, words = '') {
+    if (this.state === state && this.words === words) return
     this.state = state
-    this._tell('state', {state})
+    this.words = words
+    this._tell('state', {state, words})
   }
 
   _start() {
@@ -151,7 +158,7 @@ export class Uploader extends EventTarget {
           this._again = false
           break
         }
-        this._setState(WAITING)
+        this._setState(WAITING, error.words)
         this._again = true
         await this._pause(Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** tries))
         tries += 1
@@ -256,7 +263,13 @@ export class Uploader extends EventTarget {
       if (!part) return
       this._setState(SENDING)
       remoteId ??= await this._openTake(row, take)
-      const path = this._takePath(row, remoteId, '/parts')
+      await this._sendPart(this._takePath(row, remoteId, '/parts'), part)
+      await this._outbox.markSent(part)
+    }
+  }
+
+  async _sendPart(path, part, tries = 1) {
+    try {
       const target = await this._request(path, {
         method: 'POST',
         body: {seq: part.seq, bytes: part.bytes},
@@ -267,7 +280,10 @@ export class Uploader extends EventTarget {
         method: 'POST',
         body: {},
       })
-      await this._outbox.markSent(part)
+    } catch (error) {
+      if (!RESEND.includes(error.code)) throw error
+      if (tries >= MOST_TRIES) throw new RecordingsError(503)
+      await this._sendPart(path, part, tries + 1)
     }
   }
 
@@ -346,7 +362,7 @@ export class Uploader extends EventTarget {
         body: {},
       })
       // After a restored database, an admin looks at the story first.
-      if (name === 'share' && told?.visibility === 'held') name = 'send'
+      if (name === 'share' && told?.visibility === 'held') name = 'held'
     }
     // A choice made while these were on their way stays for the next turn.
     await this._outbox.updateStory(key, old => {

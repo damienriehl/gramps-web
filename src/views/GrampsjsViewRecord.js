@@ -337,6 +337,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
       _sums: {state: true},
       _waiting: {state: true},
       _slow: {state: true},
+      _told: {state: true},
       _finishing: {state: true},
       _asking: {state: true},
       _refusal: {state: true},
@@ -451,19 +452,22 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (this._heard) return
     this._heard = true
     this._waiting = this._uploader.state === WAITING
+    this._told = this._uploader.words
     const uploader = this._uploader
     uploader.addEventListener('state', ({detail}) => {
       if (uploader !== this._uploader) return
       this._waiting = detail.state === WAITING
       this._slow = detail.state === SLOW
+      this._told = detail.words
     })
     uploader.addEventListener('refused', ({detail}) => {
       if (uploader !== this._uploader) return
-      const recorder = this._recorder
-      if (detail.key !== recorder?.key) return
+      const {key, state} = this._recorder ?? {}
+      // Also for an earlier story, which nobody else would mention
       if (detail.code !== 'too_long')
         this._refusal = storyProblem(detail, this._.bind(this))
-      else if (recorder.state === RECORDING) this._stop({full: true})
+      else if (detail.key === key && state === RECORDING)
+        this._stop({full: true})
     })
     sharedOutbox().addEventListener('change', ({detail}) => {
       if (detail.key === this._recorder?.key) this._count()
@@ -758,7 +762,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
     const recorder = this._recorder
     return html`
       ${this._refusal
-        ? html`<p class="note" role="alert" id="refusal">${this._refusal}</p>`
+        ? html`<p class="note" role="alert" id="refusal">
+            ${this._refusal}
+            ${this._uploader.refused.size
+              ? this._('This device keeps what isn’t saved yet.')
+              : ''}
+          </p>`
         : this._renderProblem(recorder.problem)}
       ${recorder.state === STARTING
         ? html`<p role="status">
@@ -849,9 +858,13 @@ export class GrampsjsViewRecord extends GrampsjsView {
                 ? _('Saved so far: %s', spokenLength(savedMs, _))
                 : nothing}
               ${this._waiting && recordedMs > savedMs
-                ? html`<br />${_(
-                      'No connection. The rest is on this device, still sending.'
-                    )}`
+                ? html`<br />${this._told
+                      ? `${this._told} ${_(
+                          'This device keeps what isn’t saved yet.'
+                        )}`
+                      : _(
+                          'No connection. The rest is on this device, still sending.'
+                        )}`
                 : nothing}
               ${this._slow && recordedMs > savedMs
                 ? html`<br />${_('The rest is on this device, still sending.')}`

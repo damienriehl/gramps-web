@@ -19,6 +19,11 @@ const done = {
     'Kept private',
     'Only you, the storyteller, and family admins can hear it.',
   ],
+  // After an older copy came back, an admin looks at the story first.
+  held: [
+    'Saved',
+    'A family admin will look at this before the family hears it.',
+  ],
   delete: ['Deleted', 'A family admin can restore it for 30 days.'],
 }
 
@@ -103,6 +108,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       _done: {state: true},
       _problem: {state: true},
       _waiting: {state: true},
+      _told: {state: true},
     }
   }
 
@@ -150,10 +156,12 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       this._choice = ''
       this._problem = storyProblem(detail, this._.bind(this))
     })
-    listen(this._uploader, 'state', ({state}) => {
+    listen(this._uploader, 'state', ({state, words}) => {
       this._waiting = state === WAITING
+      this._told = words
     })
     this._waiting = this._uploader.state === WAITING
+    this._told = this._uploader.words
     if (this.storyId) this._load()
     else this._findOut()
     if (this.spark) this._describe(this.spark)
@@ -248,9 +256,11 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     const _ = this._.bind(this)
     return html`<div class="note" role="status">
       ${this._waiting
-        ? _(
-            'No connection. This device keeps your story and sends it when you’re back online.'
-          )
+        ? this._told
+          ? `${this._told} ${_('This device keeps what isn’t saved yet.')}`
+          : _(
+              'No connection. This device keeps your story and sends it when you’re back online.'
+            )
         : _('Saving your story. You can listen to it in a moment.')}
       ${recordedMs
         ? html`<progress
@@ -277,7 +287,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       ${this._choice
         ? html`<p role="status">
             ${this._(
-              this._waiting
+              this._waiting && !this._told
                 ? 'No connection. Your choice counts as soon as you’re back online.'
                 : 'One moment…'
             )}

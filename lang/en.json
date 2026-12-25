@@ -1407,5 +1407,6 @@
   "The rest is on this device, still sending.": "The rest is on this device, still sending.",
   "1 minute left in this recording.": "1 minute left in this recording.",
   "This recording reached its longest length and is saved. You can start another.": "This recording reached its longest length and is saved. You can start another.",
-  "This recording reached its longest length.": "This recording reached its longest length."
+  "This recording reached its longest length.": "This recording reached its longest length.",
+  "A family admin will look at this before the family hears it.": "A family admin will look at this before the family hears it."
 }

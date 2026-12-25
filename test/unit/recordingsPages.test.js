@@ -30,7 +30,7 @@ const story = {
   id: 's1',
   state: 'saved',
   visibility: 'shared',
-  recorder: {user_id: 'u1', person: 'p9', name: 'Wren Finch'},
+  recorder: {person: 'p9', name: 'Wren Finch', you: false},
   storyteller: {person: 'p2', name: 'Aster Finch'},
   subjects: [{person: 'p1', name: 'Rowan Finch'}],
   spark: null,
@@ -285,14 +285,33 @@ describe('the recorder’s page', () => {
     expect(page.renderRoot.querySelector('#problem')).toBe(null)
   })
 
-  it('shows the service’s words and leaves the camera alone', async () => {
+  it.each([
+    [429, 'daily_limit'],
+    [409, 'storage_full'],
+  ])('shows the words of %s %s before the camera', async (status, error) => {
     answers['/stories'] = () =>
-      reply({error: 'too_many_requests', message: 'Come back tomorrow.'}, 429)
+      reply({error, message: 'Come back tomorrow.'}, status)
     const page = await open()
     await press(page, '.record')
     expect(words(page)).toContain('Come back tomorrow.')
     expect(getUserMedia).not.toHaveBeenCalled()
   })
+
+  it.each(['closed', 'too_late'])(
+    'says when the service takes no more of an earlier story: %s',
+    async code => {
+      const page = await open()
+      const detail = {key: 'earlier', status: 409, code, words: 'In words.'}
+      page._uploader.refused.set('earlier', 409)
+      page._uploader.dispatchEvent(new CustomEvent('refused', {detail}))
+      await settle()
+      const note = page.renderRoot.querySelector('#refusal').textContent
+      expect(note.replace(/\s+/g, ' ').trim()).toBe(
+        'In words. This device keeps what isn’t saved yet.'
+      )
+      page._uploader.refused.clear()
+    }
+  )
 
   it('warns before the longest story and then saves it', async () => {
     getUserMedia.mockImplementation(async () => stream([track('audio')]))
@@ -388,9 +407,31 @@ describe('what a story allows', () => {
       story: {...story, ...told, can: ['private', 'delete']},
     })
     expect(quiet(card)).toBe(null)
+    const recorder = {...story.recorder, you: true}
+    card.story = {...story, ...told, recorder, can: []}
+    await settle()
+    expect(quiet(card)).toBe(null)
     card.story = {...story, can: ['hide']}
     await settle()
     expect(quiet(card)).toBe(null)
+  })
+
+  it('says that an admin looks first when the service holds it', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {...story, visibility: 'held', can: ['private', 'delete']},
+    })
+    const sentence =
+      'A family admin will look at this before the family hears it.'
+    expect(words(card)).toContain(sentence)
+    card.story = {...story, visibility: 'shared'}
+    await settle()
+    expect(words(card)).not.toContain(sentence)
+
+    const finish = await mount('grampsjs-story-finish', {storyId: story.id})
+    finish._chosen({action: 'held'})
+    await settle()
+    expect(words(finish)).toContain(sentence)
+    expect(words(finish)).not.toContain('can hear this story now')
   })
 
   it('tells an admin who hid a story, and what to know first', async () => {
