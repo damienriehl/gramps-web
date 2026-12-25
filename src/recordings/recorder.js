@@ -11,6 +11,8 @@ export const INTERRUPTED = 'interrupted'
 export const STOPPED = 'stopped'
 
 const PART_MS = 4000
+// What a lost tab costs is at most a part and a fragment.
+const KEY_FRAME_MS = 2000
 const MAX_PART_BYTES = 8 * 1024 * 1024
 const HEARTBEAT = 1000
 // How long the microphone may be silenced before it counts as a call
@@ -381,7 +383,14 @@ export class StoryRecorder extends EventTarget {
     const recorder = new this._Recorder(this.stream, {
       ...(wanted ? {mimeType: wanted} : {}),
       audioBitsPerSecond: 96000,
-      ...(this._camera ? {videoBitsPerSecond: 1500000} : {}),
+      ...(this._camera
+        ? {
+            videoBitsPerSecond: 1500000,
+            // Chrome ends a fragment of an MP4 file at a key frame. Browsers
+            // that do not know this pass over it.
+            videoKeyFrameIntervalDuration: KEY_FRAME_MS,
+          }
+        : {}),
     })
     const take = {
       n: this._takes,

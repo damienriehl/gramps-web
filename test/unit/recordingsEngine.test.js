@@ -51,7 +51,12 @@ class Recorder {
   }
 
   constructor(stream, options) {
-    Object.assign(this, {stream, state: 'inactive', mimeType: options.mimeType})
+    Object.assign(this, {
+      stream,
+      options,
+      state: 'inactive',
+      mimeType: options.mimeType,
+    })
     recorders.push(this)
   }
 
@@ -894,6 +899,17 @@ describe('a device without room', () => {
       'last',
     ])
     await vi.waitFor(() => expect(leave()).toBe(false))
+  })
+})
+
+describe('the format', () => {
+  it('asks for a key frame every two seconds, for a picture only', async () => {
+    await recorderFor().start()
+    expect(recorders[0].options.videoKeyFrameIntervalDuration).toBe(2000)
+    await recorderFor().start({video: false})
+    expect(recorders[1].options).not.toHaveProperty(
+      'videoKeyFrameIntervalDuration'
+    )
   })
 })
 
