@@ -472,13 +472,15 @@ const steps = {
     const {mime} = take
     take.mime = 'video/webm;codecs=vp8,opus'
     await page.goto('/person/I1')
-    const player = page.locator('grampsjs-story-player').first()
+    // Stories from the steps before stand above it.
+    const card = await cardOf(page.locator('grampsjs-story-card'), 'story-1')
+    const player = card.locator('grampsjs-story-player')
     const words = "This story isn't ready for this device yet."
     await player.locator('.play').click()
     await has(page, words)
     await player.locator('.play').click()
     await page.waitForTimeout(500)
-    await has(page, words)
+    await has(card, words)
     take.converted = 'tone'
     // The same page, without a reload
     await player.locator('.play').click()
@@ -487,7 +489,7 @@ const steps = {
         ({shadowRoot}) => shadowRoot.querySelector('video').currentTime > 0.5
       )
     )
-    assert.equal(await page.getByText(words).count(), 0)
+    assert.equal(await card.getByText(words).count(), 0)
     Object.assign(take, {mime, converted: null})
     assert.deepEqual(page.problems, [])
     await context.close()
