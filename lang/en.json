@@ -1190,7 +1190,6 @@
   "You joined after this was suggested, so somebody else needs to agree. You can still disagree or suggest a change.": "You joined after this was suggested, so somebody else needs to agree. You can still disagree or suggest a change.",
   "Somebody else needs to agree.": "Somebody else needs to agree.",
   "Contact details": "Contact details",
-  "Only admins can see this. We keep a record of who looks.": "Only admins can see this. We keep a record of who looks.",
   "Add email or phone": "Add email or phone",
   "Email or phone": "Email or phone",
   "Before: %s": "Before: %s",
@@ -1209,7 +1208,6 @@
   "They chose %s as their ancestor.": "They chose %s as their ancestor.",
   "I know them": "I know them",
   "I don't": "I don't",
-  "Only the family admins see your answer, and they decide who can join. Not sure? Just leave it.": "Only the family admins see your answer, and they decide who can join. Not sure? Just leave it.",
   "Thanks. The family admins can see your answer.": "Thanks. The family admins can see your answer.",
   "This has already been taken care of. Thanks.": "This has already been taken care of. Thanks.",
   "What relatives say": "What relatives say",
@@ -1238,5 +1236,12 @@
   "Hear %s": "Hear %s",
   "Hear the recording": "Hear the recording",
   "Pause": "Pause",
-  "This recording could not be played.": "This recording could not be played."
+  "This recording could not be played.": "This recording could not be played.",
+  "Only the family admins see your answer, and they decide who can join. Not sure? Skip it, and nobody is told.": "Only the family admins see your answer, and they decide who can join. Not sure? Skip it, and nobody is told.",
+  "Only admins can see this. We keep a record of who looks. What you remove is erased after 30 days.": "Only admins can see this. We keep a record of who looks. What you remove is erased after 30 days.",
+  "Skipped.": "Skipped.",
+  "We erase it 30 days after you remove it.": "We erase it 30 days after you remove it.",
+  "We erase it on %s.": "We erase it on %s.",
+  "We don't know yet who suggested this, so somebody else needs to agree. You can still disagree or suggest a change.": "We don't know yet who suggested this, so somebody else needs to agree. You can still disagree or suggest a change.",
+  "Skip": "Skip"
 }

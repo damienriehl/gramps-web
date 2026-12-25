@@ -129,7 +129,14 @@ it('adds, corrects, removes and undoes', async () => {
         earlier: '555-010-4477',
       }),
     ],
-    [contact({id: 9, version: 3, removed: true})],
+    [
+      contact({
+        id: 9,
+        version: 3,
+        removed: true,
+        erased_at: '2027-01-26T18:00:00+00:00',
+      }),
+    ],
     [contact({id: 9, version: 4})],
   ])
   await press('.toggle')
@@ -146,6 +153,7 @@ it('adds, corrects, removes and undoes', async () => {
   )
   await press('[data-action=remove]')
   expect(root.querySelector('a.value')).toBeNull()
+  expect(root.textContent).toContain('We erase it on January 26.')
   await press('[data-action=undo]')
   expect(root.querySelector('a.value')).not.toBeNull()
   expect(sent(fetch).slice(1)).toEqual([

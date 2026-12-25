@@ -78,6 +78,20 @@ it('asks about one person, sends the answer and offers the next', async () => {
   })
 })
 
+it('lets a relative skip the question, and says so', async () => {
+  const {fetch, root, shown} = await open(
+    [{may_know_newcomers: true}],
+    [{newcomer: person}],
+    [{newcomer: null}]
+  )
+  await shown('Not sure? Skip it, and nobody is told.')
+  root.querySelector('[data-answer=skip]').click()
+  await shown('Skipped.')
+  expect(root.textContent).not.toContain('Thanks')
+  expect(root.querySelector('.actions')).toBeNull()
+  expect(JSON.parse(fetch.mock.calls[2][1].body).answer).toBe('skip')
+})
+
 it('says so when an admin was quicker', async () => {
   const {root, shown} = await open(
     [{may_know_newcomers: true}],

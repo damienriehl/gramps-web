@@ -331,7 +331,9 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
       aria-busy=${this._busy}
     >
       <p class="muted">
-        ${this._('Only admins can see this. We keep a record of who looks.')}
+        ${this._(
+          'Only admins can see this. We keep a record of who looks. What you remove is erased after 30 days.'
+        )}
       </p>
       ${contacts
         ? html`${contacts.length
@@ -380,7 +382,7 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderContact(contact) {
-    const {id, value, removed, earlier} = contact
+    const {id, value, removed, earlier, erased_at: erasedAt} = contact
     if (this._editing?.id === id) {
       return html`<li>${this._renderForm(value)}</li>`
     }
@@ -394,6 +396,7 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
     if (removed) {
       return html`<li class="removed">
         <span class="value">${value}</span>
+        <p class="muted">${this._renderErasure(erasedAt)}</p>
         <div class="actions">
           ${button('undo', 'Undo remove', () =>
             this._act(contact, 'undo', 'Contact is back')
@@ -419,6 +422,20 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
           : nothing}
       </div>
     </li>`
+  }
+
+  // After that day not even an admin can bring it back.
+  _renderErasure(erasedAt) {
+    const date = new Date(erasedAt)
+    return Number.isNaN(date.getTime())
+      ? this._('We erase it 30 days after you remove it.')
+      : this._(
+          'We erase it on %s.',
+          date.toLocaleDateString(this.appState.i18n?.lang || 'en', {
+            day: 'numeric',
+            month: 'long',
+          })
+        )
   }
 
   _renderForm(value) {

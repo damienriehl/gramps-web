@@ -1,5 +1,6 @@
 import {LitElement, css, html, nothing} from 'lit'
 import '@material/web/button/outlined-button.js'
+import '@material/web/button/text-button.js'
 
 import {companionRequest} from '../companionApi.js'
 import {
@@ -132,7 +133,10 @@ class GrampsjsNewcomer extends GrampsjsAppStateMixin(LitElement) {
       })
       if (auth !== this._auth) return
       this._newcomer = newcomerOf(result.newcomer)
-      this._said = this._('Thanks. The family admins can see your answer.')
+      this._said =
+        answer === 'skip'
+          ? this._('Skipped.')
+          : this._('Thanks. The family admins can see your answer.')
       focusCompanionMessage(this, '#newcomer-said')
     } catch (error) {
       if (auth !== this._auth) return
@@ -188,10 +192,16 @@ class GrampsjsNewcomer extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       <div class="actions">
         ${button('yes', 'I know them')} ${button('no', "I don't")}
+        <md-text-button
+          data-answer="skip"
+          ?disabled=${this._busy}
+          @click=${() => this._answer('skip')}
+          >${this._('Skip')}</md-text-button
+        >
       </div>
       <p class="hint">
         ${this._(
-          'Only the family admins see your answer, and they decide who can join. Not sure? Just leave it.'
+          'Only the family admins see your answer, and they decide who can join. Not sure? Skip it, and nobody is told.'
         )}
       </p>`
   }
