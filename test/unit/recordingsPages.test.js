@@ -311,7 +311,7 @@ describe('the recorder’s page', () => {
     await vi.waitFor(() =>
       expect(
         page.renderRoot.querySelector('grampsjs-story-finish')?.longest
-      ).toBe(true)
+      ).toBe(7200000)
     )
   })
 
