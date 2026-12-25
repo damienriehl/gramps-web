@@ -51,6 +51,12 @@ class GrampsjsMapSearchbox extends GrampsjsAppStateMixin(LitElement) {
           display: flex;
           flex-direction: column;
           gap: 8px;
+          /* Between and beside the controls, a tap belongs to the map. */
+          pointer-events: none;
+        }
+
+        #container > * {
+          pointer-events: auto;
         }
 
         #searchbar {
@@ -239,6 +245,7 @@ class GrampsjsMapSearchbox extends GrampsjsAppStateMixin(LitElement) {
             display: flex;
             justify-content: center;
             padding: 2px 0;
+            pointer-events: none;
           }
 
           #collapse-toggle.hidden {
@@ -246,6 +253,7 @@ class GrampsjsMapSearchbox extends GrampsjsAppStateMixin(LitElement) {
           }
 
           #collapse-toggle button {
+            pointer-events: auto;
             width: 36px;
             height: 36px;
             border-radius: 50%;
