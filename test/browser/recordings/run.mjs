@@ -190,6 +190,18 @@ const stop = async page => {
   await page.locator('.stop').click()
   await page.locator('grampsjs-story-finish').waitFor()
 }
+// The card of one story, wherever it stands in the list
+const cardOf = async (list, id) => {
+  let at = -1
+  await until(`the card of ${id}`, async () => {
+    const ids = await list.evaluateAll(cards =>
+      cards.map(({story}) => story?.id)
+    )
+    at = ids.indexOf(id)
+    return at >= 0
+  })
+  return list.nth(at)
+}
 const act = (page, name) =>
   page.getByRole('button', {name, exact: true}).first().click()
 
@@ -563,23 +575,29 @@ const steps = {
     await has(admin.page, 'days left to restore it')
     await shoot(admin.page, 'new-stories')
     const gone = admin.page.locator('section:has(#deleted) grampsjs-story-card')
-    await gone.getByRole('button', {name: 'Restore', exact: true}).click()
+    const isGone = () =>
+      gone.evaluateAll(
+        (cards, id) => cards.some(card => card.story?.id === id),
+        story.id
+      )
+    await (await cardOf(gone, story.id))
+      .getByRole('button', {name: 'Restore', exact: true})
+      .click()
     await until('the return', () => story.state === 'saved')
     assert.equal(story.visibility, 'private', 'a promise of privacy stands')
-    await until('its new place', async () => (await gone.count()) === 0)
-    const cards = admin.page.locator('grampsjs-story-card')
-    await cards
-      .first()
-      .getByRole('button', {name: 'Delete', exact: true})
-      .click()
-    await cards.first().getByRole('button', {name: 'Delete the story'}).click()
-    await gone.first().waitFor()
-    const erase = {name: 'Erase for good', exact: true}
-    await gone.first().getByRole('button', erase).click()
-    await gone.first().getByRole('button', erase).click()
-    await until('the erasure', () =>
-      [...site.stories.values()].some(({state}) => state === 'erased')
+    await until('its new place', async () => !(await isGone()))
+    const back = await cardOf(
+      admin.page.locator('grampsjs-story-card'),
+      story.id
     )
+    await back.getByRole('button', {name: 'Delete', exact: true}).click()
+    await back.getByRole('button', {name: 'Delete the story'}).click()
+    await until('its return to the deleted ones', isGone)
+    const erase = {name: 'Erase for good', exact: true}
+    const last = await cardOf(gone, story.id)
+    await last.getByRole('button', erase).click()
+    await last.getByRole('button', erase).click()
+    await until('the erasure', () => story.state === 'erased')
     await admin.context.close()
   },
 
