@@ -351,6 +351,7 @@ test('allows one-tap agree and take back using the shown revision', async () => 
 
 test.each([
   ['unlinked', /told us who you are in the tree/],
+  ['newcomer', /In your first week/],
   ['own_person', /another account of yours/],
   ['unconfirmed', /an admin has to confirm first/],
   ['too_new', /You joined after this was suggested/],

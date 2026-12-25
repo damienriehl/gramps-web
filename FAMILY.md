@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.22` and can be
+repository root. The image version defaults to `26.12.0-family.22.1` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -45,6 +45,9 @@ theme; it needs companion rc3.14.
 
 `family.22` also carries “Which one is you?” with cards and one search field, the welcome and
 “That's not me” on a relative's own page, and one-tap answers for admins; it needs companion rc3.15.
+
+`family.22.1` also carries sign-up without a wait while the family link has an open window, the answer page
+and “Who joined” for admins; it needs companion rc3.15.1 and also works with rc3.15.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,

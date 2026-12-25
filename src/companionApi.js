@@ -59,8 +59,15 @@ function requestInvitation(action, body, options = {}) {
 }
 
 export function inspectJoin(mode, token, options) {
-  const path = mode === 'verify' ? '/join/verify/inspect' : '/join/inspect'
-  return requestWithLink(path, {token}, {...options, once: true})
+  const path = {
+    verify: '/join/verify/inspect',
+    answer: '/join/answer/inspect',
+  }[mode]
+  return requestWithLink(
+    path ?? '/join/inspect',
+    {token},
+    {...options, once: true}
+  )
 }
 
 export function requestJoin(token, fields, options) {
@@ -71,16 +78,26 @@ export function requestJoin(token, fields, options) {
   )
 }
 
-export function redeemJoin(token, password, options) {
+export function answerJoinQuestion(token, answer, options) {
+  return requestWithLink(
+    '/join/answer',
+    {token, answer},
+    {...options, once: true}
+  )
+}
+
+// With a choice, the caller opens the invitation of that person.
+export function redeemJoin(token, password, options, choice) {
   return requestWithLink(
     '/join/verify/redeem',
-    {token, password},
+    {token, password, ...(choice && {choice})},
     {...options, once: true}
   )
 }
 
 // Ask whether a reviewer still has to confirm the holder of this password.
 // Any refusal or outage reads as no, so the caller shows its usual message.
+// Answers 'soon' while the family link lets relatives in without a reviewer.
 export async function isWaitingSignUp(username, password) {
   try {
     const result = await requestWithLink(
@@ -88,7 +105,7 @@ export async function isWaitingSignUp(username, password) {
       {username, password},
       {once: true, signal: AbortSignal.timeout(15000)}
     )
-    return result?.waiting === true
+    return result?.waiting === true && (result.soon === true ? 'soon' : true)
   } catch {
     return false
   }

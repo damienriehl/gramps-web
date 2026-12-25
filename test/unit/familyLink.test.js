@@ -215,7 +215,9 @@ it('sits above the review queue', async () => {
   await vi.waitFor(() =>
     expect(link.renderRoot.querySelector('h2')).toBeTruthy()
   )
-  expect(link.nextElementSibling.classList.contains('review')).toBe(true)
+  const joined = link.nextElementSibling
+  expect(joined.localName).toBe('grampsjs-who-joined')
+  expect(joined.nextElementSibling.classList.contains('review')).toBe(true)
 })
 
 it('has every sentence in the language file', async () => {

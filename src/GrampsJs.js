@@ -1271,8 +1271,13 @@ export class GrampsJs extends LitElement {
     this._closeDrawer()
   }
 
-  async _finishInvitationLogin() {
+  async _finishInvitationLogin({detail} = {}) {
     this._invitationToken = ''
+    // The companion already knows that this account has no person.
+    if (detail?.unlinked) {
+      window.location.assign('/identity')
+      return
+    }
     // Resolve the new account's own person even if this device already has
     // a different home person or the previous account used another tree.
     const person = await fetchLinkedPerson(getInitialAppState()).catch(

@@ -29,6 +29,7 @@
 # family.21 also carries the member menu and Home, family filters and stories on the map, starting points for
 #           newcomers, photo reports, the family link card and the gray theme; it needs companion rc3.14.
 # family.22 also carries the cards of "Which one is you?", which count at once; it needs companion rc3.15.
+# family.22.1 also carries sign-up without a wait, the answer page and "Who joined"; it needs companion rc3.15.1.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -87,7 +88,7 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.22
+ARG FAMILY_VERSION=26.12.0-family.22.1
 ARG API_PATCH_REV=aff22d7
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \

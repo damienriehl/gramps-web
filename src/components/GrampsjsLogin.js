@@ -11,7 +11,7 @@ import './GrampsjsIcon.js'
 import {renderOidcButtons} from './GrampsjsOidcButton.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {isWaitingSignUp} from '../companionApi.js'
-import {waitingMessage} from '../companionJoin.js'
+import {soonMessage, waitingMessage} from '../companionJoin.js'
 import {companionStyles} from '../companionDisplay.js'
 import {
   apiGetTokens,
@@ -522,7 +522,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
         // would cover "Lost password?" when the text is large.
         if (waiting) {
           this._notice = `${this._('Thanks for signing up!')} ${this._(
-            waitingMessage
+            waiting === 'soon' ? soonMessage : waitingMessage
           )}`
         } else if (res.errorType === 'rate_limited') {
           this._notice = rateLimitBusy

@@ -32,6 +32,8 @@ const voteRefusals = {
     'For a death, an admin has to confirm first who you are. You can still disagree or write a comment.',
   too_new:
     'You joined after this was suggested, so somebody else needs to agree. You can still disagree or suggest a change.',
+  newcomer:
+    'In your first week, somebody else needs to agree. You can still disagree or suggest a change.',
 }
 // A newer companion can know a reason that this page does not.
 const otherRefusal = 'Somebody else needs to agree.'
