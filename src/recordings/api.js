@@ -1,7 +1,8 @@
 // The recordings service is a separate program behind the site's own address.
 // While it does not answer, or says that it is off, the site shows nothing of it.
+import {jwtDecode} from 'jwt-decode'
 import {combineAbortSignals} from '../abortSignals.js'
-import {sendWithAuthRetry} from '../api.js'
+import {sendWithAuthRetry, SessionExpiredError} from '../api.js'
 
 // The only place that names the service's address
 export const RECORDINGS_API = '/recordings/api'
@@ -32,10 +33,20 @@ async function readAnswer(response) {
   return data
 }
 
+const accountOf = token => {
+  try {
+    return jwtDecode(token).sub
+  } catch {
+    return undefined
+  }
+}
+
+// With `account`, nothing leaves under anybody else's name, whoever has signed
+// in on this device meanwhile.
 export async function recordingsRequest(
   auth,
   path,
-  {method = 'GET', body, idempotencyKey, signal, timeout = 20000} = {}
+  {method = 'GET', body, idempotencyKey, signal, timeout = 20000, account} = {}
 ) {
   const session = auth?.session
   const page = combineAbortSignals(session?.signal, signal)
@@ -43,8 +54,10 @@ export async function recordingsRequest(
   try {
     const {response} = await sendWithAuthRetry(
       auth,
-      token =>
-        fetch(`${RECORDINGS_API}${path}`, {
+      token => {
+        if (account && accountOf(token) !== account)
+          throw new SessionExpiredError()
+        return fetch(`${RECORDINGS_API}${path}`, {
           method,
           signal: all.signal,
           headers: headersFor(token, body, idempotencyKey),
@@ -52,7 +65,8 @@ export async function recordingsRequest(
           redirect: 'error',
           cache: 'no-store',
           referrerPolicy: 'no-referrer',
-        }),
+        })
+      },
       {session}
     )
     return await readAnswer(response)
@@ -130,6 +144,7 @@ export async function putPart({url, headers}, bytes, signal) {
       body: bytes,
       signal: all.signal,
       credentials: 'omit',
+      redirect: 'error',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
     })

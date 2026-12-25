@@ -132,7 +132,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
         name,
         ({detail}) => {
           const isMine =
-            detail.key === this._rowKey ||
+            (this.storyKey && detail.key === this.storyKey) ||
             (detail.id && detail.id === this.storyId)
           if (name === 'state' || isMine) heard(detail)
         },
@@ -166,10 +166,6 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
 
   firstUpdated() {
     this.renderRoot.querySelector('h1')?.focus()
-  }
-
-  get _rowKey() {
-    return this.storyKey || this.storyId
   }
 
   // A short story can have gone out before this page listened.
@@ -334,14 +330,17 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   // Kept at once, so that a story whose recorder leaves still has its names
   _named({detail}) {
     this._uploader
-      .choose({key: this._rowKey, id: this.storyId}, {patch: detail})
+      .choose({key: this.storyKey, id: this.storyId}, {patch: detail})
       .catch(() => {})
   }
 
   async _choose(action) {
     this._choice = action
     this._problem = ''
-    await this._uploader.choose({key: this._rowKey, id: this.storyId}, {action})
+    await this._uploader.choose(
+      {key: this.storyKey, id: this.storyId},
+      {action}
+    )
   }
 
   _chosen({action}) {

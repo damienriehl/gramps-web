@@ -390,13 +390,32 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   willUpdate(changed) {
     super.willUpdate(changed)
-    if (!changed.has('active')) return
+    const account = this.appState?.auth?.claims?.sub
+    if (this._account && account !== this._account) this._forget()
+    else if (!changed.has('active')) return
     if (this.active) this._arrive()
     else this._recorder?.interrupt('left')
   }
 
+  // Somebody else signed in. What the last person recorded waits for them.
+  _forget() {
+    this._recorder?.interrupt('left')
+    this._account = null
+    this._recorder = null
+    this._uploader = null
+    this._config = undefined
+    this._finishing = null
+    this._refusal = ''
+    this._open = []
+    this._mine = []
+    this._heard = false
+  }
+
   async _arrive() {
     const {auth} = this.appState
+    const account = auth?.claims?.sub
+    if (!account) return
+    this._account = account
     const {search} = window.location
     // A paused story waits here for the person to come back.
     if (this._recorder?.key && this._recorder.state !== STOPPED) return
@@ -405,7 +424,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._finishing = null
     const id = new URLSearchParams(search).get('story')
     this._config ??= await recordingsConfig(auth)
-    if (!this._config) return
+    if (!this._config || this._account !== account) return
     if (id) this._finishing = {id}
     if (this._able === undefined) {
       this._able = await canRecord()
@@ -432,11 +451,14 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (this._heard) return
     this._heard = true
     this._waiting = this._uploader.state === WAITING
-    this._uploader.addEventListener('state', ({detail}) => {
+    const uploader = this._uploader
+    uploader.addEventListener('state', ({detail}) => {
+      if (uploader !== this._uploader) return
       this._waiting = detail.state === WAITING
       this._slow = detail.state === SLOW
     })
-    this._uploader.addEventListener('refused', ({detail}) => {
+    uploader.addEventListener('refused', ({detail}) => {
+      if (uploader !== this._uploader) return
       const recorder = this._recorder
       if (detail.key !== recorder?.key) return
       if (detail.code !== 'too_long')
@@ -480,15 +502,18 @@ export class GrampsjsViewRecord extends GrampsjsView {
   }
 
   async _refresh() {
+    const account = this._account
     if (this._able) {
-      this._open = await unfinishedStories(
-        sharedOutbox(),
-        this.appState.auth.claims.sub
-      ).catch(() => [])
+      const open = await unfinishedStories(sharedOutbox(), account).catch(
+        () => []
+      )
+      if (this._account !== account) return
+      this._open = open
     }
     const mine = await loadStories(this.appState.auth, {mine: 1}).catch(
       () => []
     )
+    if (this._account !== account) return
     this._mine = mine.filter(({state}) => state === 'saved')
   }
 

@@ -15,6 +15,8 @@ async function fetchParts(urls, onProgress, signal) {
       const response = await fetch(urls[at], {
         signal,
         credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
         referrerPolicy: 'no-referrer',
       })
       if (!response.ok) throw new RecordingsError(response.status)

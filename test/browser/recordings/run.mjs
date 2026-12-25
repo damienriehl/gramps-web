@@ -322,6 +322,64 @@ const steps = {
     await aunt.context.close()
   },
 
+  async 'somebody else signs in on the same device'() {
+    const {context, page} = await visit()
+    const asked = []
+    context.on('request', request => {
+      const {authorization = ''} = request.headers()
+      const {pathname, search} = new URL(request.url())
+      if (/^\/(recordings|bucket)\//.test(pathname))
+        asked.push({path: pathname, search, authorization})
+    })
+    const token = sub => `Bearer ${tokenFor(sub)}`
+    await page.goto('/sign-in?as=relative&to=/record?from=person:person-1')
+    await page.locator('.record').click()
+    await recordFor(page, 6)
+    const story = newest()
+    await until('the first part', () => stored(story) > 0)
+    site.settings.dead = true
+    await recordFor(page, 6)
+
+    // In another tab, while the first one still sends
+    const other = await context.newPage()
+    await other.goto('/sign-in?as=aunt&to=/privacy')
+    await has(other, 'Privacy on our family site')
+    const before = stored(story)
+    asked.length = 0
+    site.settings.dead = false
+    await other.goto('/record')
+    await other.locator('.record').waitFor()
+    await other.waitForTimeout(4000)
+    assert.equal(stored(story), before, 'nothing more goes out')
+    assert.deepEqual(
+      asked.filter(({authorization}) => authorization === token('relative')),
+      []
+    )
+    assert.deepEqual(
+      asked.filter(({path}) => /takes|parts|bucket/.test(path)),
+      []
+    )
+    assert.equal(await other.getByText('stopped partway').count(), 0)
+    await shoot(other, 'other-account')
+
+    await page.close({runBeforeUnload: false})
+    await other.goto('/sign-in?as=relative&to=/record')
+    await has(other, 'Your story about Orrin Finch stopped partway.')
+    await until(
+      'the rest',
+      () =>
+        stored(story) > before && stored(story) === story.takes[0].parts.length
+    )
+    for (const {path, search, authorization} of asked) {
+      assert(!search.includes(tokenFor('relative')))
+      if (path.startsWith('/bucket/')) assert.equal(authorization, '')
+      else if (/takes|parts/.test(path))
+        assert.equal(authorization, token('relative'))
+    }
+    assert(asked.some(({path}) => path.startsWith('/bucket/')))
+    await context.close()
+  },
+
   async 'share while there is no network'() {
     const {context, page} = await visit('relative')
     await start(page)

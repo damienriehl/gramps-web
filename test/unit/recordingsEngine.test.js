@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
-import {RecordingsError} from '../../src/recordings/api.js'
+import {Auth, storeAuthSession} from '../../src/api.js'
+import {recordingsRequest, RecordingsError} from '../../src/recordings/api.js'
 import {
   holdStory,
   Outbox,
@@ -388,8 +389,10 @@ function fakeService() {
     fail: null,
     bucket: [],
     ends: [],
+    senders: new Set(),
   }
-  service.request = async (_auth, path, {method = 'GET', body} = {}) => {
+  service.request = async (auth, path, {method = 'GET', body} = {}) => {
+    service.senders.add(auth.claims.sub)
     const call = `${method} ${path}`
     const failure = service.fail?.(call)
     if (failure) throw failure
@@ -410,19 +413,16 @@ function fakeService() {
   return service
 }
 
-function uploaderFor(service) {
-  const uploader = new Uploader(
-    {claims: {sub: 'rosa'}},
-    {
-      outbox,
-      request: service.request,
-      put: service.put,
-      wait: () =>
-        new Promise(resolve => {
-          setTimeout(resolve, 1)
-        }),
-    }
-  )
+function uploaderFor(service, auth = {claims: {sub: 'rosa'}}) {
+  const uploader = new Uploader(auth, {
+    outbox,
+    request: service.request,
+    put: service.put,
+    wait: () =>
+      new Promise(resolve => {
+        setTimeout(resolve, 1)
+      }),
+  })
   const heard = {saved: vi.fn(), chosen: vi.fn()}
   for (const name of Object.keys(heard)) {
     uploader.addEventListener(name, ({detail}) => heard[name](detail))
@@ -588,5 +588,97 @@ describe('sending', () => {
     await vi.waitFor(() => expect(chosen).toHaveBeenCalled())
     expect(service.calls).toContain('POST /stories/s9/send')
     expect(service.calls).not.toContain('POST /stories/s9/share')
+  })
+})
+
+describe('another account on the same device', () => {
+  // Signs somebody else in, or nobody, once `call` has gone out
+  const changeAt = (service, auth, call, sub) => {
+    let isChanged = false
+    service.fail = now => {
+      if (!isChanged && call.test(now)) {
+        isChanged = true
+        auth.claims = sub ? {sub} : {}
+      }
+      return null
+    }
+  }
+
+  it.each([
+    ['somebody else signs in', 'leo'],
+    ['the owner signs out', null],
+  ])('stops when %s during a send', async (_name, next) => {
+    const service = fakeService()
+    const auth = {claims: {sub: 'rosa'}}
+    changeAt(service, auth, /^PUT$/, next)
+    const {uploader, saved} = uploaderFor(service, auth)
+    const key = await recordStory()
+    await vi.waitFor(() => expect(uploader._running).toBe(null))
+    // The part on its way had its own address. Nothing was asked for after it.
+    const asked = service.calls.length
+    expect(service.calls.at(-1)).toMatch(/parts$/)
+    expect((await outbox.summary(key)).waiting).toBe(2)
+    expect((await outbox.story(key)).account).toBe('rosa')
+
+    // The next person's own queue does not touch it either.
+    const other = uploaderFor(service, {claims: {sub: 'leo'}})
+    other.uploader.wake()
+    await vi.waitFor(() => expect(other.uploader._running).toBe(null))
+    expect(service.calls).toHaveLength(asked)
+    expect(await unfinishedStories(outbox, 'leo', null)).toEqual([])
+    expect([...service.senders]).toEqual(['rosa'])
+    await expect(uploader.choose({key}, {action: 'share'})).rejects.toThrow(
+      'sign in'
+    )
+
+    // Its owner is back.
+    auth.claims = {sub: 'rosa'}
+    uploader.wake()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect([...new Set(service.bucket.map(([, text]) => text))]).toEqual([
+      'one',
+      'last',
+    ])
+    expect([...service.senders]).toEqual(['rosa'])
+  })
+
+  it('keeps two people’s choices for one story apart', async () => {
+    const service = fakeService()
+    service.fail = () => new TypeError('offline')
+    const rosa = uploaderFor(service)
+    const leo = uploaderFor(service, {claims: {sub: 'leo'}})
+    await rosa.uploader.choose({id: 's9'}, {action: 'delete'})
+    await leo.uploader.choose({id: 's9'}, {action: 'private'})
+    const [[first], [second]] = await Promise.all(
+      ['rosa', 'leo'].map(sub => outbox.stories(sub))
+    )
+    expect([first.action, second.action]).toEqual(['delete', 'private'])
+  })
+
+  const tokenFor = sub =>
+    `e30.${btoa(JSON.stringify({sub, exp: 4e9, tree: 't'}))}.x`
+  const signIn = sub => storeAuthSession({access_token: tokenFor(sub)})
+
+  it('puts no other person’s token on a request', async () => {
+    const send = vi.fn(async () => Response.json({ok: true}))
+    vi.stubGlobal('fetch', send)
+    signIn('rosa')
+    const auth = new Auth()
+    const ask = () => recordingsRequest(auth, '/stories', {account: 'rosa'})
+    await ask()
+    expect(send.mock.calls[0][1].headers.Authorization).toBe(
+      `Bearer ${tokenFor('rosa')}`
+    )
+    // In another tab: this one still holds the old session.
+    signIn('leo')
+    await expect(ask()).rejects.toThrow('sign in')
+    // In this tab: the same object now stands for somebody else.
+    auth.unpinTree()
+    expect(auth.claims.sub).toBe('leo')
+    await expect(ask()).rejects.toThrow('sign in')
+    localStorage.clear()
+    auth.unpinTree()
+    await expect(ask()).rejects.toThrow('sign in')
+    expect(send).toHaveBeenCalledTimes(1)
   })
 })

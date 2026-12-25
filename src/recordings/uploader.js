@@ -59,12 +59,22 @@ export class Uploader extends EventTarget {
   ) {
     super()
     this._auth = auth
+    // For good: whoever signs in next must not send this person's stories.
+    this.account = auth?.claims?.sub
     this._outbox = outbox
     this._line = new AbortController()
     this._put = (target, bytes) =>
       this._watch(put(target, bytes, this._line.signal))
-    this._request = (path, options) =>
-      this._watch(request(auth, path, {...options, signal: this._line.signal}))
+    this._request = async (path, options) => {
+      if (!this._isSignedIn) throw new SessionExpiredError()
+      return this._watch(
+        request(auth, path, {
+          ...options,
+          account: this.account,
+          signal: this._line.signal,
+        })
+      )
+    }
     this._wait = wait
     this.state = IDLE
     // Stories that the service refused, with the status it gave
@@ -93,8 +103,8 @@ export class Uploader extends EventTarget {
     }
   }
 
-  get account() {
-    return this._auth?.claims?.sub
+  get _isSignedIn() {
+    return Boolean(this.account) && this._auth.claims?.sub === this.account
   }
 
   // Tries at once instead of waiting for the next turn
@@ -135,7 +145,9 @@ export class Uploader extends EventTarget {
         await this._sendAll()
         tries = 0
       } catch (error) {
-        if (error instanceof SessionExpiredError || !this.account) {
+        // The rest waits on the device until its owner signs in again. After a
+        // new sign-in to the same account it goes on by itself.
+        if (!this._isSignedIn) {
           this._again = false
           break
         }
@@ -172,7 +184,8 @@ export class Uploader extends EventTarget {
       if (!isFinal(error)) throw error
       this.refused.set(key, error.status)
       const {status, code, words} = error
-      this._tell('refused', {key, status, code, words})
+      const id = (await this._outbox.story(key))?.remoteId
+      this._tell('refused', {key, id, status, code, words})
     }
   }
 
@@ -353,7 +366,9 @@ export class Uploader extends EventTarget {
   // Writes the choice down first, so that it also counts without a network.
   // The id alone is enough for a story that has gone out.
   async choose({key, id}, {patch, action}) {
-    const rowKey = key ?? id
+    if (!this._isSignedIn) throw new SessionExpiredError()
+    // Two people on one device can each choose for the same story.
+    const rowKey = key || `${this.account}:${id}`
     this.refused.delete(rowKey)
     await this._outbox.updateStory(rowKey, old => ({
       ...(old ?? {
