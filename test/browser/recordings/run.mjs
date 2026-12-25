@@ -132,8 +132,9 @@ async function visit(sub, {init, arg} = {}) {
   return {context, page}
 }
 
-// Playwright's WebKit also loses its own Blobs while it plays offline, which
-// Safari does not. There, the server hangs up instead.
+// Playwright's WebKit cannot read its own Blobs while it plays offline, and its
+// network process crashes and forgets IndexedDB when a server hangs up. There,
+// the server answers 503 to everything instead.
 async function cutLine(context, isCut) {
   if (engine === 'webkit') site.settings.dead = isCut
   else await context.setOffline(isCut)

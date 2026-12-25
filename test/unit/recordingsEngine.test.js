@@ -523,6 +523,17 @@ describe('sending', () => {
     expect(service.calls.at(-1)).toBe('POST /stories/s1/share')
   })
 
+  it('opens the database again when the browser has closed it', async () => {
+    const key = await recordStory()
+    const db = await outbox.ready()
+    const transaction = vi.spyOn(db, 'transaction')
+    transaction.mockImplementationOnce(() => {
+      throw new DOMException('closing', 'InvalidStateError')
+    })
+    expect((await outbox.takes(key)).length).toBe(1)
+    expect(transaction).toHaveBeenCalledTimes(2)
+  })
+
   it('lets go of a dead line and sends again when it is back', async () => {
     const service = fakeService()
     const {uploader, saved} = uploaderFor(service)

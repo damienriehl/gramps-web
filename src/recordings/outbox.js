@@ -84,7 +84,19 @@ export class Outbox extends EventTarget {
     return db
   }
 
-  async _run(stores, mode, work) {
+  // An iPhone can lose its database for a moment. It is there again when it is
+  // opened anew.
+  async _run(...step) {
+    try {
+      return await this._runOnce(...step)
+    } catch (error) {
+      if (error?.name === 'QuotaExceededError') throw error
+      this._opening = null
+      return this._runOnce(...step)
+    }
+  }
+
+  async _runOnce(stores, mode, work) {
     const db = await this.ready()
     const transaction = db.transaction(stores, mode)
     const [value] = await Promise.all([

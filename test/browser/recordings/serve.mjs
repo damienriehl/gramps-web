@@ -542,9 +542,6 @@ export async function startSite({port = 0, host = '127.0.0.1', partMs} = {}) {
   async function handle(request, response) {
     const url = new URL(request.url, `http://${request.headers.host}`)
     const {pathname} = url
-    // The line is dead: no answer, not even a refusal
-    if (settings.dead && /^\/(recordings|bucket)\//.test(pathname))
-      return request.socket.destroy()
     const send = (status, json) => {
       response.writeHead(status, {
         'Content-Type': 'application/json',
@@ -553,6 +550,8 @@ export async function startSite({port = 0, host = '127.0.0.1', partMs} = {}) {
       })
       response.end(JSON.stringify(json))
     }
+    if (settings.dead && /^\/(recordings|bucket)\//.test(pathname))
+      return send(503, {})
     if (pathname === '/mock') {
       Object.assign(settings, JSON.parse((await readBody(request)) || '{}'))
       return send(200, settings)
