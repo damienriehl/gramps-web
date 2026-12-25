@@ -1,0 +1,303 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {groupStops, placeTours, tourBounds} from '../../src/tours.js'
+import '../../src/views/GrampsjsViewMap.js'
+import '../../src/components/GrampsjsMapTours.js'
+import '../../src/components/GrampsjsMapTourLayer.js'
+import {appState, mount, reply} from './companionFixtures.js'
+
+vi.mock('../../src/components/GrampsjsMap.js', () => ({}))
+
+const stop = (handle, place, rest = {}) => ({
+  type: 'event',
+  handle,
+  gramps_id: handle.toUpperCase(),
+  place,
+  name: `Name of ${handle}`,
+  line: `Line of ${handle}`,
+  sure: 'documented',
+  ...rest,
+})
+const KITES = {
+  key: 'kites',
+  title: 'The kite road',
+  summary: 'Three stops by the sea.',
+  note: 'The mill is private land.',
+  stops: [
+    stop('kite', 'larkmoor', {years: '1923', basis: 'A letter of 1923.'}),
+    stop('mill', 'mill', {type: 'place', sure: 'estimated'}),
+    stop('bell', 'larkmoor', {sure: 'likely'}),
+  ],
+}
+const SHORT = {
+  key: 'short',
+  title: '<img src=x onerror=alert(1)>',
+  summary: 'One stop.',
+  stops: [stop('well', 'mill', {sure: 'tree'})],
+}
+const places = [
+  {handle: 'larkmoor', name: 'Larkmoor', lat: '44', long: '-94'},
+  {handle: 'mill', name: 'Mill', lat: '45', long: '-93'},
+  {handle: 'nowhere', name: 'Nowhere', lat: null, long: null},
+]
+
+let tours
+beforeEach(() => {
+  tours = [KITES, SHORT]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => reply({tours}))
+  )
+})
+afterEach(() => {
+  sessionStorage.clear()
+  localStorage.removeItem('grampsjs_map_viewport')
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+async function openMap(state = {}) {
+  const apiGet = vi.fn(async url =>
+    url.startsWith('/api/places/coordinates/') ? {data: places} : {data: []}
+  )
+  const view = mount('grampsjs-view-map', {
+    active: true,
+    // no person of the tree belongs to this account
+    appState: {...appState, apiGet, linkedPerson: null, ...state},
+  })
+  await vi.waitFor(() => expect(view._dataPlaces.length).toBe(3))
+  await new Promise(resolve => setTimeout(resolve, 10))
+  await view.updateComplete
+  return view
+}
+const button = view =>
+  view.renderRoot
+    .querySelector('grampsjs-map-family-filter')
+    ?.renderRoot.querySelector('button.tours') ?? null
+const panel = view => view.renderRoot.querySelector('grampsjs-map-tours')
+const text = element => element.textContent.replace(/\s+/g, ' ').trim()
+async function press(view, selector, n = 0) {
+  panel(view).renderRoot.querySelectorAll(selector)[n].click()
+  await view.updateComplete
+  await panel(view)?.updateComplete
+}
+
+describe('the tours on the map', () => {
+  it('plays a tour from start to end', async () => {
+    const view = await openMap()
+    button(view).click()
+    await view.updateComplete
+    await panel(view).updateComplete
+    const root = panel(view).renderRoot
+    const cards = [...root.querySelectorAll('button.tour')].map(text)
+    expect(cards[0]).toBe('The kite road Three stops by the sea. 3 stops')
+    expect(cards[1]).toContain('1 stop')
+    // a title is only ever text
+    expect(cards[1]).toContain('<img src=x onerror=alert(1)>')
+    expect(root.querySelector('img')).toBeNull()
+
+    await press(view, 'button.tour')
+    expect(text(root.querySelector('.note'))).toBe('The mill is private land.')
+    expect(root.querySelectorAll('button.jump').length).toBe(3)
+    expect(root.activeElement).toBe(root.querySelector('h2'))
+
+    await press(view, '.next')
+    expect(text(root.querySelector('h2'))).toBe('Name of kite')
+    expect(text(root.querySelector('.sure'))).toBe(
+      'How sure: Documented. A letter of 1923.'
+    )
+    expect(text(root.querySelector('[role=status]'))).toBe(
+      'Stop 1 of 3. Name of kite. Line of kite'
+    )
+    expect(view._tourStops.length).toBe(3)
+    await press(view, '.next')
+    // a stop that is only a place has no story, but a page
+    expect(text(root.querySelector('.sure'))).toContain(
+      'Estimated. The exact spot is not known.'
+    )
+    expect(root.querySelector('.more').getAttribute('href')).toBe('/place/MILL')
+    await press(view, '.back')
+    expect(text(root.querySelector('h2'))).toBe('Name of kite')
+    await press(view, '.next')
+    await press(view, '.next')
+    expect(text(root.querySelector('.next'))).toBe('Finish')
+    await press(view, '.next')
+    expect(root.querySelectorAll('button.tour').length).toBe(2)
+
+    await press(view, '.close')
+    await view.updateComplete
+    expect(panel(view)).toBeNull()
+    expect(button(view)).not.toBeNull()
+  })
+
+  it('opens the story of a stop, and folds it at the next one', async () => {
+    sessionStorage.setItem('grampsjs_map_tour', '{"key":"kites","index":0}')
+    const view = await openMap()
+    const root = panel(view).renderRoot
+    expect(root.querySelector('grampsjs-map-story')).toBeNull()
+    await press(view, '.more')
+    expect(root.querySelector('grampsjs-map-story').handle).toBe('kite')
+    expect(
+      root.querySelector('a, md-text-button[href]').getAttribute('href')
+    ).toBe('/event/KITE')
+    await press(view, '.next')
+    expect(root.querySelector('grampsjs-map-story')).toBeNull()
+  })
+
+  it('comes back to the same stop', async () => {
+    const view = await openMap()
+    button(view).click()
+    await view.updateComplete
+    await press(view, 'button.tour')
+    await press(view, 'button.jump', 2)
+    view.remove()
+    const again = await openMap()
+    await panel(again).updateComplete
+    expect(text(panel(again).renderRoot.querySelector('h2'))).toBe(
+      'Name of bell'
+    )
+    // a tour that is gone or shorter now leads to the list, not to an error
+    again.remove()
+    tours = [SHORT]
+    const later = await openMap()
+    expect(panel(later).renderRoot.querySelectorAll('button.tour').length).toBe(
+      1
+    )
+  })
+
+  it('goes on with the arrow keys and with a swipe', async () => {
+    sessionStorage.setItem('grampsjs_map_tour', '{"key":"kites","index":0}')
+    const view = await openMap()
+    const root = panel(view).renderRoot
+    const body = root.querySelector('.body')
+    const index = async () => {
+      await view.updateComplete
+      return view._tourPlace.index
+    }
+    const key = (name, more = {}) =>
+      root.querySelector('.next').dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: name,
+          bubbles: true,
+          composed: true,
+          ...more,
+        })
+      )
+    key('ArrowRight')
+    expect(await index()).toBe(1)
+    key('ArrowRight', {altKey: true})
+    expect(await index()).toBe(1)
+    key('ArrowLeft')
+    expect(await index()).toBe(0)
+    const swipe = (x, y) => {
+      const touch = (clientX, clientY) => ({clientX, clientY})
+      const start = new Event('touchstart')
+      start.touches = [touch(200, 200)]
+      const end = new Event('touchend')
+      end.changedTouches = [touch(200 + x, 200 + y)]
+      body.dispatchEvent(start)
+      body.dispatchEvent(end)
+    }
+    swipe(-120, 10)
+    expect(await index()).toBe(1)
+    swipe(-120, 200)
+    expect(await index()).toBe(1)
+    swipe(120, 10)
+    expect(await index()).toBe(0)
+    key('ArrowLeft')
+    key('ArrowLeft')
+    expect(await index()).toBe(-1)
+  })
+
+  it('gives the map to the tour, and back to the pins', async () => {
+    const view = await openMap()
+    view._setGroup({kind: 'all'})
+    await view.updateComplete
+    button(view).click()
+    await view.updateComplete
+    expect(view._placesForMap.length).toBe(2)
+    await press(view, 'button.tour')
+    expect(view._placesForMap).toEqual([])
+    expect(view.renderRoot.querySelector('grampsjs-map-searchbox').hidden).toBe(
+      true
+    )
+    // a place that another page wants to show ends the tour
+    view._handlePlaceSelected(view._dataPlaces[0], {flyTo: false})
+    await view.updateComplete
+    expect(panel(view)).toBeNull()
+    expect(view._placesForMap.length).toBe(2)
+  })
+
+  it('has no button without tours', async () => {
+    tours = []
+    expect(button(await openMap())).toBeNull()
+  })
+
+  it('has no button if the companion does not answer', async () => {
+    fetch.mockImplementation(async () => reply({error: 'x'}, 503))
+    expect(button(await openMap())).toBeNull()
+  })
+
+  it('does not ask on behalf of a person who is not confirmed', async () => {
+    const view = await openMap({permissions: {canViewPrivate: false}})
+    expect(button(view)).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('the line on the map', () => {
+  const data = places.map(({handle, ...profile}) => ({handle, profile}))
+
+  it('leaves out a stop without a spot, and a tour without stops', () => {
+    const lost = {...SHORT, key: 'lost', stops: [stop('x', 'nowhere')]}
+    const mixed = {
+      ...KITES,
+      stops: [stop('x', 'unknown'), stop('y', 'nowhere'), ...KITES.stops],
+    }
+    const placed = placeTours([lost, mixed], data)
+    expect(placed.map(({key, stops}) => [key, stops.length])).toEqual([
+      ['kites', 3],
+    ])
+  })
+
+  it('joins the numbers of stops at one place', async () => {
+    const [{stops}] = placeTours([KITES], data)
+    expect(groupStops(stops).map(({indices}) => indices)).toEqual([[0, 2], [1]])
+    const layer = Object.assign(
+      document.createElement('grampsjs-map-tour-layer'),
+      {stops, index: 0}
+    )
+    const mark = layer._mark({name: 'Larkmoor', indices: [0, 2]})
+    expect(mark.textContent).toBe('1, 3')
+    expect(mark.getAttribute('aria-current')).toBe('step')
+    const heard = []
+    layer.addEventListener('map:tour-stop', ({detail}) =>
+      heard.push(detail.index)
+    )
+    mark.click()
+    layer.index = 2
+    layer._mark({name: 'Larkmoor', indices: [0, 2]}).click()
+    expect(heard).toEqual([2, 0])
+    expect(layer._source().data.geometry.coordinates).toEqual([
+      [-94, 44],
+      [-93, 45],
+      [-94, 44],
+    ])
+  })
+
+  it('shows a stop with its nearer neighbor', () => {
+    const at = (lat, long) => ({lat, long})
+    const stops = [at(51, 4), at(44, -64), at(44.6, -63.5)]
+    expect(tourBounds(stops, -1)).toEqual([
+      [-64, 44],
+      [4, 51],
+    ])
+    expect(tourBounds(stops, 1)).toEqual([
+      [-64, 44],
+      [-63.5, 44.6],
+    ])
+    expect(tourBounds([at(51, 4)], 0)).toEqual([
+      [4, 51],
+      [4, 51],
+    ])
+  })
+})

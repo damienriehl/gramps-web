@@ -141,6 +141,20 @@ opens the stories of one spot. Without the button, the whole world shows only st
 family filter. The button appears only if the tree has a story with a place, and the list beside it
 names the places with stories too.
 
+A story can carry the voice that tells it: attach a **private** sound file to the event, with the
+attributes `Speaker` (a name) and `Seconds` (the length). The story then shows one button to play it.
+Mono AAC in an `.m4a` file plays everywhere. Only the first private sound file of an event counts, and
+nothing loads before the click.
+
+## Tours on the map
+
+Beside **Stories**, **Tours** lists ordered walks through the family's places. A tour draws a numbered
+line, and the panel shows one stop at a time with Back and Next, the arrow keys, or a swipe. Each stop
+says in plain words how sure it is, and opens its story. The button appears only to Members and higher
+roles, and only if the companion serves tours that they can read. The words come from the companion's
+private `tours` file (see its `docs/companion.md`), so none are here. The place in a tour stays with
+the browser tab.
+
 ## Zooming into a scan
 
 A zoomed picture loads once more at up to 4,000 pixels, or 6,000 on a large screen. Each one counts
