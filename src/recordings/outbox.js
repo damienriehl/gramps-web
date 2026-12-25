@@ -52,6 +52,11 @@ const walk = (store, range, visit) =>
 const takeKey = ({story, n}) => JSON.stringify([story, n])
 const partId = ({story, take, seq}) => JSON.stringify([story, take, seq])
 
+const askToStay = event => {
+  event.preventDefault()
+  event.returnValue = ''
+}
+
 export class Outbox extends EventTarget {
   constructor(factory = globalThis.indexedDB) {
     super()
@@ -111,7 +116,28 @@ export class Outbox extends EventTarget {
     return value
   }
 
+  // Whether something of a story, or of any, is only in this page's memory
+  isLoose(key) {
+    const isMine = row => row && (key === undefined || row.story === key)
+    return (
+      [...this._overflow.values()].some(part => isMine(part) && !part.sent) ||
+      [...this._takes.values()].some(isMine) ||
+      [...this._stories.values()].some(
+        row => row && isMine({...row, story: row.key})
+      )
+    )
+  }
+
+  // The browser then asks before it closes the page, whichever page of the
+  // site is open. An iPhone never asks, so the pages say it in words, too.
+  _guardLeaving() {
+    const isLoose = this.isLoose()
+    if (isLoose) globalThis.addEventListener?.('beforeunload', askToStay)
+    else globalThis.removeEventListener?.('beforeunload', askToStay)
+  }
+
   _changed(key) {
+    this._guardLeaving()
     this.dispatchEvent(new CustomEvent('change', {detail: {key}}))
   }
 

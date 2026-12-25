@@ -854,3 +854,42 @@ describe('a browser that refuses every write', () => {
     expect(tracks[0].readyState).toBe('ended')
   })
 })
+
+describe('a device without room', () => {
+  const leave = () => {
+    const event = new Event('beforeunload', {cancelable: true})
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('asks before the page closes until nothing waits in memory', async () => {
+    const service = fakeService()
+    let isOffline = true
+    service.fail = () => (isOffline ? new TypeError('offline') : null)
+    const {uploader, saved} = uploaderFor(service)
+    const recorder = recorderFor()
+    await recorder.start()
+    later(4000)
+    recorders.at(-1).give('one')
+    await vi.waitFor(() => expect(parts(recorder.key)).toHaveLength(1))
+    expect(outbox.isLoose()).toBe(false)
+    expect(leave()).toBe(false)
+    factory.db.full = true
+    later(4000)
+    recorders.at(-1).give('two')
+    await vi.waitFor(() => expect(recorder.full).toBe(true))
+    const key = await recorder.stop()
+    expect(outbox.isLoose(key)).toBe(true)
+    expect(outbox.isLoose('another')).toBe(false)
+    expect(leave()).toBe(true)
+    isOffline = false
+    uploader.wake()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(service.bucket.map(([, text]) => text)).toEqual([
+      'one',
+      'two',
+      'last',
+    ])
+    await vi.waitFor(() => expect(leave()).toBe(false))
+  })
+})

@@ -1367,7 +1367,6 @@
   "The rest is still sending.": "The rest is still sending.",
   "The search didn't answer. Try again.": "The search didn't answer. Try again.",
   "The story disappears for everybody at once. Family admins can restore it for 30 days. After that it is gone.": "The story disappears for everybody at once. Family admins can restore it for 30 days. After that it is gone.",
-  "This device is almost full. Keep this page open until everything is saved.": "This device is almost full. Keep this page open until everything is saved.",
   "This device went to sleep.": "This device went to sleep.",
   "This erases the recording everywhere. Nobody can bring it back.": "This erases the recording everywhere. Nobody can bring it back.",
   "This page is not open to you.": "This page is not open to you.",
@@ -1409,5 +1408,8 @@
   "1 minute left in this recording.": "1 minute left in this recording.",
   "This recording reached its longest length and is saved. You can start another.": "This recording reached its longest length and is saved. You can start another.",
   "This recording reached its longest length.": "This recording reached its longest length.",
-  "A family admin will look at this before the family hears it.": "A family admin will look at this before the family hears it."
+  "A family admin will look at this before the family hears it.": "A family admin will look at this before the family hears it.",
+  "This phone is almost full. Keep this page open until your story is sent.": "This phone is almost full. Keep this page open until your story is sent.",
+  "This device is almost full. Keep this page open until your story is sent.": "This device is almost full. Keep this page open until your story is sent.",
+  "No connection.": "No connection."
 }

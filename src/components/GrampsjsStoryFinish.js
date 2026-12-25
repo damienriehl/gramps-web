@@ -2,7 +2,7 @@ import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {loadStory} from '../recordings/api.js'
-import {describeSpark, savedWords} from '../recordings/format.js'
+import {describeSpark, fullWords, savedWords} from '../recordings/format.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader, WAITING} from '../recordings/uploader.js'
@@ -107,6 +107,8 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       _choice: {state: true},
       _done: {state: true},
       _problem: {state: true},
+      // the recorder found no room on the device
+      full: {type: Boolean},
       _waiting: {state: true},
       _told: {state: true},
     }
@@ -125,6 +127,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     this._done = ''
     this._problem = ''
     this._waiting = false
+    this.full = false
   }
 
   connectedCallback() {
@@ -189,6 +192,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _count() {
+    this.requestUpdate()
     if (this.storyId) return
     this._sums = await this._outbox.summary(this.storyKey).catch(() => null)
   }
@@ -229,6 +233,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
                 )}
           </p>`
         : ''}
+      ${this._renderFull()}
       <div class="parts">
         <div class="listen">${this._renderListen()}</div>
         <grampsjs-story-credits
@@ -244,6 +249,31 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  // The page has to stay open while the device has no room for the story.
+  get _isLoose() {
+    return (
+      (this.full && !this._story) ||
+      this._outbox.isLoose(this.storyKey || undefined)
+    )
+  }
+
+  _renderFull() {
+    if (!this._isLoose) return nothing
+    return html`<p class="note" role="alert" id="full-device">
+      ${this._(fullWords())}
+    </p>`
+  }
+
+  _waitingWords() {
+    const _ = this._.bind(this)
+    if (this._isLoose) return this._told || _('No connection.')
+    return this._told
+      ? `${this._told} ${_('This device keeps what isn’t saved yet.')}`
+      : _(
+          'No connection. This device keeps your story and sends it when you’re back online.'
+        )
+  }
+
   _renderListen() {
     if (this._story) {
       return html`<grampsjs-story-player
@@ -256,11 +286,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     const _ = this._.bind(this)
     return html`<div class="note" role="status">
       ${this._waiting
-        ? this._told
-          ? `${this._told} ${_('This device keeps what isn’t saved yet.')}`
-          : _(
-              'No connection. This device keeps your story and sends it when you’re back online.'
-            )
+        ? this._waitingWords()
         : _('Saving your story. You can listen to it in a moment.')}
       ${recordedMs
         ? html`<progress
@@ -287,7 +313,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       ${this._choice
         ? html`<p role="status">
             ${this._(
-              this._waiting && !this._told
+              this._waiting && !this._told && !this._isLoose
                 ? 'No connection. Your choice counts as soon as you’re back online.'
                 : 'One moment…'
             )}

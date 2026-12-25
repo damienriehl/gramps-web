@@ -15,6 +15,7 @@ import {
 import {
   clock,
   describeSpark,
+  fullWords,
   readSpark,
   savedWords,
   spokenLength,
@@ -627,6 +628,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
         storyId=${this._finishing.id ?? ''}
         .spark=${this._finishing.spark ?? null}
         .longest=${this._finishing.longest ?? 0}
+        .full=${this._finishing.full ?? false}
         @story-finish:done=${() => this._refresh()}
         @story-finish:another=${this._another}
       ></grampsjs-story-finish>`
@@ -761,12 +763,10 @@ export class GrampsjsViewRecord extends GrampsjsView {
   _renderReady() {
     const recorder = this._recorder
     return html`
+      ${this._renderFull()}
       ${this._refusal
         ? html`<p class="note" role="alert" id="refusal">
-            ${this._refusal}
-            ${this._uploader.refused.size
-              ? this._('This device keeps what isn’t saved yet.')
-              : ''}
+            ${this._refusal} ${this._uploader.refused.size ? this._keeps() : ''}
           </p>`
         : this._renderProblem(recorder.problem)}
       ${recorder.state === STARTING
@@ -858,15 +858,13 @@ export class GrampsjsViewRecord extends GrampsjsView {
                 ? _('Saved so far: %s', spokenLength(savedMs, _))
                 : nothing}
               ${this._waiting && recordedMs > savedMs
-                ? html`<br />${this._told
-                      ? `${this._told} ${_(
-                          'This device keeps what isn’t saved yet.'
-                        )}`
+                ? html`<br />${this._told || !this._keeps()
+                      ? `${this._told || _('No connection.')} ${this._keeps()}`
                       : _(
                           'No connection. The rest is on this device, still sending.'
                         )}`
                 : nothing}
-              ${this._slow && recordedMs > savedMs
+              ${this._slow && recordedMs > savedMs && this._keeps()
                 ? html`<br />${_('The rest is on this device, still sending.')}`
                 : nothing}
             </p>
@@ -890,18 +888,24 @@ export class GrampsjsViewRecord extends GrampsjsView {
       : nothing}
     ${this._refusal
       ? html`<p class="note" role="alert" id="refusal">
-          ${this._refusal} ${this._('This device keeps what isn’t saved yet.')}
+          ${this._refusal} ${this._keeps()}
         </p>`
       : nothing}`
   }
 
+  // Also for an earlier story that is still on its way
   _renderFull() {
-    if (!this._recorder.full) return nothing
-    return html`<p class="note" role="alert">
-      ${this._(
-        'This device is almost full. Keep this page open until everything is saved.'
-      )}
+    if (!this._recorder.full && !sharedOutbox().isLoose()) return nothing
+    return html`<p class="note" role="alert" id="full-device">
+      ${this._(fullWords())}
     </p>`
+  }
+
+  // Not while only this page holds it
+  _keeps() {
+    return sharedOutbox().isLoose() || this._recorder.full
+      ? ''
+      : this._('This device keeps what isn’t saved yet.')
   }
 
   _renderPaused() {
@@ -1102,7 +1106,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
     const recorder = this._recorder
     const key = await recorder.stop()
     const longest = full ? this._longest : 0
-    this._finishing = {key, spark: recorder.spark, longest}
+    const {spark, full: noRoom} = recorder
+    this._finishing = {key, spark, longest, full: noRoom}
   }
 
   async _finishLater(row) {

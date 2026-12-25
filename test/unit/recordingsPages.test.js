@@ -21,6 +21,7 @@ import '../../src/components/GrampsjsRecordingPages.js'
 import '../../src/components/GrampsjsStories.js'
 import {permissionHelp} from '../../src/views/GrampsjsViewRecord.js'
 import '../../src/views/GrampsjsViewDashboard.js'
+import {sharedOutbox} from '../../src/recordings/outbox.js'
 import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
 import {recordingStrings} from './recordingsStrings.js'
 
@@ -312,6 +313,45 @@ describe('the recorder’s page', () => {
       page._uploader.refused.clear()
     }
   )
+
+  it('keeps the notice of a full phone after Stop, and promises nothing', async () => {
+    const page = await open()
+    page._voiceOnly = true
+    await press(page, '.record')
+    const recorder = page._recorder
+    recorder.full = true
+    page.requestUpdate()
+    await settle()
+    const notice =
+      'This phone is almost full. Keep this page open until your story is sent.'
+    const notes = element =>
+      element.renderRoot.querySelector('#full-device')?.textContent.trim()
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      userAgent: 'Mozilla/5.0 (Linux; Android 16) Chrome Mobile',
+    })
+    page.requestUpdate()
+    await settle()
+    expect(notes(page)).toBe(notice)
+    await sharedOutbox().addPart({
+      story: recorder.key,
+      take: 0,
+      seq: 0,
+      data: new ArrayBuffer(3),
+      ms: 4000,
+    })
+    page._waiting = true
+    await settle()
+    expect(words(page)).not.toContain('is on this device')
+    page._finishing = {key: recorder.key, full: true}
+    await settle()
+    const finish = page.renderRoot.querySelector('grampsjs-story-finish')
+    finish._waiting = true
+    await settle()
+    expect(notes(finish)).toBe(notice)
+    expect(words(finish)).toContain('No connection.')
+    expect(words(finish)).not.toMatch(/keeps|on this device/)
+  })
 
   it('warns before the longest story and then saves it', async () => {
     getUserMedia.mockImplementation(async () => stream([track('audio')]))

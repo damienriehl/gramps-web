@@ -133,6 +133,12 @@ export const sparkWords = {
   story: 'Told while reading this story',
 }
 
+// For parts that only this page holds, because the device has no room
+export const fullWords = ({userAgent = ''} = globalThis.navigator ?? {}) =>
+  /iPhone|Android.+Mobile/.test(userAgent)
+    ? 'This phone is almost full. Keep this page open until your story is sent.'
+    : 'This device is almost full. Keep this page open until your story is sent.'
+
 // "The first 4 minutes are saved." Only what the service has confirmed counts
 // as saved. The rest is still on this device.
 export function savedWords({savedMs = 0, recordedMs = 0}, translate) {
