@@ -446,6 +446,41 @@ const steps = {
     await context.close()
   },
 
+  // A phone that plays no WebM gets the file that the home computer makes.
+  async 'play a story once it is converted'() {
+    const {context, page} = await visit('relative', {
+      init: () => {
+        const real = HTMLMediaElement.prototype.canPlayType
+        HTMLMediaElement.prototype.canPlayType = function canPlayType(type) {
+          return /webm/.test(type) ? '' : real.call(this, type)
+        }
+      },
+    })
+    const [take] = site.stories.get('story-1').takes
+    const {mime} = take
+    take.mime = 'video/webm;codecs=vp8,opus'
+    await page.goto('/person/I1')
+    const player = page.locator('grampsjs-story-player').first()
+    const words = "This story isn't ready for this device yet."
+    await player.locator('.play').click()
+    await has(page, words)
+    await player.locator('.play').click()
+    await page.waitForTimeout(500)
+    await has(page, words)
+    take.converted = 'tone'
+    // The same page, without a reload
+    await player.locator('.play').click()
+    await until('the voice', () =>
+      player.evaluate(
+        ({shadowRoot}) => shadowRoot.querySelector('video').currentTime > 0.5
+      )
+    )
+    assert.equal(await page.getByText(words).count(), 0)
+    Object.assign(take, {mime, converted: null})
+    assert.deepEqual(page.problems, [])
+    await context.close()
+  },
+
   async 'throw a story away before all of it is sent'() {
     const {context, page} = await visit('relative', {
       // Slow enough to see what the button says meanwhile

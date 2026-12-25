@@ -11,8 +11,6 @@ export const INTERRUPTED = 'interrupted'
 export const STOPPED = 'stopped'
 
 const PART_MS = 4000
-// What a lost tab costs is at most a part and a fragment.
-const KEY_FRAME_MS = 2000
 const MAX_PART_BYTES = 8 * 1024 * 1024
 const HEARTBEAT = 1000
 // How long the microphone may be silenced before it counts as a call
@@ -23,33 +21,43 @@ const WRITE_PATIENCE = 5000
 // An iPhone can say that it records and give nothing.
 const DATA_PATIENCE = 10000
 
-// Which format a browser that knows both records: 'mp4' or 'webm'. Every
-// relative's phone can play MP4 before the processed file exists. Tests set
-// `tellAStoryFormat` on the window to try the other one.
-const FIRST_FORMAT = 'mp4'
-const byFormat = first => (a, b) => b.includes(first) - a.includes(first)
+// Which format a browser that knows both records, for each kind. Chrome holds
+// back so much of an MP4 video that a killed tab leaves nothing playable; WebM
+// loses at most the last part.
+const FIRST_FORMAT = {video: 'webm', audio: 'mp4'}
+// Every browser on an iPhone or iPad is Apple's too, whatever its name is.
+const APPLE = 'Apple Computer, Inc.'
 
-// An iPhone records MP4 only.
-const VIDEO_TYPES = [
-  'video/mp4;codecs=avc1.42E01F,mp4a.40.2',
-  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-  'video/mp4',
-  'video/webm;codecs=vp8,opus',
-  'video/webm',
-]
-const AUDIO_TYPES = [
-  'audio/mp4;codecs=mp4a.40.2',
-  'audio/mp4',
-  'audio/webm;codecs=opus',
-  'audio/webm',
-  'audio/ogg;codecs=opus',
-]
+// Safari has long recorded MP4 only. Newer ones may also know WebM, which was
+// never tried there, so they stay with MP4. Tests set `tellAStoryFormat` on
+// the window to try the other format.
+const firstFormat = kind =>
+  globalThis.tellAStoryFormat ??
+  (globalThis.navigator?.vendor === APPLE ? 'mp4' : FIRST_FORMAT[kind])
+
+// VP8 comes before the plain name, which leaves the choice to the browser.
+const TYPES = {
+  video: [
+    'video/mp4;codecs=avc1.42E01F,mp4a.40.2',
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ],
+  audio: [
+    'audio/mp4;codecs=mp4a.40.2',
+    'audio/mp4',
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/ogg;codecs=opus',
+  ],
+}
 
 export function pickMime(kind, Recorder = globalThis.MediaRecorder) {
-  const types = kind === 'video' ? VIDEO_TYPES : AUDIO_TYPES
+  const first = firstFormat(kind)
   return (
-    [...types]
-      .sort(byFormat(globalThis.tellAStoryFormat ?? FIRST_FORMAT))
+    [...TYPES[kind]]
+      .sort((a, b) => b.includes(first) - a.includes(first))
       .find(type => Recorder?.isTypeSupported?.(type)) ?? null
   )
 }
@@ -392,14 +400,7 @@ export class StoryRecorder extends EventTarget {
     const recorder = new this._Recorder(this.stream, {
       ...(wanted ? {mimeType: wanted} : {}),
       audioBitsPerSecond: 96000,
-      ...(this._camera
-        ? {
-            videoBitsPerSecond: 1500000,
-            // Chrome ends a fragment of an MP4 file at a key frame. Browsers
-            // that do not know this pass over it.
-            videoKeyFrameIntervalDuration: KEY_FRAME_MS,
-          }
-        : {}),
+      ...(this._camera ? {videoBitsPerSecond: 1500000} : {}),
     })
     const take = {
       n: this._takes,

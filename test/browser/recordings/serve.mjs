@@ -486,6 +486,8 @@ export function createService({partMs = 4000} = {}) {
       return {
         take: take.take,
         mime: take.mime,
+        // The file that the home computer made of it
+        processed: take.converted && `${origin}/bucket/${take.converted}`,
         parts: take.parts
           .filter(({stored}) => stored)
           .sort((a, b) => a.seq - b.seq)

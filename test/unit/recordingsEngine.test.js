@@ -143,28 +143,42 @@ afterEach(() => {
 })
 
 describe('the format', () => {
-  it('can be switched for a browser that knows both', () => {
-    const knows = (...names) => ({
-      isTypeSupported: type => names.some(name => type.includes(name)),
-    })
-    const both = knows('mp4', 'webm')
-    expect(pickMime('video', both)).toMatch(/^video\/mp4;codecs=avc1/)
-    vi.stubGlobal('tellAStoryFormat', 'webm')
-    expect(pickMime('video', both)).toBe('video/webm;codecs=vp8,opus')
-    expect(pickMime('audio', both)).toBe('audio/webm;codecs=opus')
-    // An iPhone still records.
-    expect(pickMime('video', knows('mp4'))).toMatch(/^video\/mp4/)
+  const knows = (...names) => ({
+    isTypeSupported: type => names.some(name => type.includes(name)),
+  })
+  const google = 'Google Inc.'
+  const apple = 'Apple Computer, Inc.'
+  const mp4 = [
+    'video/mp4;codecs=avc1.42E01F,mp4a.40.2',
+    'audio/mp4;codecs=mp4a.40.2',
+  ]
+  const webm = ['video/webm;codecs=vp8,opus', 'audio/webm;codecs=opus']
+  const both = Recorder => [
+    pickMime('video', Recorder),
+    pickMime('audio', Recorder),
+  ]
+
+  it.each([
+    ['Chrome', google, ['mp4', 'webm'], [webm[0], mp4[1]]],
+    ['Chromium without AAC', google, ['webm'], webm],
+    ['Firefox', '', ['webm', 'ogg'], webm],
+    ['Safari', apple, ['mp4'], mp4],
+    // Also Chrome on an iPhone
+    ['Safari that knows WebM', apple, ['mp4', 'webm'], mp4],
+    ['a browser that knows neither', '', [], [null, null]],
+  ])('fits %s', (_name, vendor, names, types) => {
+    vi.stubGlobal('navigator', {vendor})
+    expect(both(knows(...names))).toEqual(types)
   })
 
-  it('prefers MP4 and falls back to WebM', () => {
-    const only = (...types) => ({
-      isTypeSupported: type => types.includes(type),
-    })
-    expect(pickMime('video', only('video/mp4', 'video/webm'))).toBe('video/mp4')
-    expect(pickMime('audio', only('audio/webm;codecs=opus'))).toBe(
-      'audio/webm;codecs=opus'
-    )
-    expect(pickMime('video', only())).toBe(null)
+  it.each([google, apple])('can be switched for a test: %s', vendor => {
+    vi.stubGlobal('navigator', {vendor})
+    vi.stubGlobal('tellAStoryFormat', 'webm')
+    expect(both(knows('mp4', 'webm'))).toEqual(webm)
+    // One that knows no other still records.
+    expect(both(knows('mp4'))).toEqual(mp4)
+    vi.stubGlobal('tellAStoryFormat', 'mp4')
+    expect(both(knows('mp4', 'webm'))).toEqual(mp4)
   })
 
   it.each([
@@ -913,17 +927,6 @@ describe('a device without room', () => {
       'last',
     ])
     await vi.waitFor(() => expect(leave()).toBe(false))
-  })
-})
-
-describe('the format', () => {
-  it('asks for a key frame every two seconds, for a picture only', async () => {
-    await recorderFor().start()
-    expect(recorders[0].options.videoKeyFrameIntervalDuration).toBe(2000)
-    await recorderFor().start({video: false})
-    expect(recorders[1].options).not.toHaveProperty(
-      'videoKeyFrameIntervalDuration'
-    )
   })
 })
 
