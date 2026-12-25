@@ -348,7 +348,8 @@ export class Outbox extends EventTarget {
 
   // How much of a story, or of one take, is recorded and how much is safe.
   // Safe is what plays although nothing else arrives.
-  async summary(key, take) {
+  // `as` stands in for what the row of the take says.
+  async summary(key, take, as = {}) {
     const range = take === undefined ? within(key) : within(key, take)
     const found = new Map()
     const add = ({take: n, seq, ms, sent, whole}) => {
@@ -378,7 +379,7 @@ export class Outbox extends EventTarget {
     }
     const takes = await this.takes(key)
     for (const [n, parts] of found) {
-      const row = takes.find(one => one.n === n)
+      const row = {...takes.find(one => one.n === n), ...as}
       const {recordedMs, savedMs, isUnsure} = measure(parts, row)
       sums.recordedMs += recordedMs
       sums.savedMs += savedMs
@@ -390,16 +391,21 @@ export class Outbox extends EventTarget {
     return sums
   }
 
+  // How many parts a take that is over has, and how long it plays
+  async lengthOf(key, n, as) {
+    const {parts, recordedMs, plays} = await this.summary(key, n, as)
+    // Something short does play, so it must not count as nothing.
+    return {parts, durationMs: recordedMs || (plays ? 1000 : 0)}
+  }
+
   // A take whose tab closed never heard that it ended, and its last seconds
-  // may not play.
+  // may not play. Written in one step: the uploader reads the row at once.
   async closeTakes(key) {
     const open = (await this.takes(key)).filter(take => !take.ended)
     for (const {n} of open) {
-      await this.updateTake(key, n, {ended: true, cut: true})
-      const {parts, recordedMs, plays} = await this.summary(key, n)
-      // Something short does play, so it must not count as nothing.
-      const durationMs = recordedMs || (plays ? 1000 : 0)
-      await this.updateTake(key, n, {parts, durationMs})
+      const over = {ended: true, cut: true}
+      const length = await this.lengthOf(key, n, over)
+      await this.updateTake(key, n, {...over, ...length})
     }
   }
 }

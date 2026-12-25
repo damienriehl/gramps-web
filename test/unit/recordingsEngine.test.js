@@ -996,6 +996,48 @@ describe('what is said to be saved of an MP4', () => {
   })
 })
 
+// Its tab was closed after everything had gone out.
+describe('the length of a take that nobody ended', () => {
+  const whole = async service => {
+    const {uploader} = uploaderFor(service)
+    const recorder = recorderFor()
+    await recorder.start({video: false})
+    later(4000)
+    recorders.at(-1).give(file(box('ftyp'), box('moov'), fragment()))
+    later(4000)
+    recorders.at(-1).give(fragment())
+    await vi.waitFor(() =>
+      expect(parts(recorder.key).map(({row}) => row.sent)).toEqual([true, true])
+    )
+    await vi.waitFor(() => expect(uploader._running).toBe(null))
+    return {uploader, key: recorder.key}
+  }
+
+  it('reaches the service', async () => {
+    const service = fakeService()
+    const {uploader, key} = await whole(service)
+    const update = vi.spyOn(outbox, 'updateTake')
+    await unfinishedStories(outbox, 'rosa', null)
+    await vi.waitFor(async () =>
+      expect((await outbox.takes(key))[0].endSent).toBe(true)
+    )
+    await vi.waitFor(() => expect(uploader._running).toBe(null))
+    expect(service.ends).toEqual([{duration_ms: 4000, parts: 2}])
+    // Never a row that says "ended" and not how long
+    const [first] = update.mock.calls.filter(([, , {ended}]) => ended)
+    expect(first[2]).toMatchObject({parts: 2, durationMs: 4000})
+  })
+
+  it('is counted when the row does not tell it', async () => {
+    const service = fakeService()
+    const {key} = await whole(service)
+    await outbox.updateTake(key, 0, {ended: true, cut: true})
+    await vi.waitFor(() =>
+      expect(service.ends).toEqual([{duration_ms: 4000, parts: 2}])
+    )
+  })
+})
+
 describe('two tabs with the same story', () => {
   const closed = () =>
     new RecordingsError(409, {error: 'closed', message: 'It is finished.'})

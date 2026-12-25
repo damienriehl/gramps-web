@@ -265,7 +265,11 @@ export class Uploader extends EventTarget {
       this._again = true
       return
     }
-    if (now.parts) await this._endTake(row, now, now.durationMs, now.parts)
+    // A row without a count may still have parts, which the service has to hear.
+    const {parts, durationMs} = now.parts
+      ? now
+      : await this._outbox.lengthOf(row.key, take.n)
+    if (parts) await this._endTake(row, now, durationMs, parts)
     await this._outbox.updateTake(row.key, take.n, {endSent: true})
   }
 

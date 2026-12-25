@@ -337,7 +337,7 @@ export function createService({partMs = 4000} = {}) {
       question_index: null,
       question_text: null,
       left_out: false,
-      duration_ms: 0,
+      duration_ms: null,
       processed: false,
       parts: [],
     }
