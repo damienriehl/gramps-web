@@ -353,6 +353,22 @@ describe('the recorder’s page', () => {
     expect(words(finish)).not.toMatch(/keeps|on this device/)
   })
 
+  it('says that a story waits for its owner to be online and signed in', async () => {
+    const page = await open()
+    page._finishing = {key: 'waits'}
+    await settle()
+    const finish = page.renderRoot.querySelector('grampsjs-story-finish')
+    finish._waiting = true
+    finish._choice = 'share'
+    await settle()
+    expect(words(finish)).toContain(
+      "No connection. Your story is on this device, and it's sent when you're online and signed in here."
+    )
+    expect(words(finish)).toContain(
+      "Your choice is on this device, and it counts when you're online and signed in here."
+    )
+  })
+
   it('warns before the longest story and then saves it', async () => {
     getUserMedia.mockImplementation(async () => stream([track('audio')]))
     const page = await open()

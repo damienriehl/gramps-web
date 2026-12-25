@@ -1302,9 +1302,6 @@
   "New stories from the family": "New stories from the family",
   "No camera found, so this records your voice only.": "No camera found, so this records your voice only.",
   "No connection. Please try again when you’re back online.": "No connection. Please try again when you’re back online.",
-  "No connection. The rest is on this device, still sending.": "No connection. The rest is on this device, still sending.",
-  "No connection. This device keeps your story and sends it when you’re back online.": "No connection. This device keeps your story and sends it when you’re back online.",
-  "No connection. Your choice counts as soon as you’re back online.": "No connection. Your choice counts as soon as you’re back online.",
   "No microphone found. Connect one first.": "No microphone found. Connect one first.",
   "No new stories. They appear here as soon as somebody records one.": "No new stories. They appear here as soon as somebody records one.",
   "Nobody by that name in the tree.": "Nobody by that name in the tree.",
@@ -1411,5 +1408,8 @@
   "A family admin will look at this before the family hears it.": "A family admin will look at this before the family hears it.",
   "This phone is almost full. Keep this page open until your story is sent.": "This phone is almost full. Keep this page open until your story is sent.",
   "This device is almost full. Keep this page open until your story is sent.": "This device is almost full. Keep this page open until your story is sent.",
-  "No connection.": "No connection."
+  "No connection.": "No connection.",
+  "No connection. Your story is on this device, and it's sent when you're online and signed in here.": "No connection. Your story is on this device, and it's sent when you're online and signed in here.",
+  "No connection. The rest is on this device, and it's sent when you're online and signed in here.": "No connection. The rest is on this device, and it's sent when you're online and signed in here.",
+  "No connection. Your choice is on this device, and it counts when you're online and signed in here.": "No connection. Your choice is on this device, and it counts when you're online and signed in here."
 }

@@ -861,7 +861,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
                 ? html`<br />${this._told || !this._keeps()
                       ? `${this._told || _('No connection.')} ${this._keeps()}`
                       : _(
-                          'No connection. The rest is on this device, still sending.'
+                          "No connection. The rest is on this device, and it's sent when you're online and signed in here."
                         )}`
                 : nothing}
               ${this._slow && recordedMs > savedMs && this._keeps()

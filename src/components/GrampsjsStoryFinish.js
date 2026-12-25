@@ -270,7 +270,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     return this._told
       ? `${this._told} ${_('This device keeps what isn’t saved yet.')}`
       : _(
-          'No connection. This device keeps your story and sends it when you’re back online.'
+          "No connection. Your story is on this device, and it's sent when you're online and signed in here."
         )
   }
 
@@ -314,7 +314,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
         ? html`<p role="status">
             ${this._(
               this._waiting && !this._told && !this._isLoose
-                ? 'No connection. Your choice counts as soon as you’re back online.'
+                ? "No connection. Your choice is on this device, and it counts when you're online and signed in here."
                 : 'One moment…'
             )}
           </p>`

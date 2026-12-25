@@ -238,7 +238,10 @@ const steps = {
     await cutLine(context, true)
     const before = stored(newest())
     await recordFor(page, 7)
-    await has(page, /[Tt]he rest is on this device, still sending\./)
+    await has(
+      page,
+      /[Tt]he rest is on this device, (still sending|and it's sent when)/
+    )
     assert(stored(newest()) <= before + 1)
     await shoot(page, 'recording-offline')
     await cutLine(context, false)
@@ -387,7 +390,10 @@ const steps = {
     await until('the first part', () => stored(newest()) > 0)
     await cutLine(context, true)
     await stop(page)
-    await has(page, 'No connection. This device keeps your story')
+    await has(
+      page,
+      "No connection. Your story is on this device, and it's sent when you're online and signed in here."
+    )
     await shoot(page, 'finish-offline')
     await page.close()
     await cutLine(context, false)
