@@ -18,10 +18,17 @@ export class RecordingsError extends Error {
   }
 }
 
+// An iPad says that it is a Mac, and only the page can tell.
+const isDisguisedIpad = ({userAgent = '', maxTouchPoints = 0} = {}) =>
+  /Macintosh/.test(userAgent) && maxTouchPoints > 1
+
 const headersFor = (token, body, idempotencyKey) => ({
   ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
   ...(token ? {Authorization: `Bearer ${token}`} : {}),
   ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
+  ...(isDisguisedIpad(globalThis.navigator)
+    ? {'Recordings-Device': 'touch'}
+    : {}),
 })
 
 async function readAnswer(response) {
@@ -120,17 +127,12 @@ async function fetchConfig(auth) {
   return readAnswer(response)
 }
 
-// An iPad says that it is a Mac, and only the page can tell.
-const isDisguisedIpad = ({userAgent = '', maxTouchPoints = 0} = {}) =>
-  /Macintosh/.test(userAgent) && maxTouchPoints > 1
-
 // Tells the service how a step went, so that a kind of phone that fails can be
 // paused. Nobody waits for it, and it may fail.
 export function reportOutcome(auth, step, result) {
-  const hint = isDisguisedIpad(globalThis.navigator) ? {hint: 'ios'} : {}
   recordingsRequest(auth, '/outcome', {
     method: 'POST',
-    body: {step, result, ...hint},
+    body: {step, result},
   }).catch(() => {})
 }
 

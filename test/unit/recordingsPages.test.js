@@ -4,6 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {
   forgetRecordingsConfig,
+  loadStories,
   recordingsConfig,
   reportOutcome,
 } from '../../src/recordings/api.js'
@@ -86,11 +87,12 @@ beforeEach(() => {
   account += 1
   sent = []
   answers = {'/config': () => reply(on), '/stories': () => reply({stories: []})}
-  vi.stubGlobal('fetch', async (url, {method, body} = {}) => {
+  vi.stubGlobal('fetch', async (url, {method, body, headers} = {}) => {
     const path = url.replace('/recordings/api', '')
     sent.push({
       path,
       method,
+      headers,
       body: typeof body === 'string' ? JSON.parse(body) : null,
     })
     const answer = answers[path] ?? answers[path.split('?')[0]]
@@ -581,7 +583,7 @@ describe('what a story allows', () => {
       })
     )
     await settle()
-    expect(sent).toContainEqual({
+    expect(sent.map(({headers: _headers, ...call}) => call)).toContainEqual({
       path: '/stories/s1/hide',
       method: 'POST',
       body: {},
@@ -629,20 +631,26 @@ describe('the words', () => {
 })
 
 describe('the report of how a step went', () => {
-  it('gives a hint only for an iPad that says it is a Mac', async () => {
-    const report = async (userAgent, maxTouchPoints) => {
-      vi.stubGlobal('navigator', {userAgent, maxTouchPoints})
-      reportOutcome(state().auth, 'start', 'ok')
-      await settle()
-      return sent.filter(({path}) => path === '/outcome').pop().body
-    }
-    expect(await report('Macintosh', 5)).toEqual({
-      step: 'start',
-      result: 'ok',
-      hint: 'ios',
-    })
-    expect(await report('Macintosh', 0)).toEqual({step: 'start', result: 'ok'})
-    expect(await report('iPhone', 5)).toEqual({step: 'start', result: 'ok'})
+  it.each([
+    ['an iPad that says it is a Mac', 'Mozilla/5.0 (Macintosh)', 5, 'touch'],
+    ['a Mac', 'Mozilla/5.0 (Macintosh)', 0, undefined],
+    ['an Android phone', 'Mozilla/5.0 (Linux; Android 16)', 5, undefined],
+  ])('names the device with every request: %s', async (_name, ...device) => {
+    const [userAgent, maxTouchPoints, expected] = device
+    vi.stubGlobal('navigator', {userAgent, maxTouchPoints})
+    const {auth} = state()
+    await recordingsConfig(auth)
+    await loadStories(auth, {mine: 1})
+    reportOutcome(auth, 'finish', 'ok')
+    await settle()
+    expect(sent.map(({path}) => path.split('?')[0])).toEqual([
+      '/config',
+      '/stories',
+      '/outcome',
+    ])
+    for (const {headers} of sent)
+      expect(headers['Recordings-Device']).toBe(expected)
+    expect(sent[2].body).toEqual({step: 'finish', result: 'ok'})
   })
 })
 
