@@ -137,4 +137,8 @@ it('shows an admin what relatives said, and nothing without answers', async () =
     )
   ).toEqual(['Ada Finch knows them', "Otto Oak doesn't know them"])
   expect((await review(card)).textContent).not.toContain('What relatives say')
+  expect((await review(card)).textContent).not.toContain('We ask no relatives')
+  expect(
+    (await review({...card, relatives_not_asked: true})).textContent
+  ).toContain('We ask no relatives about this person')
 })

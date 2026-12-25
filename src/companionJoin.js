@@ -260,6 +260,7 @@ export function reviewerGuestClaim(value) {
             ['yes', 'no'].includes(said.answer)
         )
       : [],
+    relativesNotAsked: value.relatives_not_asked === true,
     actions: Array.isArray(value.actions)
       ? value.actions.filter(action => ['confirm', 'reject'].includes(action))
       : [],

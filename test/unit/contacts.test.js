@@ -167,6 +167,41 @@ it('adds, corrects, removes and undoes', async () => {
   ])
 })
 
+it('keeps a half-typed contact when another one is removed', async () => {
+  const {view, press, root} = await open([
+    [contact()],
+    [contact({version: 3, removed: true})],
+    [contact({version: 4})],
+    {status: 409, body: {error: 'conflict'}},
+    [contact({version: 5})],
+  ])
+  await press('.toggle')
+  await press('#add')
+  root.querySelector('input').value = '555-010-44'
+  await press('[data-action=remove]')
+  expect(root.querySelector('.removed')).not.toBeNull()
+  await press('[data-action=undo]')
+  await press('[data-action=remove]')
+  await press('#refresh')
+  expect(view._editing).toBe('new')
+  expect(root.querySelector('input').value).toBe('555-010-44')
+})
+
+it('says when it erases what a contact said before', async () => {
+  const {press, root} = await open([
+    [
+      contact({
+        earlier: 'old@example.test',
+        earlier_erased_at: '2027-01-26T18:00:00+00:00',
+      }),
+    ],
+  ])
+  await press('.toggle')
+  expect(root.textContent.replace(/\s+/g, ' ')).toContain(
+    'Before: old@example.testWe erase it on January 26.'
+  )
+})
+
 it('copies one contact', async () => {
   const writeText = vi.fn(async () => {})
   vi.stubGlobal('navigator', {clipboard: {writeText}})

@@ -1238,10 +1238,14 @@
   "Pause": "Pause",
   "This recording could not be played.": "This recording could not be played.",
   "Only the family admins see your answer, and they decide who can join. Not sure? Skip it, and nobody is told.": "Only the family admins see your answer, and they decide who can join. Not sure? Skip it, and nobody is told.",
-  "Only admins can see this. We keep a record of who looks. What you remove is erased after 30 days.": "Only admins can see this. We keep a record of who looks. What you remove is erased after 30 days.",
+  "Only admins can see this. We keep a record of who looks. What you remove or correct is erased after 30 days.": "Only admins can see this. We keep a record of who looks. What you remove or correct is erased after 30 days.",
   "Skipped.": "Skipped.",
   "We erase it 30 days after you remove it.": "We erase it 30 days after you remove it.",
   "We erase it on %s.": "We erase it on %s.",
   "We don't know yet who suggested this, so somebody else needs to agree. You can still disagree or suggest a change.": "We don't know yet who suggested this, so somebody else needs to agree. You can still disagree or suggest a change.",
-  "Skip": "Skip"
+  "Skip": "Skip",
+  "The story of this stop": "The story of this stop",
+  "Close the story": "Close the story",
+  "Could not reach the site. Try again.": "Could not reach the site. Try again.",
+  "We ask no relatives about this person, because the name they typed looks like an address or a number.": "We ask no relatives about this person, because the name they typed looks like an address or a number."
 }

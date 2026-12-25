@@ -233,6 +233,9 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
     if (error.status === 422) {
       return this._('Type an email address or a phone number.')
     }
+    if (!error.status || error.status >= 500) {
+      return this._('Could not reach the site. Try again.')
+    }
     return companionErrorMessage(error, this._.bind(this))
   }
 
@@ -269,7 +272,10 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
           kind: kindOf(value),
           value,
         }))
-    if (saved) this._done('Saved')
+    if (saved) {
+      this._editing = null
+      this._done('Saved')
+    }
   }
 
   async _act({id, version}, action, said) {
@@ -277,8 +283,8 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
       this._done(said)
   }
 
+  // A half-typed contact stays when another one is removed or comes back.
   _done(said) {
-    this._editing = null
     this._said = this._(said)
     focusCompanionMessage(this, '#contact-said')
   }
@@ -332,7 +338,7 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
     >
       <p class="muted">
         ${this._(
-          'Only admins can see this. We keep a record of who looks. What you remove is erased after 30 days.'
+          'Only admins can see this. We keep a record of who looks. What you remove or correct is erased after 30 days.'
         )}
       </p>
       ${contacts
@@ -371,7 +377,7 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
                   id="refresh"
                   ?disabled=${this._busy}
                   @click=${() => {
-                    this._editing = null
+                    if (this._editing !== 'new') this._editing = null
                     this._send()
                   }}
                   >${this._('Refresh')}</md-text-button
@@ -407,7 +413,11 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
     return html`<li>
       <a class="value" href=${contactLink(contact)}>${value}</a>
       ${earlier
-        ? html`<p class="muted">${this._('Before: %s', earlier)}</p>`
+        ? html`<p class="muted">
+            ${this._('Before: %s', earlier)}<br />${this._renderErasure(
+              contact.earlier_erased_at
+            )}
+          </p>`
         : nothing}
       <div class="actions">
         ${button('copy', 'Copy', () => this._copy(contact))}
