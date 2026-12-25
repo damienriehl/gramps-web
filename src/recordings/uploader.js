@@ -191,10 +191,12 @@ export class Uploader extends EventTarget {
       await this._sendStory(key)
     } catch (error) {
       if (!isFinal(error)) throw error
+      // Another tab was faster and has done it all.
+      const row = await this._outbox.story(key)
+      if (!row) return
       this.refused.set(key, error.status)
       const {status, code, words} = error
-      const id = (await this._outbox.story(key))?.remoteId
-      this._tell('refused', {key, id, status, code, words})
+      this._tell('refused', {key, id: row.remoteId, status, code, words})
     }
   }
 
@@ -271,21 +273,35 @@ export class Uploader extends EventTarget {
   }
 
   async _sendPart(path, part, tries = 1) {
+    // The answer says whether the service has the part, from an earlier try or
+    // from another tab. If it refuses this question, the part is not there.
+    const target = await this._announce(path, part)
+    if (target.done) return
     try {
-      const target = await this._request(path, {
+      if (!target.isLost) {
+        await this._put(target, part.data)
+        await this._request(`${path}/${part.seq}/done`, {
+          method: 'POST',
+          body: {},
+        })
+        return
+      }
+    } catch (error) {
+      if (error.status !== 409 || error.bucket) throw error
+    }
+    if (tries >= MOST_TRIES) throw new RecordingsError(503)
+    await this._sendPart(path, part, tries + 1)
+  }
+
+  async _announce(path, part) {
+    try {
+      return await this._request(path, {
         method: 'POST',
         body: {seq: part.seq, bytes: part.bytes},
       })
-      // An earlier try may have arrived although its answer did not.
-      if (!target.done) await this._put(target, part.data)
-      await this._request(`${path}/${part.seq}/done`, {
-        method: 'POST',
-        body: {},
-      })
     } catch (error) {
-      if (!RESEND.includes(error.code)) throw error
-      if (tries >= MOST_TRIES) throw new RecordingsError(503)
-      await this._sendPart(path, part, tries + 1)
+      if (RESEND.includes(error.code)) return {isLost: true}
+      throw error
     }
   }
 

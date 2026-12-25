@@ -994,3 +994,67 @@ describe('what is said to be saved of an MP4', () => {
     })
   })
 })
+
+describe('two tabs with the same story', () => {
+  const closed = () =>
+    new RecordingsError(409, {error: 'closed', message: 'It is finished.'})
+
+  // Another tab ends the story while this one sends its first part.
+  const other = (service, isStored) => {
+    const {request} = service
+    let asked = 0
+    service.request = async (auth, path, options) => {
+      if (/0\/done$/.test(path)) throw closed()
+      if (/parts$/.test(path) && options.body.seq === 0) {
+        asked += 1
+        if (asked > 1) {
+          if (isStored) return {done: true, url: null, headers: {}}
+          throw closed()
+        }
+      }
+      return request(auth, path, options)
+    }
+    return () => asked
+  }
+
+  it('counts a part as sent when the service has it already', async () => {
+    const service = fakeService()
+    const asked = other(service, true)
+    const {uploader, saved} = uploaderFor(service)
+    await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(asked()).toBe(2)
+    expect(uploader.refused.size).toBe(0)
+    expect(service.bucket.map(([, text]) => text)).toEqual(['one', 'last'])
+  })
+
+  it('keeps a part that the service does not have', async () => {
+    const service = fakeService()
+    other(service, false)
+    const {uploader} = uploaderFor(service)
+    const key = await recordStory()
+    await vi.waitFor(() => expect(uploader.refused.get(key)).toBe(409))
+    expect(parts(key).map(({row}) => row.sent)).toEqual([false, false])
+    expect(parts(key)[0].row.data).toBeTruthy()
+  })
+
+  it('says nothing when the other tab has finished everything', async () => {
+    const service = fakeService()
+    const {uploader} = uploaderFor(service)
+    const refused = vi.fn()
+    uploader.addEventListener('refused', refused)
+    const {request} = service
+    service.request = async (auth, path, options) => {
+      if (!/share$/.test(path)) return request(auth, path, options)
+      await outbox.updateStory(key, () => null)
+      throw closed()
+    }
+    const key = await recordStory()
+    await uploader.choose({key}, {action: 'share'})
+    await vi.waitFor(async () =>
+      expect(await outbox.stories('rosa')).toEqual([])
+    )
+    await vi.waitFor(() => expect(uploader._running).toBe(null))
+    expect(refused).not.toHaveBeenCalled()
+  })
+})
