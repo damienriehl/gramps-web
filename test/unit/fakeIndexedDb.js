@@ -20,7 +20,8 @@ export const FakeKeyRange = {
 
 export function fakeIndexedDb() {
   const stores = {}
-  const db = {full: false, close() {}}
+  // full: no room for a recording. locked: not even for a word
+  const db = {full: false, locked: false, close() {}}
   const answer = work => {
     const request = {}
     queueMicrotask(() => {
@@ -48,6 +49,7 @@ export function fakeIndexedDb() {
     return {
       put: row =>
         answer(() => {
+          if (db.locked) throw new Error('UnknownError')
           if (db.full && row.data) throw new Error('QuotaExceededError')
           const key = keyOf(store.path, row)
           store.rows = store.rows.filter(old => compare(old.key, key) !== 0)

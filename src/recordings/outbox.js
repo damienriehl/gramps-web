@@ -49,6 +49,7 @@ const walk = (store, range, visit) =>
     }
   })
 
+const takeKey = ({story, n}) => JSON.stringify([story, n])
 const partId = ({story, take, seq}) => JSON.stringify([story, take, seq])
 
 export class Outbox extends EventTarget {
@@ -57,6 +58,10 @@ export class Outbox extends EventTarget {
     this._factory = factory
     // Parts that did not fit on the device. They still go out from memory.
     this._overflow = new Map()
+    // The same for the few words about a story (by key) and a take. A story
+    // that is over is null here.
+    this._stories = new Map()
+    this._takes = new Map()
   }
 
   ready() {
@@ -120,14 +125,19 @@ export class Outbox extends EventTarget {
       action: null,
       ...story,
     }
-    await this._run(['stories'], 'readwrite', stories =>
-      result(stories.put(row))
-    )
+    try {
+      await this._run(['stories'], 'readwrite', stories =>
+        result(stories.put(row))
+      )
+    } catch {
+      this._stories.set(row.key, row)
+    }
     this._changed(row.key)
     return row
   }
 
-  story(key) {
+  async story(key) {
+    if (this._stories.has(key)) return this._stories.get(key) ?? undefined
     return this._run(['stories'], 'readonly', stories =>
       result(stories.get(key))
     )
@@ -137,7 +147,11 @@ export class Outbox extends EventTarget {
     const rows = await this._run(['stories'], 'readonly', stories =>
       result(stories.getAll())
     )
-    return rows
+    const all = [
+      ...rows.filter(({key}) => !this._stories.has(key)),
+      ...[...this._stories.values()].filter(Boolean),
+    ]
+    return all
       .filter(row => row.account === account)
       .sort((a, b) => a.createdAt - b.createdAt)
   }
@@ -145,22 +159,40 @@ export class Outbox extends EventTarget {
   // Reads and writes in one step. `change` gets the row and returns the new
   // one, or null to drop the story with all that belongs to it.
   async updateStory(key, change) {
-    const row = await this._run(
-      ['stories', 'takes', 'parts'],
-      'readwrite',
-      async (stories, takes, parts) => {
-        const old = await result(stories.get(key))
-        const next = change(old) ?? null
-        if (next) await result(stories.put(next))
-        else if (old) {
-          stories.delete(key)
-          takes.delete(within(key))
-          await result(parts.delete(within(key)))
+    let row
+    try {
+      row = await this._run(
+        ['stories', 'takes', 'parts'],
+        'readwrite',
+        async (stories, takes, parts) => {
+          const kept = await result(stories.get(key))
+          const old = this._stories.has(key)
+            ? this._stories.get(key) ?? undefined
+            : kept
+          const next = change(old) ?? null
+          if (next) await result(stories.put(next))
+          else if (kept) {
+            stories.delete(key)
+            takes.delete(within(key))
+            await result(parts.delete(within(key)))
+          }
+          return next
         }
-        return next
-      }
-    )
+      )
+      this._stories.delete(key)
+    } catch {
+      // The browser refused the write. This page still knows.
+      const kept = await this.story(key).catch(() => undefined)
+      const old = this._stories.has(key)
+        ? this._stories.get(key) ?? undefined
+        : kept
+      row = change(old) ?? null
+      this._stories.set(key, row)
+    }
     if (!row) {
+      for (const [id, take] of this._takes) {
+        if (take.story === key) this._takes.delete(id)
+      }
       for (const [id, part] of this._overflow) {
         if (part.story === key) this._overflow.delete(id)
       }
@@ -169,10 +201,15 @@ export class Outbox extends EventTarget {
     return row
   }
 
-  takes(key) {
-    return this._run(['takes'], 'readonly', takes =>
+  async takes(key) {
+    const rows = await this._run(['takes'], 'readonly', takes =>
       result(takes.getAll(within(key)))
     )
+    const here = [...this._takes.values()].filter(({story}) => story === key)
+    return [
+      ...rows.filter(row => !here.some(({n}) => n === row.n)),
+      ...here,
+    ].sort((a, b) => a.n - b.n)
   }
 
   async addTake(take) {
@@ -184,15 +221,29 @@ export class Outbox extends EventTarget {
       endSent: false,
       ...take,
     }
-    await this._run(['takes'], 'readwrite', takes => result(takes.put(row)))
+    try {
+      await this._run(['takes'], 'readwrite', takes => result(takes.put(row)))
+    } catch {
+      this._takes.set(takeKey(row), row)
+    }
     return row
   }
 
   async updateTake(key, n, fields) {
-    await this._run(['takes'], 'readwrite', async takes => {
-      const old = await result(takes.get([key, n]))
-      if (old) await result(takes.put({...old, ...fields}))
-    })
+    const id = takeKey({story: key, n})
+    try {
+      await this._run(['takes'], 'readwrite', async takes => {
+        const old = this._takes.get(id) ?? (await result(takes.get([key, n])))
+        if (old) await result(takes.put({...old, ...fields}))
+      })
+      this._takes.delete(id)
+    } catch {
+      const kept = (await this.takes(key).catch(() => [])).find(
+        take => take.n === n
+      )
+      const old = this._takes.get(id) ?? kept
+      if (old) this._takes.set(id, {...old, ...fields})
+    }
     this._changed(key)
   }
 
@@ -220,8 +271,9 @@ export class Outbox extends EventTarget {
     let next = null
     await this._run(['parts'], 'readonly', parts =>
       walk(parts, within(key, take), part => {
-        if (!part.sent) next = part
-        return !part.sent
+        const waits = !part.sent && !this._overflow.get(partId(part))?.sent
+        if (waits) next = part
+        return waits
       })
     )
     for (const part of this._overflow.values()) {
@@ -235,7 +287,11 @@ export class Outbox extends EventTarget {
     const row = {...part, data: null, sent: true}
     if (this._overflow.has(partId(row))) this._overflow.set(partId(row), row)
     else {
-      await this._run(['parts'], 'readwrite', parts => result(parts.put(row)))
+      try {
+        await this._run(['parts'], 'readwrite', parts => result(parts.put(row)))
+      } catch {
+        this._overflow.set(partId(row), row)
+      }
     }
     this._changed(part.story)
   }
@@ -250,8 +306,16 @@ export class Outbox extends EventTarget {
       if (part.sent) sums.savedMs += part.ms
       else sums.waiting += 1
     }
-    await this._run(['parts'], 'readonly', parts => walk(parts, range, count))
-    for (const part of this._overflow.values()) {
+    const counted = new Set()
+    await this._run(['parts'], 'readonly', parts =>
+      walk(parts, range, part => {
+        const id = partId(part)
+        counted.add(id)
+        count(this._overflow.get(id) ?? part)
+      })
+    )
+    for (const [id, part] of this._overflow) {
+      if (counted.has(id)) continue
       if (part.story === key && (take === undefined || part.take === take)) {
         count(part)
       }

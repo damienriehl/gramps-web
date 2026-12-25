@@ -796,3 +796,61 @@ describe('what the service answers', () => {
     uploader.wake()
   })
 })
+
+describe('a browser that refuses every write', () => {
+  it('still stops, lets go of the camera, and sends what it has', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    later(4000)
+    recorders.at(-1).give('one')
+    await vi.waitFor(() =>
+      expect(parts(recorder.key)[0]?.row.data).toBeTruthy()
+    )
+    factory.db.locked = true
+    later(4000)
+    recorders.at(-1).give('two')
+    const {tracks} = recorder.stream
+    const key = await recorder.stop()
+    expect(recorder.state).toBe(STOPPED)
+    expect(recorder.full).toBe(true)
+    expect(tracks.map(({readyState}) => readyState)).toEqual(['ended', 'ended'])
+    expect(recorder.stream).toBe(null)
+    expect((await outbox.story(key)).finished).toBe(true)
+    expect((await outbox.takes(key))[0]).toMatchObject({ended: true, parts: 3})
+    expect(await outbox.summary(key)).toMatchObject({parts: 3, waiting: 3})
+
+    const service = fakeService()
+    const {saved, uploader} = uploaderFor(service)
+    uploader.wake()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(service.bucket.map(([, text]) => text)).toEqual([
+      'one',
+      'two',
+      'last',
+    ])
+    expect(service.ends).toEqual([{duration_ms: 8000, parts: 3}])
+    await vi.waitFor(async () =>
+      expect(await outbox.stories('rosa')).toEqual([])
+    )
+  })
+
+  it('stops when a write never gets an answer', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    later(4000)
+    recorders.at(-1).give('one')
+    outbox.updateStory = () => new Promise(() => {})
+    const {tracks} = recorder.stream
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+    const stopped = recorder.stop()
+    const step = async left => {
+      await vi.advanceTimersByTimeAsync(1000)
+      await new Promise(setImmediate)
+      if (left) await step(left - 1)
+    }
+    await step(20)
+    await stopped
+    expect(recorder.state).toBe(STOPPED)
+    expect(tracks[0].readyState).toBe('ended')
+  })
+})

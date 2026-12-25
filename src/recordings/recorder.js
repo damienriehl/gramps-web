@@ -15,6 +15,8 @@ const HEARTBEAT = 1000
 // How long the microphone may be silenced before it counts as a call
 const MUTE_PATIENCE = 1500
 const STOP_PATIENCE = 3000
+// A browser can also leave a write without an answer.
+const WRITE_PATIENCE = 5000
 // An iPhone can say that it records and give nothing.
 const DATA_PATIENCE = 10000
 
@@ -450,9 +452,31 @@ export class StoryRecorder extends EventTarget {
     }
   }
 
-  async _endTake() {
+  // Stop has to come to an end, whatever the browser does with the writes.
+  async _patiently(write) {
+    let timer
+    const tooLong = new Promise(resolve => {
+      timer = setTimeout(() => {
+        this.full = true
+        resolve()
+      }, WRITE_PATIENCE)
+    })
+    await Promise.race([
+      write.catch(() => {
+        this.full = true
+      }),
+      tooLong,
+    ])
+    clearTimeout(timer)
+  }
+
+  // `release` runs as soon as the recorder has given its last part.
+  async _endTake(release) {
     const take = this._take
-    if (!take) return
+    if (!take) {
+      release?.()
+      return
+    }
     take.stopping = true
     await new Promise(resolve => {
       const timer = setTimeout(resolve, STOP_PATIENCE)
@@ -471,6 +495,7 @@ export class StoryRecorder extends EventTarget {
     })
     this._take = null
     this._pastMs += take.ms
+    release?.()
     this._write(() =>
       this._outbox.updateTake(this.key, take.n, {
         ended: true,
@@ -478,7 +503,7 @@ export class StoryRecorder extends EventTarget {
         durationMs: take.ms,
       })
     )
-    await this._writes
+    await this._patiently(this._writes)
   }
 
   // A phone that is turned on its side can end the recorder. The next take
@@ -668,12 +693,16 @@ export class StoryRecorder extends EventTarget {
   stop() {
     return this._next(async () => {
       if (![RECORDING, INTERRUPTED].includes(this.state)) return this.key
-      await this._endTake()
-      this._release()
-      this._unwatch()
-      await this._outbox.updateStory(
-        this.key,
-        old => old && {...old, finished: true}
+      // The camera and the microphone go off first.
+      await this._endTake(() => {
+        this._release()
+        this._unwatch()
+      })
+      await this._patiently(
+        this._outbox.updateStory(
+          this.key,
+          old => old && {...old, finished: true}
+        )
       )
       this._releaseStory?.()
       this._report('finish', this._pastMs ? 'ok' : 'failed')
