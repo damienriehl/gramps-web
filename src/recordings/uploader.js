@@ -171,7 +171,8 @@ export class Uploader extends EventTarget {
     } catch (error) {
       if (!isFinal(error)) throw error
       this.refused.set(key, error.status)
-      this._tell('refused', {key, status: error.status, words: error.words})
+      const {status, code, words} = error
+      this._tell('refused', {key, status, code, words})
     }
   }
 
@@ -213,10 +214,33 @@ export class Uploader extends EventTarget {
 
   async _sendTake(row, take) {
     if (take.endSent) return
+    try {
+      await this._sendParts(row, take)
+    } catch (error) {
+      if (error.code !== 'too_long') throw error
+      await this._closeFullTake(row, take, error)
+      return
+    }
+    // Read again: it may have ended while its parts were on their way.
+    const now = await this._takeNow(row, take)
+    if (!now?.ended) return
+    if (await this._outbox.nextPart(row.key, take.n)) {
+      this._again = true
+      return
+    }
+    if (now.parts) await this._endTake(row, now, now.durationMs, now.parts)
+    await this._outbox.updateTake(row.key, take.n, {endSent: true})
+  }
+
+  async _takeNow(row, {n}) {
+    return (await this._outbox.takes(row.key)).find(take => take.n === n)
+  }
+
+  async _sendParts(row, take) {
     let {remoteId} = take
     for (;;) {
       const part = await this._outbox.nextPart(row.key, take.n)
-      if (!part) break
+      if (!part) return
       this._setState(SENDING)
       remoteId ??= await this._openTake(row, take)
       const path = this._takePath(row, remoteId, '/parts')
@@ -232,19 +256,27 @@ export class Uploader extends EventTarget {
       })
       await this._outbox.markSent(part)
     }
-    // Read again: it may have ended while its parts were on their way.
-    const now = (await this._outbox.takes(row.key)).find(({n}) => n === take.n)
+  }
+
+  _endTake(row, {remoteId}, ms, parts) {
+    return this._request(this._takePath(row, remoteId, '/end'), {
+      method: 'POST',
+      body: {duration_ms: Math.round(ms), parts},
+    })
+  }
+
+  // The story is as long as the service lets it be. What has arrived is a
+  // whole story, so it ends there.
+  async _closeFullTake(row, take, {status, code, words}) {
+    this._tell('refused', {key: row.key, status, code, words})
+    const now = await this._takeNow(row, take)
+    // The page stops the recording, which brings this take here once more.
     if (!now?.ended) return
-    if (await this._outbox.nextPart(row.key, take.n)) {
-      this._again = true
-      return
-    }
-    if (now.parts) {
-      await this._request(this._takePath(row, remoteId, '/end'), {
-        method: 'POST',
-        body: {duration_ms: Math.round(now.durationMs), parts: now.parts},
-      })
-    }
+    const {savedMs, parts, waiting} = await this._outbox.summary(
+      row.key,
+      take.n
+    )
+    if (parts > waiting) await this._endTake(row, now, savedMs, parts - waiting)
     await this._outbox.updateTake(row.key, take.n, {endSent: true})
   }
 

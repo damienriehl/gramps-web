@@ -387,6 +387,7 @@ function fakeService() {
     story: {state: 'recording', can: ['share', 'private', 'delete']},
     fail: null,
     bucket: [],
+    ends: [],
   }
   service.request = async (_auth, path, {method = 'GET', body} = {}) => {
     const call = `${method} ${path}`
@@ -396,6 +397,7 @@ function fakeService() {
     if (call === 'POST /stories') return {id: 's1'}
     if (/takes$/.test(path)) return {take: `t-${body.camera}`}
     if (/parts$/.test(path)) return {url: `${path}:${body.seq}`, headers: {}}
+    if (/end$/.test(path)) service.ends.push(body)
     if (/finish$/.test(path)) service.story.state = 'saved'
     if (method === 'PATCH') service.patch = body
     return {...service.story}
@@ -532,6 +534,26 @@ describe('sending', () => {
     })
     expect((await outbox.takes(key)).length).toBe(1)
     expect(transaction).toHaveBeenCalledTimes(2)
+  })
+
+  it('ends and saves a story that is as long as it may be', async () => {
+    const service = fakeService()
+    let arrived = 0
+    service.fail = call => {
+      if (!/parts$/.test(call)) return null
+      arrived += 1
+      return arrived > 1
+        ? new RecordingsError(409, {error: 'too_long', message: 'Full.'})
+        : null
+    }
+    const {uploader, saved} = uploaderFor(service)
+    const refused = vi.fn()
+    uploader.addEventListener('refused', ({detail}) => refused(detail.code))
+    await recordStory()
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+    expect(refused).toHaveBeenCalledWith('too_long')
+    expect(uploader.refused.size).toBe(0)
+    expect(service.ends.at(-1).parts).toBe(1)
   })
 
   it('lets go of a dead line and sends again when it is back', async () => {

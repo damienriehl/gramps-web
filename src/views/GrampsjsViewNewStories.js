@@ -133,7 +133,13 @@ export class GrampsjsViewNewStories extends GrampsjsView {
 
   _renderUsage() {
     if (!this._usage) return nothing
-    const {hours = 0, bytes = 0, monthly_cost_usd: cost, backup} = this._usage
+    const {
+      hours = 0,
+      bytes = 0,
+      monthly_cost_usd: cost,
+      backup,
+      storage,
+    } = this._usage
     const locale = intlLocale(this.appState.i18n?.lang)
     return html`<p class="quiet" id="usage">
         ${this._(
@@ -148,9 +154,9 @@ export class GrampsjsViewNewStories extends GrampsjsView {
             )
           : ''}
       </p>
-      ${backup?.warning
-        ? html`<p class="note" role="status">${backup.warning}</p>`
-        : nothing}`
+      ${[storage?.warning, backup?.warning]
+        .filter(Boolean)
+        .map(warning => html`<p class="note" role="status">${warning}</p>`)}`
   }
 
   _renderList(stories) {

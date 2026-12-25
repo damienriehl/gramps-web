@@ -1404,5 +1404,8 @@
   "Hidden by %s": "Hidden by %s",
   "Not confirmed yet": "Not confirmed yet",
   "Is this your story? Ask a family admin to change who can hear it.": "Is this your story? Ask a family admin to change who can hear it.",
-  "The rest is on this device, still sending.": "The rest is on this device, still sending."
+  "The rest is on this device, still sending.": "The rest is on this device, still sending.",
+  "1 minute left in this recording.": "1 minute left in this recording.",
+  "This recording reached its longest length and is saved. You can start another.": "This recording reached its longest length and is saved. You can start another.",
+  "This recording reached its longest length.": "This recording reached its longest length."
 }

@@ -42,7 +42,9 @@ import '../components/GrampsjsStoryFinish.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
 // How long one story may be, and when the page says that it ends soon
-const LONGEST = 2 * 3600 * 1000
+const TWO_HOURS = 2 * 3600 * 1000
+// Stopping takes a moment, and the service counts it.
+const STOPPING = 2000
 const WARNING = 10 * 60 * 1000
 
 // Why recording did not start, after "Nothing was recorded."
@@ -422,6 +424,10 @@ export class GrampsjsViewRecord extends GrampsjsView {
     return this._config.can_record === false
   }
 
+  get _longest() {
+    return this._config.max_ms || TWO_HOURS
+  }
+
   _listen() {
     if (this._heard) return
     this._heard = true
@@ -431,8 +437,11 @@ export class GrampsjsViewRecord extends GrampsjsView {
       this._slow = detail.state === SLOW
     })
     this._uploader.addEventListener('refused', ({detail}) => {
-      if (detail.key === this._recorder?.key)
+      const recorder = this._recorder
+      if (detail.key !== recorder?.key) return
+      if (detail.code !== 'too_long')
         this._refusal = storyProblem(detail, this._.bind(this))
+      else if (recorder.state === RECORDING) this._stop({full: true})
     })
     sharedOutbox().addEventListener('change', ({detail}) => {
       if (detail.key === this._recorder?.key) this._count()
@@ -506,7 +515,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (running && !this._timer) {
       this._timer = setInterval(() => {
         this._tick += 1
-        if (recorder.elapsedMs >= LONGEST) this._stop({full: true})
+        if (recorder.elapsedMs >= this._longest - STOPPING)
+          this._stop({full: true})
       }, 500)
     } else if (!running) {
       clearInterval(this._timer)
@@ -587,7 +597,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
         storyKey=${this._finishing.key ?? ''}
         storyId=${this._finishing.id ?? ''}
         .spark=${this._finishing.spark ?? null}
-        ?full=${this._finishing.full}
+        .longest=${this._finishing.longest ?? 0}
         @story-finish:done=${() => this._refresh()}
         @story-finish:another=${this._another}
       ></grampsjs-story-finish>`
@@ -827,11 +837,17 @@ export class GrampsjsViewRecord extends GrampsjsView {
   }
 
   _renderLimits() {
-    const ends = LONGEST - this._recorder.elapsedMs <= WARNING
+    // A visitor's story is short, and so is its warning.
+    const minutes = this._longest > 2 * WARNING ? 10 : 1
+    const ends = this._longest - this._recorder.elapsedMs <= minutes * 60 * 1000
     return html`${this._renderFull()}
     ${ends
       ? html`<p class="note" role="alert" id="ends-soon">
-          ${this._('10 minutes left in this recording.')}
+          ${this._(
+            minutes === 10
+              ? '10 minutes left in this recording.'
+              : '1 minute left in this recording.'
+          )}
         </p>`
       : nothing}
     ${this._refusal
@@ -1047,7 +1063,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
   async _stop({full = false} = {}) {
     const recorder = this._recorder
     const key = await recorder.stop()
-    this._finishing = {key, spark: recorder.spark, full}
+    const longest = full ? this._longest : 0
+    this._finishing = {key, spark: recorder.spark, longest}
   }
 
   async _finishLater(row) {

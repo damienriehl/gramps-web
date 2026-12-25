@@ -309,9 +309,9 @@ describe('the recorder’s page', () => {
     expect(words(page)).toContain('10 minutes left in this recording.')
     minutes.mockReturnValue(120 * 60000)
     await vi.waitFor(() =>
-      expect(page.renderRoot.querySelector('grampsjs-story-finish')?.full).toBe(
-        true
-      )
+      expect(
+        page.renderRoot.querySelector('grampsjs-story-finish')?.longest
+      ).toBe(true)
     )
   })
 
