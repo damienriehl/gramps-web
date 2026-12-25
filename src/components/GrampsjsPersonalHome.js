@@ -602,6 +602,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     this._fitPictures()
     this._watchPictures()
     this._fitHeld()
+    this._letGo()
     this.toggleAttribute(
       'data-empty',
       !this.renderRoot.querySelector('.reserve, .held, .quiet, section')
@@ -756,6 +757,15 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  // Once the new content has its size
+  _letGo() {
+    if (!this.style.minHeight || this.renderRoot.querySelector('.reserve')) {
+      return
+    }
+    this.getBoundingClientRect()
+    this.style.minHeight = ''
+  }
+
   // The lead of a busy reader keeps the reserved height: its lines wrap only
   // as far as the space allows
   _fitHeld() {
@@ -842,6 +852,11 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     const height = reserve ? reserve.getBoundingClientRect().height : 0
     this._held = this._busy && height > 0
     this._reserveHeight = this._held ? height : 0
+    // WebKit lays the page out between the old content and the new. A page that
+    // is short for that moment loses its place, so this element stays as high.
+    if (this._held) {
+      this.style.minHeight = `${this.getBoundingClientRect().height}px`
+    }
     // How far down the lead of the reserved space goes, its heading left out
     const frame = reserve?.querySelector('.frame')
     const end = reserve?.querySelector('.years')
