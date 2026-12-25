@@ -159,7 +159,7 @@ describe('the format', () => {
   ]
 
   it.each([
-    ['Chrome', google, ['mp4', 'webm'], [webm[0], mp4[1]]],
+    ['Chrome', google, ['mp4', 'webm'], webm],
     ['Chromium without AAC', google, ['webm'], webm],
     ['Firefox', '', ['webm', 'ogg'], webm],
     ['Safari', apple, ['mp4'], mp4],

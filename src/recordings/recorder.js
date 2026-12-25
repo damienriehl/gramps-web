@@ -21,19 +21,19 @@ const WRITE_PATIENCE = 5000
 // An iPhone can say that it records and give nothing.
 const DATA_PATIENCE = 10000
 
-// Which format a browser that knows both records, for each kind. Chrome holds
-// back so much of an MP4 video that a killed tab leaves nothing playable; WebM
-// loses at most the last part.
-const FIRST_FORMAT = {video: 'webm', audio: 'mp4'}
+// Which format a browser that knows both records. Chrome holds back so much of
+// an MP4 file that a tab killed after some seconds leaves nothing playable;
+// WebM loses at most the last part.
+const FIRST_FORMAT = 'webm'
 // Every browser on an iPhone or iPad is Apple's too, whatever its name is.
 const APPLE = 'Apple Computer, Inc.'
 
 // Safari has long recorded MP4 only. Newer ones may also know WebM, which was
 // never tried there, so they stay with MP4. Tests set `tellAStoryFormat` on
 // the window to try the other format.
-const firstFormat = kind =>
+const firstFormat = () =>
   globalThis.tellAStoryFormat ??
-  (globalThis.navigator?.vendor === APPLE ? 'mp4' : FIRST_FORMAT[kind])
+  (globalThis.navigator?.vendor === APPLE ? 'mp4' : FIRST_FORMAT)
 
 // VP8 comes before the plain name, which leaves the choice to the browser.
 const TYPES = {
@@ -54,7 +54,7 @@ const TYPES = {
 }
 
 export function pickMime(kind, Recorder = globalThis.MediaRecorder) {
-  const first = firstFormat(kind)
+  const first = firstFormat()
   return (
     [...TYPES[kind]]
       .sort((a, b) => b.includes(first) - a.includes(first))
