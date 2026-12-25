@@ -491,6 +491,53 @@ describe('the recorder’s page', () => {
     expect(take.headers['Idempotency-Key']).toBe(`${first}.0`)
   })
 
+  // The service refuses a key that comes back with other words.
+  it('repeats the request word for word after a reload', async () => {
+    window.history.replaceState({}, '', '/record?from=person:p1')
+    let isDown = true
+    answers['/stories'] = () =>
+      isDown ? Promise.reject(new TypeError('offline')) : reply({id: 's7'}, 201)
+    getUserMedia.mockRejectedValue(
+      Object.assign(new Error('no'), {name: 'NotAllowedError'})
+    )
+    const posts = () =>
+      sent.filter(({path, method}) => path === '/stories' && method === 'POST')
+    const first = await open()
+    await press(first, '.record')
+    const [plan] = await sharedOutbox().stories(`reader-${account}`)
+    expect(plan.key).toBe(posts()[0].headers['Idempotency-Key'])
+    first.remove()
+
+    const page = await open()
+    // The name of the person arrives between the tries.
+    page._spark.title = 'Rowan Finch'
+    getUserMedia.mockImplementation(async () => stream([track('audio')]))
+    await press(page, '.record')
+    page._recorder._addData(page._recorder._take, new Blob(['one']))
+    isDown = false
+    page._uploader.wake()
+    await vi.waitFor(() =>
+      expect(sent.some(({path}) => /s7.takes$/.test(path))).toBe(true)
+    )
+    const all = posts().map(({headers, body}) => [
+      headers['Idempotency-Key'],
+      JSON.stringify(body),
+    ])
+    expect(all.length).toBeGreaterThan(2)
+    expect(new Set(all.map(String)).size).toBe(1)
+    expect(posts()[0].body.spark).toMatchObject({type: 'person', handle: 'p1'})
+    window.history.replaceState({}, '', '/')
+    // The next story is another one.
+    expect(page._planned).toBe(null)
+  })
+
+  it('leaves nothing behind when the service wants no story', async () => {
+    answers['/stories'] = () =>
+      reply({error: 'daily_limit', message: 'Come back tomorrow.'}, 429)
+    await press(await open(), '.record')
+    expect(await sharedOutbox().stories(`reader-${account}`)).toEqual([])
+  })
+
   it('warns before the longest story and then saves it', async () => {
     getUserMedia.mockImplementation(async () => stream([track('audio')]))
     const page = await open()

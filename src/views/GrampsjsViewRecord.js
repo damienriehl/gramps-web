@@ -21,6 +21,7 @@ import {
   spokenLength,
 } from '../recordings/format.js'
 import {
+  planStory,
   sharedOutbox,
   unfinishedStories,
   waitingStories,
@@ -372,7 +373,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._asking = false
     // The service's own words when it takes no more
     this._refusal = ''
-    this._opened = null
+    // The story that Record starts next, see planStory
+    this._planned = null
     this._tick = 0
     this._recorder = null
     this._warn = event => {
@@ -413,8 +415,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
   _forget() {
     this._recorder?.interrupt('left')
     this._account = null
-    this._opened = null
-    this._nextKey = null
+    this._planned = null
     this._recorder = null
     this._uploader = null
     this._config = undefined
@@ -434,6 +435,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     // A paused story waits here for the person to come back.
     if (this._recorder?.key && this._recorder.state !== STOPPED) return
     this._spark = readSpark(search)
+    this._planned = null
     this._suggested = null
     this._finishing = null
     const id = new URLSearchParams(search).get('story')
@@ -1140,35 +1142,39 @@ export class GrampsjsViewRecord extends GrampsjsView {
       recorder.spark = this._spark
       if (!story && !(await this._askForStory())) return
     }
-    const remoteId = this._opened
-    await recorder.start({
-      video: !this._voiceOnly,
-      story,
-      remoteId,
-      key: this._nextKey,
-    })
+    const {key, remoteId, spark} = this._planned ?? {}
+    if (!recorder.key && !story) recorder.spark = spark
+    await recorder.start({video: !this._voiceOnly, story, remoteId, key})
+    // Another tab was faster with it.
+    if (recorder.problem === 'elsewhere') this._planned = null
     if (recorder.state === RECORDING) {
-      this._opened = null
-      this._nextKey = null
+      this._planned = null
       this._open = this._open.filter(({key}) => key !== recorder.key)
       this._count()
     }
   }
 
-  // An id that was not used, because the camera was refused, serves the next try.
+  // An id that was not used, because the camera was refused, serves the next
+  // try.
   async _askForStory() {
     if (this._asking) return false
-    if (this._opened) return true
     this._asking = true
-    this._nextKey ??= crypto.randomUUID()
+    const outbox = sharedOutbox()
     try {
-      this._opened = await openStory(
-        this.appState.auth,
-        this._spark,
-        this._nextKey
-      )
+      this._planned ??= await planStory(outbox, this._account, this._spark)
+      const plan = this._planned
+      if (!plan.remoteId) {
+        const remoteId = await openStory(this.appState.auth, plan)
+        this._planned = {...plan, remoteId}
+        if (remoteId)
+          await outbox.updateStory(plan.key, old => old && {...old, remoteId})
+      }
       return true
     } catch (error) {
+      // The service wants no story now, so there is none to come back to.
+      const {key} = this._planned ?? {}
+      this._planned = null
+      if (key) await outbox.updateStory(key, () => null)
       this._refusal = error.words
       return false
     } finally {

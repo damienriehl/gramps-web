@@ -3,7 +3,7 @@
 // the seconds that were never written here.
 //
 // stories: {key, account, remoteId, mode, spark, createdAt, finished, synced,
-//           patch, action, discarded}
+//           patch, action, discarded, planned}
 // takes:   {story, n, remoteId, mime, kind, camera, ended, durationMs, parts,
 //           endSent, cut}
 // parts:   {story, take, seq, data, bytes, ms, sent, whole}, without data once
@@ -142,7 +142,7 @@ export class Outbox extends EventTarget {
       [...this._overflow.values()].some(part => isMine(part) && !part.sent) ||
       [...this._takes.values()].some(isMine) ||
       [...this._stories.values()].some(
-        row => row && isMine({...row, story: row.key})
+        row => row && !row.planned && isMine({...row, story: row.key})
       )
     )
   }
@@ -434,6 +434,33 @@ export function holdStory(key, locks = globalThis.navigator?.locks) {
   })
 }
 
+// How long an empty story that the service has made can still be used
+const PLAN_MS = 60 * 60 * 1000
+const sameItem = (a, b) => a?.type === b?.type && a?.handle === b?.handle
+
+// The row of a story that is about to be recorded. It is written down before
+// the service hears of it, so that another try, also after a reload, asks with
+// the same key and the very same words. What is learned later about the item,
+// such as its title, must not change them.
+export async function planStory(outbox, account, spark, locks) {
+  const rows = await outbox.stories(account).catch(() => [])
+  for (const row of rows) {
+    const isNew = Date.now() - row.createdAt < PLAN_MS
+    if (row.planned && isNew && sameItem(row.spark, spark)) {
+      const release = await holdStory(row.key, locks)
+      release?.()
+      if (release) return row
+    }
+  }
+  return outbox.addStory({
+    key: crypto.randomUUID(),
+    account,
+    mode: 'story',
+    spark: spark && {...spark},
+    planned: true,
+  })
+}
+
 // The stories of this account that are over and still wait here to be sent
 export async function waitingStories(outbox, account) {
   const rows = (await outbox.stories(account)).filter(
@@ -450,12 +477,14 @@ export async function unfinishedStories(outbox, account, locks) {
   const rows = (await outbox.stories(account)).filter(row => !row.finished)
   const free = []
   for (const row of rows) {
-    const release = await holdStory(row.key, locks)
+    const isPlan = row.planned && Date.now() - row.createdAt < PLAN_MS
+    const release = isPlan ? null : await holdStory(row.key, locks)
     if (release) {
       await outbox.closeTakes(row.key)
       const summary = await outbox.summary(row.key)
       if (summary.parts) free.push({...row, ...summary})
-      else if (!row.remoteId) await outbox.updateStory(row.key, () => null)
+      else if (!row.remoteId || row.planned)
+        await outbox.updateStory(row.key, () => null)
       release()
     }
   }

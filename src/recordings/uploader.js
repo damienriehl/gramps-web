@@ -33,16 +33,15 @@ export function actionFor(choice, can = []) {
   return choice === 'share' && can.includes('send') ? 'send' : null
 }
 
-// Asks for a new story before the camera is asked for. The key is the one that
-// the outbox uses later, so that a lost answer does not make a second story. Answers its id, or null
-// when nobody answers: recording needs no network. Throws the service's words
-// if it wants no more stories today.
-export async function openStory(auth, spark, idempotencyKey) {
+// Asks for the story of a row from `planStory` before the camera is asked for.
+// Answers its id, or null when nobody answers: recording needs no network.
+// Throws the service's words if it wants no more stories today.
+export async function openStory(auth, {key, mode, spark}) {
   try {
     const {id} = await recordingsRequest(auth, '/stories', {
       method: 'POST',
-      body: {mode: 'story', spark},
-      idempotencyKey,
+      body: {mode, spark},
+      idempotencyKey: key,
       timeout: 3000,
     })
     return id ?? null
