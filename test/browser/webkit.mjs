@@ -578,6 +578,38 @@ await part('map', async () => {
   await page.getByPlaceholder('Search').first().fill('Example Town 1')
   await sleep(2500)
   await shoot(page, 'map-4-search')
+  await page.locator('#searchresult-list md-list-item').first().tap()
+  await page.locator('#collapse-toggle button').waitFor()
+  await sleep(2500)
+  await shoot(page, 'map-5-place')
+  // Beside the arrow under the card, a tap belongs to the map.
+  const row = page.locator('grampsjs-map-searchbox #collapse-toggle')
+  const arrow = await row.boundingBox()
+  const hit = (x, y) =>
+    page.evaluate(
+      point => {
+        let node = document.elementFromPoint(...point)
+        for (
+          let inner = node?.shadowRoot?.elementFromPoint(...point);
+          inner && inner !== node;
+          inner = node.shadowRoot?.elementFromPoint(...point)
+        )
+          node = inner
+        return node?.closest('button, canvas')?.localName ?? node?.localName
+      },
+      [x, y]
+    )
+  const middle = arrow && arrow.y + arrow.height / 2
+  const found = arrow && [
+    await hit(arrow.x + 20, middle),
+    await hit(arrow.x + arrow.width / 2, middle),
+    await hit(arrow.x + arrow.width - 20, middle),
+  ]
+  check(
+    arrow && found[0] === 'canvas' && found[1] !== 'canvas',
+    'map: taps beside the collapse arrow reach the map',
+    found
+  )
   await inspect(page, 'map')
   record('info', 'map problems', page.problems)
 })
