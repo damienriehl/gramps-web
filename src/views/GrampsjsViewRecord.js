@@ -176,6 +176,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
           background: #a91f1f;
         }
 
+        /* It says "Getting ready…" then, which has to stay readable. */
+        .record:disabled {
+          opacity: 1;
+          background: #a91f1f;
+        }
+
         .record:focus-visible {
           outline: 4px solid var(--md-sys-color-primary);
           outline-offset: 8px;

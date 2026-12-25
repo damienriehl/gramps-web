@@ -446,6 +446,48 @@ const steps = {
     await context.close()
   },
 
+  async 'throw a story away before all of it is sent'() {
+    const {context, page} = await visit('relative', {
+      // Slow enough to see what the button says meanwhile
+      init: () => {
+        const real = MediaDevices.prototype.getUserMedia
+        MediaDevices.prototype.getUserMedia = async function slow(...asked) {
+          await new Promise(resolve => {
+            setTimeout(resolve, 1500)
+          })
+          return real.apply(this, asked)
+        }
+      },
+    })
+    await page.goto('/record?from=person:person-1')
+    await page.locator('.record').click()
+    await page.locator('.record', {hasText: 'Getting ready…'}).waitFor()
+    await shoot(page, 'getting-ready')
+    await recordFor(page, 6)
+    await until('the first part', () => stored(newest()) > 0)
+    const story = newest()
+    await cutLine(context, true)
+    await recordFor(page, 3)
+    await stop(page)
+    await act(page, 'Delete from this device')
+    await has(
+      page,
+      'Delete this recording? For 30 days, a family admin can restore the part that was sent. Nobody can restore the rest.'
+    )
+    await shoot(page, 'delete-unsent')
+    await page.locator('grampsjs-story-discard #yes').click()
+    await has(page, 'It’s no longer on this device.')
+    await shoot(page, 'deleted-unsent')
+    await cutLine(context, false)
+    await until('the deletion', () => story.state === 'deleted', 40000)
+    await page.goto('/record')
+    await page.locator('.record').waitFor()
+    await page.waitForTimeout(1000)
+    assert.equal(await page.locator('.unfinished').count(), 0)
+    assert.deepEqual(page.problems, [])
+    await context.close()
+  },
+
   async 'keep private and delete, restore and erase'() {
     const {context, page} = await visit('relative')
     await start(page)

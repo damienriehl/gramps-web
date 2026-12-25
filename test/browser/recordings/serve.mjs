@@ -494,7 +494,7 @@ export function createService({partMs = 4000} = {}) {
       }
     }
     if (step === 'finish') {
-      if (!story.takes.some(({parts}) => parts.length))
+      if (!story.takes.some(({parts}) => parts.some(({stored}) => stored)))
         throw new Refused(409, 'nothing_saved', 'Nothing has been saved yet.')
       if (story.state === 'recording') story.state = 'saved'
       return view(me, story)
