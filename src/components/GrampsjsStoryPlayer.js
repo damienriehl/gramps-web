@@ -4,7 +4,13 @@ import {mdiPause, mdiPlay} from '@mdi/js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {clock} from '../recordings/format.js'
 import {reportOutcome} from '../recordings/api.js'
-import {findMoment, openTake, startOf, takeId} from '../recordings/playback.js'
+import {
+  findMoment,
+  NotReadyError,
+  openTake,
+  startOf,
+  takeId,
+} from '../recordings/playback.js'
 import {recordingStyles} from '../recordings/styles.js'
 import './GrampsjsIcon.js'
 
@@ -13,6 +19,10 @@ const LOADING = 'loading'
 const LOADED = 'loaded'
 const PLAYING = 'playing'
 const FAILED = 'failed'
+// The numbers of MediaError for a file that this browser cannot decode
+const UNPLAYABLE = [3, 4]
+// How long a player may take before its first moment
+const PLAY_PATIENCE = 15000
 
 // Only one story plays at a time.
 let playing = null
@@ -95,6 +105,9 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
       _progress: {state: true},
       _position: {state: true},
       _index: {state: true},
+      // the file is not for this device
+      _notReady: {state: true},
+      _noPicture: {state: true},
     }
   }
 
@@ -120,6 +133,9 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     this._progress = 0
     this._state = IDLE
     this._shown = null
+    this._notReady = false
+    this._noPicture = false
+    clearTimeout(this._startTimer)
   }
 
   disconnectedCallback() {
@@ -170,9 +186,14 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         playsinline
         webkit-playsinline
         preload="auto"
-        ?hidden=${!picture || this._state === IDLE}
+        ?hidden=${!picture ||
+        this._noPicture ||
+        [IDLE, FAILED].includes(this._state)}
         aria-label=${this._('The recording')}
+        @loadedmetadata=${this._look}
+        @resize=${this._look}
         @playing=${() => {
+          clearTimeout(this._startTimer)
           this._state = PLAYING
           this._report('ok')
         }}
@@ -233,10 +254,28 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     }
     if (this._state === FAILED) {
       return this._(
-        "This recording doesn't play yet. Please try again in a few minutes."
+        this._notReady
+          ? "This story isn't ready for this device yet. Please try again in a few minutes."
+          : "This recording doesn't play yet. Please try again in a few minutes."
       )
     }
     return ''
+  }
+
+  // A black picture helps nobody. The voice goes on without it.
+  _look() {
+    this._noPicture = !this._media.videoWidth
+  }
+
+  _fail(notReady) {
+    clearTimeout(this._startTimer)
+    this._notReady = notReady
+    this._state = FAILED
+    this._report('failed')
+  }
+
+  get _isUnplayable() {
+    return UNPLAYABLE.includes(this._media?.error?.code)
   }
 
   _source(index) {
@@ -247,6 +286,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         takeId(this._takes[index]),
         {
           signal: this._abort.signal,
+          media: this._media,
           onProgress: share => {
             if (index === this._index) this._progress = share
           },
@@ -287,10 +327,8 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
       if (this._state === LOADING) this._state = LOADED
       return true
     } catch (error) {
-      if (!signal.aborted) {
-        this._state = FAILED
-        this._report('failed')
-      }
+      if (!signal.aborted)
+        this._fail(error instanceof NotReadyError || this._isUnplayable)
       throw error
     }
   }
@@ -349,19 +387,34 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _start() {
+    const media = this._media
+    clearTimeout(this._startTimer)
+    // Some phones neither play nor say why.
+    this._startTimer = setTimeout(() => {
+      if (!this._wanted || media.readyState > 1) return
+      this._wanted = false
+      media.pause()
+      this._shown = null
+      this._sources.delete(this._index)
+      this._fail(true)
+    }, PLAY_PATIENCE)
     try {
-      await this._media.play()
+      await media.play()
       if (this._index + 1 < this._takes.length) {
         this._source(this._index + 1).catch(() => {})
       }
     } catch (error) {
       // The tap was too long ago for this phone, so it takes another one.
-      if (error?.name === 'NotAllowedError') this._state = LOADED
+      if (error?.name === 'NotAllowedError') {
+        clearTimeout(this._startTimer)
+        this._state = LOADED
+      }
     }
   }
 
   _pause() {
     this._wanted = false
+    clearTimeout(this._startTimer)
     this._media?.pause()
     if ([PLAYING, LOADING].includes(this._state)) {
       this._state = this._shown === this._index ? LOADED : IDLE
@@ -425,10 +478,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     this._shown = null
     this._sources.delete(this._index)
     if (again && this._wanted) this._play()
-    else {
-      this._state = FAILED
-      this._report('failed')
-    }
+    else this._fail(this._isUnplayable)
   }
 
   // Once for each story and result

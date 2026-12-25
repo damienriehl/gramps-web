@@ -29,8 +29,25 @@ async function fetchParts(urls, onProgress, signal) {
   return blobs
 }
 
+// This browser cannot play what the other device recorded. The home computer
+// makes a file for everybody, which takes some minutes.
+export class NotReadyError extends Error {}
+
+// Without a type, only trying tells. Chrome records "vp9" in an MP4 file, but
+// says yes only to the long name of it.
+export const mayPlay = (mime, media) =>
+  !mime ||
+  [mime, mime.replace(/\bvp9\b/, 'vp09.00.31.08')].some(type =>
+    media.canPlayType(type)
+  )
+
 // Answers {url, release}. `release` gives the memory back.
-export async function openTake(auth, story, take, {onProgress, signal} = {}) {
+export async function openTake(
+  auth,
+  story,
+  take,
+  {onProgress, signal, media: player} = {}
+) {
   const ask = () =>
     recordingsRequest(
       auth,
@@ -39,6 +56,8 @@ export async function openTake(auth, story, take, {onProgress, signal} = {}) {
     )
   let media = await ask()
   if (media.processed) return {url: media.processed, release() {}}
+  // Before a long download that would end in a black picture
+  if (player && !mayPlay(media.mime, player)) throw new NotReadyError()
   let blobs
   try {
     blobs = await fetchParts(media.parts, onProgress, signal)

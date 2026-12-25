@@ -21,6 +21,7 @@ import '../../src/components/GrampsjsRecordingPages.js'
 import '../../src/components/GrampsjsStories.js'
 import {permissionHelp} from '../../src/views/GrampsjsViewRecord.js'
 import '../../src/views/GrampsjsViewDashboard.js'
+import {mayPlay} from '../../src/recordings/playback.js'
 import {sharedOutbox} from '../../src/recordings/outbox.js'
 import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
 import {recordingStrings} from './recordingsStrings.js'
@@ -421,6 +422,60 @@ describe('the recorder’s page', () => {
     expect(link.getAttribute('href')).toBe('/privacy')
     // The recorder stays open behind it.
     expect(link.getAttribute('target')).toBe('_blank')
+  })
+})
+
+describe('a story that this device cannot play yet', () => {
+  const notReady =
+    "This story isn't ready for this device yet. Please try again in a few minutes."
+  const ask = canPlay => {
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue(canPlay)
+    answers['/stories/s1/media'] = () =>
+      reply({take: 't1', mime: 'video/webm;codecs=vp8', parts: ['https://b/1']})
+    answers['https://b/1'] = () => new Response('part')
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  it('says so before it gets the parts', async () => {
+    ask('')
+    const player = await mount('grampsjs-story-player', {story, eager: true})
+    await vi.waitFor(() => expect(words(player)).toContain(notReady))
+    expect(sent.some(({path}) => path === 'https://b/1')).toBe(false)
+    expect(player.renderRoot.querySelector('video').hidden).toBe(true)
+  })
+
+  it('does not turn away what Chrome recorded itself', () => {
+    const media = {canPlayType: type => (/vp09/.test(type) ? 'probably' : '')}
+    expect(mayPlay('video/mp4;codecs=vp9,opus', media)).toBe(true)
+    expect(mayPlay('video/webm;codecs=vp8,opus', media)).toBe(false)
+    expect(mayPlay('', media)).toBe(true)
+  })
+
+  it('plays the file that the home computer made meanwhile', async () => {
+    ask('')
+    const player = await mount('grampsjs-story-player', {story, eager: true})
+    await vi.waitFor(() => expect(words(player)).toContain(notReady))
+    answers['/stories/s1/media'] = () => reply({processed: 'https://b/all.mp4'})
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4)
+    player.renderRoot.querySelector('.play').click()
+    await vi.waitFor(() => expect(play).toHaveBeenCalled())
+    expect(words(player)).not.toContain(notReady)
+  })
+
+  it('says so when the player gives up on the file', async () => {
+    ask('maybe')
+    const player = await mount('grampsjs-story-player', {story})
+    const media = player.renderRoot.querySelector('video')
+    Object.defineProperty(media, 'error', {get: () => ({code: 4})})
+    player._shown = 0
+    player._retriedAt = 0
+    media.dispatchEvent(new Event('error'))
+    await settle()
+    expect(words(player)).toContain(notReady)
+    expect(media.hidden).toBe(true)
   })
 })
 

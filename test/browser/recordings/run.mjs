@@ -213,6 +213,48 @@ const steps = {
     await context.close()
   },
 
+  async 'a story that this device cannot play yet'() {
+    const {context, page} = await visit('relative', {
+      init: () => {
+        const real = HTMLMediaElement.prototype.canPlayType
+        HTMLMediaElement.prototype.canPlayType = function canPlayType(type) {
+          return !window.newer && /wav/.test(type) ? '' : real.call(this, type)
+        }
+      },
+    })
+    const parts = []
+    context.on('request', request => {
+      if (request.url().includes('/bucket/')) parts.push(request.url())
+    })
+    const player = page.locator('grampsjs-story-player').first()
+    const words = "This story isn't ready for this device yet."
+    await page.goto('/person/I1')
+    await player.locator('.play').click()
+    await has(page, words)
+    assert.deepEqual(parts, [], 'nothing is downloaded in vain')
+    await shoot(page, 'not-ready')
+
+    // Now the browser says yes, and the file is broken.
+    await page.evaluate(() => {
+      window.newer = true
+    })
+    const tone = site.bucket.get('tone')
+    const {data} = tone
+    tone.data = Buffer.alloc(9000, 7)
+    await player.locator('.play').click()
+    await page.waitForTimeout(500)
+    await has(page, words)
+    tone.data = data
+    await player.locator('.play').click()
+    await until('the voice', () =>
+      player.evaluate(
+        host => host.shadowRoot.querySelector('video').currentTime > 0.5
+      )
+    )
+    assert.equal(await page.getByText(words).count(), 0)
+    await context.close()
+  },
+
   async 'record, lose the network, close the tab, go on, share'() {
     const {context, page} = await visit('relative')
     await page.goto('/record?from=person:person-1')
