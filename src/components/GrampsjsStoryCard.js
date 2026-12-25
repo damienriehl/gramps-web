@@ -154,6 +154,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     return html`<article aria-label=${name}>
       <div>
         ${state ? html`<span class="state">${state}</span>` : nothing}
+        ${this._renderHiddenBy()}
         <h3>${name}</h3>
         ${about.length
           ? html`<p>
@@ -173,6 +174,9 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
             .appState=${this.appState}
             .story=${story}
           ></grampsjs-story-player>`}
+      ${story.notice
+        ? html`<p class="note" id="notice">${story.notice}</p>`
+        : nothing}
       ${this._error
         ? html`<p role="alert" class="error">${this._error}</p>`
         : nothing}
@@ -187,6 +191,27 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       : date.toLocaleDateString(intlLocale(this.appState.i18n?.lang), {
           dateStyle: 'long',
         })
+  }
+
+  // Only the service's answer to an admin names somebody here.
+  _renderHiddenBy() {
+    const {hides, visibility} = this.story
+    const last = [...(hides ?? [])]
+      .sort((a, b) => new Date(a.at) - new Date(b.at))
+      .pop()
+    if (visibility !== 'hidden' || !last?.name) return nothing
+    return html`<p id="hidden-by">
+      ${this._('Hidden by %s', last.name)}
+      ${last.person_confirmed === false
+        ? html`<span class="quiet">(${this._('Not confirmed yet')})</span>`
+        : nothing}
+    </p>`
+  }
+
+  // The words only. What this person may do is the service's answer alone.
+  get _isToldByReader() {
+    const teller = person(this.story.storyteller)?.handle
+    return Boolean(teller) && teller === this.appState.linkedPerson?.handle
   }
 
   _deletedWords() {
@@ -261,6 +286,14 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         ?busy=${this._busy}
         @story:action=${this._act}
       ></grampsjs-story-actions>
+      ${this._isToldByReader &&
+      !['share', 'private', 'delete'].some(action => can.includes(action))
+        ? html`<p class="quiet" id="ask">
+            ${this._(
+              'Is this your story? Ask a family admin to change who can hear it.'
+            )}
+          </p>`
+        : nothing}
     `
   }
 

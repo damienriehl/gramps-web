@@ -238,7 +238,9 @@ describe('the recorder’s page', () => {
       stream([track('audio'), ...(video ? [track('video')] : [])])
     )
     vi.stubGlobal('MediaRecorder', Recorder)
-    vi.stubGlobal('MediaStream', class {})
+    vi.stubGlobal('MediaStream', function Stream(tracks) {
+      return stream(tracks)
+    })
     vi.stubGlobal('isSecureContext', true)
     vi.stubGlobal('navigator', {
       userAgent: 'Mozilla/5.0 (Linux; Android 16)',
@@ -281,6 +283,36 @@ describe('the recorder’s page', () => {
     await press(page, '#try-again')
     expect(page.renderRoot.querySelector('.stop')).toBeTruthy()
     expect(page.renderRoot.querySelector('#problem')).toBe(null)
+  })
+
+  it('shows the service’s words and leaves the camera alone', async () => {
+    answers['/stories'] = () =>
+      reply({error: 'too_many_requests', message: 'Come back tomorrow.'}, 429)
+    const page = await open()
+    await press(page, '.record')
+    expect(words(page)).toContain('Come back tomorrow.')
+    expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it('warns before the longest story and then saves it', async () => {
+    getUserMedia.mockImplementation(async () => stream([track('audio')]))
+    const page = await open()
+    await press(page, '.record')
+    const minutes = vi.spyOn(page._recorder, 'elapsedMs', 'get')
+    minutes.mockReturnValue(109 * 60000)
+    page.requestUpdate()
+    await page.updateComplete
+    expect(page.renderRoot.querySelector('#ends-soon')).toBe(null)
+    minutes.mockReturnValue(110 * 60000)
+    page.requestUpdate()
+    await page.updateComplete
+    expect(words(page)).toContain('10 minutes left in this recording.')
+    minutes.mockReturnValue(120 * 60000)
+    await vi.waitFor(() =>
+      expect(page.renderRoot.querySelector('grampsjs-story-finish')?.full).toBe(
+        true
+      )
+    )
   })
 
   it('says that it records the voice only when there is no camera', async () => {
@@ -336,6 +368,52 @@ describe('what a story allows', () => {
     card.story = {...story, can: ['edit']}
     await settle()
     expect(card.renderRoot.querySelector('#credits')).toBeTruthy()
+  })
+
+  const told = {storyteller: {person: 'p9', name: 'Wren Finch'}}
+  const quiet = card => card.renderRoot.querySelector('#ask')
+
+  it('sends a storyteller to an admin when only that is left', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {...story, ...told, can: ['hide']},
+    })
+    expect(quiet(card).textContent.trim()).toBe(
+      'Is this your story? Ask a family admin to change who can hear it.'
+    )
+    expect(labels(card)).toEqual(['Hide this story about me'])
+  })
+
+  it('says nothing of it to a recorder, or to others', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {...story, ...told, can: ['private', 'delete']},
+    })
+    expect(quiet(card)).toBe(null)
+    card.story = {...story, can: ['hide']}
+    await settle()
+    expect(quiet(card)).toBe(null)
+  })
+
+  it('tells an admin who hid a story, and what to know first', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {
+        ...story,
+        visibility: 'hidden',
+        hides: [
+          {
+            at: '2026-12-22T10:00:00Z',
+            person: 'p1',
+            name: 'Rowan Finch',
+            hidden_as: 'subject',
+            person_confirmed: false,
+          },
+        ],
+        notice: 'Somebody may have hidden this story before.',
+        can: ['share'],
+      },
+    })
+    expect(words(card)).toContain('Hidden by Rowan Finch')
+    expect(words(card)).toContain('Not confirmed yet')
+    expect(words(card)).toContain('Somebody may have hidden this story before.')
   })
 
   it('takes a hidden story off the page of the person', async () => {

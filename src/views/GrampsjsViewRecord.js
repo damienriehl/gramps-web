@@ -29,7 +29,12 @@ import {
   StoryRecorder,
 } from '../recordings/recorder.js'
 import {recordingStyles} from '../recordings/styles.js'
-import {openStory, sharedUploader, WAITING} from '../recordings/uploader.js'
+import {
+  openStory,
+  sharedUploader,
+  SLOW,
+  WAITING,
+} from '../recordings/uploader.js'
 import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsImg.js'
 import {storyProblem} from '../components/GrampsjsStoryCard.js'
@@ -329,6 +334,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
       _mine: {state: true},
       _sums: {state: true},
       _waiting: {state: true},
+      _slow: {state: true},
       _finishing: {state: true},
       _asking: {state: true},
       _refusal: {state: true},
@@ -347,6 +353,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._mine = []
     this._sums = {recordedMs: 0, savedMs: 0, waiting: 0}
     this._waiting = false
+    this._slow = false
     this._finishing = null
     this._asking = false
     // The service's own words when it takes no more
@@ -421,6 +428,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._waiting = this._uploader.state === WAITING
     this._uploader.addEventListener('state', ({detail}) => {
       this._waiting = detail.state === WAITING
+      this._slow = detail.state === SLOW
     })
     this._uploader.addEventListener('refused', ({detail}) => {
       if (detail.key === this._recorder?.key)
@@ -810,6 +818,9 @@ export class GrampsjsViewRecord extends GrampsjsView {
                       'No connection. The rest is on this device, still sending.'
                     )}`
                 : nothing}
+              ${this._slow && recordedMs > savedMs
+                ? html`<br />${_('The rest is on this device, still sending.')}`
+                : nothing}
             </p>
             ${this._renderLimits()} ${this._renderControls()}`}
     `
@@ -818,19 +829,16 @@ export class GrampsjsViewRecord extends GrampsjsView {
   _renderLimits() {
     const ends = LONGEST - this._recorder.elapsedMs <= WARNING
     return html`${this._renderFull()}
-      <div role="status">
-        ${ends
-          ? html`<p class="note" id="ends-soon">
-              ${this._('10 minutes left in this recording.')}
-            </p>`
-          : nothing}
-      </div>
-      ${this._refusal
-        ? html`<p class="note" role="alert" id="refusal">
-            ${this._refusal}
-            ${this._('This device keeps what isn’t saved yet.')}
-          </p>`
-        : nothing}`
+    ${ends
+      ? html`<p class="note" role="alert" id="ends-soon">
+          ${this._('10 minutes left in this recording.')}
+        </p>`
+      : nothing}
+    ${this._refusal
+      ? html`<p class="note" role="alert" id="refusal">
+          ${this._refusal} ${this._('This device keeps what isn’t saved yet.')}
+        </p>`
+      : nothing}`
   }
 
   _renderFull() {

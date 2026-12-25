@@ -1,13 +1,9 @@
 import {css, html, LitElement} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {personName} from '../personName.js'
 import {recordingsRequest} from '../recordings/api.js'
-import {
-  findPerson,
-  person,
-  personForService,
-  samePerson,
-} from '../recordings/format.js'
+import {person, personForService, samePerson} from '../recordings/format.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsStoryPeople.js'
@@ -71,9 +67,9 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
       )
       tellers = answer.people.map(person).filter(Boolean)
     } catch {
-      const {handle} = this.appState.linkedPerson ?? {}
-      const self = handle && (await findPerson(this.appState, handle))
-      tellers = self ? [self] : []
+      const self = this.appState.linkedPerson
+      if (self?.handle)
+        tellers = [{handle: self.handle, name: personName(self)}]
     }
     this._tellers = tellers.slice(0, MOST_FACES)
     // The first one is the person who is signed in.

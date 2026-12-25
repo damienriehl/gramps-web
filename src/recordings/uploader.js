@@ -10,6 +10,9 @@ const LONGEST_WAIT = 30000
 export const IDLE = 'idle'
 export const SENDING = 'sending'
 export const WAITING = 'waiting'
+// Something is on its way for long: a slow line, or one that is dead
+export const SLOW = 'slow'
+const SLOW_AFTER = 8000
 
 // The service will say the same thing again, however often it is asked.
 const isFinal = error =>
@@ -57,8 +60,11 @@ export class Uploader extends EventTarget {
     super()
     this._auth = auth
     this._outbox = outbox
-    this._put = put
-    this._request = (path, options) => request(auth, path, options)
+    this._line = new AbortController()
+    this._put = (target, bytes) =>
+      this._watch(put(target, bytes, this._line.signal))
+    this._request = (path, options) =>
+      this._watch(request(auth, path, {...options, signal: this._line.signal}))
     this._wait = wait
     this.state = IDLE
     // Stories that the service refused, with the status it gave
@@ -69,6 +75,22 @@ export class Uploader extends EventTarget {
       this._start()
     })
     globalThis.addEventListener?.('online', () => this.wake())
+    // A request on a dead line can hang for minutes, and the next one would
+    // have to wait for it.
+    globalThis.addEventListener?.('offline', () => {
+      this._line.abort()
+      this._line = new AbortController()
+    })
+  }
+
+  async _watch(sending) {
+    const timer = setTimeout(() => this._setState(SLOW), SLOW_AFTER)
+    try {
+      return await sending
+    } finally {
+      clearTimeout(timer)
+      if (this.state === SLOW) this._setState(SENDING)
+    }
   }
 
   get account() {
@@ -274,10 +296,12 @@ export class Uploader extends EventTarget {
     if (action) {
       name = actionFor(action, (await this._load(remoteId)).can)
       if (!name) throw new RecordingsError(409)
-      await this._request(storyPath(remoteId, `/${name}`), {
+      const told = await this._request(storyPath(remoteId, `/${name}`), {
         method: 'POST',
         body: {},
       })
+      // After a restored database, an admin looks at the story first.
+      if (name === 'share' && told?.visibility === 'held') name = 'send'
     }
     // A choice made while these were on their way stays for the next turn.
     await this._outbox.updateStory(key, old => {

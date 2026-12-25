@@ -321,6 +321,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
       slot="${inside ? 'welcome' : ''}"
       .appState="${this.appState}"
       label="Tell a story"
+      style="margin-block: 20px"
     ></grampsjs-record-button>`
   }
 

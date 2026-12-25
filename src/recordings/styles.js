@@ -74,6 +74,7 @@ export const recordingStyles = css`
     margin-inline-start: -12px;
     border-color: transparent;
     color: var(--grampsjs-color-link-font);
+    text-align: start;
   }
 
   button.risky {

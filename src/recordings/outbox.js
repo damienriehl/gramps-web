@@ -186,7 +186,11 @@ export class Outbox extends EventTarget {
 
   // Answers false when the device is full and only memory holds the part.
   async addPart(part) {
-    const row = {sent: false, bytes: part.data.byteLength, ...part}
+    const row = {
+      sent: false,
+      bytes: part.data.byteLength ?? part.data.size,
+      ...part,
+    }
     let kept = true
     try {
       await this._run(['parts'], 'readwrite', parts => result(parts.put(row)))

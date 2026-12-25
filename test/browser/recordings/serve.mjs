@@ -112,11 +112,14 @@ const face = handle => {
 const accounts = {
   visitor: {role: 0, permissions: ['EditOwnUser'], name: 'Wynn'},
   relative: {role: 1, person: 'person-3', name: 'Rowan Finch'},
-  aunt: {role: 1, person: 'person-4', name: 'Vera Finch'},
+  // The others are linked by invitation. Most who come through the family
+  // link are like `relative`: family, but who exactly is not confirmed yet.
+  aunt: {role: 1, person: 'person-4', name: 'Vera Finch', known: true},
   unlinked: {role: 1, name: 'Wren'},
   admin: {
     role: 4,
     person: 'person-5',
+    known: true,
     name: 'Tobin Finch',
     permissions: ['EditOwnUser', 'ViewPrivate', 'EditObject', 'AddObject'],
   },
@@ -240,7 +243,7 @@ export function createService({partMs = 4000} = {}) {
 
   const isMine = (me, story) => me.sub === story.recorder.user_id
   const isTeller = (me, story) =>
-    Boolean(me.person) && me.person === story.storyteller?.person
+    Boolean(me.known) && me.person === story.storyteller?.person
   const own = (me, story) => isMine(me, story) || isTeller(me, story)
   const reads = (me, story) => {
     if (story.state === 'recording') return isMine(me, story)
@@ -261,7 +264,11 @@ export function createService({partMs = 4000} = {}) {
     private: own,
     send: (me, story) => me.role === 0 && isMine(me, story),
     hold: me => me.role > 2,
-    hide: (me, story) => story.subjects.some(one => one.person === me.person),
+    hide: (me, story) =>
+      Boolean(me.person) &&
+      [story.storyteller, ...story.subjects].some(
+        one => one?.person === me.person
+      ),
     delete: (me, story) => me.role > 2 || own(me, story),
     restore: me => me.role > 2,
     erase: me => me.role > 2,
@@ -283,6 +290,8 @@ export function createService({partMs = 4000} = {}) {
       ...take,
       parts: parts.length,
     })),
+    hides: me.role > 2 ? story.hides : undefined,
+    recorder: {person: story.recorder.person, name: story.recorder.name},
     duration_ms: story.takes.reduce((sum, {duration_ms: ms}) => sum + ms, 0),
     can: can(me, story),
   })
@@ -361,6 +370,16 @@ export function createService({partMs = 4000} = {}) {
     if (!rules[action](me, story))
       throw new Refused(403, 'forbidden', 'You cannot do that with this story.')
     if (TO[action]) story.visibility = TO[action]
+    if (action === 'hide')
+      story.hides = [
+        {
+          at: new Date().toISOString(),
+          hidden_as: 'subject',
+          person: me.person,
+          name: me.name,
+          person_confirmed: Boolean(me.known),
+        },
+      ]
     if (action === 'delete') {
       story.state = 'deleted'
       story.purge_at = new Date(Date.now() + 30 * DAY).toISOString()
@@ -412,8 +431,15 @@ export function createService({partMs = 4000} = {}) {
         monthly_cost_usd: 0,
         backup: {warning: null},
       }
-    if (path === '/stories' && method === 'POST')
+    if (path === '/stories' && method === 'POST') {
+      if (settings.full)
+        throw new Refused(
+          429,
+          'too_many_requests',
+          'That is enough for one day. Please come back tomorrow.'
+        )
       return {id: newStory(me, body).id}
+    }
     if (path === '/stories') {
       const person = query.get('person')
       const list = [...stories.values()].filter(story => {
@@ -516,6 +542,9 @@ export async function startSite({port = 0, host = '127.0.0.1', partMs} = {}) {
   async function handle(request, response) {
     const url = new URL(request.url, `http://${request.headers.host}`)
     const {pathname} = url
+    // The line is dead: no answer, not even a refusal
+    if (settings.dead && /^\/(recordings|bucket)\//.test(pathname))
+      return request.socket.destroy()
     const send = (status, json) => {
       response.writeHead(status, {
         'Content-Type': 'application/json',

@@ -523,6 +523,27 @@ describe('sending', () => {
     expect(service.calls.at(-1)).toBe('POST /stories/s1/share')
   })
 
+  it('lets go of a dead line and sends again when it is back', async () => {
+    const service = fakeService()
+    const {uploader, saved} = uploaderFor(service)
+    const real = uploader._put
+    const hang = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          uploader._line.signal.addEventListener('abort', () =>
+            reject(new DOMException('gone', 'AbortError'))
+          )
+        })
+    )
+    uploader._put = hang
+    await recordStory()
+    await vi.waitFor(() => expect(hang).toHaveBeenCalled())
+    uploader._put = real
+    window.dispatchEvent(new Event('offline'))
+    window.dispatchEvent(new Event('online'))
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled())
+  })
+
   it('sends a visitor’s story only to the admins', async () => {
     expect(actionFor('share', ['send', 'delete'])).toBe('send')
     expect(actionFor('share', ['share'])).toBe('share')

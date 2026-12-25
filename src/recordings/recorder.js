@@ -440,7 +440,9 @@ export class StoryRecorder extends EventTarget {
           story: this.key,
           take: take.n,
           seq,
-          data: await slice.arrayBuffer(),
+          // The bytes are safer in the store than a reference to them, but a
+          // reference is better than nothing.
+          data: await slice.arrayBuffer().catch(() => slice),
           ms: ms / pieces,
         })
         if (!kept) this.full = true

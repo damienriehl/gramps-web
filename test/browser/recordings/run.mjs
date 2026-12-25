@@ -85,7 +85,7 @@ function standIn(base64) {
       })
     }
   }
-  navigator.mediaDevices.getUserMedia = async ({video}) => {
+  MediaDevices.prototype.getUserMedia = async ({video}) => {
     const stream = new MediaStream()
     const sound = new AudioContext().createMediaStreamDestination()
     stream.addTrack(sound.stream.getAudioTracks()[0])
@@ -130,6 +130,13 @@ async function visit(sub, {init, arg} = {}) {
   page.problems = []
   page.on('pageerror', error => page.problems.push(error.message))
   return {context, page}
+}
+
+// Playwright's WebKit also loses its own Blobs while it plays offline, which
+// Safari does not. There, the server hangs up instead.
+async function cutLine(context, isCut) {
+  if (engine === 'webkit') site.settings.dead = isCut
+  else await context.setOffline(isCut)
 }
 
 let shots = 0
@@ -227,20 +234,20 @@ const steps = {
     await has(page, /Saved so far: \d+ seconds?/)
     await shoot(page, 'recording')
 
-    await context.setOffline(true)
+    await cutLine(context, true)
     const before = stored(newest())
     await recordFor(page, 7)
-    await has(page, 'No connection. The rest is on this device, still sending.')
+    await has(page, /[Tt]he rest is on this device, still sending\./)
     assert(stored(newest()) <= before + 1)
     await shoot(page, 'recording-offline')
-    await context.setOffline(false)
+    await cutLine(context, false)
     await until('the rest', () => stored(newest()) > before + 1, 40000)
 
     // The tab goes away without a word.
-    await context.setOffline(true)
+    await cutLine(context, true)
     await recordFor(page, 6)
     await page.close({runBeforeUnload: false})
-    await context.setOffline(false)
+    await cutLine(context, false)
     const again = await context.newPage()
     await again.goto('/record')
     await has(again, 'Your story about Orrin Finch stopped partway.')
@@ -319,12 +326,12 @@ const steps = {
     await start(page)
     await recordFor(page, 6)
     await until('the first part', () => stored(newest()) > 0)
-    await context.setOffline(true)
+    await cutLine(context, true)
     await stop(page)
     await has(page, 'No connection. This device keeps your story')
     await shoot(page, 'finish-offline')
     await page.close()
-    await context.setOffline(false)
+    await cutLine(context, false)
     // Any page of the site sends the rest.
     const next = await context.newPage()
     await next.goto('/person/I2')
@@ -407,8 +414,54 @@ const steps = {
     await context.close()
     const admin = await visit('admin')
     await admin.page.goto('/new-stories')
-    await has(admin.page, 'Hidden by a person in the story')
+    await has(admin.page, 'Hidden by Rowan Finch')
+    await has(admin.page, 'Not confirmed yet')
+    await shoot(admin.page, 'hidden')
     await admin.context.close()
+  },
+
+  async 'a story of mine that somebody else recorded'() {
+    const {context, page} = await visit('relative')
+    const first = site.stories.get('story-1')
+    const {storyteller} = first
+    Object.assign(first, {
+      visibility: 'shared',
+      storyteller: {person: 'person-3', name: 'Rowan Finch'},
+    })
+    await page.goto('/person/I1')
+    const card = page.locator('grampsjs-story-card', {hasText: 'Recorded by'})
+    await card.getByText('Is this your story?').first().waitFor()
+    const buttons = card.locator('grampsjs-story-actions button')
+    assert.deepEqual(
+      (await buttons.allTextContents()).map(text => text.trim()),
+      ['Hide this story about me']
+    )
+    await shoot(page, 'told-by-me')
+    first.storyteller = storyteller
+    await context.close()
+  },
+
+  async 'no more stories today'() {
+    const {context, page} = await visit('relative', {
+      init: () => {
+        const {mediaDevices} = navigator
+        const real = mediaDevices.getUserMedia.bind(mediaDevices)
+        MediaDevices.prototype.getUserMedia = wish => {
+          window.asked = true
+          return real(wish)
+        }
+      },
+    })
+    site.settings.full = true
+    await page.goto('/record')
+    await page.locator('.record').click()
+    await has(page, 'That is enough for one day. Please come back tomorrow.')
+    assert.equal(await page.evaluate(() => window.asked), undefined)
+    await shoot(page, 'refused-by-service')
+    site.settings.full = false
+    await page.locator('.record').click()
+    await page.locator('.stop').waitFor()
+    await context.close()
   },
 
   async 'a visitor sends a story'() {
@@ -432,7 +485,7 @@ const steps = {
     const refuse = kinds => {
       const {mediaDevices} = navigator
       const real = mediaDevices.getUserMedia.bind(mediaDevices)
-      mediaDevices.getUserMedia = async wish => {
+      MediaDevices.prototype.getUserMedia = async wish => {
         if (kinds.some(kind => wish[kind]) && !window.allowed)
           throw new DOMException('no', 'NotAllowedError')
         return real(wish)
@@ -515,7 +568,7 @@ const steps = {
       init: () => {
         const {mediaDevices} = navigator
         const real = mediaDevices.getUserMedia.bind(mediaDevices)
-        mediaDevices.getUserMedia = async wish => {
+        MediaDevices.prototype.getUserMedia = async wish => {
           const stream = await real(wish)
           ;[window.voice] = stream.getAudioTracks()
           return stream
@@ -625,7 +678,12 @@ let failed = 0
 for (const [name, step] of Object.entries(steps)) {
   if (!only || name.includes(only)) {
     const began = Date.now()
-    Object.assign(site.settings, {off: false, down: false, can_record: true})
+    Object.assign(site.settings, {
+      off: false,
+      down: false,
+      dead: false,
+      can_record: true,
+    })
     try {
       await step()
       console.log(`ok   ${name} (${Math.round((Date.now() - began) / 1000)} s)`)
