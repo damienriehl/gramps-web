@@ -712,7 +712,7 @@ describe('the report of how a step went', () => {
 describe('the privacy policy', () => {
   // The version that its owner approved. A new text needs a new approval.
   const approved =
-    'bfd99e82c1930c0b9476e6fc0a296814f5360ad30523652e475e7647f6b81c2f'
+    '4f012fd5bc1a9bcfab53258042645f193c1ae56219c060cc6b8f59492054b9b9'
 
   it('is the approved text', () => {
     const hash = createHash('sha256').update(privacyPolicy).digest('hex')

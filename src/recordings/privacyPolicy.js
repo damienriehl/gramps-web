@@ -25,6 +25,8 @@ Only family admins can see living relatives' contact details. We cover details t
 - **We keep** the video or sound, who told it, who it's about, and what you were looking at when you tapped Record.
 - **Other people nearby** may be recorded too. Please tell them first.
 
+Until a story is sent, it stays on your device, even if you sign out. It goes on sending when you sign in there again. Someone else who uses the device could find it.
+
 If someone else records you, their account controls the story. You can still hide it, make it private, or ask an admin for help. If you're the storyteller but didn't record the story yourself, we first confirm who you are before you can hear it privately, make it private, share it, or delete it.
 
 ## Keeping a story private
