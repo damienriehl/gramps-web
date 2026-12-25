@@ -4,6 +4,7 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import {
   apiGetTokens,
+  doLogout,
   hasSavedSession,
   rateLimitBusy,
   rateLimitWaiting,
@@ -16,6 +17,7 @@ import {
   requestJoin,
 } from '../companionApi.js'
 import {companionStyles, focusCompanionMessage} from '../companionDisplay.js'
+import {CompanionStepHistory} from '../companionStepHistory.js'
 import {
   joinErrorMessage,
   joinTextLimit,
@@ -34,6 +36,9 @@ import {joinNames, renderOwnName, splitNames} from '../nameFields.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {storageIsTemporary} from '../storageFallback.js'
 import {fireEvent} from '../util.js'
+
+// The steps of somebody at a proven mailbox. The Back button moves among them.
+const mailboxSteps = ['choose', 'known', 'verify']
 
 const fieldMessages = {
   display_name: 'Enter your first and last name.',
@@ -162,6 +167,14 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
     this._invalid = {}
     this._count = 0
+    this._people = []
+    this._history = new CompanionStepHistory(this, value => {
+      // The answer to a running request decides where to go next.
+      if (this._busy || !mailboxSteps.includes(this._step)) return
+      this._error = ''
+      this._invalid = {}
+      this._show(value)
+    })
   }
 
   disconnectedCallback() {
@@ -171,10 +184,25 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changed) {
-    if (changed.has('link')) this._inspect()
+    if (changed.has('link') && !this._isSameLink(changed.get('link')))
+      this._inspect()
     if (changed.has('_step') && this._step !== 'checking') {
       this.renderRoot.querySelector('h1')?.focus()
+    } else if (changed.has('_naming') && this._step === 'verify') {
+      this.renderRoot
+        .querySelector(this._naming ? '#display_name' : 'h1')
+        ?.focus()
     }
+  }
+
+  // The Back button makes the app read the link of this page again.
+  _isSameLink(before) {
+    return (
+      mailboxSteps.includes(this._step) &&
+      Boolean(before?.token) &&
+      before.token === this.link?.token &&
+      before.mode === this.link.mode
+    )
   }
 
   _startRequest() {
@@ -233,6 +261,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
     this._step = 'checking'
     this._fields = undefined
     this._people = []
+    this._you = null
     this._person = null
     this._choice = ''
     this._naming = false
@@ -256,6 +285,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
         this._meet(data)
         return
       }
+      this._start = 'verify'
       this._step =
         link.mode === 'request' && window.history.state?.join?.sent
           ? 'email'
@@ -331,12 +361,20 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           <h1 tabindex="-1">${this._("You're already signed in.")}</h1>
           <p>
             ${this._(
-              'To join with a different account, sign out and reopen the link.'
+              'Is this link for somebody else? Then sign out and go on. Whoever is signed in now can sign in again later.'
             )}
           </p>
-          <md-filled-button href="/" target="_self"
-            >${this._('Browse the tree')}</md-filled-button
-          >
+          <div class="actions">
+            <md-filled-button
+              id="sign-out"
+              ?disabled=${this._busy}
+              @click=${this._signOut}
+              >${this._('Sign out and go on')}</md-filled-button
+            >
+            <md-outlined-button href="/" target="_self"
+              >${this._('Browse the tree')}</md-outlined-button
+            >
+          </div>
         `
       case 'ready':
         return html`<h1 tabindex="-1">${this._('Your account is ready.')}</h1>`
@@ -522,9 +560,8 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       id="not-me"
       ?disabled=${this._busy}
       @click=${() => {
-        this._error = ''
-        this._invalid = {}
-        this._step = 'choose'
+        if (this._start === 'choose') this._history.back()
+        else this._history.push('list')
       }}
       >${this._("That's not me")}</md-text-button
     >`
@@ -532,8 +569,9 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
 
   // Somebody can open the mail that another person at the mailbox asked for.
   _renderWho() {
+    if (this._naming) return nothing
     const name = this._person?.name || (this._choice ? '' : this._typedName)
-    if (!name || this._naming) return nothing
+    if (!name) return nothing
     return html`<p class="who">
       ${this._('This account is for %s.', name)}
       ${this._people.length
@@ -542,10 +580,7 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
             type="button"
             id="other-name"
             ?disabled=${this._busy}
-            @click=${() => {
-              this._names = ['', '']
-              this._naming = true
-            }}
+            @click=${() => this._history.push('name')}
             >${this._("That's not my name")}</md-text-button
           >`}
     </p>`
@@ -839,6 +874,15 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
           <md-filled-button type="submit" ?disabled=${this._busy}
             >${this._('Create my account')}</md-filled-button
           >
+          ${this._naming
+            ? html`<md-text-button
+                type="button"
+                id="back"
+                ?disabled=${this._busy}
+                @click=${() => this._history.back()}
+                >${this._('Back')}</md-text-button
+              >`
+            : nothing}
         </div>
       </form>
       <p>${this._("Didn't request this? Close this page.")}</p>
@@ -975,26 +1019,52 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
   _meet({people, full, you}) {
     this._people = people
     this._full = full === true
-    this._person = people.find(({id}) => id === you) ?? null
-    this._choice = this._person?.id ?? ''
-    this._step = this._person ? 'verify' : 'choose'
+    this._you = people.find(({id}) => id === you) ?? null
+    this._start = this._you ? 'verify' : 'choose'
+    this._busy = false
+    // After a step on this page, its entry now stands for the new beginning.
+    if (this._history.step() === null) this._show(null)
+    else this._history.push('start', true)
   }
 
   _choose(person) {
-    this._person = person
-    this._error = ''
+    this._history.push(person?.id ?? 'none')
+  }
+
+  // Show what a history entry stands for: an ID, somebody else, another name,
+  // the list, or where this page began.
+  _show(entry) {
+    const value = entry === 'start' ? null : entry
+    const person = this._people.find(({id}) => id === value)
+    this._naming = ['none', 'name'].includes(value)
+    this._person = person ?? (this._naming ? null : this._you)
+    this._choice = value === 'none' ? value : this._person?.id ?? ''
+    if (value === 'list' || (!value && this._start === 'choose')) {
+      this._step = 'choose'
+      return
+    }
     if (person && person.kind !== 'invitation') {
       this._step = 'known'
       return
     }
-    this._choice = person?.id ?? 'none'
-    this._naming = !person
+    this._step = 'verify'
+    if (value === 'name') this._names = ['', '']
+    if (value !== 'none') return
     // A name that belongs to somebody here is not the name of somebody else.
     const typed = firstName(this._typedName)
     this._names = this._people.some(({name}) => firstName(name) === typed)
       ? ['', '']
       : splitNames(this._typedName)
-    this._step = 'verify'
+  }
+
+  // One phone for two. The link stays in this page's history entry.
+  async _signOut() {
+    this._busy = true
+    await this.appState.signout?.()
+    // Another tab can have signed in since this page opened.
+    if (hasSavedSession()) doLogout()
+    this._busy = false
+    this._inspect()
   }
 
   async _submitAnswer(event) {
@@ -1085,9 +1155,11 @@ class GrampsjsJoin extends GrampsjsAppStateMixin(LitElement) {
       this._step = 'paused'
     } else if (error.code === 'mailbox_full') {
       this._full = true
-      this._step = 'choose'
+      this._busy = false
+      this._history.push('list', true)
     } else if (error.status === 422 && this._step === 'verify') {
-      this._showInvalid({password: fieldMessages.password})
+      const field = error.field === 'display_name' ? error.field : 'password'
+      this._showInvalid({[field]: fieldMessages[field]})
     } else if (
       error.status === 422 &&
       this._step === 'request' &&

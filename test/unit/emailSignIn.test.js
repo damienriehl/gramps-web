@@ -192,8 +192,10 @@ it('asks which of two people with one password this is, then signs in by name', 
       "can't open the family tree right now"
     )
   )
-  view._people = null
-  await view.updateComplete
+  view.renderRoot.querySelector('md-text-button').click()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.activeElement?.id).toBe('password')
+  )
   // If only one of them is open, there is nothing to ask.
   people = people.slice(0, 1)
   view._signIn(email, password)

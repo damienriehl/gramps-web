@@ -100,7 +100,6 @@
   "This browser can't keep you signed in. Open the family site in Safari or Chrome, and sign in with your email address and the password you just chose.": "This browser can't keep you signed in. Open the family site in Safari or Chrome, and sign in with your email address and the password you just chose.",
   "This link can't be used.": "This link can't be used.",
   "This person confirmed an email address but cannot sign in until you confirm them.": "This person confirmed an email address but cannot sign in until you confirm them.",
-  "To join with a different account, sign out and reopen the link.": "To join with a different account, sign out and reopen the link.",
   "Use a different email address": "Use a different email address",
   "We couldn't check your link.": "We couldn't check your link.",
   "Who are you in the tree?": "Who are you in the tree?",
@@ -1246,5 +1245,8 @@
   "This account is for %s.": "This account is for %s.",
   "That's not my name": "That's not my name",
   "More than one of you uses this password. That works, but a password of your own is safer.": "More than one of you uses this password. That works, but a password of your own is safer.",
-  "Hi, %s!": "Hi, %s!"
+  "Hi, %s!": "Hi, %s!",
+  "Is this link for somebody else? Then sign out and go on. Whoever is signed in now can sign in again later.": "Is this link for somebody else? Then sign out and go on. Whoever is signed in now can sign in again later.",
+  "Sign out and go on": "Sign out and go on",
+  "Back": "Back"
 }

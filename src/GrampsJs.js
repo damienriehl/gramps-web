@@ -1876,7 +1876,9 @@ export class GrampsJs extends LitElement {
       if (this._sessionExpired) {
         sessionStorage.setItem(SESSION_EXPIRED_KEY, 'true')
       }
-      window.location.href = this._sessionExpired ? '/login' : '/'
+      // Somebody who signed out to use a sign-up link keeps that link.
+      if (this._joinLink) window.location.reload()
+      else window.location.href = this._sessionExpired ? '/login' : '/'
     } else if (this._sessionExpired) {
       this._handleNav({detail: {path: 'login', replace: true}})
     }

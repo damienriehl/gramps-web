@@ -552,6 +552,9 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
             @click=${() => {
               this._people = null
               this._notice = ''
+              this.updateComplete.then(() =>
+                this.shadowRoot.getElementById('password')?.focus()
+              )
             }}
             >${this._('Cancel')}</md-text-button
           >
