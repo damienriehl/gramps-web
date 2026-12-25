@@ -29,6 +29,11 @@ export const person = value =>
     ? {handle: value.person ?? null, name: value.name ?? ''}
     : null
 
+export const isToldBy = (story, somebody) => {
+  const teller = person(story?.storyteller)?.handle
+  return Boolean(teller) && teller === somebody?.handle
+}
+
 export const personForService = ({handle, name}) => ({person: handle, name})
 
 export const samePerson = (a, b) =>

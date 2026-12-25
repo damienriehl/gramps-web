@@ -7,7 +7,12 @@ import {
   storyAction,
   storyPath,
 } from '../recordings/api.js'
-import {describeSpark, person, sparkWords} from '../recordings/format.js'
+import {
+  describeSpark,
+  person,
+  sparkWords,
+  isToldBy,
+} from '../recordings/format.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
@@ -211,8 +216,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   // The words only. What this person may do is the service's answer alone.
   get _isToldByReader() {
     if (this.story.recorder?.you) return false
-    const teller = person(this.story.storyteller)?.handle
-    return Boolean(teller) && teller === this.appState.linkedPerson?.handle
+    return isToldBy(this.story, this.appState.linkedPerson)
   }
 
   _deletedWords() {
@@ -285,6 +289,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         .appState=${this.appState}
         .can=${can}
         ?busy=${this._busy}
+        ?own=${isToldBy(this.story, this.appState.linkedPerson)}
         @story:action=${this._act}
       ></grampsjs-story-actions>
       ${this.story.visibility === 'held' && !can.includes('share')

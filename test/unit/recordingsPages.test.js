@@ -529,6 +529,30 @@ describe('what a story allows', () => {
     expect(quiet(card)).toBe(null)
   })
 
+  it('says who can hear a private story, by whose story it is', async () => {
+    const mine = 'Only you and family admins can hear it.'
+    const theirs = `${mine} The storyteller can too, once an admin has confirmed who they are.`
+    const after = async teller => {
+      const told = {...story, storyteller: teller, can: ['private']}
+      const card = await mount('grampsjs-story-card', {story: told})
+      const actions = card.renderRoot.querySelector('grampsjs-story-actions')
+      actions.renderRoot.querySelector('#private').click()
+      await settle()
+      answers['/stories/s1'] = () => reply(told)
+      const finish = await mount('grampsjs-story-finish', {storyId: story.id})
+      await settle()
+      finish._chosen({action: 'private'})
+      await settle()
+      return [words(actions), words(finish)]
+    }
+    const [asked, done] = await after({person: 'p9', name: 'Wren Finch'})
+    expect(asked).toContain(`${mine} After the storyteller’s death`)
+    expect(done).toContain(mine)
+    expect(done).not.toContain('The storyteller can too')
+    for (const said of await after({person: 'p2', name: 'Aster Finch'}))
+      expect(said).toContain(theirs)
+  })
+
   it('says that an admin looks first when the service holds it', async () => {
     const card = await mount('grampsjs-story-card', {
       story: {...story, visibility: 'held', can: ['private', 'delete']},

@@ -1310,8 +1310,6 @@
   "On a computer: click the icon beside the address and allow the camera and microphone for this site.": "On a computer: click the icon beside the address and allow the camera and microphone for this site.",
   "On an iPhone: tap the button at the left of the address, choose Website Settings, and allow Camera and Microphone.": "On an iPhone: tap the button at the left of the address, choose Website Settings, and allow Camera and Microphone.",
   "One moment…": "One moment…",
-  "Only you, the storyteller, and family admins can hear it.": "Only you, the storyteller, and family admins can hear it.",
-  "Only you, the storyteller, and family admins can hear it. After the storyteller’s death, admins wait six months before they may share it.": "Only you, the storyteller, and family admins can hear it. After the storyteller’s death, admins wait six months before they may share it.",
   "Other choices": "Other choices",
   "Pause": "Pause",
   "Paused": "Paused",
@@ -1414,5 +1412,9 @@
   "No connection. Your choice is on this device, and it counts when you're online and signed in here.": "No connection. Your choice is on this device, and it counts when you're online and signed in here.",
   "This story isn't ready for this device yet. Please try again in a few minutes.": "This story isn't ready for this device yet. Please try again in a few minutes.",
   "Saving…": "Saving…",
-  "Your last story stopped right at its start.": "Your last story stopped right at its start."
+  "Your last story stopped right at its start.": "Your last story stopped right at its start.",
+  "Only you and family admins can hear it.": "Only you and family admins can hear it.",
+  "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are.": "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are.",
+  "Only you and family admins can hear it. After the storyteller’s death, admins wait six months before they may share it.": "Only you and family admins can hear it. After the storyteller’s death, admins wait six months before they may share it.",
+  "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are. After the storyteller’s death, admins wait six months before they may share it.": "Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are. After the storyteller’s death, admins wait six months before they may share it."
 }

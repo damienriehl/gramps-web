@@ -2,7 +2,12 @@ import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {loadStory} from '../recordings/api.js'
-import {describeSpark, fullWords, savedWords} from '../recordings/format.js'
+import {
+  describeSpark,
+  fullWords,
+  isToldBy,
+  savedWords,
+} from '../recordings/format.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader, WAITING} from '../recordings/uploader.js'
@@ -17,8 +22,9 @@ const done = {
   send: ['Sent', 'A family admin listens first and then shares it.'],
   private: [
     'Kept private',
-    'Only you, the storyteller, and family admins can hear it.',
+    'Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are.',
   ],
+  privateOwn: ['Kept private', 'Only you and family admins can hear it.'],
   // After an older copy came back, an admin looks at the story first.
   held: [
     'Saved',
@@ -249,6 +255,10 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  get _isOwn() {
+    return isToldBy(this._story, this.appState.linkedPerson)
+  }
+
   // The page has to stay open while the device has no room for the story.
   get _isLoose() {
     return (
@@ -325,6 +335,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
               .appState=${this.appState}
               .can=${can}
               ?busy=${Boolean(this._choice)}
+              ?own=${this._isOwn}
               @story:action=${({detail}) => this._choose(detail.action)}
             ></grampsjs-story-actions>
             ${can.includes('share') && this._story.visibility === 'undecided'
@@ -341,7 +352,8 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderDone() {
-    const [title, words] = done[this._done]
+    const [title, words] =
+      done[this._done === 'private' && this._isOwn ? 'privateOwn' : this._done]
     const path = this._suggested?.path
     return html`
       <h1 tabindex="-1">${this._(title)}</h1>

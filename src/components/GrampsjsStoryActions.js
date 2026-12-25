@@ -10,7 +10,9 @@ export const storyActions = {
   send: {label: 'Send to the family'},
   private: {
     label: 'Keep private during my lifetime',
-    sure: 'Only you, the storyteller, and family admins can hear it. After the storyteller’s death, admins wait six months before they may share it.',
+    sure: 'Only you and family admins can hear it. The storyteller can too, once an admin has confirmed who they are. After the storyteller’s death, admins wait six months before they may share it.',
+    sureOwn:
+      'Only you and family admins can hear it. After the storyteller’s death, admins wait six months before they may share it.',
     yes: 'Keep private',
   },
   hide: {
@@ -80,6 +82,8 @@ class GrampsjsStoryActions extends GrampsjsAppStateMixin(LitElement) {
     return {
       can: {type: Array},
       busy: {type: Boolean},
+      // the reader is the storyteller
+      own: {type: Boolean},
       // after recording: one large button, the others behind "Other choices"
       big: {type: Boolean, reflect: true},
       _open: {state: true},
@@ -91,6 +95,7 @@ class GrampsjsStoryActions extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.can = []
     this.busy = false
+    this.own = false
     this.big = false
     this._open = false
     this._asking = null
@@ -151,9 +156,9 @@ class GrampsjsStoryActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderSure(name) {
-    const {label, sure, yes, risky} = storyActions[name]
+    const {label, sure, sureOwn, yes, risky} = storyActions[name]
     return html`<div class="sure" role="group" aria-label=${this._(label)}>
-      <p tabindex="-1" id="sure">${this._(sure)}</p>
+      <p tabindex="-1" id="sure">${this._((this.own && sureOwn) || sure)}</p>
       <div class="row">
         <button
           type="button"
