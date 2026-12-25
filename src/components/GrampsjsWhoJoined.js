@@ -135,9 +135,13 @@ class GrampsjsWhoJoined extends GrampsjsAppStateMixin(LitElement) {
           display: grid;
           grid-template-columns: minmax(0, 1fr) auto;
           gap: 4px 16px;
-          align-items: start;
+          align-items: center;
           padding-block: 12px;
           border-block-start: 1px solid var(--companion-border);
+        }
+
+        li .more {
+          grid-column: 1 / -1;
         }
 
         li[data-access='false'] strong {
@@ -309,11 +313,25 @@ class GrampsjsWhoJoined extends GrampsjsAppStateMixin(LitElement) {
       actions: offered = [],
     } = person
     return html`<li data-join=${id} data-access=${String(access)}>
+      <p>
+        <strong>${name || this._('Unknown')}</strong>
+        ${access ? nothing : html`· ${this._('No access')}`}
+      </p>
       <div>
-        <p>
-          <strong>${name || this._('Unknown')}</strong>
-          ${access ? nothing : html`· ${this._('No access')}`}
-        </p>
+        ${offered
+          .filter(action => actions[action])
+          .map(
+            action => html`<md-outlined-button
+              data-action=${action}
+              aria-label="${this._(actions[action])}: ${name ||
+              this._('Unknown')}"
+              ?disabled=${Boolean(this._busy)}
+              @click=${() => this._act(person, action)}
+              >${this._(actions[action])}</md-outlined-button
+            >`
+          )}
+      </div>
+      <div class="more">
         <p class="muted">${this._time(at)}</p>
         <p class="muted">${this._(ways[how] ?? ways.waiting)}</p>
         ${chosen
@@ -339,20 +357,6 @@ class GrampsjsWhoJoined extends GrampsjsAppStateMixin(LitElement) {
               )},
               ${this._time(when)}${reason ? html`: ${reason}` : nothing}
             </p>`
-          )}
-      </div>
-      <div>
-        ${offered
-          .filter(action => actions[action])
-          .map(
-            action => html`<md-outlined-button
-              data-action=${action}
-              aria-label="${this._(actions[action])}: ${name ||
-              this._('Unknown')}"
-              ?disabled=${Boolean(this._busy)}
-              @click=${() => this._act(person, action)}
-              >${this._(actions[action])}</md-outlined-button
-            >`
           )}
       </div>
     </li>`
