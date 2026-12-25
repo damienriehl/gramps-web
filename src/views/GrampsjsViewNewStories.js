@@ -139,6 +139,7 @@ export class GrampsjsViewNewStories extends GrampsjsView {
       monthly_cost_usd: cost,
       backup,
       storage,
+      rehearsal,
     } = this._usage
     const locale = intlLocale(this.appState.i18n?.lang)
     return html`<p class="quiet" id="usage">
@@ -154,7 +155,7 @@ export class GrampsjsViewNewStories extends GrampsjsView {
             )
           : ''}
       </p>
-      ${[storage?.warning, backup?.warning]
+      ${[storage?.warning, backup?.warning, rehearsal?.warning]
         .filter(Boolean)
         .map(warning => html`<p class="note" role="status">${warning}</p>`)}`
   }

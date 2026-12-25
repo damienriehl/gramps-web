@@ -182,6 +182,9 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       ${story.notice
         ? html`<p class="note" id="notice">${story.notice}</p>`
         : nothing}
+      ${story.found?.notice
+        ? html`<p class="note" id="found">${story.found.notice}</p>`
+        : nothing}
       ${this._error
         ? html`<p role="alert" class="error">${this._error}</p>`
         : nothing}

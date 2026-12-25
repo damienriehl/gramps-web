@@ -762,6 +762,15 @@ describe('what a story allows', () => {
     expect(words(finish)).not.toContain('can hear this story now')
   })
 
+  it('tells an admin what the service found for a story', async () => {
+    const card = extra =>
+      mount('grampsjs-story-card', {story: {...story, ...extra}})
+    const found = {pieces: 2, bytes: 10, notice: 'Two pieces were found.'}
+    expect(words(await card({found}))).toContain('Two pieces were found.')
+    const none = await card({found: null})
+    expect(none.renderRoot.querySelector('#found')).toBe(null)
+  })
+
   it('tells an admin who hid a story, and what to know first', async () => {
     const card = await mount('grampsjs-story-card', {
       story: {
