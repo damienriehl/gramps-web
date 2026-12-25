@@ -612,6 +612,31 @@ describe('a story that this device cannot play yet', () => {
     expect(player.renderRoot.querySelector('video').hidden).toBe(true)
   })
 
+  it('passes over a take without anything in it', async () => {
+    ask('maybe')
+    const takes = [
+      {take: 't0', kind: 'video', duration_ms: 3000, parts: 0},
+      {...story.takes[0], parts: 16},
+    ]
+    await mount('grampsjs-story-player', {
+      story: {...story, takes},
+      eager: true,
+    })
+    await vi.waitFor(() =>
+      expect(sent.some(({path}) => path === 'https://b/1')).toBe(true)
+    )
+    expect(sent.some(({path}) => /take=t0/.test(path))).toBe(false)
+  })
+
+  it('does not play silence when a take turns out to be empty', async () => {
+    ask('maybe')
+    answers['/stories/s1/media'] = () => reply({take: 't1', parts: []})
+    const player = await mount('grampsjs-story-player', {story, eager: true})
+    await vi.waitFor(() =>
+      expect(words(player)).toContain("This recording doesn't play yet.")
+    )
+  })
+
   it('does not turn away what Chrome recorded itself', () => {
     const media = {canPlayType: type => (/vp09/.test(type) ? 'probably' : '')}
     expect(mayPlay('video/mp4;codecs=vp9,opus', media)).toBe(true)

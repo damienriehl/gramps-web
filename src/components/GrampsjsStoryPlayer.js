@@ -145,8 +145,13 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     if (playing === this) playing = null
   }
 
+  // A take that was cut off at its start has nothing to play.
   get _takes() {
-    return this.story?.takes?.filter(take => take.duration_ms !== 0) ?? []
+    return (
+      this.story?.takes?.filter(
+        take => take.duration_ms !== 0 && take.parts !== 0
+      ) ?? []
+    )
   }
 
   get _media() {

@@ -56,6 +56,7 @@ export async function openTake(
     )
   let media = await ask()
   if (media.processed) return {url: media.processed, release() {}}
+  if (!media.parts?.length) throw new RecordingsError(404)
   // Before a long download that would end in a black picture
   if (player && !mayPlay(media.mime, player)) throw new NotReadyError()
   let blobs
