@@ -272,6 +272,40 @@ describe('the recorder’s page', () => {
     expect(outcomes()).toEqual([{step: 'start', result: 'unsupported'}])
   })
 
+  it('says that it gets ready as soon as Record is tapped', async () => {
+    const wait = {}
+    const until = name =>
+      new Promise(resolve => {
+        wait[name] = resolve
+      })
+    const page = await open()
+    answers['/stories'] = async () => {
+      await until('service')
+      return reply({id: 's7'}, 201)
+    }
+    getUserMedia.mockImplementation(async () => {
+      await until('camera')
+      return stream([track('audio')])
+    })
+    const button = () => page.renderRoot.querySelector('.record')
+    const said = () =>
+      page.renderRoot.querySelector('.hidden-words[role=status]').textContent
+    button().click()
+    await page.updateComplete
+    // First while the service is asked, then while the camera opens
+    for (const name of ['service', 'camera']) {
+      // eslint-disable-next-line no-await-in-loop
+      await vi.waitFor(() => expect(wait[name]).toBeTruthy())
+      // eslint-disable-next-line no-await-in-loop
+      await page.updateComplete
+      expect(button().textContent.trim()).toBe('Getting ready…')
+      expect(button().disabled).toBe(true)
+      expect(said()).toBe('Getting ready…')
+      wait[name]()
+    }
+    await vi.waitFor(() => expect(said()).toBe('Recording audio'))
+  })
+
   it('explains a refusal and offers to try again', async () => {
     getUserMedia.mockRejectedValue(
       Object.assign(new Error('no'), {name: 'NotAllowedError'})

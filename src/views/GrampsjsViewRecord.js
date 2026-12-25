@@ -157,8 +157,10 @@ export class GrampsjsViewRecord extends GrampsjsView {
           gap: 8px;
           width: 11.5rem;
           height: 11.5rem;
+          box-sizing: border-box;
           margin: 28px;
-          padding: 0;
+          padding: 0 24px;
+          line-height: 1.15;
           border: 0;
           border-radius: 50%;
           outline: 3px solid var(--recording-red);
@@ -803,11 +805,11 @@ export class GrampsjsViewRecord extends GrampsjsView {
     return html`<button
       type="button"
       class="record"
-      ?disabled=${this._asking || recorder.state === STARTING}
+      ?disabled=${this._isStarting}
       @click=${() => this._start()}
     >
       <span class="dot" aria-hidden="true"></span>
-      ${this._('Record')}
+      ${this._(this._isStarting ? 'Getting ready…' : 'Record')}
     </button>`
   }
 
@@ -1110,9 +1112,15 @@ export class GrampsjsViewRecord extends GrampsjsView {
     })
   }
 
+  // Between the tap and the first second that is recorded
+  get _isStarting() {
+    return this._asking || this._recorder.state === STARTING
+  }
+
   // Said aloud when it changes, and not with every second of the timer
   _sayState() {
     const {state, hasVideo} = this._recorder
+    if (this._isStarting) return this._('Getting ready…')
     if (state !== RECORDING) return ''
     return this._(hasVideo ? 'Recording video' : 'Recording audio')
   }

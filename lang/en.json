@@ -1425,5 +1425,6 @@
   "Delete this recording? It hasn't been sent, so nobody can restore it.": "Delete this recording? It hasn't been sent, so nobody can restore it.",
   "Delete this recording? For 30 days, a family admin can restore the part that was sent. Nobody can restore the rest.": "Delete this recording? For 30 days, a family admin can restore the part that was sent. Nobody can restore the rest.",
   "Your story about %s is waiting on this device.": "Your story about %s is waiting on this device.",
-  "Your last story is waiting on this device.": "Your last story is waiting on this device."
+  "Your last story is waiting on this device.": "Your last story is waiting on this device.",
+  "Getting ready…": "Getting ready…"
 }
