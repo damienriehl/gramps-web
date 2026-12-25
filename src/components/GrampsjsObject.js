@@ -1103,6 +1103,8 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
   _setupIntersectionObserver() {
     // Wait for the DOM to be ready
     setTimeout(() => {
+      // The page can be gone by now, and nobody would end an observer that starts then.
+      if (!this.isConnected) return
       if (this._sectionObserver) {
         this._teardownIntersectionObserver()
       }
