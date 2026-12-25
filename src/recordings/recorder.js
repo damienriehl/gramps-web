@@ -23,8 +23,13 @@ const WRITE_PATIENCE = 5000
 // An iPhone can say that it records and give nothing.
 const DATA_PATIENCE = 10000
 
-// Every relative's phone can play MP4 before the processed file exists, so it
-// comes first. An iPhone records nothing else.
+// Which format a browser that knows both records: 'mp4' or 'webm'. Every
+// relative's phone can play MP4 before the processed file exists. Tests set
+// `tellAStoryFormat` on the window to try the other one.
+const FIRST_FORMAT = 'mp4'
+const byFormat = first => (a, b) => b.includes(first) - a.includes(first)
+
+// An iPhone records MP4 only.
 const VIDEO_TYPES = [
   'video/mp4;codecs=avc1.42E01F,mp4a.40.2',
   'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
@@ -42,7 +47,11 @@ const AUDIO_TYPES = [
 
 export function pickMime(kind, Recorder = globalThis.MediaRecorder) {
   const types = kind === 'video' ? VIDEO_TYPES : AUDIO_TYPES
-  return types.find(type => Recorder?.isTypeSupported?.(type)) ?? null
+  return (
+    [...types]
+      .sort(byFormat(globalThis.tellAStoryFormat ?? FIRST_FORMAT))
+      .find(type => Recorder?.isTypeSupported?.(type)) ?? null
+  )
 }
 
 // Whether this browser can record at all. A refused permission is another

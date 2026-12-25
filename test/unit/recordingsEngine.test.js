@@ -142,6 +142,19 @@ afterEach(() => {
 })
 
 describe('the format', () => {
+  it('can be switched for a browser that knows both', () => {
+    const knows = (...names) => ({
+      isTypeSupported: type => names.some(name => type.includes(name)),
+    })
+    const both = knows('mp4', 'webm')
+    expect(pickMime('video', both)).toMatch(/^video\/mp4;codecs=avc1/)
+    vi.stubGlobal('tellAStoryFormat', 'webm')
+    expect(pickMime('video', both)).toBe('video/webm;codecs=vp8,opus')
+    expect(pickMime('audio', both)).toBe('audio/webm;codecs=opus')
+    // An iPhone still records.
+    expect(pickMime('video', knows('mp4'))).toMatch(/^video\/mp4/)
+  })
+
   it('prefers MP4 and falls back to WebM', () => {
     const only = (...types) => ({
       isTypeSupported: type => types.includes(type),
