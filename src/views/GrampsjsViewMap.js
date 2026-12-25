@@ -293,6 +293,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       _storyPlaces: {attribute: false},
       _highlights: {attribute: false},
       _tours: {attribute: false},
+      _placedTours: {attribute: false},
       // where the reader is within the tours; null outside them
       _tourPlace: {attribute: false},
     }
@@ -607,15 +608,15 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   async _fetchTours() {
-    this._tours = this.appState.permissions?.canViewPrivate
-      ? await fetchTours(this.appState.auth)
-      : []
+    if (!this.appState.permissions?.canViewPrivate) return
+    // a failed refresh ends no tour
+    this._tours = (await fetchTours(this.appState.auth)) ?? this._tours
+    this._placeTours()
   }
 
-  // Both the tours and the places arrive in their own time.
-  willUpdate(changed) {
-    super.willUpdate?.(changed)
-    if (!changed.has('_tours') && !changed.has('_dataPlaces')) return
+  // Both the tours and the places arrive in their own time, perhaps while
+  // another page is open, when nothing here updates.
+  _placeTours() {
     const wasTouring = this._isTouring
     this._placedTours = placeTours(this._tours, this._dataPlaces)
     if (this._isTouring && !wasTouring) this._fitTour()
@@ -1925,6 +1926,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     if ('data' in data) {
       this.error = false
       this._dataPlaces = data.data
+      this._placeTours()
       this._applyPlaceFilter()
     } else if ('error' in data) {
       this.error = true

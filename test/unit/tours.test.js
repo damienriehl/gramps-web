@@ -227,6 +227,25 @@ describe('the tours on the map', () => {
     expect(view._placesForMap.length).toBe(2)
   })
 
+  it('has the tours even if they came while another page was open', async () => {
+    let answer
+    fetch.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          answer = () => resolve(reply({tours}))
+        })
+    )
+    const view = await openMap()
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    view.active = false
+    await view.updateComplete
+    answer()
+    await vi.waitFor(() => expect(view._tours.length).toBe(2))
+    view.active = true
+    await view.updateComplete
+    expect(button(view)).not.toBeNull()
+  })
+
   it('has no button without tours', async () => {
     tours = []
     expect(button(await openMap())).toBeNull()
@@ -235,6 +254,17 @@ describe('the tours on the map', () => {
   it('has no button if the companion does not answer', async () => {
     fetch.mockImplementation(async () => reply({error: 'x'}, 503))
     expect(button(await openMap())).toBeNull()
+  })
+
+  it('goes on with a tour when a refresh fails', async () => {
+    sessionStorage.setItem('grampsjs_map_tour', '{"key":"kites","index":1}')
+    const view = await openMap()
+    fetch.mockImplementation(async () => reply({error: 'x'}, 503))
+    await view._fetchTours()
+    await view.updateComplete
+    expect(text(panel(view).renderRoot.querySelector('h2'))).toBe(
+      'Name of mill'
+    )
   })
 
   it('does not ask on behalf of a person who is not confirmed', async () => {

@@ -15,13 +15,13 @@ export const HOW_SURE = {
   estimated: ['Estimated', 'The exact spot is not known.'],
 }
 
-// A tour is an extra, so a map without the companion simply has none.
+// A tour is an extra, so a companion that does not answer is no error: null.
 export async function fetchTours(auth) {
   try {
     const {tours} = await companionRequest(auth, '/tours')
     return Array.isArray(tours) ? tours : []
   } catch {
-    return []
+    return null
   }
 }
 
