@@ -15,6 +15,8 @@ import '../components/GrampsjsImg.js'
 import '../components/GrampsjsGetStarted.js'
 import '../components/GrampsjsGuestHome.js'
 import '../components/GrampsjsMemberHome.js'
+import '../components/GrampsjsPersonalHome.js'
+import {PERSONAL_HOME} from '../personalHome.js'
 import {
   TREE_CONFIG_HOME_PAGE_NOTE,
   TREE_CONFIG_HOME_PAGE_IMAGE,
@@ -299,6 +301,18 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     `
   }
 
+  // Under the greeting, or under the question of who the reader is
+  _renderPersonalHome(inside) {
+    const {linkedPerson} = this.appState
+    if (!PERSONAL_HOME || this._treeIsEmpty) return ''
+    // while the link is unknown it holds the place of a linked reader
+    if (inside !== (linkedPerson !== null)) return ''
+    return html`<grampsjs-personal-home
+      slot="${inside ? 'welcome' : ''}"
+      .appState="${this.appState}"
+    ></grampsjs-personal-home>`
+  }
+
   renderContent() {
     if (isGuestIdentity(this.appState)) {
       return html`<grampsjs-guest-home
@@ -311,8 +325,11 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           <grampsjs-member-home
             .appState="${this.appState}"
             .treeName="${getTreeName(this.appState)}"
-            >${this._renderWelcome()}</grampsjs-member-home
+            >${this._renderWelcome()}${this._renderPersonalHome(
+              true
+            )}</grampsjs-member-home
           >
+          ${this._renderPersonalHome(false)}
           ${this.appState.permissions?.canEdit
             ? this._renderEditorPanels()
             : this._renderMemberPanels()}
