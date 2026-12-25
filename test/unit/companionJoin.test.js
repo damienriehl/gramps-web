@@ -95,6 +95,7 @@ it.each([
   ['/join', 'request'],
   ['/join/', 'request'],
   ['/join/verify', 'verify'],
+  ['/join/answer', 'answer'],
 ])('takes the token for %s out of the address bar', (path, mode) => {
   // Facebook adds its own query parameter to outgoing links.
   window.history.replaceState(null, '', `${path}?fbclid=synthetic#${token}`)
@@ -221,7 +222,7 @@ it('renders the offline inspection error and allows a manual retry', async () =>
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-it('validates inline, submits once with Enter, and permits resend only after ten minutes', async () => {
+it('validates inline, submits once with Enter, and permits resend only after two minutes', async () => {
   const fetch = vi
     .fn()
     .mockImplementationOnce(() =>
@@ -258,6 +259,8 @@ it('validates inline, submits once with Enter, and permits resend only after ten
   expect(view.renderRoot.textContent).toContain(
     'If you can join, a link will arrive shortly.'
   )
+  expect(view.renderRoot.textContent).toContain('No email after two minutes?')
+  expect(resendDelay).toBe(120000)
   expect(view.renderRoot.textContent).toContain(requestFields.email)
   expect(window.history.state.join).toEqual({token, sent: true})
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
@@ -619,6 +622,128 @@ it('stays on the email step after a reload', async () => {
   await shown(view, recognized)
 })
 
+// While the link lets relatives in at once
+
+const answers = (...bodies) => {
+  const fetch = vi.fn()
+  bodies.forEach(entry =>
+    fetch.mockImplementationOnce(() => reply(...[entry].flat()))
+  )
+  return fetch
+}
+
+async function choosePassword(view) {
+  await shown(view, 'Set your password')
+  fill(getForm(view), {password, confirmation: password})
+  getForm(view).requestSubmit()
+}
+
+it('asks for a name and an email, and says that nothing else follows', async () => {
+  const fetch = answers(
+    {available: true, approval_required: true, auto: true},
+    [{status: 'check_email'}, 202]
+  )
+  const {view} = open('request', {fetch})
+  await shown(
+    view,
+    "Enter your name and email. We'll email you a link. Open it, and you're in."
+  )
+  const form = getForm(view)
+  expect(view.renderRoot.textContent).not.toMatch(/confirm|admin/i)
+  expect(form.elements.shared_by).toBeUndefined()
+  const {intro, ...fields} = requestFields
+  fill(form, fields)
+  form.requestSubmit()
+  await shown(view, 'Check your email.')
+  expect(body(fetch, 1)).toEqual({token, ...fields})
+})
+
+it('takes a new Member straight to "Which one is you?"', async () => {
+  const {view} = open('verify', {
+    fetch: answers(
+      {available: true},
+      {username: 'join-synthetic', status: 'member', person: false},
+      session
+    ),
+  })
+  const signedIn = vi.fn()
+  view.addEventListener('join:signed-in', signedIn)
+  await choosePassword(view)
+  await vi.waitFor(() => expect(signedIn).toHaveBeenCalledOnce())
+  expect(signedIn.mock.calls[0][0].detail).toEqual({unlinked: true})
+  const assign = vi.fn()
+  vi.stubGlobal('location', {assign})
+  await GrampsJs.prototype._finishInvitationLogin.call(
+    {},
+    signedIn.mock.calls[0][0]
+  )
+  expect(assign).toHaveBeenCalledExactlyOnceWith('/identity')
+})
+
+it('asks relatives who share a mailbox which of them this is', async () => {
+  const fetch = answers(
+    {available: true},
+    {
+      status: 'choose',
+      people: [
+        {id: 'one', name: 'Aster Finch'},
+        {id: 'two', name: 'Wren <b>Finch</b>'},
+      ],
+    },
+    {username: 'synthetic', status: 'member', person: true},
+    session
+  )
+  const {view, link} = open('verify', {fetch})
+  const signedIn = vi.fn()
+  view.addEventListener('join:signed-in', signedIn)
+  await choosePassword(view)
+  await shown(view, 'Which of you is this?')
+  expect(view.renderRoot.querySelector('b')).toBeNull()
+  view.renderRoot.querySelector('[data-person="two"]').click()
+  await vi.waitFor(() => expect(signedIn).toHaveBeenCalledOnce())
+  expect(body(fetch, 2)).toEqual({token: verification, password, choice: 'two'})
+  expect(signedIn.mock.calls[0][0].detail).toEqual({unlinked: false})
+  expect(link.token).toBe('')
+  expect(view._password).toBeUndefined()
+})
+
+it('tells a held person that the account is on its way, and nothing of a check', async () => {
+  const {view} = open('verify', {
+    fetch: answers(
+      {available: true},
+      {username: 'x', status: 'pending', soon: true, name: 'Aster Finch'}
+    ),
+  })
+  await choosePassword(view)
+  await shown(view, 'Thanks, Aster!')
+  await shown(view, "We're setting up your account.")
+  expect(view.renderRoot.textContent).not.toMatch(/confirm|admin|review/i)
+})
+
+it('takes an answer from somebody who is signed in already', async () => {
+  localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session))
+  const fetch = answers({available: true}, {status: 'thanks'})
+  const {view} = open('answer', {fetch})
+  await shown(view, 'How are you related?')
+  getForm(view).requestSubmit()
+  await shown(view, 'Write a few words.')
+  fill(getForm(view), {answer: ' My mother is Wren. '})
+  getForm(view).requestSubmit()
+  await shown(view, 'Thank you!')
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    expect.stringContaining('/join/answer/inspect'),
+    expect.stringMatching(/\/join\/answer$/),
+  ])
+  expect(body(fetch, 1)).toEqual({token, answer: 'My mother is Wren.'})
+})
+
+it('says kindly that a question was answered before', async () => {
+  const {view} = open('answer', {
+    fetch: answers([{error: 'join_unavailable'}, 410]),
+  })
+  await shown(view, 'You may have answered already.')
+})
+
 it('finishes sign-up in a browser that blocks storage', async () => {
   const original = Object.getOwnPropertyDescriptor(window, 'localStorage')
   Object.defineProperty(window, 'localStorage', {
@@ -672,6 +797,8 @@ it.each([
   "For example: your parents' or grandparents' names. Only the family admins can read it.",
   "We'll confirm you, usually the same day. We'll email you as soon as you're in.",
   "Select the person's own record.",
+  'If you can join, a link will arrive shortly. If you have a personal invitation, you can use that too.',
+  'No email after two minutes? Look in your spam folder, then ask again. The newest email counts, and you can ask up to 4 times a day.',
 ])('has a translatable string for %s', copy => {
   expect(english[copy]).toBe(copy)
 })

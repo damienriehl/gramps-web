@@ -1,7 +1,7 @@
 export const joinTokenPattern = /^[A-Za-z0-9_-]{43}$/
 export const joinTextLimit = 500
 export const minimumPasswordLength = 8
-export const resendDelay = 10 * 60 * 1000
+export const resendDelay = 2 * 60 * 1000
 export const textLength = value => [...value].length
 export const validJoinName = value =>
   Boolean(value) && textLength(value) <= 100 && !/\p{C}/u.test(value)
@@ -280,3 +280,7 @@ export function reviewerGuestClaim(value) {
 // What a person reads who waits for an admin, after sign-up and at sign-in
 export const waitingMessage =
   "We'll confirm you, usually the same day. We'll email you as soon as you're in."
+
+// The same while the family link lets relatives in at once
+export const soonMessage =
+  "We're setting up your account. We'll email you as soon as it's ready."

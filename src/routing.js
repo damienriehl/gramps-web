@@ -24,6 +24,8 @@ export function joinMode(path) {
       return 'request'
     case '/join/verify':
       return 'verify'
+    case '/join/answer':
+      return 'answer'
     default:
       return null
   }

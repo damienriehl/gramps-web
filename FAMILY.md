@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.23` and can be
+repository root. The image version defaults to `26.12.0-family.25` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -46,7 +46,10 @@ theme; it needs companion rc3.14.
 `family.22` also carries “Which one is you?” with cards and one search field, the welcome and
 “That's not me” on a relative's own page, and one-tap answers for admins; it needs companion rc3.15.
 
-`family.23` also carries tours and voices on the map, contact details for admins on a person page, and
+`family.24` also carries sign-up without a wait while the family link has an open window, the answer page
+and “Who joined” for admins; it needs companion rc3.15.1 and also works with rc3.15.
+
+`family.25` also carries tours and voices on the map, contact details for admins on a person page, and
 the question whether a relative knows somebody who waits; it needs companion rc3.16.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned

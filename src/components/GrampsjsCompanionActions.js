@@ -34,6 +34,8 @@ const voteRefusals = {
     'You joined after this was suggested, so somebody else needs to agree. You can still disagree or suggest a change.',
   unknown_author:
     "We don't know yet who suggested this, so somebody else needs to agree. You can still disagree or suggest a change.",
+  newcomer:
+    'In your first week, somebody else needs to agree. You can still disagree or suggest a change.',
 }
 // A newer companion can know a reason that this page does not.
 const otherRefusal = 'Somebody else needs to agree.'
