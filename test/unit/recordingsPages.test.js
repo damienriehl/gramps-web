@@ -1,0 +1,453 @@
+import {createHash} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {
+  forgetRecordingsConfig,
+  recordingsConfig,
+  reportOutcome,
+} from '../../src/recordings/api.js'
+import {readSpark, savedWords} from '../../src/recordings/format.js'
+import {privacyPolicy} from '../../src/recordings/privacyPolicy.js'
+import {
+  canOpenPage,
+  LOADING_STATE_NO_TREE,
+  LOADING_STATE_READY,
+  LOADING_STATE_UNAUTHORIZED,
+  selectPreReadyView,
+} from '../../src/routing.js'
+import '../../src/components/GrampsjsRecordButton.js'
+import '../../src/components/GrampsjsRecordingPages.js'
+import '../../src/components/GrampsjsStories.js'
+import {permissionHelp} from '../../src/views/GrampsjsViewRecord.js'
+import '../../src/views/GrampsjsViewDashboard.js'
+import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
+import {recordingStrings} from './recordingsStrings.js'
+
+const strings = JSON.parse(readFileSync('lang/en.json', 'utf8'))
+const on = {enabled: true, features: {}, part_ms: 4000}
+const story = {
+  id: 's1',
+  state: 'saved',
+  visibility: 'shared',
+  recorder: {user_id: 'u1', person: 'p9', name: 'Wren Finch'},
+  storyteller: {person: 'p2', name: 'Aster Finch'},
+  subjects: [{person: 'p1', name: 'Rowan Finch'}],
+  spark: null,
+  takes: [{take: 't1', kind: 'audio', mime: 'audio/webm', duration_ms: 65000}],
+  created_at: '2026-12-20T12:00:00Z',
+  duration_ms: 65000,
+  can: [],
+}
+
+let answers
+let sent
+let account = 0
+const reply = (data, status = 200) =>
+  new Response(JSON.stringify(data), {status})
+const state = (extra = {}) => ({
+  auth: {
+    claims: {sub: `reader-${account}`},
+    getValidAccessToken: async () => 'token',
+  },
+  i18n: {strings, lang: 'en'},
+  permissions: {canEdit: false, canViewPrivate: true},
+  settings: {},
+  linkedPerson: {handle: 'p9'},
+  dbInfo: {object_counts: {people: 3}},
+  path: {page: 'record'},
+  apiGet: vi.fn(async () => ({data: []})),
+  ...extra,
+})
+
+const settle = async () => {
+  for (let turn = 0; turn < 12; turn += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise(resolve => {
+      setTimeout(resolve)
+    })
+  }
+}
+
+async function mount(tag, properties = {}) {
+  const element = document.createElement(tag)
+  Object.assign(element, {appState: state()}, properties)
+  document.body.append(element)
+  await settle()
+  return element
+}
+
+const words = element =>
+  element.renderRoot.textContent.replace(/\s+/g, ' ').trim()
+
+beforeEach(() => {
+  account += 1
+  sent = []
+  answers = {'/config': () => reply(on), '/stories': () => reply({stories: []})}
+  vi.stubGlobal('fetch', async (url, {method, body} = {}) => {
+    const path = url.replace('/recordings/api', '')
+    sent.push({
+      path,
+      method,
+      body: typeof body === 'string' ? JSON.parse(body) : null,
+    })
+    const answer = answers[path] ?? answers[path.split('?')[0]]
+    return answer ? answer() : reply({}, 404)
+  })
+  vi.stubGlobal('indexedDB', fakeIndexedDb())
+  vi.stubGlobal('IDBKeyRange', FakeKeyRange)
+})
+
+afterEach(() => {
+  document.body.replaceChildren()
+  forgetRecordingsConfig()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+describe('while recording is off', () => {
+  const ways = {
+    'the service is missing': () => reply({}, 404),
+    'the service is broken': () => reply({}, 502),
+    'the answer is not from the service': () => new Response('<html></html>'),
+    'the network is gone': () => Promise.reject(new TypeError('offline')),
+    'the service says so': () => reply({enabled: false}),
+    'the answer only looks like yes': () => reply({enabled: 'true'}),
+  }
+  it.each(Object.entries(ways))('shows nothing when %s', async (_name, way) => {
+    answers['/config'] = way
+    const button = await mount('grampsjs-record-button')
+    const stories = await mount('grampsjs-stories', {person: 'p1'})
+    for (const element of [button, stories]) {
+      expect(element.hidden).toBe(true)
+      expect(element.renderRoot.childElementCount).toBe(0)
+    }
+    expect(sent.every(({path}) => path === '/config')).toBe(true)
+  })
+
+  it('stops waiting after two seconds', async () => {
+    vi.useFakeTimers()
+    answers['/config'] = () => new Promise(() => {})
+    const asked = recordingsConfig(state().auth)
+    await vi.advanceTimersByTimeAsync(2001)
+    expect(await asked).toBe(null)
+  })
+
+  it('says so on the page itself, and asks nothing else', async () => {
+    answers['/config'] = () => reply({enabled: false})
+    const page = await mount('grampsjs-view-record', {active: true})
+    expect(words(page)).toContain("Recording isn't available right now.")
+    expect(page.renderRoot.querySelector('button')).toBe(null)
+  })
+})
+
+describe('the Record button', () => {
+  it('opens the recorder as a full page load, from this item', async () => {
+    const button = await mount('grampsjs-record-button', {from: 'person:p1'})
+    const link = button.renderRoot.querySelector('a')
+    expect(link.getAttribute('href')).toBe('/record?from=person%3Ap1')
+    expect(link.getAttribute('rel')).toBe('external')
+    expect(link.textContent.trim()).toBe('Record')
+  })
+
+  it('goes away on a kind of phone that is paused', async () => {
+    answers['/config'] = () => reply({...on, can_record: false})
+    expect((await mount('grampsjs-record-button')).hidden).toBe(true)
+  })
+
+  const shown = view =>
+    [...view.renderRoot.querySelectorAll('grampsjs-record-button')].filter(
+      button => !button.hidden
+    )
+  const readers = [
+    ['a linked reader', {handle: 'p9'}, true],
+    ['a reader who may be linked', undefined, true],
+    ['a reader without a link', null, false],
+  ]
+  it.each(readers)('stands once on Home for %s', async (_n, linked, inside) => {
+    const appState = state({linkedPerson: linked})
+    const home = await mount('grampsjs-view-dashboard', {
+      active: true,
+      appState,
+    })
+    const buttons = shown(home)
+    expect(buttons).toHaveLength(1)
+    const [button] = buttons
+    expect(button.slot).toBe(inside ? 'welcome' : '')
+    expect(button.previousElementSibling.localName).toBe(
+      'grampsjs-personal-home'
+    )
+    expect(!!button.closest('grampsjs-member-home')).toBe(inside)
+  })
+
+  it.each(readers)(
+    'leaves Home alone while off, for %s',
+    async (_n, linked) => {
+      answers['/config'] = () => reply({enabled: false})
+      const appState = state({linkedPerson: linked})
+      const home = await mount('grampsjs-view-dashboard', {
+        active: true,
+        appState,
+      })
+      expect(shown(home)).toHaveLength(0)
+    }
+  )
+
+  it('needs no pictures in the tree', async () => {
+    const appState = state({dbInfo: {object_counts: {people: 0}}})
+    const home = await mount('grampsjs-view-dashboard', {
+      active: true,
+      appState,
+    })
+    expect(shown(home)).toHaveLength(1)
+  })
+})
+
+describe('the recorder’s page', () => {
+  const stream = kinds => ({
+    getAudioTracks: () => kinds.filter(({kind}) => kind === 'audio'),
+    getVideoTracks: () => kinds.filter(({kind}) => kind === 'video'),
+  })
+  const track = kind => ({
+    kind,
+    readyState: 'live',
+    getSettings: () => ({}),
+    stop() {},
+  })
+  class Recorder {
+    static isTypeSupported = type => /webm/.test(type)
+
+    constructor() {
+      this.state = 'inactive'
+    }
+
+    start() {
+      this.state = 'recording'
+    }
+
+    stop() {
+      this.state = 'inactive'
+      queueMicrotask(() => this.onstop?.())
+    }
+
+    requestData() {}
+  }
+  let getUserMedia
+  beforeEach(() => {
+    getUserMedia = vi.fn(async ({video}) =>
+      stream([track('audio'), ...(video ? [track('video')] : [])])
+    )
+    vi.stubGlobal('MediaRecorder', Recorder)
+    vi.stubGlobal('MediaStream', class {})
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Linux; Android 16)',
+      maxTouchPoints: 5,
+      mediaDevices: {getUserMedia, enumerateDevices: async () => []},
+    })
+  })
+  const open = () => mount('grampsjs-view-record', {active: true})
+  const press = async (page, selector) => {
+    page.renderRoot.querySelector(selector).click()
+    await settle()
+  }
+  const outcomes = () =>
+    sent.filter(({path}) => path === '/outcome').map(({body}) => body)
+
+  it('names two browsers when this one cannot record', async () => {
+    vi.stubGlobal('MediaRecorder', undefined)
+    const page = await open()
+    const note = page.renderRoot.querySelector('#unable')
+    expect(note.textContent.replace(/\s+/g, ' ').trim()).toBe(
+      "Recording doesn't work in this browser yet. Try Safari on an iPhone, or Chrome on Android."
+    )
+    expect(page.renderRoot.querySelector('.record')).toBe(null)
+    expect(outcomes()).toEqual([{step: 'start', result: 'unsupported'}])
+  })
+
+  it('explains a refusal and offers to try again', async () => {
+    getUserMedia.mockRejectedValue(
+      Object.assign(new Error('no'), {name: 'NotAllowedError'})
+    )
+    const page = await open()
+    await press(page, '.record')
+    const said = words(page)
+    expect(said).toContain("Recording didn't start. Nothing was recorded.")
+    expect(said).toContain('The microphone isn’t allowed on this site yet.')
+    expect(said).toContain('On Android:')
+    expect(said).not.toContain("doesn't work in this browser")
+    expect(outcomes()).toEqual([{step: 'permission', result: 'refused'}])
+    getUserMedia.mockImplementation(async () => stream([track('audio')]))
+    await press(page, '#try-again')
+    expect(page.renderRoot.querySelector('.stop')).toBeTruthy()
+    expect(page.renderRoot.querySelector('#problem')).toBe(null)
+  })
+
+  it('says that it records the voice only when there is no camera', async () => {
+    getUserMedia.mockImplementation(async ({video}) => {
+      if (video) throw Object.assign(new Error(''), {name: 'NotFoundError'})
+      return stream([track('audio')])
+    })
+    const page = await open()
+    await press(page, '.record')
+    expect(words(page)).toContain(
+      'No camera found, so this records your voice only.'
+    )
+  })
+
+  it('pauses recording but not the rest when the service says so', async () => {
+    answers['/config'] = () => reply({...on, can_record: false})
+    answers['/stories'] = () => reply({stories: [{...story, can: ['share']}]})
+    const page = await open()
+    expect(words(page)).toContain(
+      'Recording is paused on this kind of phone for now. Your saved stories are safe.'
+    )
+    expect(page.renderRoot.querySelector('.record')).toBe(null)
+    expect(page.renderRoot.querySelector('grampsjs-story-card')).toBeTruthy()
+  })
+
+  it('shows the privacy sentence only the first time', async () => {
+    expect((await open()).renderRoot.querySelector('#first-time')).toBe(null)
+    forgetRecordingsConfig()
+    answers['/config'] = () => reply({...on, first_notice: true})
+    const link = (await open()).renderRoot.querySelector('#first-time a')
+    expect(link.getAttribute('href')).toBe('/privacy')
+    // The recorder stays open behind it.
+    expect(link.getAttribute('target')).toBe('_blank')
+  })
+})
+
+describe('what a story allows', () => {
+  const labels = card =>
+    [
+      ...card.renderRoot
+        .querySelector('grampsjs-story-actions')
+        .renderRoot.querySelectorAll('button'),
+    ].map(button => button.textContent.trim())
+
+  it('shows only the actions that the service names', async () => {
+    const card = await mount('grampsjs-story-card', {story})
+    expect(labels(card)).toEqual([])
+    expect(card.renderRoot.querySelector('#credits')).toBe(null)
+    card.story = {...story, can: ['hide']}
+    await settle()
+    expect(labels(card)).toContain('Hide this story about me')
+    expect(labels(card)).not.toContain('Delete')
+    card.story = {...story, can: ['edit']}
+    await settle()
+    expect(card.renderRoot.querySelector('#credits')).toBeTruthy()
+  })
+
+  it('takes a hidden story off the page of the person', async () => {
+    answers['/stories'] = () => reply({stories: [{...story, can: ['hide']}]})
+    const page = await mount('grampsjs-stories', {person: 'p1'})
+    const card = page.renderRoot.querySelector('grampsjs-story-card')
+    answers['/stories/s1/hide'] = () => reply({id: 's1', can: []})
+    card.renderRoot.querySelector('grampsjs-story-actions').dispatchEvent(
+      new CustomEvent('story:action', {
+        bubbles: true,
+        composed: true,
+        detail: {action: 'hide'},
+      })
+    )
+    await settle()
+    expect(sent).toContainEqual({
+      path: '/stories/s1/hide',
+      method: 'POST',
+      body: {},
+    })
+    expect(page.renderRoot.querySelector('grampsjs-story-card')).toBe(null)
+  })
+})
+
+describe('the words', () => {
+  const say = (text, ...values) =>
+    values.reduce((all, value) => all.replace('%s', value), text)
+
+  it('claims as saved only what the service has', () => {
+    expect(savedWords({savedMs: 241000, recordedMs: 241000}, say)).toBe(
+      'The first 4 minutes are saved.'
+    )
+    expect(savedWords({savedMs: 119000, recordedMs: 150000}, say)).toBe(
+      'The first minute is saved. The rest is still sending.'
+    )
+    expect(savedWords({savedMs: 0, recordedMs: 9000}, say)).toBe(
+      'Your story is still sending.'
+    )
+  })
+
+  it('are all in the file for translators', () => {
+    const missing = recordingStrings().filter(text => !(text in strings))
+    expect(missing).toEqual([])
+  })
+
+  it('fit the device in hand', () => {
+    expect(permissionHelp('iPhone')).toMatch(/^On an iPhone/)
+    expect(permissionHelp('Macintosh', 5)).toMatch(/^On an iPhone/)
+    expect(permissionHelp('Macintosh', 0)).toMatch(/^On a computer/)
+  })
+
+  it('read where the recording began', () => {
+    expect(readSpark('?from=person:p1')).toMatchObject({
+      type: 'person',
+      handle: 'p1',
+    })
+    expect(readSpark('?from=media:m1')?.type).toBe('photo')
+    expect(readSpark('?from=family:f1')).toBe(null)
+    expect(readSpark('?from=person:../x')).toBe(null)
+  })
+})
+
+describe('the report of how a step went', () => {
+  it('gives a hint only for an iPad that says it is a Mac', async () => {
+    const report = async (userAgent, maxTouchPoints) => {
+      vi.stubGlobal('navigator', {userAgent, maxTouchPoints})
+      reportOutcome(state().auth, 'start', 'ok')
+      await settle()
+      return sent.filter(({path}) => path === '/outcome').pop().body
+    }
+    expect(await report('Macintosh', 5)).toEqual({
+      step: 'start',
+      result: 'ok',
+      hint: 'ios',
+    })
+    expect(await report('Macintosh', 0)).toEqual({step: 'start', result: 'ok'})
+    expect(await report('iPhone', 5)).toEqual({step: 'start', result: 'ok'})
+  })
+})
+
+describe('the privacy policy', () => {
+  // The version that its owner approved. A new text needs a new approval.
+  const approved =
+    'e56896f698230dfb948f9d36ae70ebd7c3cdb66366ca2f6ad6c77eb68da890d0'
+
+  it('is the approved text', () => {
+    const hash = createHash('sha256').update(privacyPolicy).digest('hex')
+    expect(hash).toBe(approved)
+  })
+
+  it('shows every word, with real headings and lists', async () => {
+    answers['/config'] = () => reply({enabled: false})
+    const page = await mount('grampsjs-view-privacy', {active: true})
+    const article = page.renderRoot.querySelector('article')
+    const plain = text => text.replace(/\s+/g, ' ').trim()
+    const expected = privacyPolicy
+      .replace(/^#+ |^- |^\d+\. |\*\*/gm, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    expect(plain(article.textContent)).toBe(plain(expected))
+    const count = pattern => privacyPolicy.match(pattern)?.length ?? 0
+    expect(article.querySelectorAll('h1')).toHaveLength(count(/^# /gm))
+    expect(article.querySelectorAll('h2')).toHaveLength(count(/^## /gm))
+    expect(article.querySelectorAll('li')).toHaveLength(count(/^(- |\d+\. )/gm))
+    expect(sent).toEqual([])
+  })
+
+  it('opens signed out, for a visitor, and inside the app', () => {
+    const view = loading => selectPreReadyView(loading, {page: 'privacy'}).view
+    expect(view(LOADING_STATE_UNAUTHORIZED)).toBe('privacy')
+    expect(view(LOADING_STATE_NO_TREE)).toBe('privacy')
+    expect(view(LOADING_STATE_READY)).toBe('continue')
+    const guest = state({permissions: {}, guest: true})
+    expect(canOpenPage(guest, 'privacy')).toBe(true)
+  })
+})

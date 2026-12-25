@@ -16,6 +16,7 @@ import '../components/GrampsjsGetStarted.js'
 import '../components/GrampsjsGuestHome.js'
 import '../components/GrampsjsMemberHome.js'
 import '../components/GrampsjsPersonalHome.js'
+import '../components/GrampsjsRecordButton.js'
 import {PERSONAL_HOME} from '../personalHome.js'
 import {
   TREE_CONFIG_HOME_PAGE_NOTE,
@@ -313,6 +314,16 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     ></grampsjs-personal-home>`
   }
 
+  // Below the personal Home, by the same rule, but not only while that is on
+  _renderRecordButton(inside) {
+    if (inside !== (this.appState.linkedPerson !== null)) return ''
+    return html`<grampsjs-record-button
+      slot="${inside ? 'welcome' : ''}"
+      .appState="${this.appState}"
+      label="Tell a story"
+    ></grampsjs-record-button>`
+  }
+
   renderContent() {
     if (isGuestIdentity(this.appState)) {
       return html`<grampsjs-guest-home
@@ -327,9 +338,9 @@ export class GrampsjsViewDashboard extends GrampsjsView {
             .treeName="${getTreeName(this.appState)}"
             >${this._renderWelcome()}${this._renderPersonalHome(
               true
-            )}</grampsjs-member-home
+            )}${this._renderRecordButton(true)}</grampsjs-member-home
           >
-          ${this._renderPersonalHome(false)}
+          ${this._renderPersonalHome(false)} ${this._renderRecordButton(false)}
           ${this.appState.permissions?.canEdit
             ? this._renderEditorPanels()
             : this._renderMemberPanels()}
