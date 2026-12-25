@@ -1,5 +1,13 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
-import {groupStops, placeTours, tourBounds} from '../../src/tours.js'
+import {TourHistory, tourSteps} from '../../src/tourHistory.js'
+import {
+  forgetTours,
+  getTourPlace,
+  groupStops,
+  placeTours,
+  saveTourPlace,
+  tourBounds,
+} from '../../src/tours.js'
 import '../../src/views/GrampsjsViewMap.js'
 import '../../src/components/GrampsjsMapTours.js'
 import '../../src/components/GrampsjsMapTourLayer.js'
@@ -136,6 +144,14 @@ describe('the tours on the map', () => {
     expect(root.querySelector('grampsjs-map-story')).toBeNull()
     await press(view, '.more')
     expect(root.querySelector('grampsjs-map-story').handle).toBe('kite')
+    expect(root.activeElement).toBe(root.querySelector('.story'))
+    await press(view, '.fold')
+    expect(root.querySelector('grampsjs-map-story')).toBeNull()
+    expect(view._tourPlace).toEqual({key: 'kites', index: 0})
+    await vi.waitFor(() =>
+      expect(root.activeElement).toBe(root.querySelector('.more'))
+    )
+    await press(view, '.more')
     expect(
       root.querySelector('a, md-text-button[href]').getAttribute('href')
     ).toBe('/event/KITE')
@@ -278,6 +294,92 @@ describe('the tours on the map', () => {
     const view = await openMap({permissions: {canViewPrivate: false}})
     expect(button(view)).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('the tour in the history of the browser', () => {
+  // happy-dom keeps no entries, so a list stands in for them.
+  let entries
+  let at
+  let trail
+  const places = []
+  const arrive = () => window.dispatchEvent(new Event('popstate'))
+  beforeEach(() => {
+    entries = [{app: 1}]
+    at = 0
+    places.length = 0
+    vi.stubGlobal('history', {
+      get state() {
+        return entries[at]
+      },
+      pushState(state) {
+        entries = [...entries.slice(0, at + 1), state]
+        at += 1
+      },
+      replaceState(state) {
+        entries[at] = state
+      },
+      go(by) {
+        at += by
+      },
+    })
+    window.history = globalThis.history
+    trail = new TourHistory({addController() {}}, place => places.push(place))
+    trail.hostConnected()
+  })
+  afterEach(() => trail.hostDisconnected())
+  const stopAt = (index, story) => ({
+    key: 'kites',
+    index,
+    ...(story && {story}),
+  })
+
+  it('has a step for the list, the tour and the story', () => {
+    expect(tourSteps(null)).toEqual([])
+    expect(tourSteps(stopAt(2, true))).toEqual([
+      {key: '', index: -1},
+      stopAt(2),
+      stopAt(2, true),
+    ])
+    trail.show({key: '', index: -1})
+    trail.show(stopAt(-1))
+    trail.show(stopAt(0))
+    trail.show(stopAt(1))
+    expect(entries.length).toBe(3)
+    trail.show(stopAt(1, true))
+    expect(entries.map(({tour}) => tour)).toEqual([
+      undefined,
+      {key: '', index: -1},
+      stopAt(1),
+      stopAt(1, true),
+    ])
+    expect(entries[3].app).toBe(1)
+    at = 2
+    arrive()
+    at = 0
+    arrive()
+    expect(places).toEqual([stopAt(1), null])
+  })
+
+  it('goes back itself when the reader closes a step', () => {
+    trail.show(stopAt(0, true))
+    trail.show(stopAt(1))
+    // quicker than the browser
+    trail.show(stopAt(2))
+    arrive()
+    expect([at, entries[at].tour]).toEqual([2, stopAt(2)])
+    trail.show(null)
+    arrive()
+    expect([at, places]).toEqual([0, []])
+  })
+
+  it('forgets everything when somebody signs out', () => {
+    trail.show(stopAt(0, true))
+    saveTourPlace(stopAt(0, true))
+    expect(getTourPlace()).toEqual(stopAt(0))
+    forgetTours()
+    expect(getTourPlace()).toBeNull()
+    expect(trail.place).toBeNull()
   })
 })
 

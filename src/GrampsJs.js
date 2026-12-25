@@ -48,6 +48,7 @@ import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {firstName} from './firstName.js'
 import {clearAllIdentityDrafts} from './identityDraft.js'
+import {forgetTours} from './tours.js'
 import {
   LOADING_STATE_INITIAL,
   LOADING_STATE_UNAUTHORIZED,
@@ -1859,7 +1860,10 @@ export class GrampsJs extends LitElement {
     // before that happens (#1325).
     this._sessionExpired = !!e?.detail?.sessionExpired
     // After an expired session the same relative goes on with the same words.
-    if (!this._sessionExpired) clearAllIdentityDrafts()
+    if (!this._sessionExpired) {
+      clearAllIdentityDrafts()
+      forgetTours()
+    }
     if (!e?.detail?.redirecting) {
       this.loadingState = LOADING_STATE_UNAUTHORIZED
     }

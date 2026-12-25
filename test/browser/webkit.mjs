@@ -729,6 +729,133 @@ await part('tours', async () => {
     await shoot(other, `tours-9-${name}`)
     if (zoom === 1) await inspect(other, `tours ${name}`)
   }
+  // The phone's Back button, step by step, and the keyboard in a story
+  const back = await signedIn('iPhone 15', {deviceScaleFactor: 1})
+  await back.setViewportSize({width: 360, height: 740})
+  const tour = back.locator('grampsjs-map-tours')
+  const place = async () => {
+    await sleep(900)
+    if (new URL(back.url()).pathname !== '/map') return 'another page'
+    if (!(await tour.count())) return 'map'
+    if (await tour.locator('.story').count()) return 'story'
+    if (await tour.locator('button.tour').count()) return 'list'
+    return tour.locator('h2').innerText()
+  }
+  await back.goto('/')
+  await settle(back)
+  await back.evaluate(() => {
+    const link = document.createElement('a')
+    link.href = '/map'
+    document.body.append(link)
+    link.click()
+  })
+  await back.getByRole('button', {name: 'Tours', exact: true}).click()
+  await tour.locator('button.tour').first().click()
+  await tour.getByRole('button', {name: 'Start the tour'}).click()
+  await sleep(500)
+  const more = tour.locator('md-text-button.more')
+  const focused = () =>
+    tour.evaluate(({shadowRoot}) => shadowRoot.activeElement?.className ?? '')
+  await more.focus()
+  await back.keyboard.press('Enter')
+  await tour
+    .locator('grampsjs-map-story h3, grampsjs-map-story h4')
+    .or(tour.getByText('They flew it for a week'))
+    .first()
+    .waitFor()
+  await sleep(700)
+  await shoot(back, 'tours-10-story-360')
+  const gap = await tour.evaluate(({shadowRoot}) =>
+    Math.round(
+      shadowRoot.querySelector('.story').getBoundingClientRect().top -
+        shadowRoot.querySelector('.body').getBoundingClientRect().top
+    )
+  )
+  check(gap >= 0 && gap < 24, 'tours: the story starts at the top', gap)
+  check((await focused()) === 'story', 'tours: the keyboard goes along')
+  await tour.getByRole('button', {name: 'Close the story'}).click()
+  check(
+    (await place()) === 'Larkmoor' && (await focused()) === 'more',
+    'tours: closing the story leads back to its stop'
+  )
+  await back.keyboard.press('Enter')
+  await sleep(500)
+  await back.keyboard.press('ArrowRight')
+  const way = [await place()]
+  await more.click()
+  way.push(await place())
+  for (let n = 0; n < 4; n += 1) {
+    await back.goBack()
+    way.push(await place())
+  }
+  check(
+    way.join() === 'Saltgate,story,Saltgate,list,map,another page',
+    'tours: Back goes from story to stop, list, map and the page before',
+    way
+  )
+  // From Home into the middle of a tour, and the ways out inside the panel
+  await back.goForward()
+  await back.goForward()
+  await back.goForward()
+  const again = [await place()]
+  await back.goto('/')
+  await back.goto('/map')
+  again.push(await place())
+  await tour.getByRole('button', {name: 'All tours'}).click()
+  again.push(await place())
+  await back.goBack()
+  again.push(await place())
+  check(
+    again.join() === 'Saltgate,Saltgate,list,map',
+    'tours: Back also works after a return to the map',
+    again
+  )
+  // Small, enlarged and sideways: two fifths for the text, and whole buttons
+  for (const [name, width, height] of [
+    ['360', 360, 740],
+    ['small', 320, 568],
+    ['200-percent', 180, 370],
+    ['sideways', 740, 360],
+    ['sideways-small', 568, 320],
+    ['sideways-200-percent', 370, 180],
+  ]) {
+    await back.setViewportSize({width, height})
+    await back.goto('/map')
+    await sleep(800)
+    if (!(await tour.count()))
+      await back.getByRole('button', {name: 'Tours', exact: true}).click()
+    if (await tour.locator('button.tour').count())
+      await tour.locator('button.tour').first().click()
+    if (await tour.locator('button.jump').count())
+      await tour.locator('button.jump').nth(1).click()
+    await sleep(1800)
+    await shoot(back, `tours-11-${name}`)
+    const fit = await tour.evaluate(({shadowRoot}) => {
+      const box = node => node.getBoundingClientRect()
+      const whole = node => {
+        const {left, right, top, bottom} = box(node)
+        const label = node.shadowRoot.querySelector('.label, .button')
+        return (
+          left >= 0 &&
+          top >= 0 &&
+          right <= window.innerWidth &&
+          bottom <= window.innerHeight &&
+          label.scrollWidth <= label.clientWidth + 1
+        )
+      }
+      const {height: read} = box(shadowRoot.querySelector('.body'))
+      return {
+        share: Math.round((100 * read) / window.innerHeight),
+        back: whole(shadowRoot.querySelector('.back')),
+        next: whole(shadowRoot.querySelector('.next')),
+      }
+    })
+    check(
+      fit.share >= 40 && fit.back && fit.next,
+      `tours ${name}: room to read, and whole buttons`,
+      fit
+    )
+  }
   record('info', 'tours problems', page.problems)
 })
 

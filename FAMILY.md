@@ -159,7 +159,8 @@ line, and the panel shows one stop at a time with Back and Next, the arrow keys,
 says in plain words how sure it is, and opens its story. The button appears only to Members and higher
 roles, and only if the companion serves tours that they can read. The words come from the companion's
 private `tours` file (see its `docs/companion.md`), so none are here. The place in a tour stays with
-the browser tab.
+the browser tab. until sign-out. The browser's Back goes from a story to its stop, from there to the list, and
+then to the map. At least two fifths of a phone's screen show the text.
 
 ## Zooming into a scan
 

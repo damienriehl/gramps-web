@@ -27,8 +27,8 @@ const SURE_ICONS = {
 const SWIPE_DISTANCE = 60
 
 // The tours beside the map: a list of them, then one tour with its stops, then
-// one stop at a time. Reports each move with map:tour-change ({key, index}, or
-// null to leave the tours).
+// one stop at a time, whose story opens in place. Reports each move with
+// map:tour-change ({key, index, story}, or null to leave the tours).
 class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
@@ -86,7 +86,9 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
         }
 
         .body {
-          flex: 1;
+          /* at least two fifths of the screen are for reading */
+          flex: 1 1 42vh;
+          flex-basis: 42dvh;
           min-height: 0;
           overflow-y: auto;
           overscroll-behavior: contain;
@@ -103,8 +105,19 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
           color: inherit;
         }
 
-        h2:focus {
+        :is(h2, .story):focus {
           outline: none;
+        }
+
+        /* room below a short story, or one that still loads, so that it can
+           start at the top */
+        .story {
+          min-height: 100%;
+          margin-block-start: 8px;
+        }
+
+        .story md-text-button:first-child {
+          margin-inline-start: -12px;
         }
 
         p {
@@ -259,6 +272,43 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
           .count {
             display: none;
           }
+
+          .steps {
+            gap: 4px;
+            padding: 4px;
+          }
+
+          .steps :is(md-filled-button, md-outlined-button) {
+            flex: 1 1 0;
+            min-width: 0;
+            --md-filled-button-leading-space: 8px;
+            --md-filled-button-trailing-space: 8px;
+            --md-outlined-button-leading-space: 8px;
+            --md-outlined-button-trailing-space: 8px;
+          }
+
+          .top {
+            padding: 0 0 0 4px;
+          }
+
+          .body {
+            padding: 8px 12px;
+          }
+        }
+
+        /* a screen with little height, such as a phone held sideways */
+        @media (max-height: 480px) {
+          .top {
+            padding-block: 0;
+          }
+
+          .steps {
+            padding-block: 4px;
+          }
+
+          .body {
+            padding-block: 6px 10px;
+          }
         }
 
         .spoken {
@@ -268,6 +318,34 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
           overflow: hidden;
           clip-path: inset(50%);
           white-space: nowrap;
+        }
+
+        /* the same with large text: the buttons stand beside the words */
+        @media (max-height: 260px) {
+          :host {
+            flex-direction: row;
+          }
+
+          .top,
+          .steps {
+            flex-direction: column;
+            justify-content: center;
+            padding: 0;
+            border: none;
+          }
+
+          .steps :is(md-filled-button, md-outlined-button) {
+            flex: none;
+          }
+
+          .way,
+          .count {
+            display: none;
+          }
+
+          .body {
+            flex: 1 1 0;
+          }
         }
 
         @media (max-width: 599px) {
@@ -284,7 +362,6 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
       tours: {attribute: false},
       // {key, index}; see getTourPlace
       place: {attribute: false},
-      _open: {state: true},
     }
   }
 
@@ -292,8 +369,6 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.tours = []
     this.place = {key: '', index: -1}
-    // whether the story of the stop is open
-    this._open = false
     this.addEventListener('keydown', event => this._handleKey(event))
   }
 
@@ -305,19 +380,39 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
     return this._tour?.stops[this.place.index]
   }
 
-  willUpdate(changed) {
-    if (changed.has('place')) this._open = false
-  }
-
   updated(changed) {
     super.updated?.(changed)
     if (!changed.has('place')) return
-    this.renderRoot.querySelector('.body').scrollTop = 0
     const before = changed.get('place')
+    const body = this.renderRoot.querySelector('.body')
+    const story = this.renderRoot.querySelector('.story')
+    if (story) {
+      // The story starts at the top of the text, and the keyboard goes along.
+      story.focus({preventScroll: true})
+      body.scrollTop +=
+        story.getBoundingClientRect().top - body.getBoundingClientRect().top
+      return
+    }
+    body.scrollTop = 0
+    if (
+      before?.story &&
+      before.key === this.place.key &&
+      before.index === this.place.index
+    ) {
+      this._focusMore()
+      return
+    }
     // Stepping on keeps the focus on the button. Another page starts at its top.
     const samePage =
       before?.key === this.place.key && before.index >= 0 && this._stop
     if (!samePage) this.renderRoot.querySelector('h2').focus()
+  }
+
+  // The button is new on the page, so it needs a moment before it takes the focus.
+  async _focusMore() {
+    const more = this.renderRoot.querySelector('.more')
+    await more?.updateComplete
+    if (more?.isConnected) more.focus({preventScroll: true})
   }
 
   render() {
@@ -453,22 +548,32 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
         >${this._('More about this place')}</md-text-button
       >`
     }
-    if (!this._open) {
+    if (!this.place.story) {
       return html`<md-text-button
         class="more"
-        @click="${() => {
-          this._open = true
-        }}"
+        @click="${() => this._go(this.place.key, this.place.index, true)}"
         >${this._('Read the story')}</md-text-button
       >`
     }
-    return html`<grampsjs-map-story
+    return html`<div
+      class="story"
+      role="group"
+      tabindex="-1"
+      aria-label="${this._('The story of this stop')}"
+    >
+      <md-text-button
+        class="fold"
+        @click="${() => this._go(this.place.key, this.place.index)}"
+        >${this._('Close the story')}</md-text-button
+      >
+      <grampsjs-map-story
         handle="${handle}"
         .appState="${this.appState}"
       ></grampsjs-map-story>
       <md-text-button class="more" href="/event/${id}"
         >${this._('Show Details')}</md-text-button
-      >`
+      >
+    </div>`
   }
 
   _renderSteps({key, stops}) {
@@ -491,8 +596,8 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
     </div>`
   }
 
-  _go(key, index) {
-    fireEvent(this, 'map:tour-change', {key, index})
+  _go(key, index, story = false) {
+    fireEvent(this, 'map:tour-change', {key, index, ...(story && {story})})
   }
 
   // Goes on or back within the tour. The last stop ends the way.

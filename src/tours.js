@@ -4,8 +4,10 @@ and leaves out every stop that the reader may not see.
 */
 
 import {companionRequest} from './companionApi.js'
+import {makeHandle} from './util.js'
 
 const PLACE_KEY = 'grampsjs_map_tour'
+const TAB_KEY = 'grampsjs_map_tour_tab'
 
 // How sure it is that the family was there, in the words of a reader
 export const HOW_SURE = {
@@ -94,6 +96,24 @@ export function getTourPlace() {
 }
 
 export function saveTourPlace(place) {
-  if (place) sessionStorage.setItem(PLACE_KEY, JSON.stringify(place))
-  else sessionStorage.removeItem(PLACE_KEY)
+  if (place) {
+    const {key, index} = place
+    sessionStorage.setItem(PLACE_KEY, JSON.stringify({key, index}))
+  } else sessionStorage.removeItem(PLACE_KEY)
+}
+
+// Marks the history entries of one sign-in in this tab.
+export function tourTab() {
+  let tab = sessionStorage.getItem(TAB_KEY)
+  if (!tab) {
+    tab = makeHandle()
+    sessionStorage.setItem(TAB_KEY, tab)
+  }
+  return tab
+}
+
+// Somebody signed out, so the next relative in this tab starts afresh.
+export function forgetTours() {
+  sessionStorage.removeItem(PLACE_KEY)
+  sessionStorage.removeItem(TAB_KEY)
 }
