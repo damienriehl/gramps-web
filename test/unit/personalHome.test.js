@@ -497,6 +497,7 @@ describe('deriveHome: stories', () => {
 
   it('shows no face of the reader or of a descendant', () => {
     const {people, families} = tree({robin: ['m1'], kit: ['m2']})
+    people.find(p => p.handle === 'kit').death_ref_index = -1
     const {own} = home({
       people,
       families,
@@ -1137,9 +1138,11 @@ describe('privacy: only people with a death on record', () => {
     expect(Object.keys(out.own.stories[0].faces)).toEqual(['oscar'])
   })
 
-  it('shows the dead grandparent, not the dead child of the reader', () => {
+  it('drops a picture of the dead grandparent that also holds the dead child', () => {
     const out = setup({extra: {kit: ['m1'], oscar: ['m1']}})
-    expect(all(out).map(p => p.person)).toEqual(['oscar'])
+    expect(all(out)).toEqual([])
+    const alive = setup({extra: {kit: ['m1'], oscar: ['m1']}, alive: ['kit']})
+    expect(all(alive).map(p => p.person)).toEqual(['oscar'])
   })
 
   it('shows a dead person of the wider tree', () => {
@@ -1326,5 +1329,134 @@ describe('leadAllowed: born by, calendars', () => {
     expect(leadAllowed(withDates({...ok, newyear: 0}, day(1980)), today)).toBe(
       true
     )
+  })
+})
+
+describe('privacy: nothing that includes a descendant who died', () => {
+  const leadPhoto = h => ({
+    ...photo(h),
+    extended: {tags: [tagRef(HOME_TAG), tagRef(LEAD_TAG)]},
+  })
+  const build = (extra, add = () => {}) => {
+    const {people, families} = tree(extra)
+    add(people, families)
+    return {people, families}
+  }
+  const run = ({people, families}, more = {}) =>
+    home({
+      people,
+      families,
+      stories: [],
+      media: [leadPhoto('m1')],
+      me: 'robin',
+      ...more,
+    })
+  const everyone = out => [...out.own.pictures, ...out.wider.pictures]
+  const none = out => {
+    expect(everyone(out).map(p => p.media)).not.toContain('m1')
+  }
+  const cases = {
+    'a dead child': {kit: ['m1'], frank: ['m1']},
+    'a dead grandchild': {gk: ['m1'], frank: ['m1']},
+    'a dead stepchild': {step: ['m1'], frank: ['m1']},
+    'a dead child of a former spouse': {exkid: ['m1'], frank: ['m1']},
+  }
+  const grow = (people, families) => {
+    const has = h => people.find(p => p.handle === h)
+    families.find(f => f.handle === 'f7').child_ref_list = [{ref: 'gk'}]
+    people.push(person('gk', 'f7', [], has('gk')?.media_list))
+    families.push(family('f12', 'wen', 'wex', ['step']))
+    people.push(person('wex', null, ['f12']))
+    people.push(person('step', 'f12'))
+    families.push(family('f13', 'robin', 'ex', ['exkid']))
+    people.push(person('ex', null, ['f13']))
+    people.push(person('exkid', 'f13'))
+  }
+  const withMedia = (people, owners) =>
+    owners.forEach(([h, m]) => {
+      people.find(p => p.handle === h).media_list.push({ref: m})
+    })
+
+  Object.entries(cases).forEach(([name, extra]) => {
+    it(`drops a lead picture of ${name} and a dead parent, everywhere`, () => {
+      const t = build({}, (people, families) => {
+        grow(people, families)
+        Object.entries(extra).forEach(([h, ms]) =>
+          withMedia(
+            people,
+            ms.map(m => [h, m])
+          )
+        )
+      })
+      none(run(t))
+    })
+  })
+
+  it('drops it in the wider tree too', () => {
+    const t = build({}, people =>
+      withMedia(people, [
+        ['kit', 'm1'],
+        ['per', 'm1'],
+      ])
+    )
+    const out = run(t)
+    none(out)
+    expect(out.wider.pictures).toHaveLength(0)
+  })
+
+  it('keeps a picture of a living child and a dead parent, named for the parent', () => {
+    const t = build({}, people => {
+      const kit = people.find(p => p.handle === 'kit')
+      kit.death_ref_index = -1
+      withMedia(people, [
+        ['kit', 'm1'],
+        ['frank', 'm1'],
+      ])
+    })
+    const out = run(t)
+    const pic = everyone(out).find(p => p.media === 'm1')
+    expect(pic.person).toBe('frank')
+  })
+
+  it('drops a story that names a dead child among many, keeps one with a living child', () => {
+    const t = build({}, people => {
+      people.find(p => p.handle === 'lou').death_ref_index = -1
+    })
+    const out = run(t, {
+      stories: [
+        story('s1', ['frank', 'ida', 'oscar', 'kit']),
+        story('s2', ['frank', 'ida', 'lou']),
+      ],
+    })
+    const ids = [...out.own.stories, ...out.wider.stories].map(
+      s => s.event.handle
+    )
+    expect(ids).not.toContain('s1')
+    expect(ids).toContain('s2')
+  })
+
+  it('leaves an unlinked reader unaffected', () => {
+    const t = build({}, people =>
+      withMedia(people, [
+        ['kit', 'm1'],
+        ['frank', 'm1'],
+      ])
+    )
+    const out = run(t, {me: null})
+    expect(out.wider.pictures.map(p => p.media)).toContain('m1')
+  })
+
+  it('uses no face from a dropped picture', () => {
+    const t = build({}, people =>
+      withMedia(people, [
+        ['kit', 'm1'],
+        ['frank', 'm1'],
+      ])
+    )
+    const out = run(t, {stories: [story('s3', ['frank', 'ida'])]})
+    const faces = [...out.own.stories, ...out.wider.stories].flatMap(s =>
+      Object.values(s.faces)
+    )
+    expect(faces.map(f => f.media)).not.toContain('m1')
   })
 })
