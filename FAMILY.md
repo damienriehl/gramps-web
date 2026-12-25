@@ -46,6 +46,9 @@ theme; it needs companion rc3.14.
 `family.22` also carries “Which one is you?” with cards and one search field, the welcome and
 “That's not me” on a relative's own page, and one-tap answers for admins; it needs companion rc3.15.
 
+The next image also carries contact details for admins on a person page, and the question whether a
+relative knows somebody who waits. It needs a companion with schema 17.
+
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
 the translation template, and 14 `.po` catalogs with freshly compiled `.mo` files.
