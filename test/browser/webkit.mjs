@@ -810,6 +810,33 @@ await part('tours', async () => {
     'tours: Back also works after a return to the map',
     again
   )
+  // The companion does not answer after a reload inside a story.
+  await back.goto('/')
+  await back.goto('/map')
+  await back.getByRole('button', {name: 'Tours', exact: true}).click()
+  await tour.locator('button.tour').first().click()
+  await tour.locator('button.jump').first().click()
+  await more.click()
+  await sleep(900)
+  const refuse = route => route.fulfill({status: 503, json: {}})
+  await back.route('**/companion/api/tours', refuse)
+  await back.reload()
+  const missing = back.locator('.tours-missing')
+  await missing.waitFor()
+  await sleep(1500)
+  await shoot(back, 'tours-12-missing')
+  await back.goBack()
+  const left = await place()
+  await back.goForward()
+  await back.unroute('**/companion/api/tours', refuse)
+  await missing.waitFor()
+  await missing.getByRole('button', {name: 'Try again'}).click()
+  const found = await place()
+  check(
+    left === 'another page' && found === 'Larkmoor',
+    'tours: a missing tour says so, lets Back leave, and comes back',
+    [left, found]
+  )
   // Small, enlarged and sideways: two fifths for the text, and whole buttons
   for (const [name, width, height] of [
     ['360', 360, 740],
@@ -986,6 +1013,54 @@ await part('account', async () => {
     'Back after signing out shows no family page',
     page.url()
   )
+  // Signed in again, Back passes the sign-in page.
+  const again = await visitor('iPhone 15', {deviceScaleFactor: 1})
+  await signIn(again, address, state.owner)
+  await settle(again)
+  await again.goto('/people')
+  await again.goto('/map')
+  await sleep(1500)
+  await again.evaluate(() =>
+    document.querySelector('gramps-js').appState.signout()
+  )
+  await again.waitForURL(/login/)
+  await sleep(1300)
+  await again.locator('#username input, input#username').first().fill(address)
+  await again
+    .locator('#password input, input#password')
+    .first()
+    .fill(state.owner)
+  await again.keyboard.press('Enter')
+  await again.waitForURL(url => url.pathname === '/')
+  await settle(again)
+  const way = []
+  for (let n = 0; n < 3; n += 1) {
+    await again.goBack().catch(() => {})
+    await sleep(1500)
+    way.push(new URL(again.url()).pathname)
+  }
+  check(
+    way[0] === '/map' && way[1] === '/people' && !way.includes('/login'),
+    'Back after signing in again does not stick on the sign-in page',
+    way
+  )
+  // Contact details with text at 200%
+  await again.setViewportSize({width: 180, height: 370})
+  await again.goto('/person/P0001')
+  const contacts = again.locator('grampsjs-contacts')
+  await contacts.getByRole('button', {name: 'Contact details'}).click()
+  const add = contacts.locator('#add')
+  await add.waitFor()
+  await add.scrollIntoViewIfNeeded()
+  await sleep(700)
+  await shoot(again, 'account-5-contacts-200-percent')
+  const inside = await contacts.evaluate(({shadowRoot}) => {
+    const [panel, button] = ['.panel', '#add'].map(name =>
+      shadowRoot.querySelector(name).getBoundingClientRect()
+    )
+    return [button.left >= panel.left, button.right <= panel.right]
+  })
+  check(!inside.includes(false), 'the button for a contact wraps', inside)
 })
 
 await part('reset', async () => {

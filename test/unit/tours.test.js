@@ -290,6 +290,27 @@ describe('the tours on the map', () => {
     )
   })
 
+  it('says that a tour is missing, lets Back leave, and tries again', async () => {
+    sessionStorage.setItem('grampsjs_map_tour', '{"key":"kites","index":1}')
+    fetch.mockImplementation(async () => reply({error: 'x'}, 503))
+    const view = await openMap()
+    const shown = vi.spyOn(view._tourHistory, 'show')
+    await view._fetchTours()
+    await view.updateComplete
+    const line = view.renderRoot.querySelector('.tours-missing')
+    expect(text(line)).toBe('Your tour could not be loaded. Try again')
+    expect(shown).toHaveBeenLastCalledWith(null)
+    fetch.mockImplementation(async () => reply({tours}))
+    line.querySelector('md-text-button').click()
+    await vi.waitFor(() => expect(panel(view)).not.toBeNull())
+    await panel(view).updateComplete
+    expect(text(panel(view).renderRoot.querySelector('h2'))).toBe(
+      'Name of mill'
+    )
+    expect(shown).toHaveBeenLastCalledWith({key: 'kites', index: 1})
+    expect(view.renderRoot.querySelector('.tours-missing')).toBeNull()
+  })
+
   it('does not ask on behalf of a person who is not confirmed', async () => {
     const view = await openMap({permissions: {canViewPrivate: false}})
     expect(button(view)).toBeNull()

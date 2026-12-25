@@ -535,7 +535,8 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
           this._notice = res.error
         }
       } else {
-        document.location.href = '/'
+        // The sign-in page leaves the history, so Back does not return to it.
+        document.location.replace('/')
       }
     })
   }

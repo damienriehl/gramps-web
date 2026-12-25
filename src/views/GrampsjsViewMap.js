@@ -1,6 +1,7 @@
 import {html, css} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import {repeat} from 'lit/directives/repeat.js'
+import '@material/web/button/text-button.js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/list/list'
@@ -271,6 +272,23 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
           pointer-events: none;
         }
 
+        .tours-missing {
+          position: absolute;
+          /* clear of the buttons on the right */
+          inset: auto 64px 72px 12px;
+          z-index: 1;
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0 8px;
+          width: fit-content;
+          padding: 4px 8px 4px 16px;
+          border-radius: 12px;
+          background: var(--md-sys-color-surface-container-high);
+          color: var(--md-sys-color-on-surface);
+          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+        }
+
         /* Above the credits, which take two lines on a phone */
         @media (max-width: 599px) {
           .wikidata-hint {
@@ -317,6 +335,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       _storyPlaces: {attribute: false},
       _highlights: {attribute: false},
       _tours: {attribute: false},
+      // whether the reader's tour could not be loaded
+      _toursMissing: {type: Boolean},
       _placedTours: {attribute: false},
       // where the reader is within the tours; null outside them
       _tourPlace: {attribute: false},
@@ -337,6 +357,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._storyHandlesByPlace = new Map()
     this._highlights = EMPTY_HANDLES
     this._tours = []
+    this._toursMissing = false
     this._placedTours = []
     this._tourPlace = getTourPlace()
     this._tourHistory = new TourHistory(this, place => {
@@ -640,7 +661,12 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   async _fetchTours() {
     if (!this.appState.permissions?.canViewPrivate) return
     // a failed refresh ends no tour
-    this._tours = (await fetchTours(this.appState.auth)) ?? this._tours
+    const found = await fetchTours(this.appState.auth)
+    this._tours = found ?? this._tours
+    // The reader was in a tour before a reload, and it does not come back.
+    this._toursMissing =
+      !found && !this._tours.length && this._tourPlace !== null
+    if (this._toursMissing && this.active) this._tourHistory.show(null)
     this._placeTours()
   }
 
@@ -774,7 +800,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
                 ${this._('Zoom in to see Wikidata buildings')}
               </div>`
             : ''}
-          ${this._renderStoryHint()}
+          ${this._renderStoryHint()} ${this._renderToursMissing()}
           <grampsjs-map-searchbox
             ?hidden="${this._isTouring}"
             @mapsearch:input="${this._handleSearchInput}"
@@ -861,6 +887,18 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   _openTours() {
     this._clearSearchBox()
     this._setTourPlace({key: '', index: -1})
+  }
+
+  // Until the tour is back, its steps are out of the history, so Back leaves
+  // the map at once.
+  _renderToursMissing() {
+    if (!this._toursMissing || this._isTouring) return ''
+    return html`<div class="tours-missing" role="alert">
+      <span>${this._('Your tour could not be loaded.')}</span>
+      <md-text-button @click="${this._fetchTours}"
+        >${this._('Try again')}</md-text-button
+      >
+    </div>`
   }
 
   _renderStoryHint() {

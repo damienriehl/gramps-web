@@ -150,7 +150,11 @@ class GrampsjsContacts extends GrampsjsAppStateMixin(LitElement) {
         }
 
         #add {
+          max-width: 100%;
+          height: auto;
+          min-height: 40px;
           margin-block-start: 12px;
+          text-wrap: wrap;
         }
 
         #contact-said {

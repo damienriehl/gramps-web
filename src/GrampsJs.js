@@ -613,9 +613,14 @@ export class GrampsJs extends LitElement {
     if (decision.redirect) {
       window.location.href = decision.redirect
     }
-    if (decision.navigateTo) {
-      window.history.pushState({}, '', decision.navigateTo)
+    const path = decision.navigateTo && `/${decision.navigateTo}`
+    if (path && window.location.pathname !== path) {
+      // Only the way in adds a step. Back from the sign-in page would otherwise
+      // lead to that page again, however often somebody taps it.
+      const how = this._preReadyPath === path ? 'replaceState' : 'pushState'
+      window.history[how]({}, '', path)
     }
+    this._preReadyPath = path || window.location.pathname
     switch (decision.view) {
       case 'initial':
         return this._renderInitial()
@@ -658,6 +663,7 @@ export class GrampsJs extends LitElement {
     if (decision.view !== 'continue') {
       return this._renderPreReadyView(decision)
     }
+    this._preReadyPath = ''
     if (!this.appState.settings.lang) {
       // this can only happen if the user has not set the language
       // AND the browser's language was not detected for some reason.
@@ -670,7 +676,8 @@ export class GrampsJs extends LitElement {
       return this._renderSchemaMismatch()
     }
     if (this.appState.path.page === 'login' && this._metadataConfirmed) {
-      window.history.pushState({}, '', '')
+      // An old step of the sign-in page becomes Home, so Back can pass it.
+      window.history.replaceState({}, '', '/')
       this._updateAppState({path: {page: 'home', pageId: '', pageId2: ''}})
     }
     if (this.appState.path.page === 'settings' && !this.appState.path.pageId) {
@@ -1895,6 +1902,8 @@ export class GrampsJs extends LitElement {
     }
 
     this._sessionInvalidated = true
+    // Somebody signed out in another tab, perhaps for somebody else.
+    forgetTours()
     this.style.display = 'none'
     auth.invalidate()
     this._historyPoller.stop()
