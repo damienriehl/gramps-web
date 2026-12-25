@@ -3,6 +3,7 @@ import {html, css, LitElement} from 'lit'
 import '@material/web/progress/circular-progress.js'
 import '@material/web/button/filled-button'
 import '@material/web/button/filled-tonal-button.js'
+import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
 import {mdiCheckCircle} from '@mdi/js'
@@ -10,7 +11,7 @@ import {mdiCheckCircle} from '@mdi/js'
 import './GrampsjsIcon.js'
 import {renderOidcButtons} from './GrampsjsOidcButton.js'
 import {sharedStyles} from '../SharedStyles.js'
-import {isWaitingSignUp} from '../companionApi.js'
+import {isWaitingSignUp, peopleWithPassword} from '../companionApi.js'
 import {soonMessage, waitingMessage} from '../companionJoin.js'
 import {companionStyles} from '../companionDisplay.js'
 import {
@@ -52,6 +53,21 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
         #login-form md-filled-button {
           width: 100%;
           margin-bottom: 0.5em;
+        }
+
+        .people {
+          display: grid;
+          gap: 12px;
+          margin-block: 16px;
+        }
+
+        .people md-outlined-button {
+          min-height: 56px;
+        }
+
+        /* The heading takes focus for screen readers but is not a control. */
+        #which:focus-visible {
+          outline: none;
         }
 
         /* Native outlined text field */
@@ -221,6 +237,7 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       oidcConfig: {type: Object},
       _loggingIn: {type: Boolean},
       _waiting: {state: true},
+      _people: {state: true},
       _notice: {state: true},
       _closed: {state: true},
       _oidcProvider: {type: String},
@@ -309,6 +326,9 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
   render() {
     if (this.resetpw) {
       return this._renderResetPw()
+    }
+    if (this._people) {
+      return this._renderPeople()
     }
     return this._renderLogin()
   }
@@ -499,6 +519,62 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  // Two people at one mailbox chose the same password. Only somebody who knows
+  // it gets to this question.
+  _renderPeople() {
+    const {people, password} = this._people
+    return html`
+      <div id="login-container">
+        <div id="login-form">
+          <h2 id="which" tabindex="-1">${this._('Which of you is this?')}</h2>
+          <div class="people">
+            ${people.map(
+              ({username, name}) => html`<md-outlined-button
+                data-user=${username}
+                ?disabled=${this._loggingIn}
+                @click=${() => this._signIn(username, password)}
+                >${name}</md-outlined-button
+              >`
+            )}
+          </div>
+          <p>
+            ${this._(
+              'More than one of you uses this password. That works, but a password of your own is safer.'
+            )}
+          </p>
+          ${this._notice
+            ? html`<p id="sign-in-notice" role="alert">
+                ${this._(this._notice)}
+              </p>`
+            : ''}
+          <md-text-button
+            ?disabled=${this._loggingIn}
+            @click=${() => {
+              this._people = null
+              this._notice = ''
+            }}
+            >${this._('Cancel')}</md-text-button
+          >
+        </div>
+      </div>
+    `
+  }
+
+  async _askWho(username, password) {
+    const people = await peopleWithPassword(username, password)
+    if (people.length === 1) {
+      this._loggingIn = false
+      this._signIn(people[0].username, password)
+      return true
+    }
+    if (people.length < 2) return false
+    this._loggingIn = false
+    this._people = {people, password}
+    await this.updateComplete
+    this.shadowRoot.getElementById('which')?.focus()
+    return true
+  }
+
   async _submitLogin(e) {
     // Prevent the native form submit/navigation
     e?.preventDefault()
@@ -513,7 +589,10 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
     if (!username?.trim() || !password || this._loggingIn) {
       return
     }
+    this._signIn(username, password)
+  }
 
+  _signIn(username, password) {
     this._loggingIn = true
     this._notice = ''
     this._closed = false
@@ -526,6 +605,11 @@ class GrampsjsLogin extends GrampsjsAppStateMixin(LitElement) {
       if ('error' in res) {
         // The password was right. A sign-up that a reviewer has not decided is
         // told to wait. A new password would help none of the others.
+        if (
+          res.errorType === 'ambiguous_credentials' &&
+          (await this._askWho(username, password))
+        )
+          return
         const waiting =
           res.errorType === 'account_disabled' &&
           (await isWaitingSignUp(username, password))
