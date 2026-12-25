@@ -535,19 +535,61 @@ describe('a name correction', () => {
     })
   })
 
-  it('keeps what was typed when the kind of change changes', async () => {
+  it('never puts the name of another person into the name of this one', async () => {
     const {form, root, type} = await openForm('birth')
+    const open = async kind => {
+      root.querySelector(`[data-kind=${kind}]`).click()
+      await form.updateComplete
+    }
+    const value = name => root.querySelector(`[name=${name}]`).value
     await type('given', 'Pia')
     await type('surname', 'Holm')
     await type('date', '2019')
-    root.querySelector('[data-kind=marriage]').click()
+    await type('source', 'The birth certificate')
+    await open('marriage')
+    expect(value('date')).toBe('')
+    root.querySelector('[data-choice=spouseMode][data-value=new]').click()
     await form.updateComplete
-    expect(root.querySelector('[name=date]').value).toBe('2019')
-    root.querySelector('[data-choice="spouse-mode"][data-value="new"]')?.click()
-    await form.updateComplete
+    expect(value('given')).toBe('')
+    expect(value('surname')).toBe('')
+    await type('given', 'Reed')
+    await open('parent')
+    expect(value('given')).toBe('')
+    await open('correction')
+    expect(value('firstName')).toBe('')
+    expect(value('surname')).toBe('')
+    expect(value('source')).toBe('')
+    await open('death')
+    expect(value('date')).toBe('')
+    // The child's own words are still there.
+    await open('birth')
+    expect(value('given')).toBe('Pia')
+    expect(value('surname')).toBe('Holm')
+    expect(value('source')).toBe('The birth certificate')
+  })
+
+  it('keeps what was typed about the same person, and how it read the date', async () => {
+    const {form, root, type} = await openForm(
+      'death',
+      person({profile: {death: {type: 'Death', date: '1932'}}})
+    )
+    await type('date', 'June 14, 2019')
+    await type('source', 'The newspaper')
+    const reading = () => root.querySelector('#date-reading')?.textContent
+    expect(reading()).toContain('We read this as: June 14, 2019.')
     root.querySelector('[data-kind=correction]').click()
     await form.updateComplete
-    expect(root.querySelector('[name=firstName]').value).toBe('Pia')
-    expect(root.querySelector('[name=surname]').value).toBe('Holm')
+    expect(reading()).toBeUndefined()
+    expect(root.querySelector('[name=source]').value).toBe('The newspaper')
+    root.querySelector('[data-value="death.date"]').click()
+    await form.updateComplete
+    expect(reading()).toContain('We read this as: June 14, 2019.')
+    root.querySelector('[data-kind=birth]').click()
+    await form.updateComplete
+    expect(reading()).toBeUndefined()
+    root.querySelector('[data-kind=death]').click()
+    await form.updateComplete
+    expect(root.querySelector('[name=date]').value).toBe('June 14, 2019')
+    expect(reading()).toContain('We read this as: June 14, 2019.')
   })
 })

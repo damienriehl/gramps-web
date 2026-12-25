@@ -59,8 +59,11 @@ const outcomes = {
 
 const factLabels = {birth: 'Birth', death: 'Death', marriage: 'Marriage'}
 
-// Fields of two forms that hold the same thing
-const sameField = {firstName: 'given'}
+// Whom a kind of change is about. Values typed about one person never appear
+// in the fields for another.
+const subjects = {birth: 'child', marriage: 'spouse', parent: 'parent'}
+// These belong to one fact of the person, such as the birth.
+const factFields = ['date', 'dateChecked', 'dateAsWritten', 'place']
 
 class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
@@ -75,17 +78,12 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       _invalid: {state: true},
       _spouseMode: {state: true},
       _spouse: {state: true},
-      _place: {state: true},
       _busy: {state: true},
       _error: {state: true},
       _result: {state: true},
       _confirmation: {state: true},
       _actionSuccess: {state: true},
       _otherRole: {state: true},
-      _otherSurname: {state: true},
-      _date: {state: true},
-      _dateChecked: {state: true},
-      _dateAsWritten: {state: true},
       _typed: {state: true},
       _outcome: {state: true},
     }
@@ -206,9 +204,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._open = false
     this._kind = 'correction'
     this._target = 'name'
+    this._typed = {}
     this._spouseMode = 'existing'
     this._spouse = null
-    this._place = null
     this._busy = false
     this._error = ''
     this._result = null
@@ -218,20 +216,39 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _resetFields() {
-    // what the relative typed, by field, so another kind of change keeps it
+    // what the relative typed, so another kind of change does not lose it
     this._typed = {}
-    this._place = null
     this._spouse = null
     this._family = null
     this._otherRole = undefined
-    this._otherSurname = ''
-    this._clearDate()
   }
 
-  _clearDate() {
-    this._date = ''
-    this._dateChecked = false
-    this._dateAsWritten = false
+  _typedKey(name) {
+    const parts = [this.person?.handle, subjects[this._kind] ?? 'self']
+    if (factFields.includes(name) && !subjects[this._kind]) {
+      const fact =
+        this._kind === 'correction' ? this._target.split('.')[0] : this._kind
+      parts.push(fact)
+      if (fact === 'marriage')
+        parts.push(this._selectedFamily(this._marriages) ?? '')
+    }
+    return [...parts, name].join(' ')
+  }
+
+  _kept(name) {
+    return this._typed[this._typedKey(name)]
+  }
+
+  _keep(name, value) {
+    this._typed = {...this._typed, [this._typedKey(name)]: value}
+  }
+
+  get _place() {
+    return this._kept('place') ?? null
+  }
+
+  get _date() {
+    return this._kept('date') ?? ''
   }
 
   updated(changed) {
@@ -536,7 +553,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     if (this.person.gender === 1)
       return this.person.profile?.name_surname?.trim() ?? ''
     if (this._childFamily === NEW_PARENT)
-      return this._newParentRole === 'father' ? this._otherSurname.trim() : ''
+      return this._newParentRole === 'father'
+        ? (this._kept('otherSurname') ?? '').trim()
+        : ''
     const family = this._families.find(
       ({handle}) => handle === this._childFamily
     )
@@ -642,9 +661,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         this._target,
         value => {
           this._target = value
-          this._place = null
           this._family = null
-          this._clearDate()
         }
       )}
       ${this._target.startsWith('marriage.')
@@ -693,7 +710,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           'Use the surname from birth. For a woman, use her birth surname.'
         )}
       </p>
-      ${this._isSpouseSurname(this._typed.surname)
+      ${this._isSpouseSurname(this._kept('surname'))
         ? html`<div class="reading refused" id="married" role="status">
             ${this._(
               'Is this a married name? Add it as a married name, so the birth name stays.'
@@ -741,7 +758,8 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   // until the relative has finished typing.
   _renderDateReading() {
     const {status, shown, ambiguous} = readFamilyDate(this._date)
-    if (status === 'empty' || (status !== 'ok' && !this._dateChecked)) return ''
+    if (status === 'empty' || (status !== 'ok' && !this._kept('dateChecked')))
+      return ''
     if (status === 'ok') {
       return html`<p class="reading" id="date-reading" role="status">
         ${this._('We read this as: %s.', shown)}
@@ -753,18 +771,18 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       </p>`
     }
     return html`<div class="reading refused" id="date-reading" role="status">
-      ${this._dateAsWritten
+      ${this._kept('dateAsWritten')
         ? this._('We keep your words. The tree cannot work out ages from them.')
         : this._(dateRefusals[status])}
       ${status === 'unreadable'
         ? html`<md-filter-chip
             id="as-written"
             label=${this._('Save as written')}
-            .selected=${this._dateAsWritten}
+            .selected=${this._kept('dateAsWritten')}
             ?disabled=${this._busy}
             @click=${event => {
               event.preventDefault()
-              this._dateAsWritten = !this._dateAsWritten
+              this._keep('dateAsWritten', !this._kept('dateAsWritten'))
               this._draftChanged()
             }}
           ></md-filter-chip>`
@@ -776,7 +794,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return html`<md-outlined-text-field
       name=${name}
       label=${this._(label)}
-      .value=${this._typed[sameField[name] ?? name] ?? value ?? ''}
+      .value=${this._kept(name) ?? value ?? ''}
       supporting-text=${hint ? this._(hint) : ''}
       ?required=${required}
       ?error=${this._invalid === `[name="${name}"]`}
@@ -798,7 +816,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           const selected = event.detail.objects[0]
           this._draftChanged()
           if (type === 'person') this._spouse = selected
-          else this._place = selected
+          else this._keep('place', selected)
         }}
       ></grampsjs-form-select-object>
       ${selection
@@ -818,7 +836,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
               @click=${() => {
                 this._draftChanged()
                 if (type === 'person') this._spouse = null
-                else this._place = null
+                else this._keep('place', null)
               }}
               >${this._('Clear selection')}</md-text-button
             >
@@ -938,18 +956,13 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _onInput(event) {
     const {name, value} = event.target
-    if (name) this._typed = {...this._typed, [sameField[name] ?? name]: value}
-    if (name === 'date') {
-      this._date = value
-      this._dateAsWritten = false
-    } else if (name === 'otherSurname') {
-      this._otherSurname = value
-    }
+    if (name) this._keep(name, value)
+    if (name === 'date') this._keep('dateAsWritten', false)
     this._draftChanged()
   }
 
   _onChange(event) {
-    if (event.target.name === 'date') this._dateChecked = true
+    if (event.target.name === 'date') this._keep('dateChecked', true)
   }
 
   _draftChanged() {
@@ -1003,9 +1016,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
     if (
       dateRefusals[dateStatus] &&
-      !(dateStatus === 'unreadable' && this._dateAsWritten)
+      !(dateStatus === 'unreadable' && this._kept('dateAsWritten'))
     ) {
-      if (showMissing) this._dateChecked = true
+      if (showMissing) this._keep('dateChecked', true)
       return missing('[name="date"]', dateRefusals[dateStatus])
     }
     if (family) body.family = family
