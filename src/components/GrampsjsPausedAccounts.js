@@ -15,7 +15,7 @@ const choices = {
 }
 const amounts = {
   records: 'About %s records',
-  chart: 'About %s chart records',
+  chart: 'About %s entries in lists and charts',
   images: 'About %s pictures',
   originals: 'About %s original files',
 }
