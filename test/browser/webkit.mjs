@@ -432,8 +432,8 @@ await part('counts', async () => {
       JSON.stringify([
         {kind: 'visit'},
         {kind: 'stories'},
-        {kind: 'story', handle: '_S1'},
-        {kind: 'person', handle: '_P0001'},
+        {kind: 'story', handle: 'S1'},
+        {kind: 'person', handle: 'P0001'},
       ]),
     'one visit and one report per opened page across reloads',
     requests
