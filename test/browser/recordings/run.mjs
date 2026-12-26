@@ -669,6 +669,117 @@ const steps = {
     await admin.context.close()
   },
 
+  async 'the page of all stories'() {
+    const first = site.stories.get('story-1')
+    Object.assign(first, {state: 'saved', visibility: 'shared'})
+    const {context, page} = await visit('relative')
+    await start(page)
+    await recordFor(page, 4)
+    await until('the first part', () => stored(newest()) > 0)
+    const story = newest()
+    await page.close({runBeforeUnload: false})
+    const again = await context.newPage()
+    const below = title => again.locator('section', {hasText: title})
+    await again.goto('/')
+    await again.locator('.tell > a').click()
+    await again.waitForURL('**/stories')
+    await has(again, "Your story about Orrin Finch isn't finished yet.")
+    await has(again, 'Told by Vera Finch')
+    await has(again, 'The wreck of the Larkmoor Lass')
+    await until('one heading each', async () => {
+      const titles = await again
+        .locator('grampsjs-view-stories :is(h1, h2)')
+        .allTextContents()
+      return (
+        titles.join() ===
+        'Stories,Your stories,Told by the family,Written stories'
+      )
+    })
+    assert.equal(await again.getByText('Waiting for you').count(), 0)
+    await shoot(again, 'stories')
+    await below('Told by the family').locator('.play').click()
+    await until('the voice', () =>
+      again
+        .locator('grampsjs-story-player')
+        .first()
+        .evaluate(
+          player => player.shadowRoot.querySelector('video').currentTime > 0.5
+        )
+    )
+    const person = again.getByRole('link', {name: 'Orrin Finch'})
+    await person.focus()
+    await again.keyboard.press('Enter')
+    await again.waitForURL('**/person/I1')
+    await again.goBack()
+    await has(again, 'Continue your story')
+    await again.getByText('Continue your story').click()
+    await again.waitForURL('**/record')
+    await again.locator('.finish').click()
+    await until('the whole story', () => story.state === 'saved')
+    await again.goto('/stories')
+    await has(again, 'Not shared yet')
+    assert.equal(
+      await again.getByText("isn't finished yet").count(),
+      0,
+      'one story, one place'
+    )
+    await shoot(again, 'stories-unshared')
+    await again.setViewportSize({width: 360, height: 740})
+    await shoot(again, 'stories-360')
+    await again.goto('/')
+    await again.locator('grampsjs-record-button a').waitFor()
+    const tops = await again
+      .locator('.tell')
+      .evaluate(({children}) =>
+        [...children].map(one => Math.round(one.getBoundingClientRect().top))
+      )
+    assert.equal(tops[0], tops[1], 'side by side')
+    await shoot(again, 'home-360')
+
+    // What nobody has shared does not look shared to an admin.
+    const admin = await visit('admin')
+    await admin.page.goto('/stories')
+    await has(admin.page, 'Told by Vera Finch')
+    const waiting = [...site.stories.values()].filter(
+      ({state, visibility}) =>
+        state === 'saved' &&
+        ['undecided', 'sent', 'held', 'hidden'].includes(visibility)
+    ).length
+    assert(waiting > 0)
+    await has(admin.page, `Waiting for you: ${waiting}`)
+    const shown = await admin.page
+      .locator('grampsjs-story-card')
+      .evaluateAll(cards => cards.map(card => card.story.visibility))
+    assert(shown.length > 0 && shown.every(one => one === 'shared'))
+    await shoot(admin.page, 'stories-admin')
+    await admin.page.getByText('Waiting for you').click()
+    await admin.page.waitForURL('**/new-stories')
+    await admin.context.close()
+
+    site.settings.off = true
+    await again.goto('/stories')
+    await has(again, 'Written stories')
+    assert.deepEqual(
+      await again.locator('grampsjs-view-stories h2').allTextContents(),
+      ['Written stories']
+    )
+    await shoot(again, 'stories-off')
+    await again.getByText('See them on the map').click()
+    await again.waitForURL('**/map?stories')
+    await until('the map with its stories', () =>
+      again.locator('grampsjs-view-map').evaluate(map => map._stories)
+    )
+    await context.close()
+
+    const guest = await visit('visitor')
+    await guest.page.goto('/stories')
+    await guest.page.waitForLoadState('networkidle')
+    assert.equal(await guest.page.locator('#nav-stories').count(), 0)
+    assert.equal(await guest.page.getByText('Written stories').count(), 0)
+    await guest.context.close()
+    story.state = 'erased'
+  },
+
   async 'a story of mine that somebody else recorded'() {
     const {context, page} = await visit('relative')
     const first = site.stories.get('story-1')
@@ -928,11 +1039,16 @@ const steps = {
       '/new-stories',
       '/privacy',
       '/person/I1',
+      '/stories',
+      '/',
     ]) {
       await page.goto(path)
       await page.waitForLoadState('networkidle')
       await large()
-      await shoot(page, `large${path.split('?')[0].replace(/\//g, '-')}`)
+      await shoot(
+        page,
+        `large${path.split('?')[0].replace(/\//g, '-').replace(/-$/, '-home')}`
+      )
     }
     await start(page)
     await large()

@@ -1007,6 +1007,15 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       }
       this._applyPendingPlace()
       this._applyPendingPerson()
+      // /map?stories starts with the stories.
+      if (
+        !this._stories &&
+        new URLSearchParams(window.location.search).has('stories')
+      ) {
+        this._handleStoriesToggle()
+        this._keepViewport = false
+        this._fitPending = true
+      }
       this._searchbox?.focus()
     }
     // The signed-in user's own person arrives after the view has started.

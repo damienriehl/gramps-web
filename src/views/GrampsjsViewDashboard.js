@@ -180,6 +180,38 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           margin: 1em 16px 0 16px;
         }
 
+        /* the way to the stories, and the button that records one */
+        .tell {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 12px 8px;
+          margin-block: 20px;
+        }
+
+        .tell a {
+          box-sizing: border-box;
+          display: inline-flex;
+          align-items: center;
+          min-height: 56px;
+          padding: 10px 24px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 28px;
+          color: var(--md-sys-color-on-surface);
+          font-size: 1.125rem;
+          font-weight: var(--grampsjs-font-weight-medium);
+          line-height: 1.25;
+          text-decoration: none;
+        }
+
+        .tell a:hover {
+          background: var(--grampsjs-body-font-color-5);
+        }
+
+        .tell a:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: 3px;
+        }
+
         /* the welcome image the owner set, with the welcome note beside it */
         .welcome {
           display: grid;
@@ -315,24 +347,26 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     if (inside !== (linkedPerson !== null)) return ''
     if (!PERSONAL_HOME || this._treeIsEmpty) {
       return html`<div slot="${inside ? 'welcome' : ''}">
-        ${this._renderRecordButton()}
+        ${this._renderStoryButtons()}
       </div>`
     }
     return html`<grampsjs-personal-home
       slot="${inside ? 'welcome' : ''}"
       .appState="${this.appState}"
-      >${this._renderRecordButton()}</grampsjs-personal-home
+      >${this._renderStoryButtons()}</grampsjs-personal-home
     >`
   }
 
-  // The personal Home puts it below its first large picture.
-  _renderRecordButton() {
-    return html`<grampsjs-record-button
-      .appState="${this.appState}"
-      .visit=${this._visit}
-      label="Tell a story"
-      style="margin-block: 20px"
-    ></grampsjs-record-button>`
+  // The personal Home puts them below its first large picture.
+  _renderStoryButtons() {
+    return html`<div class="tell">
+      <a href="/stories">${this._('Stories')}</a>
+      <grampsjs-record-button
+        .appState="${this.appState}"
+        .visit=${this._visit}
+        label="Record a story"
+      ></grampsjs-record-button>
+    </div>`
   }
 
   renderContent() {

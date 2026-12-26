@@ -162,6 +162,7 @@ export const PAGE_TITLES = {
   settings: 'Settings',
   help: 'Help',
   anniversaries: 'Anniversaries',
+  stories: 'Stories',
   record: 'Tell a story',
   'new-stories': 'New stories',
   privacy: 'Privacy policy',

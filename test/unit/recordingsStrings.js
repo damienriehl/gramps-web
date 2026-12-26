@@ -10,6 +10,7 @@ const files = [
     .map(name => `src/components/${name}`),
   'src/views/GrampsjsViewRecord.js',
   'src/views/GrampsjsViewNewStories.js',
+  'src/views/GrampsjsViewStories.js',
 ]
 const notWords =
   /^(GET|POST|PATCH|PUT|Enter|USD|Content-Type|Authorization|Idempotency-Key|Recordings-Device|Bearer.*|Apple Computer, Inc\.|Recordings: .*|Infinity|\(pointer: coarse\)|timeout|[A-Z]\w+Error)$/

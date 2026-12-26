@@ -39,3 +39,29 @@ export const storyParagraphs = notes =>
     )
     .map(text => text.trim())
     .filter(Boolean)
+
+const AT_ONCE = 100
+
+// Every story in the tree that this reader may see, with its notes and people,
+// the oldest first. The first request is the map's.
+export async function loadWrittenStories(apiGet, lang = 'en') {
+  const ask = async url => {
+    const {data, error} = await apiGet(url)
+    if (!Array.isArray(data)) throw new Error(error)
+    return data
+  }
+  const events = await ask('/api/events/?keys=date,handle,place,type')
+  const handles = events.filter(isStory).map(({handle}) => handle)
+  const groups = []
+  for (let at = 0; at < handles.length; at += AT_ONCE)
+    groups.push(handles.slice(at, at + AT_ONCE).join(','))
+  const stories = await Promise.all(
+    groups.map(group =>
+      ask(
+        `/api/events/?handles=${group}&extend=note_list&profile=participants&locale=${lang}`
+      )
+    )
+  )
+  const day = ({date}) => date?.sortval || Number.MAX_SAFE_INTEGER
+  return stories.flat().sort((a, b) => day(a) - day(b))
+}
