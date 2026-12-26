@@ -268,6 +268,15 @@ export class GrampsjsViewRecord extends GrampsjsView {
           background: var(--md-sys-color-outline);
         }
 
+        #policy {
+          display: inline-flex;
+          align-items: center;
+          justify-self: start;
+          min-height: 44px;
+          color: var(--md-sys-color-on-surface-variant);
+          font-size: 0.9375rem;
+        }
+
         .stop {
           width: 100%;
           min-height: 76px;
@@ -1096,8 +1105,9 @@ export class GrampsjsViewRecord extends GrampsjsView {
               @story-interviewee:chosen=${({detail}) =>
                 this._interview(detail.person)}
             ></grampsjs-story-interviewee>
+            ${this._renderPolicy()}
           </div>`
-        : html`${started ? nothing : [this._renderWhom(), this._renderRights()]}
+        : html`${started ? nothing : this._renderWhom()}
             <div class="desk ${started ? 'asks' : ''}">
               <div class="stage">${this._renderStage()}</div>
               <div class="side">
@@ -1138,19 +1148,9 @@ export class GrampsjsViewRecord extends GrampsjsView {
     </p>`
   }
 
-  // Before every interview, because somebody else is recorded
-  _renderRights() {
-    return html`<p id="rights">
-      ${this._('Please tell them you’re recording.')}
-      ${this._(
-        'You and family admins can hear this right away. Relatives can hear it once it’s shared. You can leave out any answer. If you name the person you interview, they can hide the interview from the family later, with their own account.'
-      )}
-      ${this._renderPolicy()}
-    </p>`
-  }
-
+  // Who can hear a recording is said there, and not on this page.
   _renderPolicy() {
-    return html`<a href="/privacy" target="_blank" rel="noopener"
+    return html`<a id="policy" href="/privacy" target="_blank" rel="noopener"
       >${this._('Privacy policy')}<span class="hidden-words">
         ${this._('(opens in a new tab)')}</span
       ></a
@@ -1501,20 +1501,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
             )}
           </p>`
         : nothing}
-      ${this._renderKind()}
-      ${this._config.first_notice && !this._asks
-        ? html`<p id="first-time">
-              ${this._(
-                "You and family admins hear this right away, and everyone else hears it only after it's shared."
-              )}
-              ${this._renderPolicy()}
-            </p>
-            <p>
-              ${this._(
-                'Please tell the people near you that you’re recording.'
-              )}
-            </p>`
-        : nothing}
+      ${this._renderKind()} ${this._renderPolicy()}
       ${this._renderStarters(false)}
     `
   }

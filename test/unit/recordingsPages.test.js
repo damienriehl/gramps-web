@@ -650,14 +650,18 @@ describe('the recorder’s page', () => {
     expect(page.renderRoot.querySelector('grampsjs-story-card')).toBeTruthy()
   })
 
-  it('shows the privacy sentence only the first time', async () => {
-    expect((await open()).renderRoot.querySelector('#first-time')).toBe(null)
-    forgetRecordingsConfig()
-    answers['/config'] = () => reply({...on, first_notice: true})
-    const link = (await open()).renderRoot.querySelector('#first-time a')
-    expect(link.getAttribute('href')).toBe('/privacy')
-    // The recorder stays open behind it.
-    expect(link.getAttribute('target')).toBe('_blank')
+  it('always links to the privacy policy, and says nothing of it', async () => {
+    for (const isFirst of [false, true]) {
+      forgetRecordingsConfig()
+      answers['/config'] = () => reply({...on, first_notice: isFirst})
+      // eslint-disable-next-line no-await-in-loop
+      const page = await open()
+      const link = page.renderRoot.querySelector('#policy')
+      expect(link.getAttribute('href')).toBe('/privacy')
+      // The recorder stays open behind it.
+      expect(link.getAttribute('target')).toBe('_blank')
+      expect(words(page)).not.toMatch(/admins|near you/)
+    }
   })
 })
 

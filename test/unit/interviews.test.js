@@ -923,18 +923,19 @@ describe('the person who is interviewed', () => {
     await settle()
   }
 
-  it('is told of before every recording', async () => {
-    const page = await setUp()
-    const rights = () => find(page, '#rights').textContent
-    expect(rights()).toContain('leave out any answer')
-    expect(rights()).toContain('hide the interview')
-    expect(find(page, '#rights a').getAttribute('href')).toBe('/privacy')
-    page._config = {...page._config, first_notice: true}
+  it('is asked for beside a link to the privacy policy', async () => {
+    const page = await open('?way=interview')
+    const link = () => find(page, '#policy')
+    expect(find(page, 'grampsjs-story-interviewee')).toBeTruthy()
+    expect(link().getAttribute('href')).toBe('/privacy')
+    expect(link().getAttribute('target')).toBe('_blank')
+    await page._interview({handle: 'p2', name: 'Tilda Finch'})
     await settle()
-    expect(rights()).toContain('leave out any answer')
-    expect(find(page, '#first-time')).toBe(null)
-    expect(rights()).toContain('Please tell them you’re recording.')
-    expect(words(page)).not.toContain('Please tell the people near you')
+    expect(all(page, '#policy').length).toBe(1)
+    expect(link().getAttribute('target')).toBe('_blank')
+    expect(words(page)).not.toMatch(/admins|Please tell/)
+    await press(page, '.record')
+    expect(link()).toBe(null)
   })
 
   it('is not the one who asked, also from an address', async () => {

@@ -1314,7 +1314,6 @@
   "Pause": "Pause",
   "Paused": "Paused",
   "Play": "Play",
-  "Please tell the people near you that you’re recording.": "Please tell the people near you that you’re recording.",
   "Position in the recording": "Position in the recording",
   "Privacy policy": "Privacy policy",
   "Private": "Private",
@@ -1382,7 +1381,6 @@
   "What the camera sees": "What the camera sees",
   "Who is it about?": "Who is it about?",
   "Who's telling this?": "Who's telling this?",
-  "You and family admins hear this right away, and everyone else hears it only after it's shared.": "You and family admins hear this right away, and everyone else hears it only after it's shared.",
   "You can share your story as soon as it is saved.": "You can share your story as soon as it is saved.",
   "You opened another page.": "You opened another page.",
   "Your browser may ask to use the camera and microphone. Choose Allow.": "Your browser may ask to use the camera and microphone. Choose Allow.",
@@ -1535,7 +1533,5 @@
   "Continue the interview": "Continue the interview",
   "Your last interview is waiting on this device.": "Your last interview is waiting on this device.",
   "Your last interview stopped partway.": "Your last interview stopped partway.",
-  "Your last interview stopped right at its start.": "Your last interview stopped right at its start.",
-  "You and family admins can hear this right away. Relatives can hear it once it’s shared. You can leave out any answer. If you name the person you interview, they can hide the interview from the family later, with their own account.": "You and family admins can hear this right away. Relatives can hear it once it’s shared. You can leave out any answer. If you name the person you interview, they can hide the interview from the family later, with their own account.",
-  "Please tell them you’re recording.": "Please tell them you’re recording."
+  "Your last interview stopped right at its start.": "Your last interview stopped right at its start."
 }

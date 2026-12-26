@@ -271,11 +271,11 @@ const steps = {
     const {context, page} = await visit('relative')
     await page.goto('/record?from=person:person-1')
     await has(page, 'About Orrin Finch')
-    await page.locator('#first-time').waitFor()
+    await page.locator('#policy').waitFor()
     await shoot(page, 'ready')
     const [policy] = await Promise.all([
       context.waitForEvent('page'),
-      page.locator('#first-time a').click(),
+      page.locator('#policy').click(),
     ])
     await has(policy, 'Privacy on our family site')
     await policy.close()
