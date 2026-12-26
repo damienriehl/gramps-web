@@ -22,7 +22,7 @@ Only family admins can see living relatives' contact details. We cover details t
 - **Right away,** you and family admins can hear it.
 - **After it's shared,** confirmed relatives can hear it too. That means people we invited or whom an admin or our reviewer has confirmed. If you don't choose, an admin may share it.
 - **We save as you talk,** so a lost connection doesn't lose your story. Parts are saved before you tap Stop.
-- **We keep** the video or sound, who told it, who it's about, and what you were looking at when you tapped Record.
+- **We keep** the video or sound, who told it, who it's about, and what you were looking at when you tapped Record. In an interview, we also keep the questions, and anyone who can hear an answer can see its question.
 - **Other people nearby** may be recorded too. Please tell them first.
 - **In an interview,** you can leave out any answer. The family won't hear it, but you, the storyteller, and family admins still can.
 
@@ -36,7 +36,7 @@ If someone else records you, their account controls the story. You can still hid
 
 ## If a story is about you
 
-You can tap "Hide this story about me." The family stops seeing it at once, and an admin decides what happens next. A parent can do this for a child under 18.
+You can tap "Hide this story about me." The family stops seeing it at once, and an admin decides what happens next. **If you don't see that button,** ask a family admin, and we'll hide it for you. A parent can do this for a child under 18 who is named in the story, or ask a family admin.
 
 ## Deleting a story
 
