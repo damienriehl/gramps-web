@@ -902,7 +902,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (this.renderRoot.querySelector('.voice') && state === RECORDING) {
       this._openMeter(stream)
     } else this._closeMeter()
-    this._keepClear()
+    // A late upload update on a detached page must not clear the next bar.
+    if (this.isConnected) this._keepClear()
     // The button that had the focus is gone, so the next one gets it.
     if (state === this._lastState) return
     const before = this._lastState
@@ -1298,9 +1299,13 @@ export class GrampsjsViewRecord extends GrampsjsView {
     const recorder = this._recorder
     const before = recorder.question
     const index = (before?.index ?? -1) + 1
-    if (!(await this._ask({index, text}))) return
+    const after =
+      skip && before ? () => this._skipAnswer(recorder, before) : null
+    if (!(await this._ask({index, text}, after))) return
     if (text) this._asked = [...this._asked, text]
-    if (!skip || !before) return
+  }
+
+  async _skipAnswer(recorder, before) {
     const outbox = sharedOutbox()
     const takes = await outbox.takes(recorder.key).catch(() => null)
     const said = (takes ?? [])
@@ -1308,21 +1313,30 @@ export class GrampsjsViewRecord extends GrampsjsView {
       .reduce((sum, {durationMs}) => sum + durationMs, 0)
     if (!takes || said >= SKIP_MS) return
     this._skipped = {...this._skipped, [before.index]: true}
-    const {_skipped: skipped} = this
     await outbox
       .updateStory(
         recorder.key,
-        old => old && {...old, patch: {...old.patch, left_out: skipped}}
+        old =>
+          old && {
+            ...old,
+            patch: {
+              ...old.patch,
+              left_out: {
+                ...old.patch?.left_out,
+                [before.index]: true,
+              },
+            },
+          }
       )
       .catch(() => {})
   }
 
   // Two quick taps are one.
-  async _ask(question) {
+  async _ask(question, after) {
     if (this._moving) return false
     this._moving = true
     try {
-      await this._recorder.ask(question)
+      await this._recorder.ask(question, after)
     } finally {
       this._moving = false
     }

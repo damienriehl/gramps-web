@@ -582,12 +582,14 @@ export class StoryRecorder extends EventTarget {
   // ---- What the person can do while recording ----
 
   // Ends the answer to one question and begins the answer to the next
-  ask(question) {
+  ask(question, after) {
     return this._next(async () => {
       if (this.state !== RECORDING) return
       await this._switch(() => {
         this.question = question
       })
+      // Stop may already be queued. Write a Skip before Stop can finish.
+      await after?.()
     })
   }
 

@@ -1,10 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
-import {
-  forgetRecordingsConfig,
-  RecordingsError,
-} from '../../src/recordings/api.js'
+import {forgetRecordingsConfig} from '../../src/recordings/api.js'
 import {
   answersOf,
   cleanQuestion,
@@ -13,7 +10,8 @@ import {
   PAUSED,
   startersOf,
 } from '../../src/recordings/interview.js'
-import {planStory, sharedOutbox} from '../../src/recordings/outbox.js'
+import {sharedUploader, Uploader} from '../../src/recordings/uploader.js'
+import {Outbox, planStory, sharedOutbox} from '../../src/recordings/outbox.js'
 import {
   forgetCredit,
   harderQuestions,
@@ -84,6 +82,8 @@ const state = () => ({
 function fakeService() {
   const stories = []
   const calls = []
+  // 767df3c refuses every exclusion when interviews are off or the story is held.
+  const service = {old: false}
   const answer = (path, method, body) => {
     calls.push({path, method, body})
     if (path === '/config') return reply({enabled: true, features})
@@ -113,7 +113,15 @@ function fakeService() {
     const story = stories.find(one => one.id === id)
     if (!story) return reply({}, 404)
     if (method === 'PATCH') {
-      if (body.left_out && !features.interview)
+      const onlyOut =
+        Object.keys(body).length === 1 &&
+        body.left_out &&
+        Object.values(body.left_out).every(value => value === true)
+      if (
+        body.left_out &&
+        (service.old || !onlyOut) &&
+        (!features.interview || ['held', 'hidden'].includes(story.visibility))
+      )
         return refused('Interviews are not open yet.')
       const {left_out: leftOut = {}, ...rest} = body
       Object.assign(story, rest)
@@ -133,10 +141,14 @@ function fakeService() {
     }
     if (step === 'end') row.duration_ms = body.duration_ms
     if (what === 'finish') story.state = 'saved'
-    if (what === 'share') story.visibility = 'shared'
+    if (what === 'share') {
+      if (!service.old && service.ask && !body.confirmed)
+        return reply({error: 'may_have_skipped', message: warning}, 409)
+      story.visibility = 'shared'
+    }
     return reply(story)
   }
-  return {stories, calls, answer}
+  return Object.assign(service, {stories, calls, answer})
 }
 
 class Recorder {
@@ -618,6 +630,55 @@ describe('an interview', () => {
     expect(words(answers).includes('Put back')).toBe(isOut)
   })
 
+  it('sends Skip before the next answer ends, even if the tab closes', async () => {
+    const page = await setUp()
+    await pick(page, 0, 1)
+    await press(page, '.record')
+    speak(4)
+    await press(page, '#skip')
+    const [story] = service.stories
+    expect(story.state).toBe('recording')
+    expect(story.takes[0].left_out).toBe(true)
+    expect(
+      service.calls
+        .filter(call => call.method === 'PATCH')
+        .map(call => call.body)
+    ).toEqual([{left_out: {0: true}}])
+    page.remove()
+    expect(story.takes[0].left_out).toBe(true)
+  })
+
+  it('stores an offline Skip before an immediate Stop and sends it first online', async () => {
+    const page = await setUp()
+    await pick(page, 0, 1)
+    await press(page, '.record')
+    const {answer} = service
+    service.answer = (...args) => {
+      if (args[1] === 'PATCH') throw new TypeError('offline')
+      return answer(...args)
+    }
+    speak(4)
+    find(page, '#skip').click()
+    find(page, '.stop').click()
+    await settle(60)
+    const [story] = service.stories
+    expect(story.state).toBe('recording')
+    expect(
+      (await sharedOutbox().story(page._finishing.key)).patch.left_out
+    ).toEqual({0: true})
+    service.answer = answer
+    page._uploader.wake()
+    await settle(60)
+    expect(story.takes[0].left_out).toBe(true)
+    expect(story.state).toBe('saved')
+    const calls = service.calls.map(call =>
+      call.method === 'PATCH' ? 'patch' : call.path
+    )
+    expect(calls.indexOf('patch')).toBeLessThan(
+      calls.indexOf('/stories/s0/finish')
+    )
+  })
+
   it('leaves an answer out and puts it back, before one Share', async () => {
     const page = await setUp()
     await press(page, '.record')
@@ -756,33 +817,38 @@ describe('when interviews are switched off while one is on its way', () => {
     expect(await sharedOutbox().story(key)).toBe(undefined)
   })
 
-  it('shares nothing before what was left out is out', async () => {
-    const page = await setUp()
-    await pick(page, 0, 1)
-    await press(page, '.record')
-    speak(4)
-    await press(page, '#skip')
-    speak(20)
-    features = {}
-    await press(page, '.stop')
-    await settle(60)
-    const [story] = service.stories
-    expect(story.state).toBe('saved')
-    const finish = find(page, 'grampsjs-story-finish')
-    expect(words(finish)).toContain(PAUSED)
-    await press(find(finish, 'grampsjs-story-actions'), '#share')
-    await settle(60)
-    expect(story.visibility).toBe('undecided')
-    // The same from a card in a list
-    const card = await mount('grampsjs-story-card', {story})
-    await press(find(card, 'grampsjs-story-actions'), '#share')
-    expect(story.visibility).toBe('undecided')
-    features = {interview: true}
-    page._uploader.retryRefused()
-    await settle(60)
-    expect(story.takes.map(take => take.left_out)).toEqual([true, false])
-    expect(story.visibility).toBe('shared')
-  })
+  it.each([true, false])(
+    'sends parts when interviews are off, old service %s',
+    async old => {
+      service.old = old
+      const page = await setUp()
+      await pick(page, 0, 1)
+      await press(page, '.record')
+      speak(4)
+      features = {}
+      await press(page, '#skip')
+      speak(20)
+      await press(page, '.stop')
+      await settle(60)
+      const [story] = service.stories
+      expect(story.takes.map(take => take.parts)).toEqual([1, 1])
+      expect(story.state).toBe(old ? 'recording' : 'saved')
+      expect(page._uploader.refused.size).toBe(0)
+      if (old) {
+        const {key} = page._finishing
+        await page._uploader.choose({key}, {action: 'share'})
+        const card = await mount('grampsjs-story-card', {story})
+        await press(find(card, 'grampsjs-story-actions'), '#share')
+        expect(story.visibility).toBe('undecided')
+        features = {interview: true}
+        page._uploader.wake()
+        await settle(60)
+        expect(story.visibility).toBe('shared')
+      }
+      expect(story.takes.map(take => take.left_out)).toEqual([true, false])
+      expect(story.state).toBe('saved')
+    }
+  )
 
   it('waits when the service did not leave out what it should', async () => {
     const page = await setUp()
@@ -797,7 +863,8 @@ describe('when interviews are switched off while one is on its way', () => {
       asked.push(`${method} ${path}`)
       return {takes: [{question_index: 0, left_out: false}], can: ['share']}
     }
-    await expect(uploader._sendChoices('k')).rejects.toThrow(RecordingsError)
+    await uploader._sendChoices('k')
+    expect(uploader.state).toBe('waiting')
     expect(asked).toEqual(['PATCH /stories/s9'])
   })
 })
@@ -856,6 +923,10 @@ describe('hearing an interview', () => {
   })
 })
 
+const warning =
+  'An answer that was skipped may still be in this interview. Please ask the person who recorded it before you share it.'
+const waiting = 'Your choice is saved on this device and is waiting to be sent.'
+
 describe('sharing from a card', () => {
   let card
   let story
@@ -880,7 +951,7 @@ describe('sharing from a card', () => {
     card = await mount('grampsjs-story-card', {story: structuredClone(story)})
   })
 
-  it('waits for an answer that is being left out, and shows a failure', async () => {
+  it('waits for an answer that is being left out, and reports the pending edit', async () => {
     const {answer} = service
     let fail
     service.answer = (path, method, body) =>
@@ -896,7 +967,7 @@ describe('sharing from a card', () => {
     expect(posts()).toEqual([])
     fail()
     await settle()
-    expect(find(answersIn(), '.error').textContent).toContain('didn’t work')
+    expect(words(card)).toContain(waiting)
     expect(find(answersIn(), '.out')).toBe(null)
     expect(posts()).toEqual([])
     expect(share().disabled).toBe(false)
@@ -907,17 +978,190 @@ describe('sharing from a card', () => {
     service.answer = (path, method, body) =>
       method === 'PATCH' ? reply(story) : answer(path, method, body)
     await press(answersIn(), '.leave')
-    expect(find(answersIn(), '.error')).toBeTruthy()
+    expect(words(card)).toContain(waiting)
     expect(find(answersIn(), '.out')).toBe(null)
-    // The same for what this device still has to tell
-    await sharedOutbox().addStory({
-      ...{key: 'k', account: `asker-${account}`, remoteId: 's0'},
-      ...{finished: true, patch: {left_out: {0: true}}},
-    })
     share().click()
     await settle()
-    expect(find(card, '.error')).toBeTruthy()
+    expect(words(card)).toContain(waiting)
     expect(posts()).toEqual([])
+  })
+
+  it.each(['card', 'finish'])(
+    'stores Leave out offline on the %s and sends it later',
+    async place => {
+      const page =
+        place === 'card'
+          ? card
+          : await mount('grampsjs-story-finish', {storyId: story.id})
+      const {answer} = service
+      service.answer = (...args) => {
+        if (args[1] === 'PATCH') throw new TypeError('offline')
+        return answer(...args)
+      }
+      await press(find(page, 'grampsjs-interview-answers'), '.leave')
+      expect(words(page)).toContain(waiting)
+      const [row] = await sharedOutbox().stories(state().auth.claims.sub)
+      expect(row.patch).toEqual({left_out: {0: true}})
+      expect(story.takes[0].left_out).toBe(false)
+      service.answer = answer
+      sharedUploader(state().auth).wake()
+      await settle(50)
+      expect(story.takes[0].left_out).toBe(true)
+      expect(words(page)).not.toContain(waiting)
+      expect(words(find(page, 'grampsjs-interview-answers'))).toContain(
+        'Put back'
+      )
+    }
+  )
+
+  it('says when the device cannot store the choice', async () => {
+    const db = await sharedOutbox().ready()
+    db.locked = true
+    await press(answersIn(), '.leave')
+    db.locked = false
+    expect(words(card)).toContain(
+      'Your choice could not be saved. The answer was not changed.'
+    )
+    expect(service.calls.some(call => call.method === 'PATCH')).toBe(false)
+    expect(await sharedOutbox().stories(state().auth.claims.sub)).toEqual([])
+  })
+
+  it.each(['held', 'hidden'])(
+    'waits for the old service to allow Leave out on a %s story',
+    async visibility => {
+      service.old = true
+      story.visibility = visibility
+      await press(answersIn(), '.leave')
+      expect(words(card)).toContain(waiting)
+      expect(story.takes[0].left_out).toBe(false)
+      const uploader = sharedUploader(state().auth)
+      expect(uploader.refused.size).toBe(0)
+      story.visibility = 'undecided'
+      uploader.wake()
+      await settle(50)
+      expect(story.takes[0].left_out).toBe(true)
+    }
+  )
+
+  it.each(['held', 'hidden'])(
+    'keeps a refused Put back out on a %s story',
+    async visibility => {
+      story.visibility = visibility
+      story.takes[0].left_out = true
+      card.story = structuredClone(story)
+      await settle()
+      await press(answersIn(), '.leave')
+      expect(words(card)).toContain('The answer stayed out.')
+      expect(story.takes[0].left_out).toBe(true)
+      expect(sharedUploader(state().auth).refused.size).toBe(0)
+      await press(find(card, 'grampsjs-story-actions'), '#share')
+      expect(posts()).toHaveLength(1)
+    }
+  )
+
+  it('keeps only Put back when both choices were made offline', async () => {
+    const uploader = sharedUploader(state().auth)
+    const {answer} = service
+    service.answer = (...args) => {
+      if (args[1] === 'PATCH') throw new TypeError('offline')
+      return answer(...args)
+    }
+    await uploader.choose(
+      {id: story.id},
+      {patch: {left_out: {0: true, 1: true}}}
+    )
+    await uploader._running
+    await uploader.choose({id: story.id}, {patch: {left_out: {0: false}}})
+    await uploader._running
+    service.answer = answer
+    uploader.wake()
+    await uploader._running
+    expect(story.takes.map(take => take.left_out)).toEqual([false, true])
+    expect(
+      service.calls
+        .filter(call => call.method === 'PATCH')
+        .map(call => call.body)
+    ).toEqual([{left_out: {1: true}}, {left_out: {0: false}}])
+  })
+
+  it.each([{saved_by_itself: true}, {recorder_chose: false}])(
+    'asks before Share on another person’s interview %o',
+    async fields => {
+      Object.assign(story, fields, {recorder: {...story.recorder, you: false}})
+      card.story = structuredClone(story)
+      await settle()
+      expect(
+        words(card).includes(
+          'Saved by itself. The recording may have been interrupted.'
+        )
+      ).toBe(Boolean(fields.saved_by_itself))
+      const actions = find(card, 'grampsjs-story-actions')
+      await press(actions, '#share')
+      expect(words(actions)).toBe(`${warning} Share anyway Not now`)
+      expect(find(actions, '[role="alert"]')).toBe(
+        actions.renderRoot.activeElement
+      )
+      expect(posts()).toEqual([])
+      await press(actions, '#no')
+      expect(actions.renderRoot.activeElement).toBe(share())
+      expect(posts()).toEqual([])
+      await press(actions, '#share')
+      await press(actions, '#yes')
+      expect(posts().map(call => call.body)).toEqual([{confirmed: true}])
+    }
+  )
+
+  it.each([true, false])(
+    'shares without a prompt for the recorder or the old service %s',
+    async own => {
+      service.old = !own
+      story.recorder.you = own
+      if (own) story.saved_by_itself = true
+      card.story = structuredClone(story)
+      await settle()
+      await press(find(card, 'grampsjs-story-actions'), '#share')
+      expect(posts().map(call => call.body)).toEqual([{}])
+      expect(story.visibility).toBe('shared')
+    }
+  )
+
+  it('ends a stored Share at the 409 and restores the question after reload', async () => {
+    service.ask = true
+    story.recorder.you = false
+    card.story = structuredClone(story)
+    await settle()
+    const {auth} = state()
+    await sharedUploader(auth).choose({id: story.id}, {action: 'share'})
+    await settle()
+    expect(words(find(card, 'grampsjs-story-actions'))).toContain(warning)
+    const [row] = await sharedOutbox().stories(auth.claims.sub)
+    expect(row.action).toBeNull()
+    expect(row.askShare).toBe(true)
+    card.remove()
+    const again = new Uploader(auth, {
+      outbox: new Outbox(sharedOutbox()._factory),
+    })
+    again.wake()
+    await again._running
+    card = await mount('grampsjs-story-card', {story: structuredClone(story)})
+    const actions = find(card, 'grampsjs-story-actions')
+    expect(words(actions)).toContain(warning)
+    expect(posts().map(call => call.body)).toEqual([{}])
+    await press(actions, '#yes')
+    expect(posts().map(call => call.body)).toEqual([{}, {confirmed: true}])
+  })
+
+  it('asks on the finish page after a Share lost the race with the service', async () => {
+    service.ask = true
+    story.recorder.you = false
+    const finish = await mount('grampsjs-story-finish', {storyId: story.id})
+    const actions = find(finish, 'grampsjs-story-actions')
+    await press(actions, '#share')
+    expect(words(actions)).toContain(warning)
+    expect(posts().map(call => call.body)).toEqual([{}])
+    await press(actions, '#no')
+    expect(posts()).toHaveLength(1)
+    expect(actions.renderRoot.activeElement).toBe(find(actions, '#share'))
   })
 
   it('changes no answer while Share is on its way', async () => {

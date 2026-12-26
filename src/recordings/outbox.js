@@ -6,7 +6,8 @@
 //           patch, action, discarded, planned, interview}. An interview keeps
 //           {teller, picks} here, to go on after a reload.
 // takes:   {story, n, remoteId, mime, kind, camera, ended, durationMs, parts,
-//           endSent, cut, question}, with {index, text} if there was one
+//           endSent, cut, question, leftOut}, with {index, text} if there was one
+//           leftOut means the service confirmed this particular take.
 // parts:   {story, take, seq, data, bytes, ms, sent, whole}, without data once
 //           sent. `whole` is for MP4: see FragmentWalker.
 import {playableMs} from './mp4.js'
@@ -258,7 +259,7 @@ export class Outbox extends EventTarget {
   // one, or null to drop the story with all that belongs to it. `isEmptied`
   // keeps the story and drops what was recorded. Throws if the store cannot be
   // read and this page does not know the story: then nothing has changed.
-  async updateStory(key, change, {isEmptied = false} = {}) {
+  async updateStory(key, change, {isEmptied = false, durable = false} = {}) {
     let row
     try {
       row = await this._run(
@@ -266,7 +267,23 @@ export class Outbox extends EventTarget {
         'readwrite',
         async (stories, takes, parts) => {
           const kept = await result(stories.get(key))
-          const next = change(this._see(key, kept)) ?? null
+          const old = this._see(key, kept)
+          const next = change(old) ?? null
+          // A later Skip must ask again after a Put back, even offline.
+          const before = old?.patch?.left_out
+          const after = next?.patch?.left_out
+          if (
+            after &&
+            Object.keys(after).some(
+              i => after[i] === false && before?.[i] !== false
+            )
+          ) {
+            const rows = await result(takes.getAll(within(key)))
+            for (const take of rows) {
+              if (take.leftOut && after[take.question?.index] === false)
+                await result(takes.put({...take, leftOut: false}))
+            }
+          }
           if (next) await result(stories.put(next))
           else if (kept) stories.delete(key)
           if (isEmptied || (kept && !next)) {
@@ -280,6 +297,7 @@ export class Outbox extends EventTarget {
       if (row) this._knownStories.set(key, row)
       else this._forget(key)
     } catch (error) {
+      if (durable) throw error
       // The browser refused the write. This page still knows.
       row = change(this._recall(key, error)) ?? null
       this._stories.set(key, row)
@@ -322,12 +340,22 @@ export class Outbox extends EventTarget {
   async updateTake(key, n, fields) {
     const id = takeKey({story: key, n})
     try {
-      const row = await this._run(['takes'], 'readwrite', async takes => {
-        const old = this._takes.get(id) ?? (await result(takes.get([key, n])))
-        const next = old && {...old, ...fields}
-        if (next) await result(takes.put(next))
-        return next
-      })
+      const stores = fields.leftOut ? ['takes', 'stories'] : ['takes']
+      const row = await this._run(
+        stores,
+        'readwrite',
+        async (takes, stories) => {
+          const old = this._takes.get(id) ?? (await result(takes.get([key, n])))
+          // A Put back can be written while the service's reply is on its way.
+          if (fields.leftOut && old) {
+            const story = this._see(key, await result(stories.get(key)))
+            if (!story?.patch?.left_out?.[old.question?.index]) return old
+          }
+          const next = old && {...old, ...fields}
+          if (next) await result(takes.put(next))
+          return next
+        }
+      )
       this._takes.delete(id)
       if (row) this._knownTakes.set(id, row)
       else this._knownTakes.delete(id)

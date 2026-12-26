@@ -3,6 +3,7 @@
 import {SessionExpiredError} from '../api.js'
 import {putPart, recordingsRequest, RecordingsError, storyPath} from './api.js'
 import {sharedOutbox, StoreError} from './outbox.js'
+import {takeId} from './playback.js'
 
 const FIRST_WAIT = 1000
 const LONGEST_WAIT = 30000
@@ -41,6 +42,11 @@ export const isStillIn = (story, leftOut) =>
   Boolean(leftOut) &&
   (story.takes ?? []).some(
     take => leftOut[take.question_index] && !take.left_out
+  )
+
+const answers = (patch, value) =>
+  Object.fromEntries(
+    Object.entries(patch?.left_out ?? {}).filter(([, out]) => out === value)
   )
 
 // Asks for the story of a row from `planStory` before the camera is asked for.
@@ -96,6 +102,7 @@ export class Uploader extends EventTarget {
     this.words = ''
     // Stories that the service refused, with the status it gave
     this.refused = new Map()
+    this._outRetries = new Map()
     this._again = false
     outbox.addEventListener('change', () => {
       this._again = true
@@ -126,6 +133,7 @@ export class Uploader extends EventTarget {
 
   // Tries at once instead of waiting for the next turn
   wake() {
+    this._outRetries.clear()
     this._again = true
     this._skip?.()
     this._start()
@@ -177,7 +185,7 @@ export class Uploader extends EventTarget {
         tries += 1
       }
     }
-    this._setState(IDLE)
+    this._setState(this._outRetries.size ? WAITING : IDLE)
   }
 
   async _pause(ms) {
@@ -191,8 +199,14 @@ export class Uploader extends EventTarget {
   }
 
   async _sendAll() {
-    for (const {key} of await this._outbox.stories(this.account)) {
-      if (!this.refused.has(key)) await this._guard(key)
+    const rows = await this._outbox.stories(this.account)
+    for (const key of this._outRetries.keys()) {
+      if (!rows.some(row => row.key === key)) this._outRetries.delete(key)
+    }
+    for (const {key} of rows) {
+      if (this.refused.has(key))
+        await this._sendOut(await this._outbox.story(key))
+      else await this._guard(key)
     }
   }
 
@@ -211,6 +225,9 @@ export class Uploader extends EventTarget {
         this._again = true
         return
       }
+      // A refused opening or part can still leave earlier answers on the
+      // service. Give their exclusions priority over reporting the refusal.
+      if (!row.discarded && !(await this._sendOut(row))) return
       this.refused.set(key, error.status)
       const {status, code, words} = error
       this._tell('refused', {key, id: row.remoteId, status, code, words})
@@ -229,6 +246,7 @@ export class Uploader extends EventTarget {
       // The camera may still be asking for leave.
       if (!takes.length) return
       if (!row.remoteId) row = await this._openStory(row)
+      await this._sendOut(row)
       for (const take of takes) await this._sendTake(row, take)
       row = await this._outbox.story(key)
       if (!row?.finished) return
@@ -241,9 +259,88 @@ export class Uploader extends EventTarget {
         this._again = true
         return
       }
+      if (!(await this._sendOut(row))) return
       await this._finish(row)
     }
     await this._sendChoices(key)
+  }
+
+  // A delay belongs to this story alone. Sending a part also wakes the
+  // outbox, but must not start another try for the same exclusion.
+  _retryOut(key, error) {
+    const tries = this._outRetries.get(key)?.tries ?? 0
+    const retry = {tries: tries + 1, waiting: true}
+    this._outRetries.set(key, retry)
+    this._setState(WAITING, error.words)
+    const delay = Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** tries)
+    this._wait(delay * (0.75 + Math.random() / 2)).then(() => {
+      if (this._outRetries.get(key) !== retry) return
+      retry.waiting = false
+      this._again = true
+      this._start()
+    })
+  }
+
+  async _sendOut(row) {
+    if (!row?.remoteId || row.discarded) return true
+    const {key, remoteId, patch} = row
+    const leftOut = answers(patch, true)
+    if (!Object.keys(leftOut).length) {
+      this._outRetries.delete(key)
+      return true
+    }
+    const takes = await this._outbox.takes(key)
+    const pending = takes.filter(
+      take => take.remoteId && leftOut[take.question?.index] && !take.leftOut
+    )
+    if ((takes.length || !row.synced) && !pending.length) {
+      this._outRetries.delete(key)
+      return true
+    }
+    if (this._outRetries.get(key)?.waiting) return false
+    // A Put back may have overtaken the read of the takes.
+    const current = await this._outbox.story(key)
+    if (
+      !current ||
+      current.discarded ||
+      JSON.stringify(current.patch?.left_out) !== JSON.stringify(patch.left_out)
+    )
+      return false
+    const out = takes.length
+      ? Object.fromEntries(pending.map(take => [take.question.index, true]))
+      : leftOut
+    let story
+    try {
+      this._setState(SENDING)
+      const answer = await this._request(storyPath(remoteId), {
+        method: 'PATCH',
+        body: {left_out: out},
+      })
+      story = answer.story ?? answer
+      if (!Array.isArray(story.takes) || isStillIn(story, out))
+        throw new RecordingsError(503)
+      if (
+        !pending.every(take =>
+          story.takes.some(
+            one =>
+              takeId(one) === take.remoteId &&
+              one.question_index === take.question.index &&
+              one.left_out === true
+          )
+        )
+      )
+        throw new RecordingsError(503)
+    } catch (error) {
+      this._retryOut(key, error)
+      return false
+    }
+    this._outRetries.delete(key)
+    // Only the takes that were open when we asked count. Another tab may
+    // have opened another take of the very same question meanwhile.
+    for (const {n} of pending) {
+      await this._outbox.updateTake(key, n, {leftOut: true})
+    }
+    return true
   }
 
   async _openStory(row) {
@@ -295,7 +392,10 @@ export class Uploader extends EventTarget {
       const part = await this._outbox.nextPart(row.key, take.n)
       if (!part) return
       this._setState(SENDING)
-      remoteId ??= await this._openTake(row, take)
+      if (!remoteId) {
+        remoteId = await this._openTake(row, take)
+        await this._sendOut(await this._outbox.story(row.key))
+      }
       await this._sendPart(this._takePath(row, remoteId, '/parts'), part)
       await this._outbox.markSent(part)
     }
@@ -344,6 +444,7 @@ export class Uploader extends EventTarget {
   // The story is as long as the service lets it be. What has arrived is a
   // whole story, so it ends there.
   async _closeFullTake(row, take, {status, code, words}) {
+    await this._sendOut(await this._outbox.story(row.key))
     this._tell('refused', {key: row.key, status, code, words})
     const now = await this._takeNow(row, take)
     // The page stops the recording, which brings this take here once more.
@@ -421,32 +522,99 @@ export class Uploader extends EventTarget {
   async _sendChoices(key) {
     const row = await this._outbox.story(key)
     if (!row) return
-    const {patch, action, remoteId} = row
-    if (patch) {
-      const told = await this._request(storyPath(remoteId), {
-        method: 'PATCH',
-        body: patch,
+    if (!(await this._sendOut(row))) return
+    const {patch, action, remoteId, confirmed} = row
+    if (row.askShare && !patch && !action) return
+    const current = await this._outbox.story(key)
+    if (
+      !current ||
+      current.discarded ||
+      JSON.stringify(current.patch) !== JSON.stringify(patch)
+    )
+      return
+    const back = answers(patch, false)
+    const names = {...patch}
+    delete names.left_out
+    let stayedOut = false
+    if (Object.keys(back).length) {
+      this._setState(SENDING)
+      try {
+        await this._request(storyPath(remoteId), {
+          method: 'PATCH',
+          body: {left_out: back},
+        })
+      } catch (error) {
+        if (!isFinal(error) || error.code === 'conflict') throw error
+        stayedOut = true
+      }
+    }
+    if (patch?.left_out) {
+      // Leave only choices made while the requests were on their way.
+      const now = await this._outbox.updateStory(key, old => {
+        if (!old?.patch?.left_out) return old
+        const leftOut = {...old.patch.left_out}
+        for (const [index, value] of Object.entries(patch.left_out)) {
+          if (leftOut[index] === value) delete leftOut[index]
+        }
+        const rest = {...old.patch}
+        if (Object.keys(leftOut).length) rest.left_out = leftOut
+        else delete rest.left_out
+        return {...old, patch: Object.keys(rest).length ? rest : null}
       })
-      // Nothing is shared before each answer that was left out is out.
-      if (isStillIn(told, patch.left_out)) throw new RecordingsError(503)
+      if (stayedOut) this._tell('stayedOut', {key, id: remoteId})
+      if (!now || now.discarded || now.patch?.left_out) return
+    }
+    if (Object.keys(names).length) {
+      await this._request(storyPath(remoteId), {method: 'PATCH', body: names})
     }
     let name = null
     if (action) {
       name = actionFor(action, (await this._load(remoteId)).can)
       if (!name) throw new RecordingsError(409)
-      const told = await this._request(storyPath(remoteId, `/${name}`), {
-        method: 'POST',
-        body: {},
-      })
+      const now = await this._outbox.story(key)
+      if (
+        !now ||
+        now.discarded ||
+        now.patch?.left_out ||
+        now.action !== action ||
+        now.confirmed !== confirmed
+      )
+        return
+      let told
+      try {
+        told = await this._request(storyPath(remoteId, `/${name}`), {
+          method: 'POST',
+          body: name === 'share' && confirmed === true ? {confirmed: true} : {},
+        })
+      } catch (error) {
+        if (name !== 'share' || error.code !== 'may_have_skipped') throw error
+        await this._outbox.updateStory(key, old =>
+          old?.action === action && old.confirmed === confirmed
+            ? {
+                ...old,
+                action: null,
+                confirmed: false,
+                askShare: true,
+                patch:
+                  JSON.stringify(old.patch) === JSON.stringify(names)
+                    ? null
+                    : old.patch,
+              }
+            : old
+        )
+        this._tell('askShare', {key, id: remoteId})
+        return
+      }
       // After a restored database, an admin looks at the story first.
       if (name === 'share' && told?.visibility === 'held') name = 'held'
     }
     // A choice made while these were on their way stays for the next turn.
     await this._outbox.updateStory(key, old => {
       if (!old || old.discarded) return old
-      const samePatch = JSON.stringify(old.patch) === JSON.stringify(patch)
-      const sameAction = old.action === action
-      if (samePatch && sameAction) return null
+      const samePatch =
+        JSON.stringify(old.patch ?? {}) === JSON.stringify(names)
+      const sameAction = old.action === action && old.confirmed === confirmed
+      if (samePatch && sameAction && !old.askShare) return null
       return {
         ...old,
         patch: samePatch ? null : old.patch,
@@ -495,12 +663,16 @@ export class Uploader extends EventTarget {
 
   // Writes the choice down first, so that it also counts without a network.
   // The id alone is enough for a story that has gone out.
-  async choose({key, id}, {patch, action}) {
+  async choose({key, id}, {patch, action, confirmed}) {
     // Two people on one device can each choose for the same story.
-    const rowKey = key || `${this.account}:${id}`
+    const rows = !key && id ? await this._outbox.stories(this.account) : []
+    const rowKey =
+      key ||
+      rows.find(row => row.remoteId === id)?.key ||
+      `${this.account}:${id}`
     this.refused.delete(rowKey)
     let isNowhere = false
-    await this._change(rowKey, old => {
+    const change = old => {
       isNowhere = !old && !id
       if (isNowhere) return null
       return {
@@ -515,11 +687,31 @@ export class Uploader extends EventTarget {
           action: null,
         }),
         ...(patch ? {patch: {...old?.patch, ...patch}} : {}),
-        ...(action ? {action} : {}),
+        ...(action
+          ? {
+              action,
+              confirmed: action === 'share' && confirmed === true,
+              askShare: false,
+            }
+          : {}),
       }
-    })
+    }
+    if (patch?.left_out) {
+      if (!this._isSignedIn) throw new SessionExpiredError()
+      await this._outbox.updateStory(
+        rowKey,
+        old => {
+          const next = change(old)
+          if (next)
+            next.patch.left_out = {...old?.patch?.left_out, ...patch.left_out}
+          return next
+        },
+        {durable: true}
+      )
+    } else await this._change(rowKey, change)
     if (isNowhere) throw new RecordingsError(404)
-    this.wake()
+    if (patch?.left_out) this._outRetries.delete(rowKey)
+    this._skip?.()
   }
 }
 

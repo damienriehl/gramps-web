@@ -18,7 +18,7 @@ import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader, WAITING} from '../recordings/uploader.js'
 import {fireEvent} from '../util.js'
-import './GrampsjsStoryActions.js'
+import {answerNotice, listenChoices} from './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
 import './GrampsjsStoryDiscard.js'
 import {renderListen} from './storyListen.js'
@@ -137,6 +137,8 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       _waiting: {state: true},
       _features: {state: true},
       _busy: {state: true},
+      _answerNotice: {state: true},
+      _askShare: {state: true},
       _told: {state: true},
     }
   }
@@ -204,14 +206,10 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       },
       {signal}
     )
-    // After an answer was left out or put back
-    this.addEventListener(
-      'story:changed',
-      ({detail}) => {
-        this._story = detail.story
-      },
-      {signal}
-    )
+    listenChoices(this, signal)
+    listen(this._uploader, 'askShare', () => {
+      this._choice = ''
+    })
     recordingsConfig(this.appState.auth).then(config => {
       this._features = config?.features
     })
@@ -381,6 +379,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       ? allowed.filter(action => !['share', 'send'].includes(action))
       : allowed
     return html`
+      ${answerNotice(this)}
       ${this._problem
         ? html`<p role="alert" class="error">${this._problem}</p>
             <div>
@@ -403,9 +402,12 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
               big
               .appState=${this.appState}
               .can=${can}
+              .story=${this._story}
+              ?askShare=${this._askShare}
               ?busy=${Boolean(this._choice) || this._busy}
               ?own=${this._isOwn}
-              @story:action=${({detail}) => this._choose(detail.action)}
+              @story:action=${({detail}) =>
+                this._choose(detail.action, detail.confirmed)}
             ></grampsjs-story-actions>
             ${can.includes('share') && this._story.visibility === 'undecided'
               ? html`<p class="quiet">
@@ -459,14 +461,15 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       .catch(() => {})
   }
 
-  async _choose(action) {
+  async _choose(action, confirmed) {
     if (this._busy) return
     this._choice = action
+    this._askShare = false
     this._problem = ''
     try {
       await this._uploader.choose(
         {key: this.storyKey, id: this.storyId},
-        {action}
+        {action, confirmed}
       )
     } catch (error) {
       this._choice = ''

@@ -57,6 +57,18 @@ export async function recordingsRequest(
   path,
   {method = 'GET', body, idempotencyKey, signal, timeout = 20000, account} = {}
 ) {
+  // The answer buttons use this entry point. Only the uploader's own
+  // account-bound request may pass the stored edit on to the service.
+  if (!account && method === 'PATCH' && body?.left_out) {
+    const {sharedUploader} = await import('./uploader.js')
+    const id = decodeURIComponent(path.slice('/stories/'.length))
+    try {
+      await sharedUploader(auth).choose({id}, {patch: body})
+      return {queued: true}
+    } catch {
+      return {queued: false}
+    }
+  }
   const session = auth?.session
   const page = combineAbortSignals(session?.signal, signal)
   const all = combineAbortSignals(page.signal, AbortSignal.timeout(timeout))

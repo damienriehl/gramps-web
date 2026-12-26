@@ -3,7 +3,6 @@ import {css, html, LitElement, nothing} from 'lit'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {
   loadStory,
-  RecordingsError,
   recordingsConfig,
   recordingsRequest,
   storyAction,
@@ -17,12 +16,11 @@ import {
   isToldBy,
 } from '../recordings/format.js'
 import {isInterview, startersOf} from '../recordings/interview.js'
-import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
-import {isStillIn} from '../recordings/uploader.js'
+import {sharedUploader, SENDING} from '../recordings/uploader.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
-import './GrampsjsStoryActions.js'
+import {answerNotice, listenChoices} from './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
 import {renderListen} from './storyListen.js'
 import {storyProblem} from './storyProblem.js'
@@ -125,6 +123,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       // the names lead to the pages of the people it is about
       links: {type: Boolean},
       _busy: {state: true},
+      _askShare: {state: true},
+      _answerNotice: {state: true},
       // an answer is being left out or put back
       _leaving: {state: true},
       _error: {state: true},
@@ -148,6 +148,46 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     this.addEventListener('story:busy', ({detail}) => {
       this._leaving = detail.busy
     })
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    this._listeners = new AbortController()
+    const {signal} = this._listeners
+    listenChoices(this, signal)
+    this._uploader = sharedUploader(this.appState.auth)
+    this._uploader.addEventListener(
+      'chosen',
+      ({detail}) => {
+        if (detail.id !== this.story?.id || !isInterview(this.story)) return
+        this._do()
+      },
+      {signal}
+    )
+    this._uploader.addEventListener(
+      'refused',
+      ({detail}) => {
+        if (detail.id !== this.story?.id) return
+        this._busy = false
+        this._error = storyProblem(detail, this._.bind(this))
+      },
+      {signal}
+    )
+    this._uploader.addEventListener(
+      'askShare',
+      ({detail}) => {
+        if (detail.id === this.story?.id) this._busy = false
+      },
+      {signal}
+    )
+    this._uploader.addEventListener('state', () => this.requestUpdate(), {
+      signal,
+    })
+  }
+
+  disconnectedCallback() {
+    this._listeners.abort()
+    super.disconnectedCallback()
   }
 
   // A list may leave out the takes.
@@ -209,6 +249,13 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
             : ''}${this._date()}
         </p>
       </div>
+      ${isInterview(story) && story.saved_by_itself
+        ? html`<p class="note">
+            ${this._(
+              'Saved by itself. The recording may have been interrupted.'
+            )}
+          </p>`
+        : nothing}
       ${this._renderSpark()}
       ${story.state === 'deleted' && !story.takes?.length
         ? nothing
@@ -219,6 +266,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       ${story.found?.notice
         ? html`<p class="note" id="found">${story.found.notice}</p>`
         : nothing}
+      ${answerNotice(this)}
       ${this._error
         ? html`<p role="alert" class="error">${this._error}</p>`
         : nothing}
@@ -348,7 +396,9 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       <grampsjs-story-actions
         .appState=${this.appState}
         .can=${can}
-        ?busy=${this._busy || this._leaving}
+        .story=${this.story}
+        ?askShare=${this._askShare}
+        ?busy=${this._busy || this._leaving || this._sendingAnswer}
         ?own=${isToldBy(this.story, this.appState.linkedPerson)}
         @story:action=${this._act}
       ></grampsjs-story-actions>
@@ -428,29 +478,27 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     this._editing = false
   }
 
-  async _act({detail}) {
-    if (this._busy || this._leaving) return
-    const {id} = this.story
-    const {action} = detail
-    await this._do(async () => {
-      if (isInterview(this.story) && ['share', 'send'].includes(action))
-        await this._sendLeftOut(id)
-      await storyAction(this.appState.auth, id, action)
-    })
+  get _sendingAnswer() {
+    return this._answerNotice && this._uploader.state === SENDING
   }
 
-  // An answer that this device left out may still wait here to be told. It has
-  // to be out before anybody else can hear the interview.
-  async _sendLeftOut(id) {
-    const {auth} = this.appState
-    const rows = await sharedOutbox().stories(auth?.claims?.sub)
-    const {patch} = rows.find(({remoteId}) => remoteId === id) ?? {}
-    if (!patch?.left_out) return
-    const told = await recordingsRequest(auth, storyPath(id), {
-      method: 'PATCH',
-      body: {left_out: patch.left_out},
-    })
-    if (isStillIn(told, patch.left_out)) throw new RecordingsError(503)
+  async _act({detail}) {
+    if (this._busy || this._leaving || this._sendingAnswer) return
+    const {id} = this.story
+    const {action} = detail
+    if (isInterview(this.story) && ['share', 'send'].includes(action)) {
+      this._busy = true
+      this._error = ''
+      this._askShare = false
+      try {
+        await this._uploader.choose({id}, detail)
+      } catch (error) {
+        this._busy = false
+        this._error = storyProblem(error, this._.bind(this))
+      }
+      return
+    }
+    await this._do(() => storyAction(this.appState.auth, id, action))
   }
 
   // Asks for the story again: its state decides what may happen next. A story
@@ -460,11 +508,12 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     this._busy = true
     this._error = ''
     try {
-      await step()
+      await step?.()
       const story = await loadStory(this.appState.auth, id).catch(error => {
         if (error.status === 404) return null
         throw error
       })
+      if (story && this.story?.id === id) this.story = story
       fireEvent(this, 'story:changed', {id, story})
       return true
     } catch (error) {

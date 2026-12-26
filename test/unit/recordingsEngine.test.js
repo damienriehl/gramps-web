@@ -719,6 +719,246 @@ describe('another account on the same device', () => {
   })
 })
 
+describe('leaving answers out', () => {
+  const key = 'interview'
+  const leftOut = {0: true}
+  const add = async (n = 0, opened = true) => {
+    await outbox.addTake({
+      story: key,
+      n,
+      question: {index: 0},
+      camera: n,
+      remoteId: opened ? `t-${n}` : null,
+      ended: true,
+      endSent: opened,
+    })
+  }
+  const prepare = async (extra = {}) => {
+    await outbox.addStory({
+      key,
+      account: 'rosa',
+      remoteId: 's1',
+      mode: 'interview',
+      patch: {left_out: leftOut},
+      ...extra,
+    })
+    await add()
+    const service = fakeService()
+    const {request} = service
+    const takes = [{take: 't-0', question_index: 0, left_out: false}]
+    const patches = []
+    service.request = async (auth, path, options = {}) => {
+      const answer = await request(auth, path, options)
+      if (path.endsWith('/takes')) {
+        takes.push({take: answer.take, question_index: 0, left_out: false})
+      }
+      if (options.method === 'PATCH') {
+        patches.push(options.body)
+        for (const take of takes)
+          take.left_out = options.body.left_out?.[0] ?? take.left_out
+      }
+      return {...answer, takes}
+    }
+    const {uploader} = uploaderFor(service)
+    // Keep the retry clock under the test's control.
+    uploader._wait = vi.fn(() => new Promise(() => {}))
+    return {uploader, service, takes, patches}
+  }
+  const part = n =>
+    outbox.addPart({
+      story: key,
+      take: n,
+      seq: 0,
+      data: new Uint8Array([1]),
+      ms: 1,
+    })
+
+  it('confirms each opened take only once, including one opened later', async () => {
+    const {uploader, patches, service} = await prepare()
+    uploader.wake()
+    await uploader._running
+    expect(patches).toEqual([{left_out: leftOut}])
+    expect((await outbox.takes(key))[0].leftOut).toBe(true)
+    uploader.wake()
+    await uploader._running
+    expect(patches).toHaveLength(1)
+    await add(1, false)
+    await part(1)
+    await outbox.updateStory(key, old => ({...old, finished: true}))
+    await uploader._running
+    expect(patches).toEqual([{left_out: leftOut}, {left_out: leftOut}])
+    const {calls} = service
+    expect(calls.lastIndexOf('PATCH /stories/s1')).toBeGreaterThan(
+      calls.indexOf('POST /stories/s1/takes')
+    )
+    expect(calls.at(-1)).toBe('POST /stories/s1/finish')
+  })
+
+  it('retries a conflict after the usual wait without another tap', async () => {
+    const {uploader, service, patches} = await prepare({finished: true})
+    let retry
+    uploader._wait = vi.fn(
+      () =>
+        new Promise(resolve => {
+          retry = resolve
+        })
+    )
+    service.fail = call =>
+      call.startsWith('PATCH')
+        ? new RecordingsError(409, {error: 'conflict'})
+        : null
+    uploader.wake()
+    await vi.waitFor(() => expect(uploader.state).toBe('waiting'))
+    expect(service.calls).not.toContain('POST /stories/s1/finish')
+    await uploader._running
+    expect(uploader.state).toBe('waiting')
+    expect(uploader._wait).toHaveBeenCalledOnce()
+    const [delay] = uploader._wait.mock.calls[0]
+    expect(delay).toBeGreaterThanOrEqual(750)
+    expect(delay).toBeLessThanOrEqual(1250)
+    service.fail = null
+    retry()
+    await vi.waitFor(() =>
+      expect(service.calls).toContain('POST /stories/s1/finish')
+    )
+    expect(patches).toEqual([{left_out: leftOut}])
+  })
+
+  it('honors Put back while the exclusion is on its way', async () => {
+    const {uploader, service, patches, takes} = await prepare({
+      finished: true,
+      action: 'share',
+    })
+    const send = uploader._request
+    let release
+    uploader._request = async (path, options) => {
+      const answer = await send(path, options)
+      if (options?.body?.left_out?.[0])
+        await new Promise(resolve => {
+          release = resolve
+        })
+      return answer
+    }
+    uploader.wake()
+    await vi.waitFor(() => expect(release).toBeDefined())
+    await uploader.choose({key}, {patch: {left_out: {0: false}}})
+    release()
+    await uploader._running
+    expect(patches).toEqual([{left_out: leftOut}, {left_out: {0: false}}])
+    expect(takes[0].left_out).toBe(false)
+    expect(service.calls.at(-1)).toBe('POST /stories/s1/share')
+  })
+
+  it('finishes with an empty skipped take and no exclusion request for it', async () => {
+    const {uploader, patches, service} = await prepare({finished: true})
+    await outbox.updateTake(key, 0, {remoteId: null, endSent: false})
+    await uploader._running
+    expect(patches).toEqual([])
+    expect(service.calls).toContain('POST /stories/s1/finish')
+  })
+
+  it.each(['takes', 'parts'])(
+    'sends exclusions before reporting a refused %s request',
+    async step => {
+      const {uploader, service, patches} = await prepare()
+      await add(1, false)
+      service.fail = call =>
+        call.endsWith(step) ? new RecordingsError(403) : null
+      const reported = vi.fn(() => patches.length)
+      uploader.addEventListener('refused', reported)
+      await part(1)
+      await uploader._running
+      expect(reported).toHaveBeenCalledOnce()
+      expect(reported).toHaveReturnedWith(step === 'takes' ? 1 : 2)
+      expect(uploader.refused.get(key)).toBe(403)
+    }
+  )
+
+  it.each([
+    'conflict',
+    'offline',
+    'old service',
+    'server error',
+    'still in',
+    'missing',
+  ])('holds only finish and Share for %s', async fault => {
+    const {uploader, service, takes} = await prepare({
+      finished: true,
+      action: 'share',
+    })
+    const {request} = service
+    const failed = vi.fn()
+    uploader._request = async (path, options) => {
+      if (options?.method !== 'PATCH')
+        return request(uploader._auth, path, options)
+      failed()
+      if (fault === 'conflict')
+        throw new RecordingsError(409, {error: 'conflict'})
+      if (fault === 'offline') throw new TypeError('offline')
+      if (fault === 'old service') throw new RecordingsError(403)
+      if (fault === 'server error') throw new RecordingsError(503)
+      return {takes: fault === 'missing' ? [] : takes}
+    }
+    await add(1, false)
+    await part(1)
+    await outbox.addStory({
+      account: 'rosa',
+      key: 'other',
+      remoteId: 's2',
+      finished: true,
+    })
+    await outbox.addTake({story: 'other', n: 0, ended: true, endSent: true})
+    await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
+    // A blocked older uploader would wait here instead of sending the next story.
+    await vi.waitFor(() =>
+      expect(service.calls).toContain('POST /stories/s2/finish')
+    )
+    await uploader._running
+    expect(failed).toHaveBeenCalledOnce()
+    expect(uploader._wait).toHaveBeenCalledOnce()
+    expect(uploader.refused.size).toBe(0)
+    expect(service.calls).toContain('POST /stories/s2/finish')
+    expect(service.calls).not.toContain('POST /stories/s1/finish')
+    expect(service.calls).not.toContain('POST /stories/s1/share')
+    expect(service.bucket).toHaveLength(1)
+    uploader._request = (path, options) =>
+      request(uploader._auth, path, options)
+    uploader.wake()
+    await uploader._running
+    expect(service.calls).toContain('POST /stories/s1/finish')
+    expect(service.calls.at(-1)).toBe('POST /stories/s1/share')
+  })
+
+  it.each([false, true])(
+    'splits a December 25 patch, with rejected name %s',
+    async rejected => {
+      const storyteller = {person: 'p1'}
+      const {uploader, service, patches, takes} = await prepare({
+        finished: true,
+        patch: {left_out: {0: true, 1: false}, storyteller},
+      })
+      const send = uploader._request
+      uploader._request = (path, options) => {
+        if (rejected && options?.body?.storyteller)
+          throw new RecordingsError(403)
+        return send(path, options)
+      }
+      uploader.wake()
+      await uploader._running
+      expect(takes[0].left_out).toBe(true)
+      expect(patches).toEqual([
+        {left_out: leftOut},
+        {left_out: {1: false}},
+        ...(rejected ? [] : [{storyteller}]),
+      ])
+      expect(service.calls.indexOf('PATCH /stories/s1')).toBeLessThan(
+        service.calls.indexOf('POST /stories/s1/finish')
+      )
+      expect(uploader.refused.has(key)).toBe(rejected)
+    }
+  )
+})
+
 describe('what the service answers', () => {
   it('ends every take with all its parts before it shares', async () => {
     const service = fakeService()
