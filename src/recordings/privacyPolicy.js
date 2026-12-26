@@ -24,6 +24,7 @@ Only family admins can see living relatives' contact details. We cover details t
 - **We save as you talk,** so a lost connection doesn't lose your story. Parts are saved before you tap Stop.
 - **We keep** the video or sound, who told it, who it's about, and what you were looking at when you tapped Record.
 - **Other people nearby** may be recorded too. Please tell them first.
+- **In an interview,** you can leave out any answer. The family won't hear it, but you, the storyteller, and family admins still can.
 
 Until a story is sent, it stays on your device, even if you sign out. It goes on sending when you sign in there again. Someone else who uses the device could find it.
 
