@@ -924,7 +924,8 @@ describe('the person who is interviewed', () => {
     await settle()
     expect(rights()).toContain('leave out any answer')
     expect(find(page, '#first-time')).toBe(null)
-    expect(words(page)).toContain('Please tell the people near you')
+    expect(rights()).toContain('Please tell them you’re recording.')
+    expect(words(page)).not.toContain('Please tell the people near you')
   })
 
   it('is not the one who asked, also from an address', async () => {

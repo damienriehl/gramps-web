@@ -1139,6 +1139,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
   // Before every interview, because somebody else is recorded
   _renderRights() {
     return html`<p id="rights">
+      ${this._('Please tell them you’re recording.')}
       ${this._(
         'You and family admins can hear this right away. Relatives can hear it once it’s shared. You can leave out any answer. If you name the person you interview, they can hide the interview from the family later, with their own account.'
       )}
@@ -1499,15 +1500,13 @@ export class GrampsjsViewRecord extends GrampsjsView {
           </p>`
         : nothing}
       ${this._renderKind()}
-      ${this._config.first_notice
-        ? html`${this._asks
-              ? nothing
-              : html`<p id="first-time">
-                  ${this._(
-                    "You and family admins hear this right away, and everyone else hears it only after it's shared."
-                  )}
-                  ${this._renderPolicy()}
-                </p>`}
+      ${this._config.first_notice && !this._asks
+        ? html`<p id="first-time">
+              ${this._(
+                "You and family admins hear this right away, and everyone else hears it only after it's shared."
+              )}
+              ${this._renderPolicy()}
+            </p>
             <p>
               ${this._(
                 'Please tell the people near you that you’re recording.'
