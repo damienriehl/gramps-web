@@ -36,6 +36,8 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
       fill: {type: Boolean},
       // named before the recording
       teller: {attribute: false},
+      // the reader asked the questions, so somebody else answered
+      asks: {type: Boolean},
       _teller: {state: true},
       _subjects: {state: true},
       _tellers: {state: true},
@@ -48,6 +50,7 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
     this.suggested = null
     this.fill = false
     this.teller = null
+    this.asks = false
     this._teller = null
     this._subjects = []
     this._tellers = []
@@ -76,7 +79,7 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
     }
     this._tellers = tellers.slice(0, MOST_FACES)
     // The first one is the person who is signed in.
-    if (this.fill && !this._teller && this._tellers.length) {
+    if (this.fill && !this.asks && !this._teller && this._tellers.length) {
       ;[this._teller] = this._tellers
       this._tell()
     }

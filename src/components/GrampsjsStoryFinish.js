@@ -304,6 +304,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
           .story=${this._story}
           .suggested=${this._suggested}
           .teller=${this.teller}
+          ?asks=${this.interview}
           ?fill=${!this._story?.storyteller}
           @story-credits:changed=${this._named}
         ></grampsjs-story-credits>

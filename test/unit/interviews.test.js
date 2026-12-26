@@ -441,6 +441,10 @@ describe('an interview', () => {
     await press(page, '.record')
     const {key} = page._recorder
     expect((await sharedOutbox().story(key)).patch).toBe(null)
+    speak(5)
+    await finishOf(page)
+    // The reader asked, so the reader is not filled in as the one who told.
+    expect(service.stories[0].storyteller).toBeFalsy()
   })
 
   it('keeps harder questions apart until somebody opens them', async () => {
