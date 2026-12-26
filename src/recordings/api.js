@@ -7,6 +7,8 @@ import {sendWithAuthRetry, SessionExpiredError} from '../api.js'
 // The only place that names the service's address
 export const RECORDINGS_API = '/recordings/api'
 const CONFIG_PATIENCE = 2000
+// The record page is about nothing else, so it waits for a slow line.
+export const LONG_PATIENCE = 10000
 
 export class RecordingsError extends Error {
   constructor(status, {error, message} = {}) {
@@ -83,34 +85,67 @@ export async function recordingsRequest(
   }
 }
 
-// One answer per account and page load. `null` means off.
+// One answer per account and page load. `null` means off, or no answer yet.
 const configs = new Map()
+const here = () => globalThis.location?.pathname
 
-export function recordingsConfig(auth) {
+// Askers at the same time share one request. A timeout or a dead line is not
+// an answer, so the next page asks once more, and the record page also `again`.
+// Whoever got no answer on a page gets none there later either, so that nothing
+// appears under a finger.
+export async function recordingsConfig(
+  auth,
+  {patience = CONFIG_PATIENCE, again = false} = {}
+) {
   const account = auth?.claims?.sub
-  if (!account) return Promise.resolve(null)
-  if (!configs.has(account)) configs.set(account, askConfig(auth))
-  return configs.get(account)
+  if (!account) return null
+  let entry = configs.get(account)
+  if (entry?.missedOn === here() && !again) return null
+  if (!entry || entry.isLost) {
+    entry = {isLost: false, missedOn: null}
+    configs.set(account, entry)
+    entry.answer = askConfig(auth, entry)
+  }
+  const answer = await within(patience, entry.answer).catch(() => undefined)
+  if (answer !== undefined) {
+    if (again) entry.missedOn = null
+    return answer
+  }
+  entry.missedOn = here()
+  return null
 }
+
+// Whether the last question got no answer at all, not even "off"
+export const isConfigLost = auth =>
+  configs.get(auth?.claims?.sub)?.isLost ?? false
 
 export const forgetRecordingsConfig = () => configs.clear()
 
-// The page asks this whether or not the service exists, so a refusal must not
-// renew or end the session: it only means "off".
-async function askConfig(auth) {
+async function within(ms, promise) {
   let timer
   try {
-    const answer = await Promise.race([
-      fetchConfig(auth),
+    return await Promise.race([
+      promise,
       new Promise((_resolve, reject) => {
-        timer = setTimeout(reject, CONFIG_PATIENCE, new Error('timeout'))
+        timer = setTimeout(reject, ms, new Error('timeout'))
       }),
     ])
-    return answer?.enabled === true ? {features: {}, ...answer} : null
-  } catch {
-    return null
   } finally {
     clearTimeout(timer)
+  }
+}
+
+// The page asks this whether or not the service exists, so a refusal must not
+// renew or end the session: it only means "off". Answers undefined for a
+// timeout or a dead line.
+async function askConfig(auth, entry) {
+  try {
+    const answer = await within(LONG_PATIENCE, fetchConfig(auth))
+    return answer?.enabled === true ? {features: {}, ...answer} : null
+  } catch (error) {
+    if (error instanceof RecordingsError) return null
+    entry.isLost = true
+    return undefined
   }
 }
 
@@ -120,7 +155,7 @@ async function fetchConfig(auth) {
     : auth.accessToken
   const response = await fetch(`${RECORDINGS_API}/config`, {
     headers: headersFor(token),
-    signal: AbortSignal.timeout(CONFIG_PATIENCE),
+    signal: AbortSignal.timeout(LONG_PATIENCE),
     redirect: 'error',
     cache: 'no-store',
   })

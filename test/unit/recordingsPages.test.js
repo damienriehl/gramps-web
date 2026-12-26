@@ -147,6 +147,118 @@ describe('while recording is off', () => {
   })
 })
 
+describe('on a slow line', () => {
+  const asked = () => sent.filter(({path}) => path === '/config').length
+  const go = path => window.history.replaceState({}, '', path)
+  const after = ms => vi.advanceTimersByTimeAsync(ms)
+  const openPage = async () => {
+    const page = document.createElement('grampsjs-view-record')
+    Object.assign(page, {appState: state(), active: true})
+    document.body.append(page)
+    await after(50)
+    return page
+  }
+  const slow = (ms, answer) => () =>
+    new Promise(resolve => {
+      setTimeout(() => resolve(answer()), ms)
+    })
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => go('/'))
+
+  it('asks again on the next page, and not twice on the same', async () => {
+    const {auth} = state()
+    answers['/config'] = () => Promise.reject(new TypeError('offline'))
+    go('/a')
+    expect(await recordingsConfig(auth)).toBe(null)
+    expect(await recordingsConfig(auth)).toBe(null)
+    expect(asked()).toBe(1)
+    answers['/config'] = () => reply(on)
+    expect(await recordingsConfig(auth)).toBe(null)
+    go('/b')
+    const both = [recordingsConfig(auth), recordingsConfig(auth)]
+    expect(await Promise.all(both)).toEqual([on, on])
+    expect(asked()).toBe(2)
+  })
+
+  it('keeps an answer that came late for the next page', async () => {
+    const {auth} = state()
+    answers['/config'] = slow(5000, () => reply(on))
+    go('/a')
+    const first = recordingsConfig(auth)
+    await after(2001)
+    expect(await first).toBe(null)
+    await after(4000)
+    // Nothing appears on a page that did without it.
+    expect(await recordingsConfig(auth)).toBe(null)
+    go('/b')
+    expect(await recordingsConfig(auth)).toEqual(on)
+    expect(asked()).toBe(1)
+  })
+
+  it.each([
+    ['off', () => reply({enabled: false})],
+    ['a refusal', () => reply({}, 403)],
+    ['no service', () => reply({}, 502)],
+  ])('remembers %s', async (_name, answer) => {
+    const {auth} = state()
+    answers['/config'] = answer
+    for (const path of ['/a', '/b', '/a']) {
+      go(path)
+      // eslint-disable-next-line no-await-in-loop
+      expect(await recordingsConfig(auth)).toBe(null)
+    }
+    expect(asked()).toBe(1)
+    const page = await openPage()
+    expect(words(page)).toContain("Recording isn't available right now.")
+    expect(page.renderRoot.querySelector('#ask-again')).toBe(null)
+    expect(asked()).toBe(1)
+  })
+
+  it('waits longer on the record page', async () => {
+    answers['/config'] = slow(8000, () => reply(on))
+    const page = await openPage()
+    await after(7000)
+    expect(words(page)).toBe('Loading…')
+    await after(1500)
+    expect(page.renderRoot.querySelector('h1').textContent).toBe('Tell a story')
+    expect(words(page)).not.toContain("isn't available")
+    expect(asked()).toBe(1)
+  })
+
+  it('offers another try there, and asks only then', async () => {
+    answers['/config'] = () => new Promise(() => {})
+    const page = await openPage()
+    await after(9000)
+    expect(words(page)).toBe('Loading…')
+    await after(1500)
+    expect(words(page)).toContain("Recording isn't available right now.")
+    await after(60000)
+    expect(asked()).toBe(1)
+    answers['/config'] = slow(3000, () => reply(on))
+    page.renderRoot.querySelector('#ask-again').click()
+    await after(100)
+    expect(words(page)).toBe('Loading…')
+    await after(3500)
+    expect(asked()).toBe(2)
+    expect(words(page)).not.toContain("isn't available")
+    expect(page._config).toEqual(on)
+  })
+
+  it('changes nothing with an answer after the person left', async () => {
+    answers['/config'] = slow(5000, () => reply(on))
+    const page = await openPage()
+    page.active = false
+    await after(6000)
+    expect(page._config).toBe(undefined)
+    expect(page._recorder).toBe(null)
+    page.active = true
+    await after(100)
+    expect(page._config).toEqual(on)
+    expect(asked()).toBe(1)
+  })
+})
+
 describe('the Record button', () => {
   it('opens the recorder as a full page load, from this item', async () => {
     const button = await mount('grampsjs-record-button', {from: 'person:p1'})

@@ -8,7 +8,9 @@ import {
 } from '@mdi/js'
 
 import {
+  isConfigLost,
   loadStories,
+  LONG_PATIENCE,
   recordingsConfig,
   reportOutcome,
 } from '../recordings/api.js'
@@ -708,8 +710,20 @@ export class GrampsjsViewRecord extends GrampsjsView {
       new URLSearchParams(search).get('way') === 'interview'
         ? 'interview'
         : 'story'
-    this._config ??= await recordingsConfig(auth)
-    if (!this._config || this._account !== account) return
+    this._visit = (this._visit ?? 0) + 1
+    const visit = this._visit
+    if (!this._config) {
+      this._config = undefined
+      const config = await recordingsConfig(auth, {
+        patience: LONG_PATIENCE + 1000,
+        again: true,
+      })
+      // An answer that comes after the person left changes nothing.
+      const isHere = this.active && this._visit === visit
+      if (!isHere || this._account !== account) return
+      this._config = config
+    }
+    if (!this._config) return
     if (id) this._finishing = {id}
     if (this._able === undefined) {
       this._able = await canRecord()
@@ -721,6 +735,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._renew()
     this._describe()
     this._refresh()
+  }
+
+  async _askAgain() {
+    await this._arrive()
+    await this.updateComplete
+    this.renderRoot.querySelector('#ask-again')?.focus()
   }
 
   // The service can pause one kind of phone and leave the rest running.
@@ -950,7 +970,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
   renderContent() {
     if (this._config === null) {
       return html`<h1>${this._('Tell a story')}</h1>
-        <p>${this._("Recording isn't available right now.")}</p>`
+        <p>${this._("Recording isn't available right now.")}</p>
+        ${isConfigLost(this.appState.auth)
+          ? html`<button type="button" id="ask-again" @click=${this._askAgain}>
+              ${this._('Try again')}
+            </button>`
+          : nothing}`
     }
     if (!this._config || !this._recorder) {
       return html`<p role="status">${this._('Loading…')}</p>`
