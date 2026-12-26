@@ -18,11 +18,16 @@ import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader, WAITING} from '../recordings/uploader.js'
 import {fireEvent} from '../util.js'
-import {answerNotice, listenChoices} from './GrampsjsStoryActions.js'
+import './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
 import './GrampsjsStoryDiscard.js'
-import {renderListen} from './storyListen.js'
-import {storyProblem} from './GrampsjsStoryCard.js'
+import {
+  answerNotice,
+  listenChoices,
+  renderListen,
+  restoreChoices,
+} from './storyListen.js'
+import {storyProblem} from './storyProblem.js'
 
 const done = {
   share: ['Shared', 'Your family can hear this story now.'],
@@ -223,6 +228,10 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   disconnectedCallback() {
     this._listeners.abort()
     super.disconnectedCallback()
+  }
+
+  willUpdate(changed) {
+    if (changed.has('_story')) restoreChoices(this, this._story)
   }
 
   firstUpdated() {
@@ -462,7 +471,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _choose(action, confirmed) {
-    if (this._busy) return
+    if (this._busy || this._choice) return
     this._choice = action
     this._askShare = false
     this._problem = ''

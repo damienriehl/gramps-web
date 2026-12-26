@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
-import {Auth, storeAuthSession} from '../../src/api.js'
+import {Auth, SessionExpiredError, storeAuthSession} from '../../src/api.js'
 import {recordingsRequest, RecordingsError} from '../../src/recordings/api.js'
 import {
   holdStory,
@@ -792,6 +792,97 @@ describe('leaving answers out', () => {
       calls.indexOf('POST /stories/s1/takes')
     )
     expect(calls.at(-1)).toBe('POST /stories/s1/finish')
+  })
+
+  it.each(['recording', 'already sent'])(
+    'refuses a missing %s story once, without a retry',
+    async place => {
+      const service = fakeService()
+      const {uploader} =
+        place === 'recording'
+          ? await prepare({finished: true})
+          : uploaderFor(service)
+      const refused = vi.fn()
+      uploader.addEventListener('refused', ({detail}) => refused(detail))
+      uploader._wait = vi.fn()
+      uploader._request = vi.fn(async () => {
+        throw new RecordingsError(404)
+      })
+      if (place === 'recording') uploader.wake()
+      else await uploader.choose({id: 's1'}, {patch: {left_out: leftOut}})
+      await uploader._running
+      const [row] = await outbox.stories('rosa')
+      expect(row.remoteId).toBe('s1')
+      expect(row.synced).toBe(place === 'already sent')
+      expect(uploader.refused.get(row.key)).toBe(404)
+      expect(refused).toHaveBeenCalledWith(
+        expect.objectContaining({id: 's1', status: 404})
+      )
+      uploader.wake()
+      await uploader._running
+      expect(uploader._request).toHaveBeenCalledOnce()
+      expect(uploader._wait).not.toHaveBeenCalled()
+      await expect(
+        uploader.choose({id: 's1'}, {action: 'share'})
+      ).rejects.toMatchObject({status: 404})
+    }
+  )
+
+  it.each(['expired', 'signed out', 'other account'])(
+    'stops exclusion retries when %s and goes on for the owner',
+    async why => {
+      const {uploader, service, patches} = await prepare({finished: true})
+      service.fail = call => {
+        if (!call.startsWith('PATCH')) return null
+        if (why === 'expired') return new SessionExpiredError()
+        uploader._auth.claims = why === 'signed out' ? {} : {sub: 'leo'}
+        return new TypeError('interrupted')
+      }
+      uploader.wake()
+      await uploader._running
+      expect(uploader._wait).not.toHaveBeenCalled()
+      expect(uploader.state).toBe('idle')
+      expect(uploader.refused.size).toBe(0)
+      expect((await outbox.story(key)).patch.left_out).toEqual(leftOut)
+      await outbox.updateStory(key, old => old)
+      expect(uploader._running).toBeNull()
+      service.fail = null
+      uploader._auth.claims = {sub: 'rosa'}
+      uploader.wake()
+      await uploader._running
+      expect(patches).toEqual([{left_out: leftOut}])
+      expect(service.calls).toContain('POST /stories/s1/finish')
+    }
+  )
+
+  it('cancels a pending retry on sign-out', async () => {
+    const {uploader, service} = await prepare()
+    service.fail = () => new RecordingsError(409, {error: 'conflict'})
+    uploader.wake()
+    await uploader._running
+    const [, signal] = uploader._wait.mock.calls[0]
+    uploader._auth.claims = {}
+    window.dispatchEvent(new Event('user:loggedout'))
+    expect(signal.aborted).toBe(true)
+    expect(uploader.state).toBe('idle')
+  })
+
+  it('keeps another choice when dismissing a stored question', async () => {
+    const {uploader} = uploaderFor(fakeService())
+    await outbox.addStory({
+      key,
+      account: 'rosa',
+      remoteId: 's1',
+      synced: true,
+      finished: true,
+      askShare: true,
+      patch: {left_out: leftOut},
+    })
+    await uploader.dismissShare('s1')
+    expect(await outbox.story(key)).toMatchObject({
+      askShare: false,
+      patch: {left_out: leftOut},
+    })
   })
 
   it('retries a conflict after the usual wait without another tap', async () => {

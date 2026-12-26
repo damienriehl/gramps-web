@@ -3,7 +3,7 @@
 // the seconds that were never written here.
 //
 // stories: {key, account, remoteId, mode, spark, createdAt, finished, synced,
-//           patch, action, discarded, planned, interview}. An interview keeps
+//           patch, action, askShare, discarded, planned, interview}. An interview keeps
 //           {teller, picks} here, to go on after a reload.
 // takes:   {story, n, remoteId, mime, kind, camera, ended, durationMs, parts,
 //           endSent, cut, question, leftOut}, with {index, text} if there was one
@@ -86,6 +86,10 @@ export class StoreError extends Error {
   }
 }
 
+// A question left by a refused Share is for the reader, not the sender.
+export const questionOnly = row =>
+  row.synced && row.askShare && !row.patch && !row.action && !row.discarded
+
 export class Outbox extends EventTarget {
   constructor(factory = globalThis.indexedDB) {
     super()
@@ -158,7 +162,11 @@ export class Outbox extends EventTarget {
       [...this._overflow.values()].some(part => isMine(part) && !part.sent) ||
       [...this._takes.values()].some(isMine) ||
       [...this._stories.values()].some(
-        row => row && !row.planned && isMine({...row, story: row.key})
+        row =>
+          row &&
+          !row.planned &&
+          !questionOnly(row) &&
+          isMine({...row, story: row.key})
       )
     )
   }

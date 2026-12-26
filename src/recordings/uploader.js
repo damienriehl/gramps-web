@@ -2,7 +2,7 @@
 // until everything is there. It knows nothing of the camera or of the page.
 import {SessionExpiredError} from '../api.js'
 import {putPart, recordingsRequest, RecordingsError, storyPath} from './api.js'
-import {sharedOutbox, StoreError} from './outbox.js'
+import {questionOnly, sharedOutbox, StoreError} from './outbox.js'
 import {takeId} from './playback.js'
 
 const FIRST_WAIT = 1000
@@ -38,10 +38,10 @@ export function actionFor(choice, can = []) {
   return choice === 'share' && can.includes('send') ? 'send' : null
 }
 
-export const isStillIn = (story, leftOut) =>
+const isStillIn = (story, leftOut) =>
   Boolean(leftOut) &&
   (story.takes ?? []).some(
-    take => leftOut[take.question_index] && !take.left_out
+    take => leftOut[take.question_index] && take.left_out !== true
   )
 
 const answers = (patch, value) =>
@@ -75,7 +75,13 @@ export class Uploader extends EventTarget {
       outbox = sharedOutbox(),
       put = putPart,
       request = recordingsRequest,
-      wait = ms => new Promise(resolve => setTimeout(resolve, ms)),
+      wait = (ms, signal) =>
+        new Promise(resolve => {
+          const timer = setTimeout(resolve, ms)
+          signal?.addEventListener('abort', () => clearTimeout(timer), {
+            once: true,
+          })
+        }),
     } = {}
   ) {
     super()
@@ -89,7 +95,7 @@ export class Uploader extends EventTarget {
     this._request = async (path, options) => {
       if (!this._isSignedIn) throw new SessionExpiredError()
       return this._watch(
-        request(auth, path, {
+        request(this._auth, path, {
           ...options,
           account: this.account,
           signal: this._line.signal,
@@ -104,10 +110,12 @@ export class Uploader extends EventTarget {
     this.refused = new Map()
     this._outRetries = new Map()
     this._again = false
+    this._stopped = false
     outbox.addEventListener('change', () => {
       this._again = true
       this._start()
     })
+    globalThis.addEventListener?.('user:loggedout', () => this._stop())
     globalThis.addEventListener?.('online', () => this.wake())
     // A request on a dead line can hang for minutes, and the next one would
     // have to wait for it.
@@ -131,9 +139,27 @@ export class Uploader extends EventTarget {
     return Boolean(this.account) && this._auth.claims?.sub === this.account
   }
 
+  _cancelOut(key) {
+    this._outRetries.get(key)?.controller.abort()
+    this._outRetries.delete(key)
+  }
+
+  _cancelRetries() {
+    for (const key of this._outRetries.keys()) this._cancelOut(key)
+  }
+
+  _stop() {
+    this._stopped = true
+    this._cancelRetries()
+    this._again = false
+    this._skip?.()
+    this._setState(IDLE)
+  }
+
   // Tries at once instead of waiting for the next turn
   wake() {
-    this._outRetries.clear()
+    this._stopped = false
+    this._cancelRetries()
     this._again = true
     this._skip?.()
     this._start()
@@ -156,7 +182,11 @@ export class Uploader extends EventTarget {
   }
 
   _start() {
-    if (this._running) return
+    if (!this._isSignedIn) {
+      this._stop()
+      return
+    }
+    if (this._stopped || this._running) return
     this._running = this._drain().finally(() => {
       this._running = null
       if (this._again) this._start()
@@ -173,9 +203,13 @@ export class Uploader extends EventTarget {
       } catch (error) {
         // The rest waits on the device until its owner signs in again. After a
         // new sign-in to the same account it goes on by itself.
-        if (!this._isSignedIn) {
-          this._again = false
-          break
+        if (
+          error instanceof SessionExpiredError ||
+          !this._isSignedIn ||
+          this._stopped
+        ) {
+          this._stop()
+          return
         }
         if (error instanceof StoreError) this._setState(STUCK)
         else this._setState(WAITING, error.words)
@@ -201,12 +235,11 @@ export class Uploader extends EventTarget {
   async _sendAll() {
     const rows = await this._outbox.stories(this.account)
     for (const key of this._outRetries.keys()) {
-      if (!rows.some(row => row.key === key)) this._outRetries.delete(key)
+      if (!rows.some(row => row.key === key)) this._cancelOut(key)
     }
-    for (const {key} of rows) {
-      if (this.refused.has(key))
-        await this._sendOut(await this._outbox.story(key))
-      else await this._guard(key)
+    for (const row of rows) {
+      if (!questionOnly(row) && this.refused.get(row.key) !== 404)
+        await this._guard(row.key)
     }
   }
 
@@ -214,7 +247,8 @@ export class Uploader extends EventTarget {
   async _guard(key) {
     const before = await this._outbox.story(key)
     try {
-      await this._sendStory(key)
+      if (this.refused.has(key)) await this._sendOut(before)
+      else await this._sendStory(key)
     } catch (error) {
       if (!isFinal(error)) throw error
       // Another tab was faster and has done it all.
@@ -227,9 +261,18 @@ export class Uploader extends EventTarget {
       }
       // A refused opening or part can still leave earlier answers on the
       // service. Give their exclusions priority over reporting the refusal.
-      if (!row.discarded && !(await this._sendOut(row))) return
-      this.refused.set(key, error.status)
-      const {status, code, words} = error
+      let refusal = error
+      if (error.status !== 404 && !row.discarded) {
+        try {
+          if (!(await this._sendOut(row))) return
+        } catch (outError) {
+          if (outError.status !== 404) throw outError
+          refusal = outError
+        }
+      }
+      this._cancelOut(key)
+      const {status, code, words} = refusal
+      this.refused.set(key, status)
       this._tell('refused', {key, id: row.remoteId, status, code, words})
     }
   }
@@ -269,16 +312,19 @@ export class Uploader extends EventTarget {
   // outbox, but must not start another try for the same exclusion.
   _retryOut(key, error) {
     const tries = this._outRetries.get(key)?.tries ?? 0
-    const retry = {tries: tries + 1, waiting: true}
+    const controller = new AbortController()
+    const retry = {tries: tries + 1, waiting: true, controller}
     this._outRetries.set(key, retry)
     this._setState(WAITING, error.words)
     const delay = Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** tries)
-    this._wait(delay * (0.75 + Math.random() / 2)).then(() => {
-      if (this._outRetries.get(key) !== retry) return
-      retry.waiting = false
-      this._again = true
-      this._start()
-    })
+    this._wait(delay * (0.75 + Math.random() / 2), controller.signal).then(
+      () => {
+        if (this._outRetries.get(key) !== retry) return
+        retry.waiting = false
+        this._again = true
+        this._start()
+      }
+    )
   }
 
   async _sendOut(row) {
@@ -286,7 +332,7 @@ export class Uploader extends EventTarget {
     const {key, remoteId, patch} = row
     const leftOut = answers(patch, true)
     if (!Object.keys(leftOut).length) {
-      this._outRetries.delete(key)
+      this._cancelOut(key)
       return true
     }
     const takes = await this._outbox.takes(key)
@@ -294,7 +340,7 @@ export class Uploader extends EventTarget {
       take => take.remoteId && leftOut[take.question?.index] && !take.leftOut
     )
     if ((takes.length || !row.synced) && !pending.length) {
-      this._outRetries.delete(key)
+      this._cancelOut(key)
       return true
     }
     if (this._outRetries.get(key)?.waiting) return false
@@ -331,10 +377,17 @@ export class Uploader extends EventTarget {
       )
         throw new RecordingsError(503)
     } catch (error) {
+      if (
+        error.status === 404 ||
+        error instanceof SessionExpiredError ||
+        !this._isSignedIn ||
+        this._stopped
+      )
+        throw error
       this._retryOut(key, error)
       return false
     }
-    this._outRetries.delete(key)
+    this._cancelOut(key)
     // Only the takes that were open when we asked count. Another tab may
     // have opened another take of the very same question meanwhile.
     for (const {n} of pending) {
@@ -521,10 +574,9 @@ export class Uploader extends EventTarget {
   // Who tells it, whom it is about, and Share, Keep private or Delete
   async _sendChoices(key) {
     const row = await this._outbox.story(key)
-    if (!row) return
+    if (!row || questionOnly(row)) return
     if (!(await this._sendOut(row))) return
     const {patch, action, remoteId, confirmed} = row
-    if (row.askShare && !patch && !action) return
     const current = await this._outbox.story(key)
     if (
       !current ||
@@ -544,7 +596,12 @@ export class Uploader extends EventTarget {
           body: {left_out: back},
         })
       } catch (error) {
-        if (!isFinal(error) || error.code === 'conflict') throw error
+        if (
+          !isFinal(error) ||
+          error.status === 404 ||
+          error.code === 'conflict'
+        )
+          throw error
         stayedOut = true
       }
     }
@@ -661,21 +718,34 @@ export class Uploader extends EventTarget {
     this.wake()
   }
 
+  async choiceFor(id) {
+    const rows = await this._outbox.stories(this.account)
+    return rows.find(row => row.remoteId === id)
+  }
+
+  async dismissShare(id) {
+    const row = await this.choiceFor(id)
+    if (!row?.askShare) return
+    await this._outbox.updateStory(row.key, old => {
+      if (!old?.askShare) return old
+      if (questionOnly(old)) return null
+      return {...old, askShare: false}
+    })
+  }
+
   // Writes the choice down first, so that it also counts without a network.
   // The id alone is enough for a story that has gone out.
   async choose({key, id}, {patch, action, confirmed}) {
     // Two people on one device can each choose for the same story.
-    const rows = !key && id ? await this._outbox.stories(this.account) : []
     const rowKey =
-      key ||
-      rows.find(row => row.remoteId === id)?.key ||
-      `${this.account}:${id}`
+      key || (id && (await this.choiceFor(id))?.key) || `${this.account}:${id}`
+    if (this.refused.get(rowKey) === 404) throw new RecordingsError(404)
     this.refused.delete(rowKey)
     let isNowhere = false
     const change = old => {
       isNowhere = !old && !id
       if (isNowhere) return null
-      return {
+      const next = {
         ...(old ?? {
           key: rowKey,
           account: this.account,
@@ -695,22 +765,16 @@ export class Uploader extends EventTarget {
             }
           : {}),
       }
+      if (patch?.left_out)
+        next.patch.left_out = {...old?.patch?.left_out, ...patch.left_out}
+      return next
     }
     if (patch?.left_out) {
       if (!this._isSignedIn) throw new SessionExpiredError()
-      await this._outbox.updateStory(
-        rowKey,
-        old => {
-          const next = change(old)
-          if (next)
-            next.patch.left_out = {...old?.patch?.left_out, ...patch.left_out}
-          return next
-        },
-        {durable: true}
-      )
+      await this._outbox.updateStory(rowKey, change, {durable: true})
     } else await this._change(rowKey, change)
     if (isNowhere) throw new RecordingsError(404)
-    if (patch?.left_out) this._outRetries.delete(rowKey)
+    if (patch?.left_out) this._cancelOut(rowKey)
     this._skip?.()
   }
 }
@@ -720,5 +784,10 @@ const uploaders = new Map()
 export function sharedUploader(auth) {
   const account = auth?.claims?.sub
   if (!uploaders.has(account)) uploaders.set(account, new Uploader(auth))
-  return uploaders.get(account)
+  const uploader = uploaders.get(account)
+  if (uploader._auth !== auth) {
+    uploader._auth = auth
+    if (uploader._stopped) uploader.wake()
+  }
+  return uploader
 }

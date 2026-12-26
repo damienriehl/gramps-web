@@ -20,9 +20,15 @@ import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader, SENDING} from '../recordings/uploader.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
-import {answerNotice, listenChoices} from './GrampsjsStoryActions.js'
+import './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
-import {renderListen} from './storyListen.js'
+import {
+  answerNotice,
+  listenChoices,
+  renderListen,
+  restoreChoices,
+  waiting,
+} from './storyListen.js'
 import {storyProblem} from './storyProblem.js'
 
 export {storyProblem}
@@ -154,8 +160,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     super.connectedCallback()
     this._listeners = new AbortController()
     const {signal} = this._listeners
-    listenChoices(this, signal)
     this._uploader = sharedUploader(this.appState.auth)
+    listenChoices(this, signal)
     this._uploader.addEventListener(
       'chosen',
       ({detail}) => {
@@ -169,7 +175,9 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       ({detail}) => {
         if (detail.id !== this.story?.id) return
         this._busy = false
-        this._error = storyProblem(detail, this._.bind(this))
+        if (detail.status === 404)
+          fireEvent(this, 'story:changed', {id: detail.id, story: null})
+        else this._error = storyProblem(detail, this._.bind(this))
       },
       {signal}
     )
@@ -202,7 +210,16 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         this._features = config?.features
       })
     }
-    if (!changed.has('story') || !story || story.takes) return
+    if (!changed.has('story') || !story) return
+    if (story.id !== changed.get('story')?.id) {
+      this._askShare = false
+      this._answerNotice = ''
+      this._busy = false
+    }
+    if (story.takes) {
+      restoreChoices(this, story)
+      return
+    }
     loadStory(this.appState.auth, story.id).then(
       whole => {
         if (this.story === story) this.story = {takes: [], ...story, ...whole}
@@ -479,7 +496,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   }
 
   get _sendingAnswer() {
-    return this._answerNotice && this._uploader.state === SENDING
+    return this._answerNotice === waiting && this._uploader.state === SENDING
   }
 
   async _act({detail}) {
@@ -492,6 +509,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       this._askShare = false
       try {
         await this._uploader.choose({id}, detail)
+        if (this._busy && this.story?.id === id) this._answerNotice = waiting
       } catch (error) {
         this._busy = false
         this._error = storyProblem(error, this._.bind(this))

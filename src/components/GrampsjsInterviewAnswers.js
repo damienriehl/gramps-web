@@ -3,25 +3,18 @@ import {keyed} from 'lit/directives/keyed.js'
 import {mdiPlay} from '@mdi/js'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {
-  RecordingsError,
-  recordingsRequest,
-  storyPath,
-} from '../recordings/api.js'
 import {clock, person} from '../recordings/format.js'
 import {takeId} from '../recordings/playback.js'
 import {answersOf, questionWords} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
-import {isStillIn} from '../recordings/uploader.js'
+import {sharedUploader} from '../recordings/uploader.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsStoryPlayer.js'
-import {storyProblem} from './storyProblem.js'
 
 // An interview: the question of the moment above the player, and all answers
-// as a list. Whoever may change the story can leave an answer out. Fires
-// `story:changed` with {id, story} then, and `story:busy` with {busy} while the
-// service has not answered.
+// as a list. The page keeps the service's story until the uploader confirms
+// the edit. Only the result of storing the choice travels with this event.
 class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
@@ -124,7 +117,6 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
       _alone: {state: true},
       _at: {state: true},
       _busy: {state: true},
-      _error: {state: true},
     }
   }
 
@@ -139,7 +131,6 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
     this._alone = null
     this._at = 0
     this._busy = false
-    this._error = ''
   }
 
   // What others hear, or the one answer that was asked for
@@ -181,9 +172,6 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
         ? html`<p class="note" id="all-out">
             ${this._('Every answer is left out. Put one back to share it.')}
           </p>`
-        : nothing}
-      ${this._error
-        ? html`<p role="alert" class="error">${this._error}</p>`
         : nothing}
       ${this._renderList(answers, now)}
     `
@@ -265,22 +253,21 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
     if (this._busy || this.busy) return
     const {id} = this.story
     this._busy = true
-    this._error = ''
     fireEvent(this, 'story:busy', {busy: true})
+    let stored = false
     try {
-      const story = await recordingsRequest(this.appState.auth, storyPath(id), {
-        method: 'PATCH',
-        body: {left_out: {[index]: isOut}},
-      })
-      if (isOut && isStillIn(story, {[index]: true}))
-        throw new RecordingsError(503)
+      await sharedUploader(this.appState.auth).choose(
+        {id},
+        {patch: {left_out: {[index]: isOut}}}
+      )
+      stored = true
       this._alone = null
       this._at = 0
-      fireEvent(this, 'story:changed', {id, story})
-    } catch (error) {
-      this._error = storyProblem(error, this._.bind(this))
+    } catch {
+      // The page reports the failed write and keeps the confirmed answers.
     } finally {
       this._busy = false
+      fireEvent(this, 'story:answer-stored', {id, stored})
       fireEvent(this, 'story:busy', {busy: false})
     }
   }

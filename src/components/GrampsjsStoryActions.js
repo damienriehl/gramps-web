@@ -1,9 +1,7 @@
 import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {isInterview} from '../recordings/interview.js'
-import {sharedOutbox} from '../recordings/outbox.js'
-import {sharedUploader} from '../recordings/uploader.js'
+import {answersOf, isInterview} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {fireEvent} from '../util.js'
 
@@ -12,6 +10,8 @@ export const storyActions = {
   share: {
     label: 'Share',
     sure: 'An answer that was skipped may still be in this interview. Please ask the person who recorded it before you share it.',
+    sureRecorder:
+      'A skipped answer may still be waiting on the device you recorded with. Open the site there first.',
     yes: 'Share anyway',
   },
   send: {label: 'Send to the family'},
@@ -48,68 +48,15 @@ export const storyActions = {
 }
 
 const MAIN = ['share', 'send']
-const waiting = 'Your choice is saved on this device and is waiting to be sent.'
-const stayedOut = 'The answer stayed out.'
 
-// Both pages use the same answer buttons. Their queued reply is a receipt,
-// so keep the last story from the service until the edit is confirmed.
-export function listenChoices(page, signal) {
-  const {auth} = page.appState
-  const uploader = sharedUploader(auth)
-  const mine = id => id && id === (page.storyId || page.story?.id)
-  const listen = (name, heard) =>
-    uploader.addEventListener(
-      name,
-      ({detail}) => {
-        if (mine(detail.id)) heard(detail)
-      },
-      {signal}
-    )
-  page.addEventListener(
-    'story:changed',
-    event => {
-      const {story} = event.detail
-      if (story?.queued === undefined) return
-      event.stopImmediatePropagation()
-      page._answerNotice = story.queued
-        ? waiting
-        : 'Your choice could not be saved. The answer was not changed.'
-    },
-    {signal}
+export function needsShareQuestion(story) {
+  return (
+    isInterview(story) &&
+    story.can?.includes('share') &&
+    (story.saved_by_itself ||
+      (story.recorder?.you === false && story.recorder_chose === false)) &&
+    (!story.takes || answersOf(story).some(answer => !answer.isOut))
   )
-  listen('chosen', () => {
-    if (page._answerNotice === waiting) page._answerNotice = ''
-  })
-  listen('stayedOut', () => {
-    page._answerNotice = stayedOut
-  })
-  listen('askShare', () => {
-    page._askShare = true
-  })
-  page.addEventListener(
-    'story:cancel-share',
-    () => {
-      page._askShare = false
-    },
-    {signal}
-  )
-  // After a reload, a Share that already got the question is idle.
-  sharedOutbox()
-    .stories(auth?.claims?.sub)
-    .then(
-      rows => {
-        const row = rows.find(one => mine(one.remoteId))
-        if (row?.askShare) page._askShare = true
-        if (row?.patch?.left_out && row.synced) page._answerNotice = waiting
-      },
-      () => {}
-    )
-}
-
-export function answerNotice(page) {
-  return page._answerNotice
-    ? html`<p role="status" class="note">${page._(page._answerNotice)}</p>`
-    : nothing
 }
 
 // The buttons for what `can` allows, and nothing else. Fires `story:action`
@@ -176,8 +123,16 @@ class GrampsjsStoryActions extends GrampsjsAppStateMixin(LitElement) {
   willUpdate(changed) {
     if (changed.has('story') && this.story?.id !== changed.get('story')?.id)
       this._asking = null
-    if (changed.has('askShare') && this.askShare) this._asking = 'share'
-    if (!this.can.includes(this._asking)) {
+    if (changed.has('askShare')) {
+      if (this.askShare) this._asking = 'share'
+      else if (this._asking === 'share') this._asking = null
+    }
+    if (
+      !this.can.includes(this._asking) ||
+      (changed.has('story') &&
+        this._asking === 'share' &&
+        !needsShareQuestion(this.story))
+    ) {
       this._asking = null
     }
   }
@@ -236,11 +191,13 @@ class GrampsjsStoryActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderSure(name) {
-    const {label, sure, sureOwn, yes, risky} = storyActions[name]
+    const {label, sure, sureOwn, sureRecorder, yes, risky} = storyActions[name]
+    const question =
+      (this.story?.recorder?.you && sureRecorder) ||
+      (this.own && sureOwn) ||
+      sure
     return html`<div class="sure" role="group" aria-label=${this._(label)}>
-      <p tabindex="-1" id="sure" role="alert">
-        ${this._((this.own && sureOwn) || sure)}
-      </p>
+      <p tabindex="-1" id="sure" role="alert">${this._(question)}</p>
       <div class="row">
         <button
           type="button"
@@ -259,14 +216,9 @@ class GrampsjsStoryActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _tap(name) {
-    const {story} = this
-    const warn =
-      isInterview(story) &&
-      story.recorder?.you === false &&
-      (story.saved_by_itself || story.recorder_chose === false)
     if (
       !storyActions[name].sure ||
-      (name === 'share' && !warn && !this.askShare)
+      (name === 'share' && !needsShareQuestion(this.story) && !this.askShare)
     ) {
       this._act(name)
       return
