@@ -535,6 +535,15 @@ describe('an interview', () => {
     expect(style.scrollPaddingBlockEnd).toBe('')
   })
 
+  it('stops its clock when the person signs out', async () => {
+    const page = await setUp()
+    await press(page, '.record')
+    expect(page._timer).toBeTruthy()
+    page.appState = {auth: {claims: {}}}
+    await settle()
+    expect(page._timer).toBe(null)
+  })
+
   it('begins without a question when nothing is picked', async () => {
     const page = await setUp()
     await press(page, '.record')

@@ -665,6 +665,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
   // Somebody else signed in. What the last person recorded waits for them.
   _forget() {
     this._leave()
+    clearInterval(this._timer)
+    this._timer = null
     this._account = null
     this._planned = null
     this._recorder = null
