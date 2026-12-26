@@ -97,6 +97,7 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
         }
 
         .leave {
+          gap: 0;
           min-height: 48px;
           padding-inline: 18px;
           font-size: 1rem;
@@ -108,6 +109,8 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       story: {attribute: false},
+      // {index: true} for the questions that were skipped
+      skipped: {attribute: false},
       eager: {type: Boolean},
       // the list stands open
       open: {type: Boolean},
@@ -121,6 +124,7 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this.story = null
+    this.skipped = {}
     this.eager = false
     this.open = false
     // An answer that is left out plays by itself.
@@ -225,7 +229,11 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
           <span class="hidden-words">${this._('Play')}: </span>
           <span class="words">${words}</span>
           <small class="quiet"
-            >${clock(ms)}${isOut ? ` · ${this._('Left out')}` : ''}</small
+            >${clock(ms)}${isOut
+              ? ` · ${this._(
+                  this.skipped[index] ? 'Skipped, so it’s left out' : 'Left out'
+                )}`
+              : ''}</small
           >
         </span>
       </button>

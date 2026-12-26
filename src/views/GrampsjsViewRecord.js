@@ -25,7 +25,10 @@ import {
   cleanQuestion,
   isInterview,
   nameFor,
+  isPaused,
   nextQuestion,
+  PAUSED,
+  SKIP_MS,
 } from '../recordings/interview.js'
 import {
   planStory,
@@ -674,8 +677,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
       if (uploader !== this._uploader) return
       const {key, state} = this._recorder ?? {}
       // Also for an earlier story, which nobody else would mention
-      if (detail.code !== 'too_long')
-        this._refusal = storyProblem(detail, this._.bind(this))
+      if (detail.code !== 'too_long') this._sayRefusal(detail)
       else if (detail.key === key && state === RECORDING)
         this._stop({full: true})
     })
@@ -683,6 +685,14 @@ export class GrampsjsViewRecord extends GrampsjsView {
       if (detail.key === this._recorder?.key) this._count()
       if (this._open.some(({key}) => key === detail.key)) this._countOpen()
     })
+  }
+
+  async _sayRefusal(detail) {
+    this._refusal = storyProblem(detail, this._.bind(this))
+    const row = await sharedOutbox()
+      .story(detail.key)
+      .catch(() => null)
+    if (isPaused(detail, isInterview(row))) this._refusal = this._(PAUSED)
   }
 
   async _count() {
@@ -787,7 +797,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (state === this._lastState) return
     const before = this._lastState
     this._lastState = state
-    if (state === RECORDING) this.renderRoot.querySelector('.stop')?.focus()
+    if (state === RECORDING) {
+      const question = this.renderRoot.querySelector('.question')
+      const preventScroll = Boolean(question)
+      this.renderRoot.querySelector('.stop')?.focus({preventScroll})
+      question?.scrollIntoView?.({block: 'start'})
+    }
     if (state === INTERRUPTED && before === RECORDING) {
       this.renderRoot.querySelector('#go-on')?.focus()
     }
@@ -841,6 +856,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (this._finishing) {
       return html`<grampsjs-story-finish
         .teller=${this._finishing.teller ?? null}
+        .skipped=${this._finishing.skipped ?? {}}
         ?interview=${this._finishing.interview ?? false}
         .appState=${this.appState}
         storyKey=${this._finishing.key ?? ''}
@@ -1038,7 +1054,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
       <grampsjs-interview-questions
         .appState=${this.appState}
         .about=${this._about}
-        name=${this._aboutName}
+        .name=${this._aboutName}
         .picks=${this._picks}
         @questions:chosen=${({detail}) => {
           this._picks = detail.picks
@@ -1148,8 +1164,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._goOn(cleanQuestion(value))
   }
 
-  // What was said to a question that is skipped stays out of the interview,
-  // until somebody puts it back after Stop.
+  // The little that was said to a question before it was skipped stays out of
+  // the interview, until somebody puts it back after Stop.
   async _goOn(text, {skip = false} = {}) {
     const recorder = this._recorder
     const before = recorder.question
@@ -1157,9 +1173,15 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (!(await this._ask({index, text}))) return
     if (text) this._asked = [...this._asked, text]
     if (!skip || !before) return
+    const outbox = sharedOutbox()
+    const takes = await outbox.takes(recorder.key).catch(() => null)
+    const said = (takes ?? [])
+      .filter(take => take.question?.index === before.index)
+      .reduce((sum, {durationMs}) => sum + durationMs, 0)
+    if (!takes || said >= SKIP_MS) return
     this._skipped = {...this._skipped, [before.index]: true}
     const {_skipped: skipped} = this
-    await sharedOutbox()
+    await outbox
       .updateStory(
         recorder.key,
         old => old && {...old, patch: {...old.patch, left_out: skipped}}
@@ -1742,6 +1764,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
       ...{key, spark, longest, full: noRoom},
       interview: isInterview(recorder),
       teller: isInterview(recorder) ? this._teller : null,
+      skipped: this._skipped,
     }
   }
 
@@ -1755,6 +1778,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
       ...{key: row.key, spark: row.spark},
       interview: isInterview(row),
       teller: row.interview?.teller,
+      // Before Stop, only Skip leaves something out.
+      skipped: row.patch?.left_out,
     }
   }
 

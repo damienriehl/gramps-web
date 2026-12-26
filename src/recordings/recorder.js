@@ -253,6 +253,10 @@ export class StoryRecorder extends EventTarget {
       this._takes = takes.length
       this.mode = story.mode ?? 'story'
       this.question = takes[takes.length - 1]?.question ?? null
+      // What is said now must not join an answer that was left out.
+      const {index} = this.question ?? {}
+      if (story.patch?.left_out?.[index])
+        this.question = {index: index + 1, text: null}
     } else {
       await this._outbox.addStory({
         key,

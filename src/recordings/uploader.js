@@ -37,6 +37,12 @@ export function actionFor(choice, can = []) {
   return choice === 'share' && can.includes('send') ? 'send' : null
 }
 
+const isStillIn = (story, leftOut) =>
+  Boolean(leftOut) &&
+  (story.takes ?? []).some(
+    take => leftOut[take.question_index] && !take.left_out
+  )
+
 // Asks for the story of a row from `planStory` before the camera is asked for.
 // Answers its id, or null when nobody answers: recording needs no network.
 // Throws the service's words if it wants no more stories today.
@@ -417,7 +423,12 @@ export class Uploader extends EventTarget {
     if (!row) return
     const {patch, action, remoteId} = row
     if (patch) {
-      await this._request(storyPath(remoteId), {method: 'PATCH', body: patch})
+      const told = await this._request(storyPath(remoteId), {
+        method: 'PATCH',
+        body: patch,
+      })
+      // Nothing is shared before each answer that was left out is out.
+      if (isStillIn(told, patch.left_out)) throw new RecordingsError(503)
     }
     let name = null
     if (action) {

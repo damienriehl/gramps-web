@@ -16,6 +16,7 @@ import {
   isToldBy,
 } from '../recordings/format.js'
 import {isInterview, startersOf} from '../recordings/interview.js'
+import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
@@ -420,7 +421,25 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
 
   async _act({detail}) {
     const {id} = this.story
-    await this._do(() => storyAction(this.appState.auth, id, detail.action))
+    const {action} = detail
+    await this._do(async () => {
+      if (isInterview(this.story) && ['share', 'send'].includes(action))
+        await this._sendLeftOut(id)
+      await storyAction(this.appState.auth, id, action)
+    })
+  }
+
+  // An answer that this device left out may still wait here to be told. It has
+  // to be out before anybody else can hear the interview.
+  async _sendLeftOut(id) {
+    const {auth} = this.appState
+    const rows = await sharedOutbox().stories(auth?.claims?.sub)
+    const {patch} = rows.find(({remoteId}) => remoteId === id) ?? {}
+    if (patch?.left_out)
+      await recordingsRequest(auth, storyPath(id), {
+        method: 'PATCH',
+        body: {left_out: patch.left_out},
+      })
   }
 
   // Asks for the story again: its state decides what may happen next. A story

@@ -8,7 +8,12 @@ import {
   isToldBy,
   savedWords,
 } from '../recordings/format.js'
-import {answersOf, isInterview} from '../recordings/interview.js'
+import {
+  answersOf,
+  isInterview,
+  isPaused,
+  PAUSED,
+} from '../recordings/interview.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader, WAITING} from '../recordings/uploader.js'
@@ -117,6 +122,8 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       // the recording is an interview with `teller`, if they are named already
       interview: {type: Boolean},
       teller: {attribute: false},
+      // {index: true} for the questions that were skipped
+      skipped: {attribute: false},
       _story: {state: true},
       _sums: {state: true},
       _suggested: {state: true},
@@ -140,6 +147,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     this.longest = 0
     this.interview = false
     this.teller = null
+    this.skipped = {}
     this._story = null
     this._sums = null
     this._suggested = null
@@ -178,7 +186,9 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       // It ends there and goes on to be saved.
       if (detail.code === 'too_long') return
       this._choice = ''
-      this._problem = storyProblem(detail, this._.bind(this))
+      this._problem = isPaused(detail, this.interview)
+        ? this._(PAUSED)
+        : storyProblem(detail, this._.bind(this))
     })
     listen(this._uploader, 'state', ({state, words}) => {
       this._waiting = state === WAITING
@@ -226,7 +236,12 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       this.storyId = row.remoteId
       this._load()
     } else if (this._uploader.refused.has(this.storyKey)) {
-      this._problem = storyProblem({status: 400}, this._.bind(this))
+      this._problem = isPaused(
+        {status: this._uploader.refused.get(this.storyKey)},
+        this.interview
+      )
+        ? this._(PAUSED)
+        : storyProblem({status: 400}, this._.bind(this))
     }
   }
 
@@ -328,7 +343,10 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
 
   _renderListen() {
     if (this._story) {
-      return renderListen(this, this._story, this._features, {eager: true})
+      return renderListen(this, this._story, this._features, {
+        eager: true,
+        skipped: this.skipped,
+      })
     }
     const {recordedMs = 0, savedMs = 0} = this._sums ?? {}
     const _ = this._.bind(this)

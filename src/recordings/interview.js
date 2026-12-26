@@ -69,3 +69,12 @@ export function answersOf(story) {
 export const questionWords = ({index, text}, translate) =>
   text ||
   translate(index ? 'A question that isn’t written down' : 'How it began')
+
+// The interviews were switched off while this one was on its way. It waits on
+// the device and goes out with the next try after they are back.
+export const isPaused = ({status}, isAsked) => status === 403 && isAsked
+export const PAUSED =
+  'Interviews are paused right now. Nothing is lost. What’s missing is sent when they’re back.'
+
+// Somebody who skips a question has hardly answered it. A longer answer stays.
+export const SKIP_MS = 15000
