@@ -279,6 +279,44 @@ export class GrampsjsViewRecord extends GrampsjsView {
           font-weight: var(--grampsjs-font-weight-heading);
         }
 
+        /* Stays at the lower edge of the window, whatever is above it */
+        .bar {
+          position: sticky;
+          inset-block-end: 0;
+          z-index: 2;
+          margin: 24px -20px -25px;
+          padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px));
+          border-block-start: 1px solid var(--recording-line);
+          background: var(--md-sys-color-surface);
+        }
+
+        .bar > div {
+          display: flex;
+          gap: 10px;
+          max-width: 40rem;
+        }
+
+        .bar button {
+          flex: 1 1 auto;
+          width: auto;
+          min-height: 64px;
+          padding: 8px 10px;
+          border-radius: 32px;
+          font-size: min(1.25rem, 10vw);
+          line-height: 1.15;
+        }
+
+        /* No break inside a word that has room for itself */
+        .record,
+        .ways button,
+        .bar button {
+          overflow-wrap: break-word;
+        }
+
+        .bar .stop {
+          flex-shrink: 0;
+        }
+
         .stop:hover {
           background: #a91f1f;
         }
@@ -390,18 +428,6 @@ export class GrampsjsViewRecord extends GrampsjsView {
           min-height: 2.9em;
         }
 
-        .steps {
-          display: grid;
-          grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-          gap: 10px;
-          max-width: 40rem;
-        }
-
-        .steps button {
-          min-height: 64px;
-          padding-inline: 12px;
-        }
-
         .own {
           display: grid;
           gap: 12px;
@@ -466,6 +492,13 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
           .asks .stage video {
             max-height: 28vh;
+          }
+        }
+
+        @media (min-width: 769px) {
+          .bar {
+            margin-inline: -40px;
+            padding-inline: 40px;
           }
         }
 
@@ -571,6 +604,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     clearInterval(this._timer)
     this._closeMeter()
     super.disconnectedCallback()
+    this._keepClear()
   }
 
   willUpdate(changed) {
@@ -836,19 +870,28 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (this.renderRoot.querySelector('.voice') && state === RECORDING) {
       this._openMeter(stream)
     } else this._closeMeter()
+    this._keepClear()
     // The button that had the focus is gone, so the next one gets it.
     if (state === this._lastState) return
     const before = this._lastState
     this._lastState = state
     if (state === RECORDING) {
       const question = this.renderRoot.querySelector('.question')
-      const preventScroll = Boolean(question)
+      const preventScroll = this._hasBar
       this.renderRoot.querySelector('.stop')?.focus({preventScroll})
       question?.scrollIntoView?.({block: 'start'})
     }
     if (state === INTERRUPTED && before === RECORDING) {
       this.renderRoot.querySelector('#go-on')?.focus()
     }
+  }
+
+  // The browser scrolls what has the focus to a place above the bar.
+  _keepClear() {
+    const bar = this.isConnected && this.renderRoot.querySelector('.bar')
+    document.documentElement.style.scrollPaddingBlockEnd = bar
+      ? `${bar.offsetHeight + 12}px`
+      : ''
   }
 
   // ---- How loud the voice is, for a recording without a picture ----
@@ -930,7 +973,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
           </div>`
         : ''}
       <p class="hidden-words" role="status">${this._sayState()}</p>
-      ${started ? '' : this._renderMine()}
+      ${started ? this._renderBar() : this._renderMine()}
     `
   }
 
@@ -1061,7 +1104,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
             </div>`}
       ${isSet && !started ? this._renderPicking() : nothing}
       <p class="hidden-words" role="status">${this._sayState()}</p>
-      ${started ? '' : this._renderMine()}
+      ${started ? this._renderBar() : this._renderMine()}
     `
   }
 
@@ -1158,17 +1201,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
       </p>
       ${isPaused
         ? nothing
-        : html`<div class="steps">
-              <button
-                type="button"
-                class="main"
-                id="next"
-                aria-describedby="next-words"
-                ?disabled=${!next}
-                @click=${() => this._goOn(next)}
-              >
-                ${this._('Next question')}
-              </button>
+        : html`<p class="quiet next-words" id="next-words">
+              ${next
+                ? this._('Next: %s', next)
+                : this._('That was the last question. You can ask your own.')}
+            </p>
+            <div>
               <button
                 type="button"
                 id="skip"
@@ -1177,12 +1215,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
               >
                 ${this._('Skip')}
               </button>
-            </div>
-            <p class="quiet next-words" id="next-words">
-              ${next
-                ? this._('Next: %s', next)
-                : this._('That was the last question. You can ask your own.')}
-            </p>`}
+            </div>`}
     </section>`
   }
 
@@ -1645,16 +1678,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
             ${this._(cameraProblems[cameraProblem])}
           </p>`
         : nothing}
-      <button type="button" class="stop" @click=${() => this._stop()}>
-        <grampsjs-icon
-          path=${mdiStop}
-          color="#fff"
-          width="34"
-          height="34"
-          aria-hidden="true"
-        ></grampsjs-icon>
-        ${this._('Stop')}
-      </button>
+      ${this._hasBar ? nothing : this._renderStop()}
       <div class="row">
         ${hasVideo && canFlip
           ? tool('flip', mdiCameraFlip, 'Flip camera', () => recorder.flip())
@@ -1685,6 +1709,49 @@ export class GrampsjsViewRecord extends GrampsjsView {
             device => recorder.useMicrophone(device)
           )}
     `
+  }
+
+  _renderStop() {
+    return html`<button type="button" class="stop" @click=${() => this._stop()}>
+      <grampsjs-icon
+        path=${mdiStop}
+        color="#fff"
+        width="34"
+        height="34"
+        aria-hidden="true"
+      ></grampsjs-icon>
+      ${this._('Stop')}
+    </button>`
+  }
+
+  // A question above the picture would push Stop out of a small window.
+  get _hasBar() {
+    return (
+      this._recorder?.state === RECORDING &&
+      (this._asks || this._has('starters'))
+    )
+  }
+
+  _renderBar() {
+    if (!this._hasBar) return nothing
+    const next = this._asks && this._next
+    return html`<div class="bar">
+      <div>
+        ${this._asks
+          ? html`<button
+              type="button"
+              class="main"
+              id="next"
+              aria-describedby="next-words"
+              ?disabled=${!next}
+              @click=${() => this._goOn(next)}
+            >
+              ${this._('Next question')}
+            </button>`
+          : nothing}
+        ${this._renderStop()}
+      </div>
+    </div>`
   }
 
   // A laptop with a second camera or microphone shows them all.
@@ -1851,13 +1918,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   // What somebody already said about the names after Stop is not asked again.
   _namedBefore({interview, patch}) {
-    const said = patch && 'subjects' in patch
     return {
       interview: true,
       teller: patch?.storyteller
         ? person(patch.storyteller)
         : interview?.teller,
-      about: said ? patch.subjects.map(person).filter(Boolean) : null,
+      about: patch?.subjects?.map(person).filter(Boolean) ?? null,
     }
   }
 

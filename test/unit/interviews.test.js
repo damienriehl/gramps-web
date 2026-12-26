@@ -375,6 +375,7 @@ describe('story starters', () => {
     expect(find(page, '#starter .words').textContent).toBe(text)
     await press(page, '.record')
     expect(find(page, '#starter .words').textContent).toBe(text)
+    expect(find(page, '.bar').textContent.trim()).toBe('Stop')
     speak(3)
     await press(starters(page), '#ideas')
     const at = shown(page).findIndex(one => one !== text)
@@ -513,6 +514,25 @@ describe('an interview', () => {
     )
     expect(all(answers, '.answer')).toHaveLength(4)
     expect(all(finish, 'grampsjs-story-actions')).toHaveLength(1)
+  })
+
+  it('keeps Stop and the next question in a bar while it records', async () => {
+    const page = await setUp()
+    expect(find(page, '.bar')).toBe(null)
+    await press(page, '.record')
+    expect(all(page, '.stop').length).toBe(1)
+    expect(find(page, '.bar .stop')).toBeTruthy()
+    expect(find(page, '.bar #next')).toBeTruthy()
+    const {style} = document.documentElement
+    expect(style.scrollPaddingBlockEnd).toBe('12px')
+    speak(5)
+    await page._recorder.interrupt('call')
+    await settle()
+    expect(find(page, '.bar')).toBe(null)
+    expect(style.scrollPaddingBlockEnd).toBe('')
+    await press(page, '#go-on')
+    page.remove()
+    expect(style.scrollPaddingBlockEnd).toBe('')
   })
 
   it('begins without a question when nothing is picked', async () => {
