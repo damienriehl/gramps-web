@@ -2,7 +2,7 @@
 // until everything is there. It knows nothing of the camera or of the page.
 import {SessionExpiredError} from '../api.js'
 import {putPart, recordingsRequest, RecordingsError, storyPath} from './api.js'
-import {questionOnly, sharedOutbox, StoreError} from './outbox.js'
+import {questionOnly, sharedOutbox, StoreError, takeKey} from './outbox.js'
 import {takeId} from './playback.js'
 
 const FIRST_WAIT = 1000
@@ -103,6 +103,7 @@ export class Uploader extends EventTarget {
     // Stories that the service refused, with the status it gave
     this.refused = new Map()
     this._outRetries = new Map()
+    this._outConfirmed = new Map()
     this._again = false
     outbox.addEventListener('change', () => {
       this._again = true
@@ -203,6 +204,10 @@ export class Uploader extends EventTarget {
     for (const key of this._outRetries.keys()) {
       if (!rows.some(row => row.key === key)) this._outRetries.delete(key)
     }
+    for (const id of this._outConfirmed.keys()) {
+      const [key] = JSON.parse(id)
+      if (!rows.some(row => row.key === key)) this._outConfirmed.delete(id)
+    }
     for (const row of rows) {
       if (!questionOnly(row) && this.refused.get(row.key) !== 404)
         await this._guard(row.key)
@@ -268,7 +273,7 @@ export class Uploader extends EventTarget {
         this._again = true
         return
       }
-      if (!(await this._sendOut(row))) return
+      if (!(await this._sendOut(row, {fresh: true}))) return
       await this._finish(row)
     }
     await this._sendChoices(key)
@@ -295,7 +300,7 @@ export class Uploader extends EventTarget {
     })
   }
 
-  async _sendOut(row) {
+  async _sendOut(row, {fresh = false} = {}) {
     if (!row?.remoteId || row.discarded) return true
     const {key, remoteId, patch, leftOutRevision} = row
     const leftOut = answers(patch, true)
@@ -304,9 +309,15 @@ export class Uploader extends EventTarget {
       return true
     }
     const takes = await this._outbox.takes(key)
-    const pending = takes.filter(
-      take => take.remoteId && leftOut[take.question?.index] && !take.leftOut
-    )
+    const pending = takes.filter(take => {
+      if (!take.remoteId || !leftOut[take.question?.index] || take.leftOut)
+        return false
+      const id = takeKey(take)
+      const confirmed =
+        this._outConfirmed.has(id) &&
+        this._outConfirmed.get(id) === leftOutRevision
+      return fresh || !confirmed
+    })
     if ((takes.length || !row.synced) && !pending.length) {
       this._outRetries.delete(key)
       return true
@@ -358,8 +369,13 @@ export class Uploader extends EventTarget {
     this._outRetries.delete(key)
     // Only the takes that were open when we asked count. Another tab may
     // have opened another take of the very same question meanwhile.
-    for (const {n} of pending) {
-      await this._outbox.updateTake(key, n, {leftOut: true}, leftOutRevision)
+    for (const take of pending) {
+      await this._outbox
+        .updateTake(key, take.n, {leftOut: true}, leftOutRevision)
+        .catch(error => {
+          if (!(error instanceof StoreError)) throw error
+          this._outConfirmed.set(takeKey(take), leftOutRevision)
+        })
     }
     return (await this._outbox.story(key))?.leftOutRevision === leftOutRevision
   }
@@ -566,7 +582,7 @@ export class Uploader extends EventTarget {
   async _sendChoices(key) {
     const row = await this._outbox.story(key)
     if (!row || questionOnly(row)) return
-    if (!(await this._sendOut(row))) return
+    if (!(await this._sendOut(row, {fresh: true}))) return
     const {patch, action, remoteId, confirmed, leftOutRevision} = row
     const current = await this._outbox.story(key)
     if (

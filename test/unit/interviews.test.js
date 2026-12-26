@@ -673,6 +673,126 @@ describe('an interview', () => {
     expect(story.takes[0].left_out).toBe(true)
   })
 
+  it.each([false, true])(
+    'saves a full-phone Skip with three answers (Share: %s)',
+    async share => {
+      const db = await sharedOutbox().ready()
+      const {transaction} = db
+      const refuseWrite = () => {
+        throw new DOMException('Full', 'QuotaExceededError')
+      }
+      vi.spyOn(db, 'transaction').mockImplementation((names, mode) => {
+        const tx = transaction(names, mode)
+        const {objectStore} = tx
+        if (mode === 'readwrite')
+          tx.objectStore = name => ({
+            ...objectStore(name),
+            put: refuseWrite,
+            delete: refuseWrite,
+          })
+        return tx
+      })
+      const page = await setUp()
+      await pick(page, 0, 1, 2)
+      await press(page, '.record')
+      const [story] = service.stories
+      speak(4)
+      await press(page, '#skip')
+      expect(story.takes[0].left_out).toBe(true)
+
+      const other = new StoryRecorder({account: state().auth.claims.sub})
+      await other.start({video: false})
+      speak(8)
+      await other.stop()
+      await press(page, '#next')
+      speak(8)
+
+      const path = `/stories/${story.id}`
+      const exclusions = () =>
+        service.calls.filter(
+          call => call.method === 'PATCH' && call.body?.left_out
+        )
+      const {answer} = service
+      const confirming = vi.fn()
+      const release = Promise.withResolvers()
+      const beforeShare = vi.fn()
+      service.answer = async (url, method, body) => {
+        if (
+          share &&
+          url === path &&
+          body?.left_out &&
+          exclusions().length === 2
+        ) {
+          story.takes[0].left_out = false
+          confirming()
+          await release.promise
+        }
+        if (url === `${path}/share`) beforeShare(story.takes[0].left_out)
+        return answer(url, method, body)
+      }
+      try {
+        const {finish} = await finishOf(page)
+        expect(story.state).toBe('saved')
+        expect(story.takes.map(take => take.parts)).toEqual([1, 1, 1])
+        expect(service.stories[1].state).toBe('saved')
+        expect(service.stories[1].takes.map(take => take.parts)).toEqual([1])
+        expect(
+          service.calls.filter(call => call.path.endsWith('/done'))
+        ).toHaveLength(4)
+        const finished = service.calls.findIndex(
+          call => call.path === `${path}/finish`
+        )
+        expect(exclusions()).toHaveLength(share ? 2 : 3)
+        expect(service.calls[finished - 1]).toBe(exclusions()[1])
+        if (share) {
+          await vi.waitFor(() => expect(confirming).toHaveBeenCalledOnce())
+          const actions = find(finish, 'grampsjs-story-actions')
+          await press(actions, '#share')
+          expect(beforeShare).not.toHaveBeenCalled()
+          release.resolve()
+          await vi.waitFor(() => expect(story.visibility).toBe('shared'))
+          expect(beforeShare).toHaveBeenCalledExactlyOnceWith(true)
+          expect(exclusions()).toHaveLength(3)
+        }
+        expect(story.takes.map(take => take.left_out)).toEqual([
+          true,
+          false,
+          false,
+        ])
+      } finally {
+        release.resolve()
+      }
+    }
+  )
+
+  it('keeps Skip when reads and writes both fail until after Skip', async () => {
+    const page = await setUp()
+    await pick(page, 0, 1)
+    await press(page, '.record')
+    const db = await sharedOutbox().ready()
+    const {transaction} = db
+    let readsFail = true
+    vi.spyOn(db, 'transaction').mockImplementation((names, mode) => {
+      if (readsFail || mode === 'readwrite')
+        throw new DOMException('Full', 'QuotaExceededError')
+      return transaction(names, mode)
+    })
+    speak(4)
+    await press(page, '#skip')
+    readsFail = false
+    page._uploader.wake()
+    speak(8)
+    await finishOf(page)
+    const [story] = service.stories
+    expect(story.state).toBe('saved')
+    expect(story.takes.map(take => take.left_out)).toEqual([true, false])
+    const excluded = service.calls.findIndex(call => call.body?.left_out?.[0])
+    expect(excluded).toBeGreaterThan(-1)
+    expect(excluded).toBeLessThan(
+      service.calls.findIndex(call => call.path.endsWith('/finish'))
+    )
+  })
+
   it('stores an offline Skip before an immediate Stop and sends it first online', async () => {
     const page = await setUp()
     await pick(page, 0, 1, 2)

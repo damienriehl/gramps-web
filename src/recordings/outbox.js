@@ -54,7 +54,7 @@ const walk = (store, range, visit) =>
     }
   })
 
-const takeKey = ({story, n}) => JSON.stringify([story, n])
+export const takeKey = ({story, n}) => JSON.stringify([story, n])
 const partId = ({story, take, seq}) => JSON.stringify([story, take, seq])
 
 // `cut` is a take that the browser did not bring to its end. Otherwise all its
@@ -335,8 +335,8 @@ export class Outbox extends EventTarget {
             i => after[i] === false && before?.[i] !== false
           )
           const leaveOut = next && Object.keys(reconfirm).length > 0
-          if (leaveOut) next.leftOutRevision = (old?.leftOutRevision ?? 0) + 1
           if (putBack || leaveOut) {
+            next.leftOutRevision = (old?.leftOutRevision ?? 0) + 1
             const rows = await result(takes.getAll(within(rowKey)))
             for (const take of rows) {
               const index = take.question?.index
@@ -374,10 +374,13 @@ export class Outbox extends EventTarget {
     return row
   }
 
-  async takes(key) {
+  async takes(key, {fallback = false} = {}) {
     const rows = await this._run(['takes'], 'readonly', takes =>
       result(takes.getAll(within(key)))
-    )
+    ).catch(error => {
+      if (!fallback) throw error
+      return [...this._knownTakes.values()].filter(({story}) => story === key)
+    })
     for (const row of rows) this._knownTakes.set(takeKey(row), row)
     const here = [...this._takes.values()].filter(({story}) => story === key)
     return [

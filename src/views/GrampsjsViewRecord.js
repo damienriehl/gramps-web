@@ -1307,11 +1307,10 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   async _skipAnswer(recorder, before) {
     const outbox = sharedOutbox()
-    const takes = await outbox.takes(recorder.key).catch(() => null)
-    const said = (takes ?? [])
+    const said = (await outbox.takes(recorder.key, {fallback: true}))
       .filter(take => take.question?.index === before.index)
       .reduce((sum, {durationMs}) => sum + durationMs, 0)
-    if (!takes || said >= SKIP_MS) return
+    if (said >= SKIP_MS) return
     this._skipped = {...this._skipped, [before.index]: true}
     await outbox
       .updateStory(

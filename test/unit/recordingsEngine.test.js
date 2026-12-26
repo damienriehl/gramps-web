@@ -908,6 +908,27 @@ describe('leaving answers out', () => {
     expect(calls.at(-1)).toBe('POST /stories/s1/finish')
   })
 
+  it('asks again after storing Put back and Leave out over a memory confirmation', async () => {
+    const {uploader, patches, takes} = await prepare({leftOutRevision: 1})
+    factory.db.locked = true
+    try {
+      expect(await uploader._sendOut(await outbox.story(key))).toBe(true)
+      expect((await outbox.takes(key))[0].leftOut).toBeUndefined()
+      expect(await uploader._sendOut(await outbox.story(key))).toBe(true)
+      expect(patches).toEqual([{left_out: leftOut}])
+    } finally {
+      factory.db.locked = false
+    }
+
+    await uploader.choose({key}, {patch: {left_out: {0: false}}})
+    expect((await outbox.story(key)).leftOutRevision).toBeGreaterThan(1)
+    await uploader.choose({key}, {patch: {left_out: leftOut}})
+    await uploader._running
+    expect(patches).toEqual([{left_out: leftOut}, {left_out: leftOut}])
+    expect(takes[0].left_out).toBe(true)
+    expect((await outbox.takes(key))[0].leftOut).toBe(true)
+  })
+
   it('renews the confirmation only for the question tapped again', async () => {
     const both = {left_out: {0: true, 1: true}}
     const {uploader, patches, takes} = await prepare({patch: both})
