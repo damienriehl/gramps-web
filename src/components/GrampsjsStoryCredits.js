@@ -38,6 +38,8 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
       teller: {attribute: false},
       // the reader asked the questions, so somebody else answered
       asks: {type: Boolean},
+      // whom it is about, as the person said before a reload
+      about: {attribute: false},
       _teller: {state: true},
       _subjects: {state: true},
       _tellers: {state: true},
@@ -51,11 +53,14 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
     this.fill = false
     this.teller = null
     this.asks = false
+    this.about = null
     this._teller = null
     this._subjects = []
     this._tellers = []
     // once somebody tapped, nothing fills in by itself any more
     this._touched = false
+    // people whom somebody took off
+    this._declined = []
   }
 
   connectedCallback() {
@@ -86,8 +91,18 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
-    if (this.teller && !this._teller && !this._touched)
+    if (this.about && !this._touched) {
       this._teller = this.teller
+      this._subjects = this.about
+      this._touched = true
+    }
+    if (this.teller && !this._teller && !this._touched) {
+      this._teller = this.teller
+      if (this.asks && !this.story?.subjects?.length) {
+        this._tellerIsSubject()
+        this._tell()
+      }
+    }
     if (changed.has('story') && this.story && !this._touched) {
       this._teller = person(this.story.storyteller) ?? this._teller
       const subjects = (this.story.subjects ?? []).map(person).filter(Boolean)
@@ -95,11 +110,34 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
     }
     if (changed.has('suggested') && this.suggested && this.fill) {
       const {people, only} = this.suggested
-      if (only && !this._subjects.length && !this._touched) {
-        this._subjects = people
+      const isFree = this._subjects.every(one => samePerson(one, this._preset))
+      if (only && isFree && !this._touched) {
+        const more = this._subjects.filter(
+          one => !people.some(other => samePerson(one, other))
+        )
+        this._subjects = [...people, ...more]
         this._tell()
       }
     }
+  }
+
+  // A person who answers questions usually tells of their own life. A parent
+  // can hide a story about a child, so the child has to stand there, too.
+  // Nobody comes back who was taken off, and a name without a page in the tree
+  // gives nobody that right.
+  _tellerIsSubject() {
+    const teller = this._teller
+    if (samePerson(teller, this._preset)) return
+    this._subjects = this._subjects.filter(
+      one => !samePerson(one, this._preset)
+    )
+    this._preset = null
+    const isThere = [...this._subjects, ...this._declined].some(one =>
+      samePerson(one, teller)
+    )
+    if (!teller?.handle || isThere) return
+    this._preset = teller
+    this._subjects = [...this._subjects, teller]
   }
 
   render() {
@@ -114,6 +152,7 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
         anyName
         @story-people:changed=${({detail}) => {
           ;[this._teller] = detail.people
+          if (this.asks) this._tellerIsSubject()
           this._touched = true
           this._tell()
         }}
@@ -138,6 +177,9 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
               one => !this._past?.some(other => samePerson(one, other))
             ),
           ]
+          this._declined = [...this._declined, ...this._subjects].filter(
+            one => !detail.people.some(other => samePerson(one, other))
+          )
           this._subjects = detail.people
           this._touched = true
           this._tell()

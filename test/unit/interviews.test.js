@@ -377,8 +377,9 @@ describe('story starters', () => {
     expect(find(page, '#starter .words').textContent).toBe(text)
     speak(3)
     await press(starters(page), '#ideas')
-    const other = shown(page)[1]
-    all(starters(page), '.questions button')[1].click()
+    const at = shown(page).findIndex(one => one !== text)
+    const other = shown(page)[at]
+    all(starters(page), '.questions button')[at].click()
     await settle()
     expect(find(page, '#starter .words').textContent).toBe(other)
     speak(3)
@@ -788,6 +789,204 @@ describe('hearing an interview', () => {
     await settle()
     const {takes} = find(answers, 'grampsjs-story-player').story
     expect(takes.map(({take}) => take)).toEqual(['t2'])
+  })
+})
+
+describe('sharing from a card', () => {
+  let card
+  let story
+  const answersIn = () => find(card, 'grampsjs-interview-answers')
+  const share = () => find(find(card, 'grampsjs-story-actions'), '#share')
+  const posts = () => service.calls.filter(({path}) => path.endsWith('/share'))
+
+  beforeEach(async () => {
+    features = {interview: true}
+    story = {
+      ...{id: 's0', mode: 'interview', state: 'saved', subjects: []},
+      ...{visibility: 'undecided', can: ['share', 'edit']},
+      recorder: {person: 'p9', name: 'Wren Finch', you: true},
+      created_at: '2026-12-25T12:00:00Z',
+      takes: ['First?', 'Second?'].map((text, index) => ({
+        ...{take: `t${index}`, kind: 'audio', mime: 'audio/webm', parts: 1},
+        ...{duration_ms: 1000, question_index: index, question_text: text},
+        left_out: false,
+      })),
+    }
+    service.stories.push(story)
+    card = await mount('grampsjs-story-card', {story: structuredClone(story)})
+  })
+
+  it('waits for an answer that is being left out, and shows a failure', async () => {
+    const {answer} = service
+    let fail
+    service.answer = (path, method, body) =>
+      method === 'PATCH'
+        ? new Promise(resolve => {
+            fail = () => resolve(reply({}, 502))
+          })
+        : answer(path, method, body)
+    await press(answersIn(), '.leave')
+    expect(share().disabled).toBe(true)
+    card._act({detail: {action: 'share'}})
+    await settle()
+    expect(posts()).toEqual([])
+    fail()
+    await settle()
+    expect(find(answersIn(), '.error').textContent).toContain('didn’t work')
+    expect(find(answersIn(), '.out')).toBe(null)
+    expect(posts()).toEqual([])
+    expect(share().disabled).toBe(false)
+  })
+
+  it('does not say that an answer is out while the service has it in', async () => {
+    const {answer} = service
+    service.answer = (path, method, body) =>
+      method === 'PATCH' ? reply(story) : answer(path, method, body)
+    await press(answersIn(), '.leave')
+    expect(find(answersIn(), '.error')).toBeTruthy()
+    expect(find(answersIn(), '.out')).toBe(null)
+    // The same for what this device still has to tell
+    await sharedOutbox().addStory({
+      ...{key: 'k', account: `asker-${account}`, remoteId: 's0'},
+      ...{finished: true, patch: {left_out: {0: true}}},
+    })
+    share().click()
+    await settle()
+    expect(find(card, '.error')).toBeTruthy()
+    expect(posts()).toEqual([])
+  })
+
+  it('changes no answer while Share is on its way', async () => {
+    const {answer} = service
+    let go
+    service.answer = (path, method, body) =>
+      path.endsWith('/share')
+        ? new Promise(resolve => {
+            go = () => resolve(answer(path, method, body))
+          })
+        : answer(path, method, body)
+    share().click()
+    await settle()
+    expect(find(answersIn(), '.leave').disabled).toBe(true)
+    go()
+    await settle()
+    expect(story.visibility).toBe('shared')
+    expect(find(answersIn(), '.leave').disabled).toBe(false)
+  })
+})
+
+describe('the person who is interviewed', () => {
+  beforeEach(() => {
+    features = {interview: true}
+  })
+  const subjects = finish => {
+    const credits = find(finish, 'grampsjs-story-credits')
+    return find(credits, '.about')
+  }
+  const chosen = finish =>
+    all(subjects(finish), '.faces [aria-pressed=true]').map(one =>
+      one.textContent.trim()
+    )
+  const tap = async (finish, name) => {
+    all(subjects(finish), '.faces button')
+      .find(one => one.textContent.includes(name))
+      .click()
+    await settle()
+  }
+
+  it('is told of before every recording', async () => {
+    const page = await setUp()
+    const rights = () => find(page, '#rights').textContent
+    expect(rights()).toContain('leave out any answer')
+    expect(rights()).toContain('hide the interview')
+    expect(find(page, '#rights a').getAttribute('href')).toBe('/privacy')
+    page._config = {...page._config, first_notice: true}
+    await settle()
+    expect(rights()).toContain('leave out any answer')
+    expect(find(page, '#first-time')).toBe(null)
+    expect(words(page)).toContain('Please tell the people near you')
+  })
+
+  it('is not the one who asked, also from an address', async () => {
+    const page = await open('?way=interview')
+    await press(find(page, 'grampsjs-story-interviewee'), '#later')
+    await press(page, '.record')
+    speak(5)
+    await finishOf(page)
+    page.remove()
+    const [story] = service.stories
+    const finish = await mount('grampsjs-story-finish', {storyId: story.id})
+    await settle(60)
+    expect(find(finish, 'grampsjs-story-credits')._teller).toBeFalsy()
+    expect(story.storyteller).toBeFalsy()
+    expect(words(finish)).not.toContain('Answered by')
+  })
+
+  it('stands under who it is about, beside the person of the page', async () => {
+    const page = await setUp('?way=interview&from=person:p1')
+    await press(page, '.record')
+    speak(5)
+    const {finish} = await finishOf(page)
+    expect(chosen(finish).sort()).toEqual(['Hale Finch', 'Tilda Finch'])
+    const [story] = service.stories
+    expect(story.subjects.map(one => one.person).sort()).toEqual(['p1', 'p2'])
+    expect(story.storyteller.person).toBe('p2')
+    // Taken off, they stay off.
+    await tap(finish, 'Tilda')
+    await settle(60)
+    expect(story.subjects.map(one => one.person)).toEqual(['p1'])
+    expect(chosen(finish)).toEqual(['Hale Finch'])
+    page.remove()
+    const again = await mount('grampsjs-story-finish', {storyId: story.id})
+    await settle(60)
+    expect(chosen(again)).toEqual(['Hale Finch'])
+    expect(story.subjects.map(one => one.person)).toEqual(['p1'])
+  })
+
+  it('stays off after a reload before anything was sent', async () => {
+    let page = await setUp()
+    const {answer} = service
+    service.answer = () => {
+      throw new TypeError('offline')
+    }
+    await press(page, '.record')
+    speak(5)
+    const {finish} = await finishOf(page)
+    expect(chosen(finish)).toEqual(['Tilda Finch'])
+    await tap(finish, 'Tilda')
+    page.remove()
+    page = await open()
+    await press(page, '.finish')
+    const next = find(page, 'grampsjs-story-finish')
+    expect(chosen(next)).toEqual([])
+    service.answer = answer
+    page._uploader.wake()
+    await settle(60)
+    expect(service.stories[0].subjects).toEqual([])
+    expect(service.stories[0].storyteller.person).toBe('p2')
+  })
+
+  it('can have a name that the tree does not know', async () => {
+    const page = await open('?way=interview')
+    await page._interview({handle: null, name: 'Olive Reed'})
+    await press(page, '.record')
+    speak(5)
+    const {finish} = await finishOf(page)
+    expect(chosen(finish)).toEqual([])
+    const [story] = service.stories
+    expect(story.storyteller).toEqual({person: null, name: 'Olive Reed'})
+    // Named after all, the person joins, and leaves with another choice.
+    const credits = find(finish, 'grampsjs-story-credits')
+    const tell = async people => {
+      find(credits, '.teller').dispatchEvent(
+        new CustomEvent('story-people:changed', {detail: {people}})
+      )
+      await settle(60)
+    }
+    await tell([{handle: 'p2', name: 'Tilda Finch'}])
+    expect(story.subjects.map(one => one.person)).toEqual(['p2'])
+    await tell([{handle: null, name: 'Olive Reed'}])
+    expect(story.subjects).toEqual([])
   })
 })
 

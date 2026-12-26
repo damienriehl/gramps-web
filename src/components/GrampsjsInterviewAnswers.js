@@ -3,11 +3,16 @@ import {keyed} from 'lit/directives/keyed.js'
 import {mdiPlay} from '@mdi/js'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {recordingsRequest, storyPath} from '../recordings/api.js'
+import {
+  RecordingsError,
+  recordingsRequest,
+  storyPath,
+} from '../recordings/api.js'
 import {clock, person} from '../recordings/format.js'
 import {takeId} from '../recordings/playback.js'
 import {answersOf, questionWords} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
+import {isStillIn} from '../recordings/uploader.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsStoryPlayer.js'
@@ -112,6 +117,8 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
       // {index: true} for the questions that were skipped
       skipped: {attribute: false},
       eager: {type: Boolean},
+      // Share is on its way, so nothing may change now
+      busy: {type: Boolean},
       // the list stands open
       open: {type: Boolean},
       _alone: {state: true},
@@ -126,6 +133,7 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
     this.story = null
     this.skipped = {}
     this.eager = false
+    this.busy = false
     this.open = false
     // An answer that is left out plays by itself.
     this._alone = null
@@ -241,7 +249,7 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
         ? html`<button
             type="button"
             class="leave"
-            ?disabled=${this._busy}
+            ?disabled=${this._busy || this.busy}
             @click=${() => this._leaveOut(index, !isOut)}
           >
             ${this._(isOut ? 'Put back' : 'Leave out')}<span
@@ -254,6 +262,7 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _leaveOut(index, isOut) {
+    if (this._busy || this.busy) return
     const {id} = this.story
     this._busy = true
     this._error = ''
@@ -263,6 +272,8 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
         method: 'PATCH',
         body: {left_out: {[index]: isOut}},
       })
+      if (isOut && isStillIn(story, {[index]: true}))
+        throw new RecordingsError(503)
       this._alone = null
       this._at = 0
       fireEvent(this, 'story:changed', {id, story})

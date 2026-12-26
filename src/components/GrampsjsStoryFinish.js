@@ -122,6 +122,8 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       // the recording is an interview with `teller`, if they are named already
       interview: {type: Boolean},
       teller: {attribute: false},
+      // whom it is about, if the person said so before a reload
+      about: {attribute: false},
       // {index: true} for the questions that were skipped
       skipped: {attribute: false},
       _story: {state: true},
@@ -147,6 +149,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     this.longest = 0
     this.interview = false
     this.teller = null
+    this.about = null
     this.skipped = {}
     this._story = null
     this._sums = null
@@ -272,14 +275,11 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     if (this._done) return this._renderDone()
+    const asks = this.interview || isInterview(this._story)
+    // A story from an address says only then who asked and who told it.
+    const isKnown = Boolean(this.storyKey || this._story)
     return html`
-      <h1 tabindex="-1">
-        ${this._(
-          this.interview || isInterview(this._story)
-            ? 'Your interview'
-            : 'Your story'
-        )}
-      </h1>
+      <h1 tabindex="-1">${this._(asks ? 'Your interview' : 'Your story')}</h1>
       ${this.longest
         ? html`<p class="note" role="status" id="full">
             ${this.longest === 7200000
@@ -298,16 +298,19 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       ${this._renderFull()}
       <div class="parts">
         <div class="listen">${this._renderListen()}</div>
-        <grampsjs-story-credits
-          class="names"
-          .appState=${this.appState}
-          .story=${this._story}
-          .suggested=${this._suggested}
-          .teller=${this.teller}
-          ?asks=${this.interview}
-          ?fill=${!this._story?.storyteller}
-          @story-credits:changed=${this._named}
-        ></grampsjs-story-credits>
+        ${isKnown
+          ? html`<grampsjs-story-credits
+              class="names"
+              .appState=${this.appState}
+              .story=${this._story}
+              .suggested=${this._suggested}
+              .teller=${this.teller}
+              .about=${this.about}
+              ?asks=${asks}
+              ?fill=${!this._story?.storyteller}
+              @story-credits:changed=${this._named}
+            ></grampsjs-story-credits>`
+          : nothing}
         <div class="end">${this._renderEnd()}</div>
       </div>
     `
@@ -347,6 +350,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       return renderListen(this, this._story, this._features, {
         eager: true,
         skipped: this.skipped,
+        busy: Boolean(this._choice),
       })
     }
     const {recordedMs = 0, savedMs = 0} = this._sums ?? {}
@@ -456,6 +460,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _choose(action) {
+    if (this._busy) return
     this._choice = action
     this._problem = ''
     try {

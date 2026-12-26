@@ -3,6 +3,7 @@ import {css, html, LitElement, nothing} from 'lit'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {
   loadStory,
+  RecordingsError,
   recordingsConfig,
   recordingsRequest,
   storyAction,
@@ -18,6 +19,7 @@ import {
 import {isInterview, startersOf} from '../recordings/interview.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
+import {isStillIn} from '../recordings/uploader.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
 import './GrampsjsStoryActions.js'
@@ -123,6 +125,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       // the names lead to the pages of the people it is about
       links: {type: Boolean},
       _busy: {state: true},
+      // an answer is being left out or put back
+      _leaving: {state: true},
       _error: {state: true},
       _editing: {state: true},
       _suggested: {state: true},
@@ -137,9 +141,13 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     this.own = false
     this.links = false
     this._busy = false
+    this._leaving = false
     this._error = ''
     this._editing = false
     this._suggested = null
+    this.addEventListener('story:busy', ({detail}) => {
+      this._leaving = detail.busy
+    })
   }
 
   // A list may leave out the takes.
@@ -204,7 +212,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       ${this._renderSpark()}
       ${story.state === 'deleted' && !story.takes?.length
         ? nothing
-        : renderListen(this, story, this._features)}
+        : renderListen(this, story, this._features, {busy: this._busy})}
       ${story.notice
         ? html`<p class="note" id="notice">${story.notice}</p>`
         : nothing}
@@ -340,7 +348,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       <grampsjs-story-actions
         .appState=${this.appState}
         .can=${can}
-        ?busy=${this._busy}
+        ?busy=${this._busy || this._leaving}
         ?own=${isToldBy(this.story, this.appState.linkedPerson)}
         @story:action=${this._act}
       ></grampsjs-story-actions>
@@ -381,6 +389,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         .appState=${this.appState}
         .story=${this.story}
         .suggested=${this._suggested}
+        ?asks=${isInterview(this.story)}
         @story-credits:changed=${({detail}) => {
           this._names = detail
         }}
@@ -420,6 +429,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _act({detail}) {
+    if (this._busy || this._leaving) return
     const {id} = this.story
     const {action} = detail
     await this._do(async () => {
@@ -435,11 +445,12 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     const {auth} = this.appState
     const rows = await sharedOutbox().stories(auth?.claims?.sub)
     const {patch} = rows.find(({remoteId}) => remoteId === id) ?? {}
-    if (patch?.left_out)
-      await recordingsRequest(auth, storyPath(id), {
-        method: 'PATCH',
-        body: {left_out: patch.left_out},
-      })
+    if (!patch?.left_out) return
+    const told = await recordingsRequest(auth, storyPath(id), {
+      method: 'PATCH',
+      body: {left_out: patch.left_out},
+    })
+    if (isStillIn(told, patch.left_out)) throw new RecordingsError(503)
   }
 
   // Asks for the story again: its state decides what may happen next. A story

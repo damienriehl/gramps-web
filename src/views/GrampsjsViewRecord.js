@@ -17,6 +17,7 @@ import {
   clock,
   describeSpark,
   fullWords,
+  person,
   personForService,
   readSpark,
   savedWords,
@@ -150,6 +151,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
         .stage {
           position: relative;
           display: grid;
+          grid-template-columns: minmax(0, 1fr);
           place-items: center;
           min-height: 300px;
           overflow: hidden;
@@ -897,6 +899,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (this._finishing) {
       return html`<grampsjs-story-finish
         .teller=${this._finishing.teller ?? null}
+        .about=${this._finishing.about ?? null}
         .skipped=${this._finishing.skipped ?? {}}
         ?interview=${this._finishing.interview ?? false}
         .appState=${this.appState}
@@ -1049,7 +1052,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
                 this._interview(detail.person)}
             ></grampsjs-story-interviewee>
           </div>`
-        : html`${started ? nothing : this._renderWhom()}
+        : html`${started ? nothing : [this._renderWhom(), this._renderRights()]}
             <div class="desk ${started ? 'asks' : ''}">
               <div class="stage">${this._renderStage()}</div>
               <div class="side">
@@ -1088,6 +1091,24 @@ export class GrampsjsViewRecord extends GrampsjsView {
         ${this._(name ? 'Change' : 'Name them now')}
       </button>
     </p>`
+  }
+
+  // Before every interview, because somebody else is recorded
+  _renderRights() {
+    return html`<p id="rights">
+      ${this._(
+        'You and family admins can hear this right away. Relatives can hear it once it’s shared. You can leave out any answer. If you name the person you interview, they can hide the interview from the family later, with their own account.'
+      )}
+      ${this._renderPolicy()}
+    </p>`
+  }
+
+  _renderPolicy() {
+    return html`<a href="/privacy" target="_blank" rel="noopener"
+      >${this._('Privacy policy')}<span class="hidden-words">
+        ${this._('(opens in a new tab)')}</span
+      ></a
+    >`
   }
 
   _renderPicking() {
@@ -1446,16 +1467,14 @@ export class GrampsjsViewRecord extends GrampsjsView {
         : nothing}
       ${this._renderKind()}
       ${this._config.first_notice
-        ? html`<p id="first-time">
-              ${this._(
-                "You and family admins hear this right away, and everyone else hears it only after it's shared."
-              )}
-              <a href="/privacy" target="_blank" rel="noopener"
-                >${this._('Privacy policy')}<span class="hidden-words">
-                  ${this._('(opens in a new tab)')}</span
-                ></a
-              >
-            </p>
+        ? html`${this._asks
+              ? nothing
+              : html`<p id="first-time">
+                  ${this._(
+                    "You and family admins hear this right away, and everyone else hears it only after it's shared."
+                  )}
+                  ${this._renderPolicy()}
+                </p>`}
             <p>
               ${this._(
                 'Please tell the people near you that you’re recording.'
@@ -1830,6 +1849,18 @@ export class GrampsjsViewRecord extends GrampsjsView {
     }
   }
 
+  // What somebody already said about the names after Stop is not asked again.
+  _namedBefore({interview, patch}) {
+    const said = patch && 'subjects' in patch
+    return {
+      interview: true,
+      teller: patch?.storyteller
+        ? person(patch.storyteller)
+        : interview?.teller,
+      about: said ? patch.subjects.map(person).filter(Boolean) : null,
+    }
+  }
+
   async _finishLater(row) {
     this._open = this._open.filter(({key}) => key !== row.key)
     await sharedOutbox().updateStory(
@@ -1838,8 +1869,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     )
     this._finishing = {
       ...{key: row.key, spark: row.spark},
-      interview: isInterview(row),
-      teller: row.interview?.teller,
+      ...(isInterview(row) ? this._namedBefore(row) : {}),
       // Before Stop, only Skip leaves something out.
       skipped: row.patch?.left_out,
     }

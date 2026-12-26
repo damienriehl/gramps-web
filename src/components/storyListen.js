@@ -11,7 +11,7 @@ export function renderListen(
   element,
   story,
   features,
-  {eager = false, skipped = {}} = {}
+  {eager = false, skipped = {}, busy = false} = {}
 ) {
   const {appState} = element
   if (isInterview(story) && features?.interview === true) {
@@ -20,6 +20,7 @@ export function renderListen(
       .story=${story}
       .skipped=${skipped}
       ?eager=${eager}
+      ?busy=${busy}
       ?open=${eager}
     ></grampsjs-interview-answers>`
   }

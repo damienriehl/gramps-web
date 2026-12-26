@@ -37,7 +37,7 @@ export function actionFor(choice, can = []) {
   return choice === 'share' && can.includes('send') ? 'send' : null
 }
 
-const isStillIn = (story, leftOut) =>
+export const isStillIn = (story, leftOut) =>
   Boolean(leftOut) &&
   (story.takes ?? []).some(
     take => leftOut[take.question_index] && !take.left_out
