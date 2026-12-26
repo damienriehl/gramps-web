@@ -10,6 +10,7 @@ import {
   updateSettings,
   updateTaskStatus,
 } from './api.js'
+import {listReader} from './paging.js'
 import {getCurrentTheme} from './theme.js'
 import {fireEvent, makeHandle} from './util.js'
 import {
@@ -362,20 +363,23 @@ export function getInitialAppState() {
       pageId2: '',
     },
     // `background: true` keeps the request out of the progress indicator.
-    apiGet: async (endpoint, {background = false, ...options} = {}) => {
-      const session = auth.session
-      if (!background && auth.isSessionCurrent(session)) {
-        activeGetCount += 1
-        notifyCounters()
-      }
-      if (!auth.isSessionCurrent(session)) return resultForSession(session)
-      const result = await apiGet(auth, endpoint, options)
-      if (!background && auth.isSessionCurrent(session)) {
-        activeGetCount = Math.max(0, activeGetCount - 1)
-        notifyCounters()
-      }
-      return resultForSession(session, result)
-    },
+    apiGet: listReader(
+      async (endpoint, {background = false, ...options} = {}) => {
+        const session = auth.session
+        if (!background && auth.isSessionCurrent(session)) {
+          activeGetCount += 1
+          notifyCounters()
+        }
+        if (!auth.isSessionCurrent(session)) return resultForSession(session)
+        const result = await apiGet(auth, endpoint, options)
+        if (!background && auth.isSessionCurrent(session)) {
+          activeGetCount = Math.max(0, activeGetCount - 1)
+          notifyCounters()
+        }
+        return resultForSession(session, result)
+      },
+      auth
+    ),
     apiPost: (endpoint, payload, options = {}) =>
       save('POST', endpoint, payload, options),
     apiPut: (endpoint, payload, options = {}) =>

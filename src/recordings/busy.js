@@ -7,7 +7,20 @@ let waiting = []
 
 export const isRecordingBusy = () => busy.size > 0
 
-export function setRecordingBusy(page, isBusy) {
+// A form or an offline copy can need the reload guard after transfer ends.
+const transfers = new Set()
+export const isTransferring = () => transfers.size > 0
+
+export function setTransferring(page, active) {
+  const was = isTransferring()
+  if (active) transfers.add(page)
+  else transfers.delete(page)
+  if (was !== isTransferring())
+    window.dispatchEvent(new Event('recording:transfer'))
+}
+
+export function setRecordingBusy(page, isBusy, transferring = isBusy) {
+  setTransferring(page, transferring)
   if (isBusy) busy.add(page)
   else busy.delete(page)
   if (busy.size) return

@@ -11,6 +11,7 @@ import {mdiImageBroken, mdiPlayCircle} from '@mdi/js'
 import {sharedStyles} from '../SharedStyles.js'
 import {
   captureTabSession,
+  checkImageReading,
   getMediaUrl,
   getThumbnailUrl,
   getThumbnailUrlCropped,
@@ -140,11 +141,13 @@ class GrampsjsImg extends LitElement {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('token:refreshed', this._handleTokenRefreshed)
+    window.addEventListener('reading:resumed', this._resumeReading)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
     window.removeEventListener('token:refreshed', this._handleTokenRefreshed)
+    window.removeEventListener('reading:resumed', this._resumeReading)
   }
 
   _renderImageFull() {
@@ -426,10 +429,19 @@ class GrampsjsImg extends LitElement {
     this._imgGeneration++
   }
 
+  _resumeReading = ({detail}) => {
+    if (
+      this._error &&
+      (!this.appState?.auth || this.appState.auth === detail.auth)
+    )
+      this._handleTokenRefreshed()
+  }
+
   _errorHandler(e) {
     const gen = parseInt(e.currentTarget.dataset.gen, 10)
     if (gen === this._imgGeneration) {
       this._error = true
+      checkImageReading(this.appState)
     }
   }
 }

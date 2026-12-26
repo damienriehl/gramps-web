@@ -163,8 +163,16 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     const url = personEventsUrl(person, mode)
     if (!url) return
     const result = await this.appState.apiGet(url)
-    if (seq !== this._relSeq) return
-    if (result.error && this.appState.auth?.readingBlock) return
+    if (
+      seq !== this._relSeq ||
+      this._activeFilter?.object !== person ||
+      this._personFilterMode !== mode
+    )
+      return
+    this._interruptedFilter = Boolean(
+      result.error && this.appState.auth?.readingBlock
+    )
+    if (this._interruptedFilter) return
     this._chartTooLarge = chartTooLarge(result)
     if (this._chartTooLarge) {
       this._filterEventHandles = new Set()
@@ -193,8 +201,16 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
         JSON.stringify(rules)
       )}&keys=handle`
     )
-    if (seq !== this._placeSeq) return
-    if (result.error && this.appState.auth?.readingBlock) return
+    if (
+      seq !== this._placeSeq ||
+      this._activeFilter?.object?.gramps_id !== grampsId ||
+      this._placeFilterMode !== 'enclosed'
+    )
+      return
+    this._interruptedFilter = Boolean(
+      result.error && this.appState.auth?.readingBlock
+    )
+    if (this._interruptedFilter) return
     if ('data' in result) {
       this._filterPlaceHandles = new Set(result.data.map(p => p.handle))
     } else if ('error' in result) {
@@ -222,6 +238,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   _resetClickedState() {
     this._chartTooLarge = false
+    this._interruptedFilter = false
     this._relSeq = (this._relSeq ?? 0) + 1
     this._clickedHandle = null
     this._clickedDetail = null
@@ -377,8 +394,19 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
   }
 
-  handleUpdateStaleData() {
+  handleUpdateStaleData(resumed) {
     this._fetchData()
+    if (!resumed || !this._interruptedFilter) return
+    if (
+      this._activeFilter?.object_type === 'person' &&
+      !this._filterEventHandles
+    )
+      this._fetchPersonEvents()
+    if (
+      this._activeFilter?.object_type === 'place' &&
+      !this._filterPlaceHandles
+    )
+      this._fetchEnclosedPlaces()
   }
 
   renderContent() {

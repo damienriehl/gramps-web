@@ -3,7 +3,7 @@ Stories are events of the type "Story", or "Shipwreck". The description is the
 title, and the note tells what happened.
 */
 
-import {fetchByHandles} from './paging.js'
+import {fetchByHandles, readBatches} from './paging.js'
 import {displayDate} from './displayDate.js'
 import {plainNoteText} from './legacyHtml.js'
 import {eventTypeKey} from './mapFilters.js'
@@ -44,22 +44,25 @@ export const storyParagraphs = notes =>
 // Every story in the tree that this reader may see, with its notes and people,
 // the oldest first. The first request is the map's.
 export async function loadWrittenStories(apiGet, lang) {
-  const ask = async url => {
-    const {data, error} = await apiGet(url)
-    if (!Array.isArray(data)) throw new Error(error)
-    return data
-  }
-  const events = await ask('/api/events/?keys=date,handle,place,type')
-  const handles = events.filter(isStory).map(({handle}) => handle)
-  const {data, error} = await fetchByHandles(
+  const {data, error, stalled} = await readBatches(
     apiGet,
-    handles,
-    batch =>
-      `/api/events/?handles=${batch.join(
-        ','
-      )}&extend=note_list&profile=participants&locale=${lang || 'en'}`
+    'stories:' + lang,
+    async get => {
+      const events = await get('/api/events/?keys=date,handle,place,type')
+      if (!Array.isArray(events.data))
+        return {error: events.error || 'request failed'}
+      const handles = events.data.filter(isStory).map(({handle}) => handle)
+      return fetchByHandles(
+        get,
+        handles,
+        batch =>
+          `/api/events/?handles=${batch.join(
+            ','
+          )}&extend=note_list&profile=participants&locale=${lang || 'en'}`
+      )
+    }
   )
-  if (error) throw new Error(error)
+  if (error) throw Object.assign(new Error(error), {stalled})
   const day = ({date}) => date?.sortval || Number.MAX_SAFE_INTEGER
   return data.sort((a, b) => day(a) - day(b))
 }

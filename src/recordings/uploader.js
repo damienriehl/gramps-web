@@ -4,7 +4,7 @@ import {SessionExpiredError} from '../api.js'
 import {putPart, recordingsRequest, RecordingsError, storyPath} from './api.js'
 import {questionOnly, sharedOutbox, StoreError, takeKey} from './outbox.js'
 import {takeId} from './playback.js'
-import {setRecordingBusy} from './busy.js'
+import {setRecordingBusy, setTransferring} from './busy.js'
 
 const FIRST_WAIT = 1000
 const LONGEST_WAIT = 30000
@@ -126,10 +126,12 @@ export class Uploader extends EventTarget {
   }
 
   async _watch(sending) {
+    setTransferring(this, true)
     const timer = setTimeout(() => this._setState(SLOW), SLOW_AFTER)
     try {
       return await sending
     } finally {
+      setTransferring(this, false)
       clearTimeout(timer)
       if (this.state === SLOW) this._setState(SENDING)
     }
@@ -214,7 +216,8 @@ export class Uploader extends EventTarget {
       this._isSignedIn &&
         rows.some(
           row => !row.synced && !row.discarded && !this.refused.has(row.key)
-        )
+        ),
+      false
     )
     for (const key of this._outRetries.keys()) {
       if (!rows.some(row => row.key === key)) this._outRetries.delete(key)
@@ -290,9 +293,14 @@ export class Uploader extends EventTarget {
         this._again = true
         return
       }
+      if (!(await this._sendOut(row, {fresh: true}))) return
+      const current = await this._outbox.story(key)
       if (
-        !(await this._sendOut(row, {fresh: true})) &&
-        !this._auth.readingBlock
+        !current ||
+        current.discarded ||
+        current.leftOutRevision !== row.leftOutRevision ||
+        JSON.stringify(current.patch?.left_out) !==
+          JSON.stringify(row.patch?.left_out)
       )
         return
       await this._finish(row)
@@ -323,9 +331,6 @@ export class Uploader extends EventTarget {
 
   async _sendOut(row, {fresh = false} = {}) {
     if (!row?.remoteId || row.discarded) return true
-    // A pause permits the upload and finish. Leave exclusions in the outbox
-    // and apply them before sharing, once the account is open again.
-    if (this._auth.readingBlock) return false
     const {key, remoteId, patch, leftOutRevision} = row
     const leftOut = answers(patch, true)
     if (!Object.keys(leftOut).length) {
@@ -561,21 +566,17 @@ export class Uploader extends EventTarget {
     this._tell('saved', {key, id: remoteId})
   }
 
-  // The service deletes only what is saved, so the part that it has is saved
-  // first. Admins can restore it for as long as any other story.
+  // A recording must never become shareable on the way to deletion.
   async _throwAway({key, remoteId}) {
+    if (this._auth.readingBlock) return
     this._setState(SENDING)
-    const ask = path =>
-      this._request(storyPath(remoteId, path), {method: 'POST', body: {}})
     try {
-      await ask('/finish').catch(error => {
-        if (error.status !== 409 || error.code === 'nothing_saved') throw error
+      await this._request(storyPath(remoteId, '/delete'), {
+        method: 'POST',
+        body: {},
       })
-      const {can} = await this._load(remoteId)
-      if (!can?.includes('delete')) throw new RecordingsError(409)
-      await ask('/delete')
     } catch (error) {
-      if (error.status !== 404 && error.code !== 'nothing_saved') throw error
+      if (error.status !== 404) throw error
     }
     await this._outbox.updateStory(key, () => null)
   }

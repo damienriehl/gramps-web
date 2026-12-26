@@ -1,4 +1,3 @@
-import {fetchPages} from '../paging.js'
 import {css, html} from 'lit'
 import '@material/web/progress/circular-progress.js'
 import '@material/web/dialog/dialog.js'
@@ -8,7 +7,7 @@ import {mdiAlertCircle, mdiCheckCircle} from '@mdi/js'
 import './GrampsjsIcon.js'
 import {objectIconPath} from '../util.js'
 import {sharedStyles} from '../SharedStyles.js'
-import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
+import {GrampsjsPagedComponent} from './GrampsjsConnectedComponent.js'
 
 export const iconSuccess = html`<grampsjs-icon
   class="success"
@@ -16,7 +15,7 @@ export const iconSuccess = html`<grampsjs-icon
   color="currentColor"
 ></grampsjs-icon>`
 
-export class GrampsjsMediaStatus extends GrampsjsConnectedComponent {
+export class GrampsjsMediaStatus extends GrampsjsPagedComponent {
   static get styles() {
     return [
       sharedStyles,
@@ -52,10 +51,6 @@ export class GrampsjsMediaStatus extends GrampsjsConnectedComponent {
         }
       `,
     ]
-  }
-
-  _getData(url) {
-    return fetchPages(this.appState.apiGet, url)
   }
 
   renderContent() {

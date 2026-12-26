@@ -15,8 +15,12 @@ export const GrampsjsStaleDataMixin = superClass =>
       this._isStale = false
       this._boundHandleDbChanged = this._handleDbChanged.bind(this)
       this._resumeReading = ({detail}) => {
-        if (detail.auth === this.appState?.auth && this.active)
-          this.handleUpdateStaleData()
+        if (
+          detail.auth === this.appState?.auth &&
+          this.active &&
+          !this._readingStalled
+        )
+          this.handleUpdateStaleData(true)
       }
     }
 

@@ -1,4 +1,4 @@
-import {fetchList} from '../paging.js'
+import {fetchList, listReader} from '../paging.js'
 import {html, css} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import {repeat} from 'lit/directives/repeat.js'
@@ -1419,14 +1419,16 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     )
     if (this._personFilter !== filter) return EMPTY_HANDLES
     if (!('data' in result)) {
+      if (this.appState.auth?.readingBlock) return null
       this._select(null)
       if (result.error) {
         fireEvent(this, 'grampsjs:error', {message: result.error})
       }
       return EMPTY_HANDLES
     }
-    const familyEvents = await this._fetchFamilyEvents(result.data)
+    const familyEvents = await this._fetchFamilyEvents(result.data, filter)
     if (this._personFilter !== filter) return EMPTY_HANDLES
+    if (!familyEvents) return null
     this._selection = {...selection, data: result.data, familyEvents}
     const events = [...(result.data.extended?.events ?? []), ...familyEvents]
     return new Set(events.map(event => event?.handle).filter(Boolean))
@@ -1434,7 +1436,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   // The events of the families the person is a parent in that are not also
   // the person's own events, each with its profile.
-  async _fetchFamilyEvents(extPerson) {
+  async _fetchFamilyEvents(extPerson, filter) {
     const ownHandles = new Set(
       (extPerson.event_ref_list || []).map(ref => ref.ref)
     )
@@ -1444,11 +1446,12 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (handles.length === 0) return []
     const lang = this.appState.i18n.lang || 'en'
     const result = await fetchList(
-      this.appState.apiGet,
+      listReader(this.appState.apiGet, this.appState.auth),
       `/api/events/?handles=${handles.join(',')}&profile=self&locale=${lang}`
     )
     if (result.error) fireEvent(this, 'grampsjs:error', {message: result.error})
-    return result.data ?? []
+    if (filter && result.stalled) filter.stalled = true
+    return result.data ?? null
   }
 
   // Before the first fit, the zoom level says nothing about the whole world, so
@@ -2139,9 +2142,9 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     return [x, y]
   }
 
-  handleUpdateStaleData() {
+  handleUpdateStaleData(resumed) {
     this._fetchDataAll()
-    if (this._personFilter) {
+    if (this._personFilter && !(resumed && this._personFilter.stalled)) {
       this._loadPersonFilter(this._personFilter.person)
     }
   }

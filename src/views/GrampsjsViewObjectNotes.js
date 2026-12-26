@@ -1,4 +1,3 @@
-import {fetchList} from '../paging.js'
 import {html, css} from 'lit'
 
 import {mdiLinkOff, mdiLinkPlus, mdiPencil, mdiPlus} from '@mdi/js'
@@ -250,15 +249,8 @@ export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
   }
 
   // Fetch the notes again without showing the loading skeleton
-  async _reloadNotes() {
-    const url = this.getUrl()
-    const res = await fetchList(this.appState.apiGet, url)
-    if (url !== this.getUrl()) return
-    if ('data' in res) {
-      this._arrangeData(res.data)
-    } else {
-      fireEvent(this, 'grampsjs:error', {message: res.error})
-    }
+  _reloadNotes() {
+    return this._updateData(false)
   }
 
   _handleNoteRefDel(index) {

@@ -33,12 +33,13 @@ const headersFor = (token, body, idempotencyKey) => ({
     : {}),
 })
 
-async function readAnswer(response, auth, session) {
+async function readAnswer(response, auth, session, generation) {
   const data =
     response.status === 204 ? {} : await response.json().catch(() => null)
+  if (auth?.session !== session) throw new SessionExpiredError()
+  auth?.assertSession?.(session)
   if (!response.ok || !data) {
-    auth?.assertSession?.(session)
-    readingRefusal(auth, response, data)
+    readingRefusal(auth, response, data, generation)
     throw new RecordingsError(response.status, data ?? undefined)
   }
   return data
@@ -56,6 +57,19 @@ const accountOf = token => {
 const uploadPath =
   /^\/stories(?:$|\/[^/]+\/(?:finish|takes(?:\/[^/]+\/(?:end|parts(?:\/\d+\/done)?))?))$/
 
+function onlyExclusions(body) {
+  const out = body?.left_out
+  return (
+    Object.keys(body ?? {}).length === 1 &&
+    out &&
+    !Array.isArray(out) &&
+    Object.keys(out).length > 0 &&
+    Object.entries(out).every(
+      ([index, value]) => /^\d{1,3}$/.test(index) && value === true
+    )
+  )
+}
+
 // With `account`, nothing leaves under anybody else's name, whoever has signed
 // in on this device meanwhile.
 export async function recordingsRequest(
@@ -67,7 +81,7 @@ export async function recordingsRequest(
   const page = combineAbortSignals(session?.signal, signal)
   const all = combineAbortSignals(page.signal, AbortSignal.timeout(timeout))
   try {
-    const {response} = await sendWithAuthRetry(
+    const {response, generation} = await sendWithAuthRetry(
       auth,
       token => {
         if (account && accountOf(token) !== account)
@@ -84,10 +98,14 @@ export async function recordingsRequest(
       },
       {
         session,
-        allowBlocked: method === 'POST' && uploadPath.test(path),
+        allowBlocked:
+          (method === 'POST' && uploadPath.test(path)) ||
+          (method === 'PATCH' &&
+            /^\/stories\/[^/]+$/.test(path) &&
+            onlyExclusions(body)),
       }
     )
-    return await readAnswer(response, auth, session)
+    return await readAnswer(response, auth, session, generation)
   } finally {
     all.cleanup?.()
     page.cleanup?.()
@@ -108,14 +126,17 @@ export async function recordingsConfig(
 ) {
   const account = auth?.claims?.sub
   if (!account) return null
+  const session = auth.session
   let entry = configs.get(account)
+  if (entry?.session !== session) entry = undefined
   if (entry?.missedOn === here() && !again) return null
   if (!entry || entry.isLost) {
-    entry = {isLost: false, missedOn: null}
+    entry = {session, isLost: false, missedOn: null}
     configs.set(account, entry)
     entry.answer = askConfig(auth, entry)
   }
   const answer = await within(patience, entry.answer).catch(() => undefined)
+  if (auth.session !== session) return null
   if (answer !== undefined) {
     if (again) entry.missedOn = null
     return answer
@@ -160,16 +181,18 @@ async function askConfig(auth, entry) {
 
 async function fetchConfig(auth) {
   const session = auth.session
+  const generation = auth.readingGeneration
   const token = auth.getValidAccessToken
     ? await auth.getValidAccessToken()
     : auth.accessToken
+  auth.assertSession?.(session)
   const response = await fetch(`${RECORDINGS_API}/config`, {
     headers: headersFor(token),
     signal: AbortSignal.timeout(LONG_PATIENCE),
     redirect: 'error',
     cache: 'no-store',
   })
-  return readAnswer(response, auth, session)
+  return readAnswer(response, auth, session, generation)
 }
 
 // Tells the service how a step went, so that a kind of phone that fails can be

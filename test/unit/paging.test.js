@@ -1,5 +1,5 @@
 import {expect, it, vi} from 'vitest'
-import {fetchPages, fetchByHandles} from '../../src/paging.js'
+import {fetchPages, fetchByHandles, listReader} from '../../src/paging.js'
 
 const rows = Array.from({length: 205}, (_, i) => ({handle: 'h' + i}))
 const url = '/api/events/?keys=handle,type'
@@ -74,4 +74,57 @@ it('discards earlier batches and stops after an error', async () => {
   )
   expect(result).toEqual({error: 'Aborted'})
   expect(get).toHaveBeenCalledTimes(2)
+})
+
+it.each(['session', 'account', 'tree', 'revision'])(
+  'drops interrupted batches on a change of %s',
+  async change => {
+    const auth = {
+      claims: {sub: 'reader', tree: 'one'},
+      session: {},
+      readingBlock: {code: 'member_break'},
+    }
+    const get = listReader(
+      vi
+        .fn()
+        .mockResolvedValueOnce({data: rows.slice(0, 100), total_count: '205'})
+        .mockResolvedValueOnce({error: 'break'})
+        .mockResolvedValue({data: rows}),
+      auth
+    )
+    expect((await fetchPages(get, url)).error).toBe('break')
+    auth.readingBlock = null
+    if (change === 'session') auth.session = {}
+    if (change === 'account') auth.claims.sub = 'other'
+    if (change === 'tree') auth.claims.tree = 'other'
+    if (change === 'revision') window.dispatchEvent(new Event('db:changed'))
+    expect((await fetchPages(get, url)).data).toEqual(rows)
+    expect(get).toHaveBeenLastCalledWith(url)
+  }
+)
+
+it('resumes a capped page and reports a second refusal without progress', async () => {
+  const auth = {
+    claims: {sub: 'reader'},
+    session: {},
+    readingBlock: {code: 'member_break'},
+  }
+  const get = listReader(
+    vi
+      .fn()
+      .mockResolvedValueOnce({data: rows.slice(0, 100), total_count: '205'})
+      .mockResolvedValueOnce({error: 'break'})
+      .mockResolvedValueOnce({error: 'break'})
+      .mockResolvedValueOnce({data: rows.slice(100, 200), total_count: '205'})
+      .mockResolvedValueOnce({data: rows.slice(200), total_count: '205'}),
+    auth
+  )
+  expect((await fetchPages(get, url)).stalled).toBe(false)
+  expect((await fetchPages(get, url)).stalled).toBe(true)
+  auth.readingBlock = null
+  expect((await fetchPages(get, url)).data).toEqual(rows)
+  expect(get.mock.calls.map(([path]) => path)).toEqual([
+    url,
+    ...[2, 2, 2, 3].map(page => url + '&page=' + page + '&pagesize=100'),
+  ])
 })

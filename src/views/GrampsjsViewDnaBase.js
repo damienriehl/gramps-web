@@ -113,6 +113,7 @@ export class GrampsjsViewDnaBase extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._selectDataLoading = true
     const uri = this._selectUrl
     const data = await fetchPages(this.appState.apiGet, uri)
+    this._readingStalled = data.stalled
     this.loading = false
     this._selectDataLoading = false
     if ('data' in data) {

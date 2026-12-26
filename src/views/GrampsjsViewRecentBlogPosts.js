@@ -71,6 +71,7 @@ export class GrampsjsViewRecentBlogPosts extends GrampsjsConnectedComponent {
   // media.
   async _updateGetData(url) {
     const list = await fetchPages(this.appState.apiGet, url)
+    this._readingStalled = list.stalled
     if ('error' in list) {
       this._setError(list)
       return

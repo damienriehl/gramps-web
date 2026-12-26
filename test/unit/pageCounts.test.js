@@ -1,5 +1,10 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
-import {countSection, countPage, countRecord} from '../../src/pageCounts.js'
+import {
+  countSection,
+  countPage,
+  countRecord,
+  expireCounts,
+} from '../../src/pageCounts.js'
 import '../../src/components/GrampsjsMapStory.js'
 import '../../src/components/GrampsjsStoryPlayer.js'
 import '../../src/views/GrampsjsViewEvent.js'
@@ -203,24 +208,27 @@ it('waits for a loaded map story to enter the viewport', async () => {
   )
 })
 
-it('counts a recording on Play, not when the card loads', async () => {
-  const player = document.createElement('grampsjs-story-player')
-  Object.assign(player, {
-    appState: reader('stories'),
-    story: {id: recording, takes: [{id: 'take'}]},
-  })
-  document.body.append(player)
-  await player.updateComplete
-  expect(bodies()).toEqual([])
-  vi.spyOn(player, '_show').mockResolvedValue(false)
-  player.renderRoot.querySelector('.play').click()
-  await vi.waitFor(() =>
-    expect(bodies()).toEqual([
-      {kind: 'visit'},
-      {kind: 'recording', handle: recording},
-    ])
-  )
-})
+it.each(['stories', 'record', 'place'])(
+  'counts a recording on Play on %s',
+  async page => {
+    const player = document.createElement('grampsjs-story-player')
+    Object.assign(player, {
+      appState: reader(page),
+      story: {id: recording, takes: [{id: 'take'}]},
+    })
+    document.body.append(player)
+    await player.updateComplete
+    expect(bodies()).toEqual([])
+    vi.spyOn(player, '_show').mockResolvedValue(false)
+    player.renderRoot.querySelector('.play').click()
+    await vi.waitFor(() =>
+      expect(bodies()).toEqual([
+        {kind: 'visit'},
+        {kind: 'recording', handle: recording},
+      ])
+    )
+  }
+)
 
 it.each([
   ['event', 'E1', 'story'],
@@ -250,3 +258,17 @@ it.each([
     )
   }
 )
+
+it('expires yesterday on startup and visibility without a counted visit', async () => {
+  const key = 'grampsjs_page_counts'
+  localStorage.setItem(
+    key,
+    JSON.stringify({day: '2026-12-24', pages: ['home']})
+  )
+  expireCounts()
+  expect(localStorage.getItem(key)).toBeNull()
+  countSection(reader())
+  vi.setSystemTime(new Date(2026, 11, 26))
+  document.dispatchEvent(new Event('visibilitychange'))
+  expect(localStorage.getItem(key)).toBeNull()
+})

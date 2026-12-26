@@ -1,10 +1,9 @@
-import {fetchPages} from '../paging.js'
 import {html} from 'lit'
 
-import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
+import {GrampsjsPagedComponent} from './GrampsjsConnectedComponent.js'
 import './GrampsjsFilterCheckboxes.js'
 
-export class GrampsjsFilterTags extends GrampsjsConnectedComponent {
+export class GrampsjsFilterTags extends GrampsjsPagedComponent {
   static get properties() {
     return {
       section: {type: Object},
@@ -16,10 +15,6 @@ export class GrampsjsFilterTags extends GrampsjsConnectedComponent {
     super()
     this.section = {}
     this.rules = []
-  }
-
-  _getData(url) {
-    return fetchPages(this.appState.apiGet, url)
   }
 
   renderContent() {

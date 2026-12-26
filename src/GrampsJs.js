@@ -19,6 +19,7 @@ import {
   SessionExpiredError,
   TREE_CONFIG_PRIMARY_COLOR,
   TREE_CONFIG_SECONDARY_COLOR,
+  clearReadingBlock,
   guestBreaks,
 } from './api.js'
 import './dayjs_locales.js'
@@ -1755,8 +1756,9 @@ export class GrampsJs extends LitElement {
   _resumeReading({detail: {block}}) {
     const {auth} = this.appState
     if (auth.readingBlock !== block) return
-    auth.readingBlock = null
+    clearReadingBlock(auth)
     this.requestUpdate()
+    fireEvent(window, 'reading:resumed', {auth})
     if (!this._metadataConfirmed) {
       this._loadDbInfo()
       return
@@ -1768,7 +1770,6 @@ export class GrampsJs extends LitElement {
     this._loadHomePersonInfo()
     this._loadLinkedPerson()
     this._loadIdentity()
-    fireEvent(window, 'reading:resumed', {auth})
   }
 
   _handleUpdateAvailable(e) {
@@ -1954,7 +1955,7 @@ export class GrampsJs extends LitElement {
   }
 
   _handleLogout(e) {
-    this.appState.auth.readingBlock = null
+    clearReadingBlock(this.appState.auth)
     this._historyPoller.stop()
     this.appState.clearSessionState?.()
     this._linkedPersonGeneration += 1

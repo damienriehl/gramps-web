@@ -353,3 +353,185 @@ it('Object lists use the smaller server page size for the page count', async () 
   await vi.waitFor(() => expect(view._pages).toBe(21))
   expect(view._pageSize).toBe(10)
 })
+
+it('retains a complete note list and resumes only the failed batch', async () => {
+  const view = viewFor(GrampsjsViewObjectNotes)
+  view.appState.auth = {claims: {sub: 'reader'}, session: {}}
+  view.handles = handles
+  view.active = true
+  document.body.append(view)
+  await vi.waitFor(() => checkRows(view._data))
+  const {auth, apiGet} = view.appState
+  apiGet.mockClear()
+  apiGet.mockImplementation(async url => {
+    if (url.includes('h100') && auth.readingBlock) return {error: 'break'}
+    return capped(url)
+  })
+  auth.readingBlock = {code: 'member_break'}
+  view._updateData()
+  await vi.waitFor(() => expect(view.loading).toBe(false))
+  checkRows(view._data)
+  auth.readingBlock = null
+  window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+  await vi.waitFor(() => expect(apiGet).toHaveBeenCalledTimes(4))
+  expect(apiGet.mock.calls[2][0]).toContain('h100')
+  checkRows(view._data)
+  view.remove()
+})
+
+it.each(['ancestors', 'enclosed'])(
+  'retries the interrupted %s filter on resume',
+  async mode => {
+    const view = viewFor(GrampsjsViewTimeline)
+    const auth = {readingBlock: {code: 'member_break'}}
+    view.appState.auth = auth
+    view.active = true
+    const person = mode === 'ancestors'
+    view._activeFilter = {
+      object_type: person ? 'person' : 'place',
+      object: rows[0],
+    }
+    view._personFilterMode = mode
+    view._placeFilterMode = mode
+    const fetchFilter = person ? '_fetchPersonEvents' : '_fetchEnclosedPlaces'
+    view.appState.apiGet.mockResolvedValueOnce({error: 'break'})
+    await view[fetchFilter]()
+    auth.readingBlock = null
+    view._resumeReading({detail: {auth}})
+    await vi.waitFor(() =>
+      expect(
+        person ? view._filterEventHandles : view._filterPlaceHandles
+      ).toBeInstanceOf(Set)
+    )
+  }
+)
+
+it('keeps the previous news on a refused person lookup', async () => {
+  const home = viewFor(
+    'grampsjs-member-home',
+    vi.fn(async url =>
+      url.startsWith('/api/news/')
+        ? {
+            data: [
+              {
+                timestamp: 1234,
+                changes: [
+                  {obj_class: 'Person', trans_type: 1, obj_handle: 'h1'},
+                ],
+              },
+            ],
+          }
+        : {error: 'break'}
+    )
+  )
+  const news = [{handle: 'old'}]
+  home._news = news
+  await home._loadNews()
+  expect(home._news).toBe(news)
+})
+
+it('keeps the map filter pending on a failed second family batch', async () => {
+  const view = viewFor(GrampsjsViewMap)
+  const family = {event_ref_list: handles.map(ref => ({ref}))}
+  view._personFilter = {person: rows[0], eventHandles: null}
+  view.appState.apiGet
+    .mockResolvedValueOnce({
+      data: {extended: {families: [family], events: [rows[0]]}},
+    })
+    .mockResolvedValueOnce({data: rows.slice(0, 100)})
+    .mockResolvedValueOnce({error: 'break'})
+  expect(await view._loadPersonDetails(view._personFilter)).toBeNull()
+})
+
+it('ignores a failed old blog page and its loading flag', async () => {
+  const view = viewFor(GrampsjsViewBlog)
+  view._postIndex = {posts: Promise.resolve(rows)}
+  let release
+  view.appState.apiGet.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        release = resolve
+      })
+  )
+  const first = view._fetchData()
+  await Promise.resolve()
+  view._page = 2
+  await view._fetchData()
+  const shown = view._dataSources
+  release({error: 'old'})
+  await first
+  expect(view.error).toBe(false)
+  expect(view._dataSources).toBe(shown)
+  expect(view.loading).toBe(false)
+})
+
+it('does not automatically repeat the same failed blog batch twice', async () => {
+  const view = viewFor(GrampsjsViewBlog)
+  view.active = true
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  view.appState.auth = auth
+  view.appState.apiGet.mockImplementation(async url => {
+    if (url.includes('page=2')) {
+      auth.readingBlock = {code: 'member_break'}
+      return {error: 'break'}
+    }
+    return capped(url)
+  })
+  await view._fetchData()
+  for (let i = 0; i < 2; i += 1) {
+    auth.readingBlock = null
+    view._resumeReading({detail: {auth}})
+    // eslint-disable-next-line no-await-in-loop
+    await vi.waitFor(() => expect(view.loading).toBe(false))
+    expect(view.appState.apiGet).toHaveBeenCalledTimes(3)
+  }
+})
+
+it('retries a blocked note reload without clearing the last good list', async () => {
+  const view = viewFor(GrampsjsViewObjectNotes)
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  view.appState.auth = auth
+  view.handles = handles
+  view.active = true
+  await view._updateData()
+  view.appState.apiGet.mockClear()
+  auth.readingBlock = {code: 'member_break'}
+  view.appState.apiGet
+    .mockResolvedValueOnce({data: rows.slice(0, 100)})
+    .mockResolvedValueOnce({error: 'break'})
+  await view._reloadNotes()
+  checkRows(view._data)
+  auth.readingBlock = null
+  view._resumeReading({detail: {auth}})
+  await vi.waitFor(() => expect(view.appState.apiGet).toHaveBeenCalledTimes(4))
+  expect(view.appState.apiGet.mock.calls[2][0]).toContain('h100')
+})
+
+it('does not replay the news pages after a person lookup is refused', async () => {
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  const news = [
+    {
+      timestamp: 1234,
+      changes: [{obj_class: 'Person', trans_type: 1, obj_handle: 'h1'}],
+    },
+  ]
+  const home = viewFor(
+    'grampsjs-member-home',
+    vi.fn(async url => {
+      if (url.startsWith('/api/news/')) return {data: news, total_count: '1'}
+      if (auth.readingBlock) return {error: 'break'}
+      return capped(url)
+    })
+  )
+  home.appState.auth = auth
+  auth.readingBlock = {code: 'member_break'}
+  await home._loadNews()
+  auth.readingBlock = null
+  await home._loadNews()
+  expect(
+    home.appState.apiGet.mock.calls.filter(([url]) =>
+      url.startsWith('/api/news/')
+    )
+  ).toHaveLength(1)
+  expect(home._news).toHaveLength(1)
+})

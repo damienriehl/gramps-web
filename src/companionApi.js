@@ -179,7 +179,7 @@ async function request(path, method, body, auth, idempotencyKey, pageSignal) {
   const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
   try {
     signal?.throwIfAborted()
-    const {response, retryRequired} = await sendWithAuthRetry(
+    const {response, retryRequired, generation} = await sendWithAuthRetry(
       auth,
       async accessToken => {
         signal?.throwIfAborted()
@@ -211,7 +211,7 @@ async function request(path, method, body, auth, idempotencyKey, pageSignal) {
     signal?.throwIfAborted()
     auth?.assertSession?.(session)
     if (!response.ok || (!data && response.status !== 204)) {
-      readingRefusal(auth, response, data)
+      readingRefusal(auth, response, data, generation)
       throw new CompanionError(response.status, {
         ...data,
         retryRequired,

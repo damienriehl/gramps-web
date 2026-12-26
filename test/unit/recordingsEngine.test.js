@@ -878,6 +878,31 @@ describe('leaving answers out', () => {
     uploader._wait = vi.fn(() => new Promise(() => {}))
     return {uploader, service, takes, patches}
   }
+  it.each(['member_paused', 'member_break'])(
+    'confirms exclusions before finish during %s',
+    async code => {
+      const {uploader, service, patches} = await prepare({
+        finished: true,
+        action: 'share',
+      })
+      uploader._auth.readingBlock = {code}
+      service.fail = call =>
+        call.startsWith('PATCH')
+          ? new RecordingsError(403, {error: code})
+          : null
+      await uploader._sendStory(key)
+      expect(service.calls).toEqual([])
+      expect((await outbox.story(key)).synced).toBeFalsy()
+      service.fail = null
+      await uploader._sendStory(key)
+      expect(patches).toEqual([{left_out: leftOut}])
+      expect(service.calls).toEqual([
+        'PATCH /stories/s1',
+        'POST /stories/s1/finish',
+      ])
+    }
+  )
+
   const part = n =>
     outbox.addPart({
       story: key,
@@ -1899,8 +1924,7 @@ describe('a story that is thrown away before it is sent', () => {
     expect(service.calls).toEqual([])
   })
 
-  // The service deletes only what is saved.
-  it('is saved and deleted at the service when a part had gone out', async () => {
+  it('is deleted directly at the service when a part had gone out', async () => {
     const service = fakeService()
     let isDown = false
     service.fail = call =>
@@ -1920,27 +1944,39 @@ describe('a story that is thrown away before it is sent', () => {
     service.calls.length = 0
     isDown = false
     await gone(key)
-    expect(service.calls).toEqual([
-      'POST /stories/s1/finish',
-      'GET /stories/s1',
-      'POST /stories/s1/delete',
-    ])
+    expect(service.calls).toEqual(['POST /stories/s1/delete'])
     expect(saved).not.toHaveBeenCalled()
     expect(chosen).not.toHaveBeenCalled()
   })
 
-  it.each([
-    [409, 'nothing_saved'],
-    [404, 'not_found'],
-  ])('is done when the service has none of it: %s', async (status, error) => {
+  it.each([[404, 'not_found']])(
+    'is done when the service has none of it: %s',
+    async (status, error) => {
+      const service = fakeService()
+      service.fail = call =>
+        /delete$/.test(call) ? new RecordingsError(status, {error}) : null
+      const {uploader} = uploaderFor(service)
+      await outbox.addStory({key: 'k', account: 'rosa', remoteId: 's1'})
+      await uploader.discard('k')
+      await gone('k')
+      expect(uploader.refused.size).toBe(0)
+    }
+  )
+
+  it('leaves a refused discard pending without saving it', async () => {
     const service = fakeService()
-    service.fail = call =>
-      /finish$/.test(call) ? new RecordingsError(status, {error}) : null
     const {uploader} = uploaderFor(service)
+    uploader._auth.readingBlock = {code: 'member_paused'}
     await outbox.addStory({key: 'k', account: 'rosa', remoteId: 's1'})
     await uploader.discard('k')
-    await gone('k')
-    expect(uploader.refused.size).toBe(0)
+    await vi.waitFor(() => expect(uploader._running).toBeNull())
+    expect(service.calls).toEqual([])
+    expect((await outbox.story('k')).discarded).toBe(true)
+    uploader._auth.readingBlock = null
+    service.fail = () => new RecordingsError(403, {error: 'member_break'})
+    await uploader._sendStory('k').catch(() => {})
+    expect((await outbox.story('k')).discarded).toBe(true)
+    expect(service.story.state).toBe('recording')
   })
 
   it('does not come back with a part that was on its way', async () => {

@@ -533,3 +533,64 @@ it.each([{enabled: false}, null])(
     expect(words(invitations(root))).toContain('Birch')
   }
 )
+
+it('waits for the reading report and retries a failed report before showing empty', async () => {
+  routes['/activity/waiting'] = {sign_ups: 0, suggestions: 0, reports: 0}
+  const send = fetch.getMockImplementation()
+  let release
+  fetch.mockImplementation((url, options) =>
+    url.endsWith('/activity/reading')
+      ? new Promise(resolve => {
+          release = resolve
+        })
+      : send(url, options)
+  )
+  const root = await mount()
+  expect(words(root)).not.toContain('Nothing is waiting')
+  release(new Response('{}', {status: 503}))
+  await settle()
+  expect(words(root)).not.toContain('Nothing is waiting')
+  expect(root.querySelector('[role=alert]')).toBeTruthy()
+  fetch.mockImplementation(send)
+  await click(root, 'Try again')
+  expect(words(root)).toContain('Nothing is waiting')
+})
+
+it('keeps the draft on renewal and clears it when the tree or account changes', async () => {
+  appState.auth.session = {}
+  const root = await mount()
+  await click(invitations(root), 'Add a note')
+  const input = invitations(root).querySelector('textarea')
+  input.value = 'Unsent note'
+  input.dispatchEvent(new Event('input'))
+  const renew = async claims => {
+    root.host.appState = {
+      ...appState,
+      auth: {...appState.auth, claims, session: {}},
+    }
+    await settle()
+    return invitations(root).querySelector('textarea')
+  }
+  expect((await renew(appState.auth.claims))?.value).toBe('Unsent note')
+  expect(await renew({sub: 'editor', tree: 'another'})).toBeNull()
+  expect(await renew(appState.auth.claims)).toBeNull()
+})
+
+it('ignores an old recording reply when the same page has a new session', async () => {
+  let release
+  fetch.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        release = resolve
+      })
+  )
+  appState.path = {page: 'recording', pageId: 's1'}
+  appState.auth.session = {}
+  const root = await mount('grampsjs-view-recording')
+  appState.auth.session = {}
+  root.host.appState = {...appState}
+  await settle()
+  release(new Response(JSON.stringify({story: {id: 'old'}})))
+  await settle()
+  expect(root.host._story?.id).not.toBe('old')
+})

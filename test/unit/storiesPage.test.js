@@ -587,3 +587,38 @@ it('asks for many written stories in groups', async () => {
   expect(await loadWrittenStories(apiGet)).toHaveLength(230)
   expect(apiGet).toHaveBeenCalledTimes(4)
 })
+
+it('continues at the refused batch and stops a replay that makes no progress', async () => {
+  const items = Array.from({length: 101}, (_, i) =>
+    tale('e' + i, 'Story ' + i, 'Once.')
+  )
+  const view = document.createElement('grampsjs-view-stories')
+  const appState = state({linkedPerson: {}})
+  const auth = appState.auth
+  auth.session = {}
+  appState.apiGet = vi.fn(async url => {
+    if (!url.includes('handles=')) return {data: items}
+    if (!url.includes('e100')) return {data: items.slice(0, 100)}
+    auth.readingBlock = {code: 'member_break'}
+    return {error: 'break'}
+  })
+  Object.assign(view, {appState, active: true})
+  document.body.append(view)
+  await vi.waitFor(() => expect(view._failed).toBe(true))
+  const resume = async () => {
+    auth.readingBlock = null
+    window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+    await settle()
+  }
+  await resume()
+  await resume()
+  expect(
+    appState.apiGet.mock.calls
+      .filter(([url]) => url.includes('handles='))
+      .map(([url]) => url.includes('e100'))
+  ).toEqual([false, true, true])
+  expect(view._written).toBeUndefined()
+  expect(
+    appState.apiGet.mock.calls.filter(([url]) => url.includes('keys=date'))
+  ).toHaveLength(1)
+})

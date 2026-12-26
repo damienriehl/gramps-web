@@ -3,6 +3,7 @@
 Base class for Components that fetch data when first loaded
 */
 
+import {fetchPages} from '../paging.js'
 import {LitElement} from 'lit'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {sharedStyles} from '../SharedStyles.js'
@@ -126,6 +127,7 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
 
   async _updateGetData(url) {
     const data = await this._getData(url)
+    this._readingStalled = data.stalled
     this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
     if ('data' in data) {
       this._data = {data: data.data}
@@ -143,6 +145,7 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
       dbChanged: false,
       saving: false,
     })
+    this._readingStalled = data.stalled
     this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
     if ('data' in data) {
       this._data = {data: data.data}
@@ -197,5 +200,11 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
   disconnectedCallback() {
     window.removeEventListener('online', this._boundHandleOnline)
     super.disconnectedCallback()
+  }
+}
+
+export class GrampsjsPagedComponent extends GrampsjsConnectedComponent {
+  _getData(url) {
+    return fetchPages(this.appState.apiGet, url)
   }
 }

@@ -88,6 +88,7 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     }&sort=-gramps_id&extend=tag_list`
     this._latestUri = uri
     const data = await fetchPages(this.appState.apiGet, uri)
+    this._readingStalled = data.stalled
     // a later request has replaced this one
     if (uri !== this._latestUri) {
       return

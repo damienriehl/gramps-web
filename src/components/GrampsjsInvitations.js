@@ -32,6 +32,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       data: {attribute: false},
+      drafts: {attribute: false},
       _filter: {state: true},
       _people: {state: true},
       _said: {state: true},
@@ -164,6 +165,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
 
   constructor() {
     super()
+    this.drafts = new Map()
     this._filter = 'follow_up'
     this._people = {}
     this._said = ''
@@ -177,7 +179,9 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
     )
       return
     const {data} = this
-    this._rows = data.rows.map(row => ({...row})).sort(order)
+    this._rows = data.rows
+      .map(row => ({...row, draft: this.drafts.get(row.account_key)}))
+      .sort(order)
     this._people = {}
     activityPeople(this.appState, this._rows).then(people => {
       if (this.data === data) this._people = people
@@ -350,7 +354,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
           .value=${row.draft}
           ?readonly=${row.busy}
           @input=${event => {
-            row.draft = event.target.value
+            this._draft(row, event.target.value)
           }}
         ></textarea>
       </label>
@@ -369,9 +373,15 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
     </form>`
   }
 
+  _draft(row, value) {
+    row.draft = value
+    if (value === undefined) this.drafts.delete(row.account_key)
+    else this.drafts.set(row.account_key, value)
+  }
+
   async _edit(row, event) {
     const article = event.currentTarget.closest('article')
-    row.draft ??= ''
+    this._draft(row, row.draft ?? '')
     this.requestUpdate()
     await this.updateComplete
     article.querySelector('textarea')?.focus()
@@ -380,7 +390,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
   async _cancel(row, event) {
     if (row.busy) return
     const article = event.currentTarget.closest('article')
-    row.draft = undefined
+    this._draft(row, undefined)
     row.error = ''
     this.requestUpdate()
     await this.updateComplete
@@ -424,7 +434,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
       "We couldn't save the note. Check the text and try again.",
       ({note}) => {
         row.notes = [...row.notes, note]
-        row.draft = undefined
+        this._draft(row, undefined)
         return this._('Note saved for %s.', row.name)
       }
     )

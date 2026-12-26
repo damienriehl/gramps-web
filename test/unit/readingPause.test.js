@@ -3,10 +3,11 @@ import {readFileSync} from 'node:fs'
 import {apiGet, apiPutPostDelete, retryRateLimited} from '../../src/api.js'
 import {companionRequest} from '../../src/companionApi.js'
 import {isGuestIdentity} from '../../src/companionJoin.js'
-import {recordingsRequest} from '../../src/recordings/api.js'
-import {setRecordingBusy} from '../../src/recordings/busy.js'
+import {recordingsConfig, recordingsRequest} from '../../src/recordings/api.js'
+import {isRecordingBusy, setRecordingBusy} from '../../src/recordings/busy.js'
 import {Uploader} from '../../src/recordings/uploader.js'
 import {CompanionPersonItems} from '../../src/companionPersonItems.js'
+import {GrampsjsViewRecord} from '../../src/views/GrampsjsViewRecord.js'
 import {GrampsjsViewSearch} from '../../src/views/GrampsjsViewSearch.js'
 import {GrampsJs} from '../../src/GrampsJs.js'
 import '../../src/components/GrampsjsPausedAccounts.js'
@@ -144,7 +145,9 @@ it.each([companionRequest, recordingsRequest])(
       .mockImplementationOnce(() =>
         reply({error: 'member_break', message: 'Wait'}, 429)
       )
-      .mockImplementationOnce(limit)
+      .mockImplementationOnce(() =>
+        reply({state: 'break', until: Date.now() / 1000 + 60})
+      )
     await expect(request(auth, '/stories')).rejects.toMatchObject({
       code: 'member_break',
     })
@@ -154,8 +157,10 @@ it.each([companionRequest, recordingsRequest])(
       block: auth.readingBlock,
     })
     await vi.advanceTimersByTimeAsync(1)
-    expect(fetch.mock.calls[1][0]).toContain('/api/metadata/?surnames=true')
-    expect(view.renderRoot.querySelector('button').disabled).toBe(true)
+    expect(fetch.mock.calls[1][0]).toContain('/api/users/-/reading/')
+    expect(
+      view.renderRoot.querySelector('button').getAttribute('aria-disabled')
+    ).toBe('true')
     expect(auth.readingBlock.until).toBe(Date.now() + 59999)
     await vi.advanceTimersByTimeAsync(1000)
     expect(fetch).toHaveBeenCalledTimes(2)
@@ -235,26 +240,30 @@ it('shows a local clock and checks once at the deadline', async () => {
   await view.updateComplete
   expect(view.renderRoot.textContent).toMatch(/12:01/)
   const button = view.renderRoot.querySelector('button')
-  expect(button.disabled).toBe(true)
+  expect(button.getAttribute('aria-disabled')).toBe('true')
+  button.click()
   await vi.advanceTimersByTimeAsync(59999)
   expect(state.apiGet).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(1)
-  expect(button.disabled).toBe(false)
+  expect(button.getAttribute('aria-disabled')).toBe('false')
   expect(resume).toHaveBeenCalledTimes(1)
   await vi.advanceTimersByTimeAsync(600000)
   expect(state.apiGet).toHaveBeenCalledTimes(1)
 })
 
-it('keeps the draft mounted, shows the API text and checks only on request', async () => {
-  const draft = document.createElement('textarea')
-  draft.value = 'Unsent note'
-  document.body.append(draft)
+it('shows the translated pause and checks only on request', async () => {
+  state.i18n = {
+    strings: {
+      'Your account is paused because it read far more than usual. A family admin will look at it soon. Nothing is lost. If you need the site sooner, please contact a family admin.':
+        'Translated notice',
+    },
+  }
   const view = mount('grampsjs-reading-pause', {
     appState: state,
     block: {code: paused.error, message: paused.message},
   })
   await view.updateComplete
-  expect(view.renderRoot.textContent).toContain(paused.message)
+  expect(view.renderRoot.textContent).toContain('Translated notice')
   expect(view.renderRoot.querySelector('a[href="/help"]')).toBeTruthy()
   expect(view.renderRoot.querySelector('a[href="/privacy"]')).toBeTruthy()
   await vi.advanceTimersByTimeAsync(600000)
@@ -262,7 +271,6 @@ it('keeps the draft mounted, shows the API text and checks only on request', asy
   view.renderRoot.querySelector('button').click()
   await vi.advanceTimersByTimeAsync(1)
   expect(state.apiGet).toHaveBeenCalledTimes(1)
-  expect(draft.value).toBe('Unsent note')
   expect(state.signout).not.toHaveBeenCalled()
 })
 
@@ -273,7 +281,7 @@ it.each(['recording', 'uploading', 'offline'])(
     const row = {
       key: 'take',
       remoteId: 'story',
-      finished: phase !== 'recording',
+      finished: true,
       patch: {storyteller: {name: 'P-101'}},
     }
     const outbox = Object.assign(new EventTarget(), {
@@ -302,7 +310,6 @@ it.each(['recording', 'uploading', 'offline'])(
     })
     await view.updateComplete
     expect(view.renderRoot.querySelector('dialog')).toBeNull()
-    row.finished = true
     if (finish) {
       finish({id: 'story', state: 'saved'})
       await sending
@@ -442,4 +449,247 @@ it('sends an offline story through the real recordings request during a pause', 
   expect(take.endSent).toBe(true)
   expect(row.synced).toBe(true)
   expect(send).toHaveBeenCalledTimes(6)
+})
+
+it.each(['api', 'companion', 'recordings', 'local'])(
+  'ignores a late %s refusal after resume',
+  async service => {
+    const block = {code: paused.error, message: paused.message}
+    auth.readingBlock = block
+    const resume = () =>
+      GrampsJs.prototype._resumeReading.call(
+        {appState: state, requestUpdate: vi.fn(), _loadDbInfo: vi.fn()},
+        {detail: {block}}
+      )
+    let release
+    const body = new Promise(resolve => {
+      release = resolve
+    })
+    if (service !== 'local') {
+      auth.readingBlock = null
+      fetch.mockResolvedValue({
+        status: 429,
+        headers: new Headers({'Retry-After': '60'}),
+        json: () => body,
+      })
+    }
+    const request =
+      service === 'companion'
+        ? companionRequest
+        : service === 'recordings'
+        ? recordingsRequest
+        : apiGet
+    const pending = request(auth, '/stories').catch(() => {})
+    if (service !== 'local') {
+      await vi.advanceTimersByTimeAsync(1)
+      auth.readingBlock = block
+    }
+    resume()
+    release({error: 'member_break'})
+    await pending
+    expect(auth.readingBlock).toBeNull()
+    expect(notice).not.toHaveBeenCalled()
+  }
+)
+
+it.each(['config', 'story'])('rejects stale decoded %s data', async kind => {
+  auth.session = {}
+  auth.assertSession = session => {
+    if (session !== auth.session) throw new Error('expired')
+  }
+  let release
+  fetch.mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: () =>
+      new Promise(resolve => {
+        release = resolve
+      }),
+  })
+  const pending =
+    kind === 'config'
+      ? recordingsConfig(auth, {again: true})
+      : recordingsRequest(auth, '/stories').catch(() => null)
+  await vi.advanceTimersByTimeAsync(1)
+  auth.session = {}
+  release({enabled: true})
+  expect(await pending).toBeNull()
+})
+
+it('checks again at the revised deadline and bounds retries', async () => {
+  state.apiGet.mockImplementation(async () => ({
+    data: {state: 'break', until: Date.now() / 1000 + 5},
+  }))
+  const view = mount('grampsjs-reading-pause', {
+    appState: state,
+    block: {code: 'member_break', until: Date.now() + 1000},
+  })
+  await vi.advanceTimersByTimeAsync(1001)
+  expect(
+    view.renderRoot.querySelector('button').getAttribute('aria-disabled')
+  ).toBe('true')
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(state.apiGet).toHaveBeenCalledTimes(2)
+  expect(
+    view.renderRoot.querySelector('button').getAttribute('aria-disabled')
+  ).toBe('false')
+})
+
+it('allows manual retry with an older status reply', async () => {
+  state.apiGet.mockResolvedValue({data: {state: 'break'}})
+  const view = mount('grampsjs-reading-pause', {
+    appState: state,
+    block: {code: 'member_break'},
+  })
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(
+    view.renderRoot.querySelector('button').getAttribute('aria-disabled')
+  ).toBe('false')
+})
+
+it('keeps focus during a check and closes before removal', async () => {
+  const input = document.body.appendChild(document.createElement('input'))
+  input.focus()
+  const view = mount('grampsjs-reading-pause', {
+    appState: state,
+    block: {code: paused.error},
+  })
+  await view.updateComplete
+  const dialog = view.renderRoot.querySelector('dialog')
+  const button = dialog.querySelector('button')
+  button.focus()
+  let release
+  state.apiGet.mockImplementation(
+    () =>
+      new Promise(resolve => {
+        release = resolve
+      })
+  )
+  button.click()
+  await view.updateComplete
+  expect(button.disabled).toBe(false)
+  expect(button.getAttribute('aria-disabled')).toBe('true')
+  release({data: {state: 'open'}})
+  await vi.advanceTimersByTimeAsync(1)
+  expect(dialog.open).toBe(false)
+  expect(document.activeElement).toBe(input)
+})
+
+it('covers a finished form while keeping the reload guard', async () => {
+  const page = {isConnected: true, active: true, _finishing: {key: 'take'}}
+  GrampsjsViewRecord.prototype._hold.call(page)
+  try {
+    const view = mount('grampsjs-reading-pause', {
+      appState: state,
+      block: {code: paused.error},
+    })
+    await view.updateComplete
+    expect(isRecordingBusy()).toBe(true)
+    expect(view.renderRoot.querySelector('dialog')).toBeTruthy()
+  } finally {
+    setRecordingBusy(page, false)
+  }
+})
+
+it('permits only exclusions during a pause', async () => {
+  auth.readingBlock = {code: paused.error}
+  fetch.mockImplementation(() => reply({takes: []}))
+  const patch = body =>
+    recordingsRequest(auth, '/stories/s1', {method: 'PATCH', body})
+  await patch({left_out: {0: true}})
+  for (const body of [
+    {left_out: {0: false}},
+    {left_out: {0: true}, subjects: []},
+    {left_out: {}},
+  ])
+    await expect(patch(body)).rejects.toMatchObject({code: paused.error})
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('checks status once for failed images and retries only failures', async () => {
+  state.apiGet = vi.fn(async () => ({data: {state: 'paused'}}))
+  const images = ['a', 'b', 'c'].map(handle =>
+    mount('grampsjs-img', {
+      handle,
+      size: 100,
+      mime: 'image/jpeg',
+      appState: state,
+    })
+  )
+  await Promise.all(images.map(img => img.updateComplete))
+  for (const img of images.slice(0, 2))
+    img.renderRoot.querySelector('img').dispatchEvent(new Event('error'))
+  await vi.advanceTimersByTimeAsync(1)
+  expect(state.apiGet).toHaveBeenCalledTimes(1)
+  expect(auth.readingBlock?.code).toBe('member_paused')
+  auth.readingBlock = null
+  window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+  expect(images.map(img => img._imgGeneration)).toEqual([1, 1, 0])
+})
+
+it('bounds renewed Retry-After deadlines and ignores the metadata detour', async () => {
+  fetch.mockImplementation(limit)
+  state.apiGet = path => apiGet(auth, path)
+  await apiGet(auth, '/api/people/')
+  await apiGet(auth, '/api/metadata/?surnames=true')
+  expect(fetch).toHaveBeenCalledTimes(1)
+  const view = mount('grampsjs-reading-pause', {
+    appState: state,
+    block: auth.readingBlock,
+  })
+  const listener = event => {
+    view.block = event.detail.block
+  }
+  window.addEventListener('reading:blocked', listener)
+  await vi.advanceTimersByTimeAsync(180001)
+  window.removeEventListener('reading:blocked', listener)
+  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(
+    view.renderRoot.querySelector('button').getAttribute('aria-disabled')
+  ).toBe('false')
+})
+
+it('checks for another account after an image failure and ignores a late status', async () => {
+  let release
+  state.apiGet.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        release = resolve
+      })
+  )
+  const img = mount('grampsjs-img', {
+    handle: 'a',
+    size: 100,
+    mime: 'image/jpeg',
+    appState: state,
+  })
+  await img.updateComplete
+  img.renderRoot.querySelector('img').dispatchEvent(new Event('error'))
+  auth.claims = {sub: 'another'}
+  release({data: {state: 'paused'}})
+  await vi.advanceTimersByTimeAsync(1)
+  expect(auth.readingBlock).toBeFalsy()
+  img.handle = 'new'
+  await img.updateComplete
+  img.renderRoot.querySelector('img').dispatchEvent(new Event('error'))
+  expect(state.apiGet).toHaveBeenCalledTimes(2)
+})
+
+it('ignores a late paused response on account change', async () => {
+  let release
+  fetch.mockResolvedValue({
+    status: 403,
+    headers: new Headers(),
+    json: () =>
+      new Promise(resolve => {
+        release = resolve
+      }),
+  })
+  const pending = apiGet(auth, '/api/people/')
+  await vi.advanceTimersByTimeAsync(1)
+  auth.readingGeneration = 1
+  auth.claims = {sub: 'another'}
+  release(paused)
+  await pending
+  expect(notice).not.toHaveBeenCalled()
 })

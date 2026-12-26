@@ -1,8 +1,8 @@
 import {css, html, LitElement, nothing} from 'lit'
 import {activityStyles} from '../activity.js'
-import {readingDeadlinePath, readingStatusPath} from '../api.js'
+import {announceReadingBlock, readingStatusPath} from '../api.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {isRecordingBusy, whenRecordingIsOver} from '../recordings/busy.js'
+import {isTransferring} from '../recordings/busy.js'
 import {fireEvent, intlLocale} from '../util.js'
 
 class GrampsjsReadingPause extends GrampsjsAppStateMixin(LitElement) {
@@ -11,6 +11,7 @@ class GrampsjsReadingPause extends GrampsjsAppStateMixin(LitElement) {
       block: {attribute: false},
       _beside: {state: true},
       _ready: {state: true},
+      _until: {state: true},
       _checking: {state: true},
       _failed: {state: true},
     }
@@ -66,7 +67,7 @@ class GrampsjsReadingPause extends GrampsjsAppStateMixin(LitElement) {
           border-radius: 6px;
           font-weight: 600;
         }
-        button:disabled {
+        button[aria-disabled='true'] {
           cursor: default;
           color: var(--companion-muted);
         }
@@ -82,54 +83,76 @@ class GrampsjsReadingPause extends GrampsjsAppStateMixin(LitElement) {
     return this.block?.code === 'member_paused'
   }
 
-  willUpdate(changed) {
-    if (!changed.has('block')) return
-    clearTimeout(this._timer)
-    this._checking = false
-    this._failed = false
-    const {block} = this
-    if (!block) return
-    this._ready = this._paused
-    this._beside = this._paused && isRecordingBusy()
-    if (this._beside) {
-      whenRecordingIsOver(() => {
-        if (this.block === block) this._beside = false
-      })
-    }
-    if (block.until) {
-      this._timer = setTimeout(() => {
-        this._ready = true
-        this._check()
-      }, Math.max(0, block.until - Date.now()))
-    } else if (!this._paused) {
-      this._findDeadline(block)
-    }
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('recording:transfer', this._transfer)
   }
 
-  // A companion or recording read can encounter an existing break without
-  // its remaining seconds. Only the API knows the deadline. Its metadata
-  // check with surnames goes through the guard, unlike startup metadata.
-  async _findDeadline(block) {
-    const result = await this.appState
-      .apiGet(readingDeadlinePath, {background: true})
-      .catch(() => ({}))
-    if (!this.isConnected || this.block !== block) return
-    if (result.data) fireEvent(this, 'reading:resume', {block})
-    else if (this.appState.auth.readingBlock === block) this._ready = true
+  _transfer = () => {
+    this._beside = this._paused && isTransferring()
+  }
+
+  willUpdate(changed) {
+    if (changed.has('block')) {
+      clearTimeout(this._timer)
+      this._checking = false
+      this._resuming = false
+      this._failed = false
+      this._ready = this._paused
+      this._transfer()
+      this._until = this.block?.until
+      const sameBreak =
+        changed.get('block')?.code === 'member_break' &&
+        this.block?.code === 'member_break'
+      if (!sameBreak) this._checks = 0
+      if (this.block && !this._paused) {
+        if (this._checks >= 2) {
+          this._ready = true
+          this._failed = true
+        } else if (this._until) this._schedule()
+        else this._check(true)
+      }
+    }
+    if (!this._paused || this._beside) this._close()
+  }
+
+  _schedule() {
+    this._ready = false
+    this._timer = setTimeout(() => {
+      this._ready = true
+      this._checks += 1
+      this._check()
+    }, Math.max(0, this._until - Date.now()))
   }
 
   updated() {
     const dialog = this.renderRoot.querySelector('dialog')
-    if (dialog && !dialog.open) dialog.showModal()
+    if (dialog && !dialog.open && !this._resuming) {
+      let focused = document.activeElement
+      while (focused?.shadowRoot?.activeElement)
+        focused = focused.shadowRoot.activeElement
+      this._focused = focused
+      dialog.showModal()
+    }
+  }
+
+  _close() {
+    const dialog = this.renderRoot?.querySelector('dialog')
+    if (!dialog?.open) return
+    dialog.close()
+    if (this._focused?.isConnected) this._focused.focus()
+    this._focused = null
   }
 
   disconnectedCallback() {
     clearTimeout(this._timer)
+    window.removeEventListener('recording:transfer', this._transfer)
+    this._close()
     super.disconnectedCallback()
   }
 
-  async _check() {
-    if (!this._ready || this._checking) return
+  async _check(initial = false) {
+    if ((!initial && !this._ready) || this._checking) return
     const {block, appState} = this
     this._checking = true
     this._failed = false
@@ -138,19 +161,35 @@ class GrampsjsReadingPause extends GrampsjsAppStateMixin(LitElement) {
       .catch(() => ({}))
     if (this.block !== block || !this.isConnected) return
     this._checking = false
+    this._ready = true
     if (data?.mode === 'off' || ['open', 'free'].includes(data?.state)) {
+      this._resuming = true
+      this._close()
       fireEvent(this, 'reading:resume', {block})
     } else if (!this._paused && ['paused', 'closed'].includes(data?.state)) {
-      this._findDeadline(block)
+      announceReadingBlock(appState.auth, {code: 'member_paused'})
+    } else if (
+      !this._paused &&
+      data?.state === 'break' &&
+      this._checks < 2 &&
+      Number.isFinite(data.until) &&
+      data.until * 1000 > Date.now()
+    ) {
+      this._until = data.until * 1000
+      block.until = this._until
+      this._schedule()
     } else {
       this._failed = true
     }
   }
 
   _message() {
-    if (this._paused) return this._(this.block.message)
-    if (!this.block.until) return this._('Please take a short break.')
-    const time = new Date(this.block.until).toLocaleTimeString(
+    if (this._paused)
+      return this._(
+        'Your account is paused because it read far more than usual. A family admin will look at it soon. Nothing is lost. If you need the site sooner, please contact a family admin.'
+      )
+    if (!this._until) return this._('Please take a short break.')
+    const time = new Date(this._until).toLocaleTimeString(
       intlLocale(this.appState.i18n?.lang),
       {hour: 'numeric', minute: '2-digit', second: '2-digit'}
     )
@@ -164,8 +203,8 @@ class GrampsjsReadingPause extends GrampsjsAppStateMixin(LitElement) {
       <div class="actions">
         <button
           type="button"
-          ?disabled=${!this._ready || this._checking}
-          @click=${this._check}
+          aria-disabled=${!this._ready || this._checking}
+          @click=${() => this._check()}
         >
           ${this._('Try again')}
         </button>

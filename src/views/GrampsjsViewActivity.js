@@ -45,12 +45,20 @@ class GrampsjsViewActivity extends GrampsjsView {
       _waiting: {state: true},
       _figures: {state: true},
       _accounts: {state: true},
+      _reading: {state: true},
       _admins: {state: true},
     }
   }
 
   willUpdate(changed) {
     const {auth, permissions} = this.appState
+    const account =
+      permissions?.canEdit &&
+      JSON.stringify([auth?.claims?.sub, auth?.claims?.tree])
+    if (account !== this._account) {
+      this._account = account
+      this._drafts = new Map()
+    }
     const session = permissions?.canEdit && (auth?.session ?? auth)
     if (session === this._session && !changed.has('active')) return
     this._session = session
@@ -58,6 +66,7 @@ class GrampsjsViewActivity extends GrampsjsView {
     this._waiting = null
     this._figures = null
     this._accounts = null
+    this._reading = 'loading'
     this._admins = {}
     if (session) this._load(auth, session)
   }
@@ -77,6 +86,7 @@ class GrampsjsViewActivity extends GrampsjsView {
   async _loadReading() {
     const {auth, apiGet} = this.appState
     const session = this._session
+    this._reading = 'loading'
     const report = await companionRequest(auth, '/activity/reading').catch(
       () => null
     )
@@ -85,6 +95,8 @@ class GrampsjsViewActivity extends GrampsjsView {
       report?.mode && report.mode !== 'off' && Array.isArray(report.accounts)
         ? report.accounts
         : null
+    this._reading =
+      report?.mode === 'off' ? 'off' : this._accounts ? 'loaded' : 'failed'
     if (this._accounts?.some(row => row.decision))
       this._loadAdmins(apiGet, session)
   }
@@ -139,7 +151,8 @@ class GrampsjsViewActivity extends GrampsjsView {
             >`
         )}
       </div>
-      ${links.every(([count]) => count === 0) &&
+      ${['loaded', 'off'].includes(this._reading) &&
+      links.every(([count]) => count === 0) &&
       !this._accounts?.some(
         row => row.state === 'paused' && !row.decision?.pending
       )
@@ -167,6 +180,7 @@ class GrampsjsViewActivity extends GrampsjsView {
           ? html`<grampsjs-invitations
               .appState=${this.appState}
               .data=${data}
+              .drafts=${this._drafts}
             ></grampsjs-invitations>`
           : nothing}
         ${this._waiting === null
@@ -174,6 +188,16 @@ class GrampsjsViewActivity extends GrampsjsView {
           : html`
               <section aria-labelledby="waiting">
                 <h2 id="waiting">${this._('Needs an admin')}</h2>
+                ${this._reading === 'loading'
+                  ? html`<p role="status">${this._('Loading…')}</p>`
+                  : this._reading === 'failed'
+                  ? html`<p role="alert">
+                      ${this._("We couldn't load paused accounts.")}
+                      <button type="button" @click=${this._loadReading}>
+                        ${this._('Try again')}
+                      </button>
+                    </p>`
+                  : nothing}
                 ${this._accounts?.length
                   ? html`<grampsjs-paused-accounts
                       .appState=${this.appState}
