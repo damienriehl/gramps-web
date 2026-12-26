@@ -397,6 +397,24 @@ describe('written stories that could hurt the reader', () => {
     expect(written(other)).toHaveLength(2)
   })
 
+  it('leaves out a family with a child who died, and an unknown one', async () => {
+    const of = handle => ({
+      profile: {participants: {people: [], families: [{family: {handle}}]}},
+    })
+    const add = tree['/api/families/']().data
+    add.push({handle: 'f2', father_handle: 'p1', child_ref_list: []})
+    add.push({handle: 'f3', father_handle: 'p1', mother_handle: 'p5'})
+    tree['/api/families/'] = () => ({data: add})
+    events = [
+      tale('e1', 'Of their parents', 'One.', of('f1')),
+      tale('e2', 'Of others', 'Two.', of('f2')),
+      tale('e3', 'Of their own', 'Three.', of('f3')),
+      tale('e4', 'Of nobody knows whom', 'Four.', of('gone')),
+    ]
+    expect(written(await open())).toEqual(['Of others'])
+    expect(written(await open({linkedPerson: {handle: 'p6'}}))).toHaveLength(4)
+  })
+
   it('asks who the reader is when the link is not known', async () => {
     expect(written(await open({linkedPerson: null}))).toHaveLength(1)
     tree['/api/users/-/'] = () => ({data: {name: 'wren', person_handle: null}})

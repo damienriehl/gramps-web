@@ -6,9 +6,8 @@ import {
   FAMILIES_URL,
   PEOPLE_URL,
   isPainful,
-  lostDescendants,
+  lostStories,
   storyExcerpt,
-  storyPeople,
 } from '../personalHome.js'
 import {listStories, recordingsConfig} from '../recordings/api.js'
 import {isToldBy, savedWords} from '../recordings/format.js'
@@ -240,12 +239,10 @@ export class GrampsjsViewStories extends GrampsjsView {
     const [people, families] = await Promise.all(
       [PEOPLE_URL, FAMILIES_URL].map(ask)
     )
-    const lost = lostDescendants({people, families, me})
-    if (!lost.size) return stories
-    return stories.filter(event => {
-      if (!event.profile?.participants) throw new Error('people unknown')
-      return !storyPeople(event).some(handle => lost.has(handle))
-    })
+    if (stories.some(({profile}) => !profile?.participants))
+      throw new Error('people unknown')
+    const isLost = lostStories({people, families, me})
+    return stories.filter(event => !isLost(event))
   }
 
   async _loadRecordings() {
