@@ -856,3 +856,104 @@ describe('small helpers', () => {
     expect((await planStory(outbox, 'a', null, null)).key).toBe(story.key)
   })
 })
+
+describe('a site update that wants to load the page again', () => {
+  let reload
+  let worker
+
+  const update = async () => {
+    worker.dispatchEvent(new Event('controllerchange'))
+    await settle()
+  }
+  const record = async () => {
+    const page = await open()
+    await press(page, '.record')
+    speak(5)
+    return page
+  }
+
+  beforeEach(async () => {
+    features = {starters: true, interview: true}
+    reload = vi.fn()
+    worker = Object.assign(new EventTarget(), {
+      controller: {},
+      getRegistration: async () => undefined,
+    })
+    navigator.serviceWorker = worker
+    await import('../../src/components/GrampsjsUpdateAvailable.js')
+    document.body.append(document.createElement('grampsjs-update-available'))
+    await settle()
+    const {location} = window
+    vi.spyOn(window, 'location', 'get').mockImplementation(() => ({
+      ...{pathname: location.pathname, search: location.search},
+      ...{href: location.href, origin: location.origin, reload},
+    }))
+  })
+
+  it('does so at once away from the record page', async () => {
+    await update()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('does so at once on the record page while nothing is recorded', async () => {
+    await open()
+    await update()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits for the recording and its page, and then does so once', async () => {
+    const page = await record()
+    await update()
+    await update()
+    const {finish} = await finishOf(page)
+    expect(reload).not.toHaveBeenCalled()
+    finish.dispatchEvent(new CustomEvent('story-finish:another'))
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+    await update()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits while a recording is interrupted, until the person leaves', async () => {
+    const page = await record()
+    await page._recorder.interrupt('call')
+    await update()
+    expect(reload).not.toHaveBeenCalled()
+    page.active = false
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('stores the last seconds first when the person leaves', async () => {
+    const page = await record()
+    await update()
+    const recorder = page._recorder
+    let before
+    reload.mockImplementation(() => {
+      before = recorder.state
+    })
+    page.active = false
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(before).toBe('interrupted')
+    const {recordedMs} = await sharedOutbox().summary(recorder.key)
+    expect(recordedMs).toBe(5000)
+  })
+
+  it.each([
+    ['is removed', page => page.remove()],
+    [
+      'has nobody signed in',
+      page => {
+        page.appState = {auth: {claims: {}}}
+      },
+    ],
+  ])('holds nothing back once the page %s', async (_, end) => {
+    const page = await record()
+    await update()
+    expect(reload).not.toHaveBeenCalled()
+    end(page)
+    await settle()
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+})

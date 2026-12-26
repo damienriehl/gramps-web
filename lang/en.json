@@ -1531,5 +1531,9 @@
   "Write your question, or just say it": "Write your question, or just say it",
   "You can name them later.": "You can name them later.",
   "Your interview": "Your interview",
-  "Interviews are paused right now. Nothing is lost. What’s missing is sent when they’re back.": "Interviews are paused right now. Nothing is lost. What’s missing is sent when they’re back."
+  "Interviews are paused right now. Nothing is lost. What’s missing is sent when they’re back.": "Interviews are paused right now. Nothing is lost. What’s missing is sent when they’re back.",
+  "Continue the interview": "Continue the interview",
+  "Your last interview is waiting on this device.": "Your last interview is waiting on this device.",
+  "Your last interview stopped partway.": "Your last interview stopped partway.",
+  "Your last interview stopped right at its start.": "Your last interview stopped right at its start."
 }

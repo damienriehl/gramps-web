@@ -12,6 +12,7 @@ import {
   recordingsConfig,
   reportOutcome,
 } from '../recordings/api.js'
+import {setRecordingBusy} from '../recordings/busy.js'
 import {
   clock,
   describeSpark,
@@ -40,6 +41,7 @@ import {questionsAbout, spareQuestions} from '../recordings/questions.js'
 import {
   canRecord,
   INTERRUPTED,
+  READY,
   RECORDING,
   STARTING,
   STOPPED,
@@ -66,6 +68,8 @@ import {GrampsjsView} from './GrampsjsView.js'
 const TWO_HOURS = 2 * 3600 * 1000
 // Stopping takes a moment, and the service counts it.
 const STOPPING = 2000
+// How long a page that was left holds a reload back for the last seconds
+const LEAVING = 10000
 const WARNING = 10 * 60 * 1000
 
 // Why recording did not start, after "Nothing was recorded."
@@ -171,7 +175,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
           justify-items: center;
           gap: 8px;
           width: 11.5rem;
-          height: 11.5rem;
+          max-width: calc(100% - 56px);
+          aspect-ratio: 1;
           box-sizing: border-box;
           margin: 28px;
           padding: 0 24px;
@@ -436,7 +441,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
         .record.again {
           display: inline-flex;
           width: auto;
-          height: auto;
+          max-width: 100%;
+          aspect-ratio: auto;
           min-height: 60px;
           margin: 4px;
           padding: 10px 28px;
@@ -478,7 +484,6 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
           .record {
             width: 14rem;
-            height: 14rem;
             font-size: 2.125rem;
           }
 
@@ -560,7 +565,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   disconnectedCallback() {
     window.removeEventListener('beforeunload', this._warn)
-    this._recorder?.interrupt('left')
+    this._leave()
     clearInterval(this._timer)
     this._closeMeter()
     super.disconnectedCallback()
@@ -572,7 +577,41 @@ export class GrampsjsViewRecord extends GrampsjsView {
     if (this._account && account !== this._account) this._forget()
     else if (!changed.has('active')) return
     if (this.active) this._arrive()
-    else this._recorder?.interrupt('left')
+    else this._leave()
+  }
+
+  // The last seconds are stored first, but nothing waits for them for ever.
+  async _leave() {
+    const recorder = this._recorder
+    if (!recorder) return
+    const isOpen = [STARTING, RECORDING].includes(recorder.state)
+    const stored = recorder.interrupt('left').catch(() => {})
+    if (isOpen) {
+      this._leaving = true
+      const patience = new Promise(resolve => {
+        setTimeout(resolve, LEAVING)
+      })
+      await Promise.race([stored, patience])
+      this._leaving = false
+    }
+    this._hold()
+  }
+
+  // Says whether a reload would take something from the person: a recording,
+  // the page after it, or parts that only this page's memory has.
+  _hold() {
+    const isOpen =
+      this.isConnected &&
+      this.active &&
+      (this._opening ||
+        (this._recorder?.state ?? READY) !== READY ||
+        Boolean(this._finishing?.key))
+    setRecordingBusy(
+      this,
+      isOpen ||
+        Boolean(this._leaving) ||
+        (this._heard && sharedOutbox().isLoose())
+    )
   }
 
   // Nothing asked, picked or named yet
@@ -589,7 +628,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   // Somebody else signed in. What the last person recorded waits for them.
   _forget() {
-    this._recorder?.interrupt('left')
+    this._leave()
     this._account = null
     this._planned = null
     this._recorder = null
@@ -682,6 +721,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
         this._stop({full: true})
     })
     sharedOutbox().addEventListener('change', ({detail}) => {
+      this._hold()
       if (detail.key === this._recorder?.key) this._count()
       if (this._open.some(({key}) => key === detail.key)) this._countOpen()
     })
@@ -784,6 +824,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   updated(changed) {
     super.updated(changed)
+    this._hold()
     const {stream, state} = this._recorder ?? {}
     const picture = this.renderRoot.querySelector('.stage video')
     if (picture && picture.srcObject !== stream) {
@@ -1272,8 +1313,15 @@ export class GrampsjsViewRecord extends GrampsjsView {
     </p>`
   }
 
-  _unfinishedWords({finished, recordedMs, spark}) {
+  _unfinishedWords(row) {
     const _ = this._.bind(this)
+    const {finished, recordedMs, spark} = row
+    if (isInterview(row)) {
+      if (finished) return _('Your last interview is waiting on this device.')
+      return recordedMs
+        ? _('Your last interview stopped partway.')
+        : _('Your last interview stopped right at its start.')
+    }
     if (finished)
       return spark?.title
         ? _('Your story about %s is waiting on this device.', spark.title)
@@ -1310,7 +1358,11 @@ export class GrampsjsViewRecord extends GrampsjsView {
                 class="go-on"
                 @click=${() => this._start({story: row})}
               >
-                ${_('Continue your story')}
+                ${_(
+                  isInterview(row)
+                    ? 'Continue the interview'
+                    : 'Continue your story'
+                )}
               </button>`}
           <button
             type="button"
@@ -1546,7 +1598,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
         id="go-on"
         @click=${() => this._start()}
       >
-        ${this._('Continue your story')}
+        ${this._(this._asks ? 'Continue the interview' : 'Continue your story')}
       </button>
       <button type="button" id="finish" @click=${() => this._stop()}>
         ${this._('Finish it')}
@@ -1692,7 +1744,17 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   // ---- What the person does ----
 
-  async _start({story} = {}) {
+  async _start(options) {
+    this._opening = true
+    try {
+      await this._begin(options)
+    } finally {
+      this._opening = false
+      this._hold()
+    }
+  }
+
+  async _begin({story} = {}) {
     const recorder = this._recorder
     if (story) {
       this._spark = story.spark
