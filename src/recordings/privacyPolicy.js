@@ -22,6 +22,8 @@ Only family admins can see living relatives' contact details. We cover details t
 
 **What we count.** We count visits and page views to learn which parts of the site the family uses. We don't record who viewed what. Your browser remembers for a day which pages it has counted, and that list never leaves your device.
 
+**How much you read.** We count how much each account reads, but never which pages. We delete the count after a day, or after an admin has decided about a pause. This helps us notice if someone copies the site in bulk. If an account reads far more than a person normally would, the site may ask for a short break or pause the account until a family admin looks.
+
 **Invitations.** Family admins can see whether you've joined, and they may keep short notes, such as "called in December."
 
 ## When you record a story
