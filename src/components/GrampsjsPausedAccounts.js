@@ -14,10 +14,10 @@ const choices = {
   closed: ['Keep closed', 'Only an admin can open it again.'],
 }
 const amounts = {
-  records: 'about %s records',
-  chart: 'about %s chart records',
-  images: 'about %s pictures',
-  originals: 'about %s original files',
+  records: 'About %s records',
+  chart: 'About %s chart records',
+  images: 'About %s pictures',
+  originals: 'About %s original files',
 }
 const windows = {
   burst: '%s in 10 minutes',

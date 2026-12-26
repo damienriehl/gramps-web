@@ -343,7 +343,7 @@ it.each([200, 202, 409])(
     })
     await view.updateComplete
     const root = view.renderRoot
-    expect(root.textContent).toContain('about 210 records in a day')
+    expect(root.textContent).toContain('About 210 records in a day')
     expect(root.textContent).toContain('Nobody knows which pages were read.')
     const button = root.querySelectorAll('button')[2]
     button.focus()
