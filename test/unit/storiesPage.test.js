@@ -97,8 +97,10 @@ const state = (extra = {}) => ({
     const path = url.split('?')[0]
     if (tree[path]) return tree[path]()
     if (!url.startsWith('/api/events/')) return {data: []}
-    if (!events) return {error: 'no'}
-    const handles = new URLSearchParams(url.split('?')[1]).get('handles')
+    const query = new URLSearchParams(url.split('?')[1])
+    // The API refuses a language without a name.
+    if (!events || query.get('locale') === '') return {error: 'no'}
+    const handles = query.get('handles')
     return {
       data: handles
         ? events.filter(({handle}) => handles.split(',').includes(handle))
@@ -266,6 +268,13 @@ describe('the page', () => {
     page.renderRoot.querySelector('#failed button').click()
     await settle()
     expect(headings(page)).toHaveLength(4)
+    expect(page.renderRoot.querySelector('#failed')).toBe(null)
+  })
+
+  it('has the written stories of a reader who chose no language', async () => {
+    everything()
+    const page = await open({i18n: {strings, lang: ''}})
+    expect(headings(page)).toContain('Written stories')
     expect(page.renderRoot.querySelector('#failed')).toBe(null)
   })
 

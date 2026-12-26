@@ -44,7 +44,7 @@ const AT_ONCE = 100
 
 // Every story in the tree that this reader may see, with its notes and people,
 // the oldest first. The first request is the map's.
-export async function loadWrittenStories(apiGet, lang = 'en') {
+export async function loadWrittenStories(apiGet, lang) {
   const ask = async url => {
     const {data, error} = await apiGet(url)
     if (!Array.isArray(data)) throw new Error(error)
@@ -58,7 +58,9 @@ export async function loadWrittenStories(apiGet, lang = 'en') {
   const stories = await Promise.all(
     groups.map(group =>
       ask(
-        `/api/events/?handles=${group}&extend=note_list&profile=participants&locale=${lang}`
+        `/api/events/?handles=${group}&extend=note_list&profile=participants&locale=${
+          lang || 'en'
+        }`
       )
     )
   )

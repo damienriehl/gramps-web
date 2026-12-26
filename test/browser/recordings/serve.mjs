@@ -678,6 +678,8 @@ export async function startSite({port = 0, host = '127.0.0.1', partMs} = {}) {
       if (pathname === '/api/oidc/config/') return send(200, {enabled: false})
       const me = accountOf(request)
       if (!me) return send(401, {})
+      // like the real one, which knows no language without a name
+      if (url.searchParams.get('locale') === '') return send(422, {})
       const found = gramps(pathname, url, me)
       return found ? send(200, found) : send(404, {})
     }

@@ -699,7 +699,7 @@ const steps = {
     await shoot(again, 'stories')
     await below('Told by the family').locator('.play').click()
     await until('the voice', () =>
-      again
+      below('Told by the family')
         .locator('grampsjs-story-player')
         .first()
         .evaluate(
