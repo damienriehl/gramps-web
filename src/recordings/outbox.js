@@ -3,8 +3,8 @@
 // the seconds that were never written here.
 //
 // stories: {key, account, remoteId, mode, spark, createdAt, finished, synced,
-//           patch, action, askShare, discarded, planned, interview}. An interview keeps
-//           {teller, picks} here, to go on after a reload.
+//           patch, leftOutRevision, action, askShare, discarded, planned, interview}.
+//           An interview keeps {teller, picks} here, to go on after a reload.
 // takes:   {story, n, remoteId, mime, kind, camera, ended, durationMs, parts,
 //           endSent, cut, question, leftOut}, with {index, text} if there was one
 //           leftOut means the service confirmed this particular take.
@@ -89,6 +89,9 @@ export class StoreError extends Error {
 // A question left by a refused Share is for the reader, not the sender.
 export const questionOnly = row =>
   row.synced && row.askShare && !row.patch && !row.action && !row.discarded
+
+// Choice-only rows from older versions may also use a recording key.
+const isRecording = row => row && (!row.synced || row.mode)
 
 export class Outbox extends EventTarget {
   constructor(factory = globalThis.indexedDB) {
@@ -251,6 +254,10 @@ export class Outbox extends EventTarget {
     const rows = await this._run(['stories'], 'readonly', stories =>
       result(stories.getAll())
     )
+    return this._storyRows(rows, account)
+  }
+
+  _storyRows(rows, account) {
     const kept = new Map(rows.map(row => [row.key, row]))
     const keys = new Set([
       ...kept.keys(),
@@ -263,55 +270,107 @@ export class Outbox extends EventTarget {
       .sort((a, b) => a.createdAt - b.createdAt)
   }
 
+  // Keep simultaneous choices ordered on this page. Resolve the recording
+  // key in the write transaction so another tab cannot remove it in between.
+  updateChoice({key, id, account}, change, options) {
+    const write = (this._choiceWrites ?? Promise.resolve()).then(() =>
+      this.updateStory(key, change, {...options, choice: {id, account}})
+    )
+    this._choiceWrites = write.catch(() => {})
+    return write
+  }
+
+  _choiceTarget(rows, key, {id, account}) {
+    const keyed = rows.find(row => row.key === key)
+    const remoteId = id || keyed?.remoteId
+    if (isRecording(keyed) && keyed.remoteId === remoteId)
+      return {rowKey: key, remoteId}
+    if (!remoteId) return {rowKey: key, remoteId}
+    const recording = rows.find(
+      row => row.remoteId === remoteId && isRecording(row)
+    )
+    if (!recording && isRecording(keyed) && !keyed.remoteId)
+      return {rowKey: key, remoteId}
+    return {rowKey: recording?.key ?? `${account}:${remoteId}`, remoteId}
+  }
+
   // Reads and writes in one step. `change` gets the row and returns the new
   // one, or null to drop the story with all that belongs to it. `isEmptied`
   // keeps the story and drops what was recorded. Throws if the store cannot be
   // read and this page does not know the story: then nothing has changed.
-  async updateStory(key, change, {isEmptied = false, durable = false} = {}) {
+  async updateStory(
+    key,
+    change,
+    {isEmptied = false, durable = false, reconfirm = {}, choice} = {}
+  ) {
     let row
+    let rowKey = key
+    let remoteId = choice?.id
+    let resolvedChoice = false
     try {
       row = await this._run(
         ['stories', 'takes', 'parts'],
         'readwrite',
         async (stories, takes, parts) => {
-          const kept = await result(stories.get(key))
-          const old = this._see(key, kept)
-          const next = change(old) ?? null
-          // A later Skip must ask again after a Put back, even offline.
+          if (choice) {
+            resolvedChoice = false
+            const rows = this._storyRows(
+              await result(stories.getAll()),
+              choice.account
+            )
+            const target = this._choiceTarget(rows, key, choice)
+            rowKey = target.rowKey
+            remoteId = target.remoteId
+            resolvedChoice = true
+          }
+          if (!rowKey) return null
+          const kept = await result(stories.get(rowKey))
+          const old = this._see(rowKey, kept)
+          const next =
+            (choice ? change(old, rowKey, remoteId) : change(old)) ?? null
+          // Put back and explicit Leave out void earlier confirmations.
           const before = old?.patch?.left_out
           const after = next?.patch?.left_out
-          if (
-            after &&
-            Object.keys(after).some(
-              i => after[i] === false && before?.[i] !== false
-            )
-          ) {
-            const rows = await result(takes.getAll(within(key)))
+          const putBack = Object.keys(after ?? {}).some(
+            i => after[i] === false && before?.[i] !== false
+          )
+          const leaveOut = next && Object.keys(reconfirm).length > 0
+          if (leaveOut) next.leftOutRevision = (old?.leftOutRevision ?? 0) + 1
+          if (putBack || leaveOut) {
+            const rows = await result(takes.getAll(within(rowKey)))
             for (const take of rows) {
-              if (take.leftOut && after[take.question?.index] === false)
+              const index = take.question?.index
+              if (
+                take.leftOut &&
+                (reconfirm[index] === true ||
+                  (putBack && after[index] === false))
+              )
                 await result(takes.put({...take, leftOut: false}))
             }
           }
           if (next) await result(stories.put(next))
-          else if (kept) stories.delete(key)
+          else if (kept) stories.delete(rowKey)
           if (isEmptied || (kept && !next)) {
-            takes.delete(within(key))
-            await result(parts.delete(within(key)))
+            takes.delete(within(rowKey))
+            await result(parts.delete(within(rowKey)))
           }
           return next
         }
       )
-      this._stories.delete(key)
-      if (row) this._knownStories.set(key, row)
-      else this._forget(key)
+      this._stories.delete(rowKey)
+      if (row) this._knownStories.set(rowKey, row)
+      else this._forget(rowKey)
     } catch (error) {
       if (durable) throw error
       // The browser refused the write. This page still knows.
-      row = change(this._recall(key, error)) ?? null
-      this._stories.set(key, row)
+      if (choice?.id && !resolvedChoice) throw error
+      const old = this._recall(rowKey, error)
+      if (choice && !resolvedChoice && old && !isRecording(old)) throw error
+      row = (choice ? change(old, rowKey, remoteId) : change(old)) ?? null
+      this._stories.set(rowKey, row)
     }
-    if (!row || isEmptied) this._forgetTakes(key)
-    this._changed(key)
+    if (!row || isEmptied) this._forgetTakes(rowKey)
+    this._changed(rowKey)
     return row
   }
 
@@ -345,7 +404,7 @@ export class Outbox extends EventTarget {
     return row
   }
 
-  async updateTake(key, n, fields) {
+  async updateTake(key, n, fields, leftOutRevision) {
     const id = takeKey({story: key, n})
     try {
       const stores = fields.leftOut ? ['takes', 'stories'] : ['takes']
@@ -354,10 +413,14 @@ export class Outbox extends EventTarget {
         'readwrite',
         async (takes, stories) => {
           const old = this._takes.get(id) ?? (await result(takes.get([key, n])))
-          // A Put back can be written while the service's reply is on its way.
+          // A new choice can be written while the service's reply is on its way.
           if (fields.leftOut && old) {
             const story = this._see(key, await result(stories.get(key)))
-            if (!story?.patch?.left_out?.[old.question?.index]) return old
+            if (
+              !story?.patch?.left_out?.[old.question?.index] ||
+              story.leftOutRevision !== leftOutRevision
+            )
+              return old
           }
           const next = old && {...old, ...fields}
           if (next) await result(takes.put(next))
@@ -368,6 +431,8 @@ export class Outbox extends EventTarget {
       if (row) this._knownTakes.set(id, row)
       else this._knownTakes.delete(id)
     } catch (error) {
+      // A confirmation needs the current story revision from the store.
+      if (fields.leftOut) throw error
       const old = this._takes.get(id) ?? this._knownTakes.get(id)
       if (!old) throw error
       this._takes.set(id, {...old, ...fields})

@@ -589,7 +589,7 @@ export class StoryRecorder extends EventTarget {
         this.question = question
       })
       // Stop may already be queued. Write a Skip before Stop can finish.
-      await after?.()
+      if (after) await this._patiently(after())
     })
   }
 

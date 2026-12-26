@@ -1014,6 +1014,125 @@ describe('sharing from a card', () => {
     expect(await sharedOutbox().stories(auth.claims.sub)).toEqual([])
   })
 
+  it.each([
+    ['conflict', false],
+    ['kept in', false],
+    ['conflict', true],
+    ['kept in', true],
+  ])(
+    'waits to Share on the finish page after %s (same turn: %s)',
+    async (failure, together) => {
+      const key = 'finished-on-this-phone'
+      const finish = await mount('grampsjs-story-finish', {
+        storyKey: key,
+        storyId: story.id,
+      })
+      const uploader = sharedUploader(finish.appState.auth)
+      const outbox = sharedOutbox()
+      expect(await outbox.story(key)).toBeUndefined()
+      const leave = find(find(finish, 'grampsjs-interview-answers'), '.leave')
+      const shareButton = find(find(finish, 'grampsjs-story-actions'), '#share')
+      const {answer} = service
+      const attempts = vi.fn()
+      const retry = Promise.withResolvers()
+      vi.spyOn(uploader, '_wait').mockReturnValue(retry.promise)
+      service.answer = (path, method, body) => {
+        if (method !== 'PATCH') return answer(path, method, body)
+        attempts(body)
+        if (attempts.mock.calls.length > 1) return answer(path, method, body)
+        return failure === 'conflict'
+          ? reply({error: 'conflict'}, 409)
+          : reply(story)
+      }
+
+      if (together) {
+        shareButton.click()
+        leave.click()
+      } else {
+        leave.click()
+        await settle()
+        shareButton.click()
+      }
+      try {
+        await settle()
+        expect(attempts).toHaveBeenCalledExactlyOnceWith({left_out: {0: true}})
+        expect(posts()).toEqual([])
+        const rowKey = `${uploader.account}:${story.id}`
+        expect(await outbox.stories(uploader.account)).toEqual([
+          expect.objectContaining({
+            key: rowKey,
+            action: 'share',
+            patch: {left_out: {0: true}},
+          }),
+        ])
+        expect(uploader._outRetries.has(rowKey)).toBe(true)
+        expect(story.takes[0].left_out).toBe(false)
+      } finally {
+        retry.resolve()
+        await settle()
+      }
+      expect(attempts).toHaveBeenCalledTimes(2)
+      expect(story.takes[0].left_out).toBe(true)
+      expect(posts()).toHaveLength(1)
+      expect(finish._done).toBe('share')
+      expect(uploader._outRetries.size).toBe(0)
+    }
+  )
+
+  it('shares only after a new Leave out is confirmed following a remote Put back', async () => {
+    const {auth} = card.appState
+    const uploader = sharedUploader(auth)
+    const outbox = sharedOutbox()
+    const key = 'phone-interview'
+    await outbox.addStory({key, account: auth.claims.sub, remoteId: story.id})
+    await outbox.addTake({
+      story: key,
+      n: 0,
+      question: {index: 0},
+      remoteId: story.takes[0].take,
+      ended: true,
+      endSent: true,
+    })
+    const leave = {left_out: {0: true}}
+    const back = {left_out: {0: false}}
+    await uploader.choose({key}, {patch: leave})
+    await uploader._running
+    expect((await outbox.takes(key))[0].leftOut).toBe(true)
+    await uploader.choose({key}, {action: 'share'})
+    await uploader._running
+    expect(posts()).toEqual([])
+
+    const {answer} = service
+    answer(`/stories/${story.id}`, 'PATCH', back)
+    expect(story.takes[0].left_out).toBe(false)
+    const sent = Promise.withResolvers()
+    const confirm = Promise.withResolvers()
+    service.answer = async (path, method, body) => {
+      if (method === 'PATCH') {
+        sent.resolve()
+        await confirm.promise
+      }
+      return answer(path, method, body)
+    }
+    await uploader.choose({id: story.id}, {patch: leave})
+    await outbox.updateStory(key, old => ({...old, finished: true}))
+    try {
+      await Promise.race([sent.promise, uploader._running])
+      expect(posts()).toEqual([])
+    } finally {
+      confirm.resolve()
+      await uploader._running
+    }
+
+    expect(
+      service.calls
+        .filter(call => call.method === 'PATCH' || call.path.endsWith('/share'))
+        .map(call => call.body)
+    ).toEqual([leave, back, leave, {}])
+    expect(story.visibility).toBe('shared')
+    expect(story.takes[0].left_out).toBe(true)
+  })
+
   it('reports storage separately from the confirmed story', async () => {
     const stored = vi.fn()
     const changed = vi.fn()
@@ -1341,10 +1460,20 @@ describe('sharing from a card', () => {
   it('asks on the finish page after a Share lost the race with the service', async () => {
     service.ask = true
     story.recorder.you = false
-    const finish = await mount('grampsjs-story-finish', {storyId: story.id})
+    const finish = await mount('grampsjs-story-finish', {
+      storyId: story.id,
+      storyKey: 'finished-on-this-phone',
+    })
     const actions = find(finish, 'grampsjs-story-actions')
     await press(actions, '#share')
     expect(words(actions)).toContain(warning)
+    expect(finish._choice).toBe('')
+    expect(
+      await sharedUploader(finish.appState.auth).choiceFor(story.id)
+    ).toMatchObject({
+      key: `${finish.appState.auth.claims.sub}:${story.id}`,
+      askShare: true,
+    })
     expect(posts().map(call => call.body)).toEqual([{}])
     await press(actions, '#no')
     expect(posts()).toHaveLength(1)

@@ -475,6 +475,93 @@ async function recordStory() {
 }
 
 describe('sending', () => {
+  it('writes simultaneous choices to the recording row when it still exists', async () => {
+    const key = 'recording'
+    await outbox.addStory({
+      key,
+      account: 'rosa',
+      remoteId: 's1',
+      mode: 'interview',
+    })
+    const {uploader} = uploaderFor(fakeService())
+    await Promise.all([
+      uploader.choose({key: 'old-recording-key', id: 's1'}, {action: 'share'}),
+      uploader.choose({id: 's1'}, {patch: {left_out: {0: true}}}),
+    ])
+    await uploader._running
+    expect(await outbox.stories('rosa')).toEqual([
+      expect.objectContaining({
+        key,
+        action: 'share',
+        patch: {left_out: {0: true}},
+      }),
+    ])
+  })
+
+  it.each(['share', 'send'])(
+    'waits to %s when a legacy sibling row is retrying an exclusion',
+    async action => {
+      const service = fakeService()
+      service.story.can = [action]
+      const choiceKey = 'rosa:s1'
+      const key = 'legacy-key'
+      const row = {
+        account: 'rosa',
+        remoteId: 's1',
+        finished: true,
+        synced: true,
+      }
+      await outbox.addStory({
+        ...row,
+        key: choiceKey,
+        action: 'share',
+        createdAt: 0,
+      })
+      await outbox.addStory({...row, key, patch: {left_out: {0: true}}})
+      await outbox.addStory({
+        ...row,
+        key: 'other',
+        remoteId: 's2',
+        action: 'share',
+      })
+      await outbox.addStory({
+        ...row,
+        key: 'leo:s1',
+        account: 'leo',
+        patch: {left_out: {1: true}},
+      })
+      const {uploader} = uploaderFor(service)
+      const retry = Promise.withResolvers()
+      uploader._wait = vi.fn(() => retry.promise)
+      let willConfirm = false
+      service.fail = call =>
+        call === 'PATCH /stories/s1' && !willConfirm
+          ? new RecordingsError(409, {error: 'conflict'})
+          : null
+      service.story.takes = [{question_index: 0, left_out: true}]
+
+      uploader.wake()
+      await uploader._running
+      expect(service.calls).not.toContain(`POST /stories/s1/${action}`)
+      expect(service.calls).toContain(`POST /stories/s2/${action}`)
+      expect(uploader._wait).toHaveBeenCalledOnce()
+      expect(uploader._outRetries.has(key)).toBe(true)
+
+      willConfirm = true
+      retry.resolve()
+      await vi.waitFor(() =>
+        expect(service.calls).toContain(`POST /stories/s1/${action}`)
+      )
+      await uploader._running
+      expect(service.calls.indexOf('PATCH /stories/s1')).toBeLessThan(
+        service.calls.indexOf(`POST /stories/s1/${action}`)
+      )
+      expect(await outbox.story('leo:s1')).toMatchObject({
+        patch: {left_out: {1: true}},
+      })
+    }
+  )
+
   it('sends the parts in order, ends the take, and finishes', async () => {
     const service = fakeService()
     const {saved} = uploaderFor(service)
@@ -748,11 +835,11 @@ describe('another account on the same device', () => {
 describe('leaving answers out', () => {
   const key = 'interview'
   const leftOut = {0: true}
-  const add = async (n = 0, opened = true) => {
+  const add = async (n = 0, opened = true, index = 0) => {
     await outbox.addTake({
       story: key,
       n,
-      question: {index: 0},
+      question: {index},
       camera: n,
       remoteId: opened ? `t-${n}` : null,
       ended: true,
@@ -781,7 +868,8 @@ describe('leaving answers out', () => {
       if (options.method === 'PATCH') {
         patches.push(options.body)
         for (const take of takes)
-          take.left_out = options.body.left_out?.[0] ?? take.left_out
+          take.left_out =
+            options.body.left_out?.[take.question_index] ?? take.left_out
       }
       return {...answer, takes}
     }
@@ -820,6 +908,59 @@ describe('leaving answers out', () => {
     expect(calls.at(-1)).toBe('POST /stories/s1/finish')
   })
 
+  it('renews the confirmation only for the question tapped again', async () => {
+    const both = {left_out: {0: true, 1: true}}
+    const {uploader, patches, takes} = await prepare({patch: both})
+    await add(1, true, 1)
+    takes.push({take: 't-1', question_index: 1, left_out: false})
+    uploader.wake()
+    await uploader._running
+    expect((await outbox.takes(key)).map(take => take.leftOut)).toEqual([
+      true,
+      true,
+    ])
+
+    await uploader.choose({key}, {patch: {left_out: leftOut}})
+    await uploader._running
+    expect(patches).toEqual([both, {left_out: leftOut}])
+    expect((await outbox.takes(key)).map(take => take.leftOut)).toEqual([
+      true,
+      true,
+    ])
+  })
+
+  it('sends Leave out again after a late reply to the earlier request', async () => {
+    const {uploader, patches, service, takes} = await prepare({
+      finished: true,
+      action: 'share',
+    })
+    const send = uploader._request
+    let release
+    uploader._request = async (path, options) => {
+      const answer = await send(path, options)
+      if (options?.method !== 'PATCH' || patches.length !== 1) return answer
+      const earlier = structuredClone(answer)
+      await new Promise(resolve => {
+        release = resolve
+      })
+      return earlier
+    }
+    uploader.wake()
+    await vi.waitFor(() => expect(release).toBeDefined())
+    // Another device put the answer back after the service sent its reply.
+    takes[0].left_out = false
+    await uploader.choose({key}, {patch: {left_out: leftOut}})
+    release()
+    await uploader._running
+
+    expect(patches).toEqual([{left_out: leftOut}, {left_out: leftOut}])
+    expect(takes[0].left_out).toBe(true)
+    expect(service.calls.lastIndexOf('PATCH /stories/s1')).toBeLessThan(
+      service.calls.indexOf('POST /stories/s1/finish')
+    )
+    expect(service.calls.at(-1)).toBe('POST /stories/s1/share')
+  })
+
   it.each(['recording', 'already sent'])(
     'refuses a missing %s story once, without a retry',
     async place => {
@@ -834,22 +975,28 @@ describe('leaving answers out', () => {
       uploader._request = vi.fn(async () => {
         throw new RecordingsError(404)
       })
+      const oldKey = 'finished-recording'
       if (place === 'recording') uploader.wake()
-      else await uploader.choose({id: 's1'}, {patch: {left_out: leftOut}})
+      else
+        await uploader.choose(
+          {key: oldKey, id: 's1'},
+          {patch: {left_out: leftOut}}
+        )
       await uploader._running
       const [row] = await outbox.stories('rosa')
       expect(row.remoteId).toBe('s1')
       expect(row.synced).toBe(place === 'already sent')
+      if (row.synced) expect(row.key).toBe('rosa:s1')
       expect(uploader.refused.get(row.key)).toBe(404)
       expect(refused).toHaveBeenCalledWith(
-        expect.objectContaining({id: 's1', status: 404})
+        expect.objectContaining({key: row.key, id: 's1', status: 404})
       )
       uploader.wake()
       await uploader._running
       expect(uploader._request).toHaveBeenCalledOnce()
       expect(uploader._wait).not.toHaveBeenCalled()
       await expect(
-        uploader.choose({id: 's1'}, {action: 'share'})
+        uploader.choose({key: oldKey, id: 's1'}, {action: 'share'})
       ).rejects.toMatchObject({status: 404})
     }
   )
@@ -1290,6 +1437,31 @@ describe('a browser that refuses every write', () => {
     await stopped
     expect(recorder.state).toBe(STOPPED)
     expect(tracks[0].readyState).toBe('ended')
+  })
+
+  it('releases the camera and stops after a Skip write hangs', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    const {tracks} = recorder.stream
+    later(4000)
+    recorders.at(-1).give('one')
+    const writeStarted = Promise.withResolvers()
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+    vi.spyOn(outbox, 'takes').mockImplementation(() => {
+      writeStarted.resolve()
+      return new Promise(() => {})
+    })
+    recorder.ask({index: 1, text: 'Next?'}, () => outbox.takes(recorder.key))
+    const stopped = vi.fn()
+    recorder.stop().then(stopped)
+    await writeStarted.promise
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(stopped).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(tracks.map(track => track.kind)).toContain('video')
+    expect(tracks.every(track => track.readyState === 'ended')).toBe(true)
+    await vi.waitFor(() => expect(stopped).toHaveBeenCalledWith(recorder.key))
+    expect(recorder.state).toBe(STOPPED)
   })
 })
 

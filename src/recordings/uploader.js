@@ -297,7 +297,7 @@ export class Uploader extends EventTarget {
 
   async _sendOut(row) {
     if (!row?.remoteId || row.discarded) return true
-    const {key, remoteId, patch} = row
+    const {key, remoteId, patch, leftOutRevision} = row
     const leftOut = answers(patch, true)
     if (!Object.keys(leftOut).length) {
       this._outRetries.delete(key)
@@ -312,11 +312,12 @@ export class Uploader extends EventTarget {
       return true
     }
     if (this._outRetries.get(key)?.waiting) return false
-    // A Put back may have overtaken the read of the takes.
+    // A new choice may have overtaken the read of the takes.
     const current = await this._outbox.story(key)
     if (
       !current ||
       current.discarded ||
+      current.leftOutRevision !== leftOutRevision ||
       JSON.stringify(current.patch?.left_out) !== JSON.stringify(patch.left_out)
     )
       return false
@@ -358,9 +359,9 @@ export class Uploader extends EventTarget {
     // Only the takes that were open when we asked count. Another tab may
     // have opened another take of the very same question meanwhile.
     for (const {n} of pending) {
-      await this._outbox.updateTake(key, n, {leftOut: true})
+      await this._outbox.updateTake(key, n, {leftOut: true}, leftOutRevision)
     }
-    return true
+    return (await this._outbox.story(key))?.leftOutRevision === leftOutRevision
   }
 
   async _openStory(row) {
@@ -465,7 +466,7 @@ export class Uploader extends EventTarget {
   // whole story, so it ends there.
   async _closeFullTake(row, take, {status, code, words}) {
     await this._sendOut(await this._outbox.story(row.key))
-    this._tell('refused', {key: row.key, status, code, words})
+    this._tell('refused', {key: row.key, id: row.remoteId, status, code, words})
     const now = await this._takeNow(row, take)
     // The page stops the recording, which brings this take here once more.
     if (!now?.ended) return
@@ -538,16 +539,40 @@ export class Uploader extends EventTarget {
     await this._outbox.updateStory(key, () => null)
   }
 
+  async _actionReady({key, remoteId, action, confirmed}) {
+    const sharing = action === 'share' || action === 'send'
+    const rows = sharing
+      ? await this._outbox.stories(this.account)
+      : [await this._outbox.story(key)]
+    const now = rows.find(row => row?.key === key)
+    return (
+      now &&
+      !now.discarded &&
+      !now.patch?.left_out &&
+      now.action === action &&
+      now.confirmed === confirmed &&
+      // Legacy rows can still hold an exclusion for the same story. Let
+      // their normal send and retry finish before making it visible.
+      (!sharing ||
+        !rows.some(
+          row =>
+            row.remoteId === remoteId &&
+            Object.values(row.patch?.left_out ?? {}).includes(true)
+        ))
+    )
+  }
+
   // Who tells it, whom it is about, and Share, Keep private or Delete
   async _sendChoices(key) {
     const row = await this._outbox.story(key)
     if (!row || questionOnly(row)) return
     if (!(await this._sendOut(row))) return
-    const {patch, action, remoteId, confirmed} = row
+    const {patch, action, remoteId, confirmed, leftOutRevision} = row
     const current = await this._outbox.story(key)
     if (
       !current ||
       current.discarded ||
+      current.leftOutRevision !== leftOutRevision ||
       JSON.stringify(current.patch) !== JSON.stringify(patch)
     )
       return
@@ -575,7 +600,8 @@ export class Uploader extends EventTarget {
     if (patch?.left_out) {
       // Leave only choices made while the requests were on their way.
       const now = await this._outbox.updateStory(key, old => {
-        if (!old?.patch?.left_out) return old
+        if (!old?.patch?.left_out || old.leftOutRevision !== leftOutRevision)
+          return old
         const leftOut = {...old.patch.left_out}
         for (const [index, value] of Object.entries(patch.left_out)) {
           if (leftOut[index] === value) delete leftOut[index]
@@ -593,17 +619,10 @@ export class Uploader extends EventTarget {
     }
     let name = null
     if (action) {
+      if (!(await this._actionReady(row))) return
       name = actionFor(action, (await this._load(remoteId)).can)
+      if (!(await this._actionReady(row))) return
       if (!name) throw new RecordingsError(409)
-      const now = await this._outbox.story(key)
-      if (
-        !now ||
-        now.discarded ||
-        now.patch?.left_out ||
-        now.action !== action ||
-        now.confirmed !== confirmed
-      )
-        return
       let told
       try {
         told = await this._request(storyPath(remoteId, `/${name}`), {
@@ -649,12 +668,11 @@ export class Uploader extends EventTarget {
   }
 
   // What a person decided waits until the store can be read again.
-  async _change(...what) {
+  async _change(write) {
     for (;;) {
       if (!this._isSignedIn) throw new SessionExpiredError()
       try {
-        await this._outbox.updateStory(...what)
-        return
+        return await write()
       } catch (error) {
         if (!(error instanceof StoreError)) throw error
         this._setState(STUCK)
@@ -667,20 +685,22 @@ export class Uploader extends EventTarget {
   // soon as there is a network.
   async discard(key) {
     this.refused.delete(key)
-    await this._change(
-      key,
-      old =>
-        old?.remoteId
-          ? {
-              ...old,
-              finished: true,
-              synced: false,
-              patch: null,
-              action: null,
-              discarded: true,
-            }
-          : null,
-      {isEmptied: true}
+    await this._change(() =>
+      this._outbox.updateStory(
+        key,
+        old =>
+          old?.remoteId
+            ? {
+                ...old,
+                finished: true,
+                synced: false,
+                patch: null,
+                action: null,
+                discarded: true,
+              }
+            : null,
+        {isEmptied: true}
+      )
     )
     this.wake()
   }
@@ -703,20 +723,20 @@ export class Uploader extends EventTarget {
   // Writes the choice down first, so that it also counts without a network.
   // The id alone is enough for a story that has gone out.
   async choose({key, id}, {patch, action, confirmed}) {
-    // Two people on one device can each choose for the same story.
-    const rowKey =
-      key || (id && (await this.choiceFor(id))?.key) || `${this.account}:${id}`
-    if (this.refused.get(rowKey) === 404) throw new RecordingsError(404)
-    this.refused.delete(rowKey)
-    let isNowhere = false
-    const change = old => {
-      isNowhere = !old && !id
-      if (isNowhere) return null
+    const address = {key, id, account: this.account}
+    let missing
+    const change = (old, rowKey, remoteId) => {
+      missing =
+        (!old && !remoteId) ||
+        (old && old.account !== this.account) ||
+        this.refused.get(rowKey) === 404
+      if (missing) return old
+      this.refused.delete(rowKey)
       const next = {
         ...(old ?? {
           key: rowKey,
           account: this.account,
-          remoteId: id,
+          remoteId,
           createdAt: Date.now(),
           finished: true,
           synced: true,
@@ -736,12 +756,18 @@ export class Uploader extends EventTarget {
         next.patch.left_out = {...old?.patch?.left_out, ...patch.left_out}
       return next
     }
+    let row
     if (patch?.left_out) {
       if (!this._isSignedIn) throw new SessionExpiredError()
-      await this._outbox.updateStory(rowKey, change, {durable: true})
-    } else await this._change(rowKey, change)
-    if (isNowhere) throw new RecordingsError(404)
-    if (patch?.left_out) this._outRetries.delete(rowKey)
+      row = await this._outbox.updateChoice(address, change, {
+        durable: true,
+        reconfirm: answers(patch, true),
+      })
+    } else {
+      row = await this._change(() => this._outbox.updateChoice(address, change))
+    }
+    if (missing || !row) throw new RecordingsError(404)
+    if (patch?.left_out) this._outRetries.delete(row.key)
     this._skip?.()
   }
 }
