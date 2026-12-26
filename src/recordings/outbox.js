@@ -307,6 +307,7 @@ export class Outbox extends EventTarget {
     let rowKey = key
     let remoteId = choice?.id
     let resolvedChoice = false
+    let voided = false
     try {
       row = await this._run(
         ['stories', 'takes', 'parts'],
@@ -337,6 +338,7 @@ export class Outbox extends EventTarget {
           const leaveOut = next && Object.keys(reconfirm).length > 0
           if (putBack || leaveOut) {
             next.leftOutRevision = (old?.leftOutRevision ?? 0) + 1
+            voided = true
             const rows = await result(takes.getAll(within(rowKey)))
             for (const take of rows) {
               const index = take.question?.index
@@ -357,6 +359,11 @@ export class Outbox extends EventTarget {
           return next
         }
       )
+      // A take that only this page could keep has the earlier answer, too.
+      if (voided)
+        for (const [id, take] of this._takes)
+          if (take.story === rowKey)
+            this._takes.set(id, {...take, leftOut: false})
       this._stories.delete(rowKey)
       if (row) this._knownStories.set(rowKey, row)
       else this._forget(rowKey)

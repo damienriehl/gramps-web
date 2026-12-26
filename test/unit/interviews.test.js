@@ -1199,59 +1199,78 @@ describe('sharing from a card', () => {
     }
   )
 
-  it('shares only after a new Leave out is confirmed following a remote Put back', async () => {
-    const {auth} = card.appState
-    const uploader = sharedUploader(auth)
-    const outbox = sharedOutbox()
-    const key = 'phone-interview'
-    await outbox.addStory({key, account: auth.claims.sub, remoteId: story.id})
-    await outbox.addTake({
-      story: key,
-      n: 0,
-      question: {index: 0},
-      remoteId: story.takes[0].take,
-      ended: true,
-      endSent: true,
-    })
-    const leave = {left_out: {0: true}}
-    const back = {left_out: {0: false}}
-    await uploader.choose({key}, {patch: leave})
-    await uploader._running
-    expect((await outbox.takes(key))[0].leftOut).toBe(true)
-    await uploader.choose({key}, {action: 'share'})
-    await uploader._running
-    expect(posts()).toEqual([])
-
-    const {answer} = service
-    answer(`/stories/${story.id}`, 'PATCH', back)
-    expect(story.takes[0].left_out).toBe(false)
-    const sent = Promise.withResolvers()
-    const confirm = Promise.withResolvers()
-    service.answer = async (path, method, body) => {
-      if (method === 'PATCH') {
-        sent.resolve()
-        await confirm.promise
-      }
-      return answer(path, method, body)
-    }
-    await uploader.choose({id: story.id}, {patch: leave})
-    await outbox.updateStory(key, old => ({...old, finished: true}))
-    try {
-      await Promise.race([sent.promise, uploader._running])
-      expect(posts()).toEqual([])
-    } finally {
-      confirm.resolve()
+  it.each([false, true])(
+    'shares only after a new Leave out following a remote Put back (failed take write: %s)',
+    async failedWrite => {
+      const {auth} = card.appState
+      const uploader = sharedUploader(auth)
+      const outbox = sharedOutbox()
+      const key = 'phone-interview'
+      await outbox.addStory({key, account: auth.claims.sub, remoteId: story.id})
+      await outbox.addTake({
+        story: key,
+        n: 0,
+        question: {index: 0},
+        remoteId: story.takes[0].take,
+        ended: true,
+        endSent: true,
+      })
+      const leave = {left_out: {0: true}}
+      const back = {left_out: {0: false}}
+      await uploader.choose({key}, {patch: leave})
       await uploader._running
-    }
+      expect((await outbox.takes(key))[0].leftOut).toBe(true)
+      await uploader.choose({key}, {action: 'share'})
+      await uploader._running
+      expect(posts()).toEqual([])
+      if (failedWrite) {
+        const db = await outbox.ready()
+        db.locked = true
+        try {
+          await outbox.updateTake(key, 0, {durationMs: 1000})
+          expect(outbox.isLoose(key)).toBe(true)
+        } finally {
+          db.locked = false
+        }
+      }
 
-    expect(
-      service.calls
-        .filter(call => call.method === 'PATCH' || call.path.endsWith('/share'))
-        .map(call => call.body)
-    ).toEqual([leave, back, leave, {}])
-    expect(story.visibility).toBe('shared')
-    expect(story.takes[0].left_out).toBe(true)
-  })
+      const {answer} = service
+      answer(`/stories/${story.id}`, 'PATCH', back)
+      expect(story.takes[0].left_out).toBe(false)
+      const sent = Promise.withResolvers()
+      const confirm = Promise.withResolvers()
+      let familyTakes
+      service.answer = async (path, method, body) => {
+        if (method === 'PATCH') {
+          sent.resolve()
+          await confirm.promise
+        }
+        if (path.endsWith('/share'))
+          familyTakes = story.takes.filter(take => !take.left_out)
+        return answer(path, method, body)
+      }
+      await uploader.choose({id: story.id}, {patch: leave})
+      await outbox.updateStory(key, old => ({...old, finished: true}))
+      try {
+        await Promise.race([sent.promise, uploader._running])
+        expect(posts()).toEqual([])
+      } finally {
+        confirm.resolve()
+        await uploader._running
+      }
+
+      expect(
+        service.calls
+          .filter(
+            call => call.method === 'PATCH' || call.path.endsWith('/share')
+          )
+          .map(call => call.body)
+      ).toEqual([leave, back, leave, {}])
+      expect(story.visibility).toBe('shared')
+      expect(story.takes[0].left_out).toBe(true)
+      expect(familyTakes.map(({take}) => take)).toEqual(['t1'])
+    }
+  )
 
   it('reports storage separately from the confirmed story', async () => {
     const stored = vi.fn()
