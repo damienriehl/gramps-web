@@ -33,7 +33,7 @@ export const questionGroups = [
       'What makes somebody easy to love?',
       'What keeps two people together?',
       'Which letter, card, or gift would you never throw away?',
-      'If you have had a sweetheart, what did you like about them first?',
+      'Who did you like to be around when you were young, and why?',
     ],
   },
   {
