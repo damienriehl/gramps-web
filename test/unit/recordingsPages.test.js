@@ -25,6 +25,7 @@ import '../../src/views/GrampsjsViewDashboard.js'
 import {mayPlay} from '../../src/recordings/playback.js'
 import {sharedOutbox} from '../../src/recordings/outbox.js'
 import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
+import {restRecordings} from './recordingsRest.js'
 import {recordingStrings} from './recordingsStrings.js'
 
 const strings = JSON.parse(readFileSync('lang/en.json', 'utf8'))
@@ -104,11 +105,11 @@ beforeEach(() => {
   vi.stubGlobal('IDBKeyRange', FakeKeyRange)
 })
 
-afterEach(() => {
-  document.body.replaceChildren()
+afterEach(async () => {
+  vi.useRealTimers()
+  await restRecordings(state().auth)
   forgetRecordingsConfig()
   vi.unstubAllGlobals()
-  vi.useRealTimers()
 })
 
 describe('while recording is off', () => {

@@ -26,7 +26,9 @@ import {GrampsJs} from '../../src/GrampsJs.js'
 import '../../src/components/GrampsjsRecordButton.js'
 import '../../src/components/GrampsjsStoryCard.js'
 import '../../src/views/GrampsjsViewRecord.js'
+import {StoryRecorder} from '../../src/recordings/recorder.js'
 import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
+import {restRecordings} from './recordingsRest.js'
 
 const strings = JSON.parse(readFileSync('lang/en.json', 'utf8'))
 const translate = (text, ...args) =>
@@ -175,6 +177,8 @@ beforeEach(() => {
   localStorage.clear()
   forgetCredit()
   vi.spyOn(Date, 'now').mockImplementation(() => clock)
+  // The clock jumps here, and a real heartbeat would take that for sleep.
+  vi.spyOn(StoryRecorder.prototype, '_beat').mockReturnValue()
   vi.stubGlobal('fetch', async (url, {method = 'GET', body} = {}) =>
     url.startsWith('https://bucket')
       ? new Response('')
@@ -218,8 +222,8 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
-  document.body.replaceChildren()
+afterEach(async () => {
+  await restRecordings(state().auth)
   window.history.replaceState({}, '', '/')
   forgetRecordingsConfig()
   vi.restoreAllMocks()
@@ -534,6 +538,36 @@ describe('an interview', () => {
     await press(page, '#go-on')
     page.remove()
     expect(style.scrollPaddingBlockEnd).toBe('')
+  })
+
+  it('keeps what was recorded when the person signs out', async () => {
+    const page = await setUp()
+    await press(page, '.record')
+    speak(5)
+    const {key} = page._recorder
+    // The page asks what is saved, and hears it only after the sign-out.
+    const outbox = sharedOutbox()
+    const {summary} = outbox
+    let tell
+    outbox.summary = async asked => {
+      await new Promise(resolve => {
+        tell = resolve
+      })
+      return summary.call(outbox, asked)
+    }
+    const counted = page._count()
+    page.appState = {auth: {claims: {}}}
+    await settle()
+    expect(page._recorder).toBe(null)
+    delete outbox.summary
+    tell()
+    await expect(counted).resolves.toBe(undefined)
+    expect(await outbox.summary(key)).toMatchObject({recordedMs: 5000})
+    expect((await outbox.takes(key)).every(({ended}) => ended)).toBe(true)
+    // It waits there for its owner.
+    page.remove()
+    const back = await setUp()
+    expect(back._open.map(row => row.key)).toEqual([key])
   })
 
   it('stops its clock when the person signs out', async () => {
