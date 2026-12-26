@@ -39,7 +39,7 @@ const tale = (handle, description, text, extra = {}) => ({
   description,
   date: {},
   extended: {notes: [{text: {string: text}}]},
-  profile: {participants: {people: [], families: []}},
+  profile: {participants: {people: [{person: {handle: 'p1'}}], families: []}},
   ...extra,
 })
 const about = (...handles) => ({
@@ -218,7 +218,7 @@ describe('the page', () => {
       tale('e2', 'The ferry', 'It sank.\nAll lived.', {type: 'Shipwreck'}),
       tale('e1', 'The kite field', 'Every spring they flew kites.\nThe end.', {
         date: {sortval: 5},
-        profile: {date: '1923-05-06', participants: {people: []}},
+        profile: {date: '1923-05-06', participants: {people: [{handle: 'p1'}]}},
       }),
       {handle: 'e3', type: 'Birth', gramps_id: 'E3'},
     ]
@@ -397,6 +397,24 @@ describe('written stories that could hurt the reader', () => {
     expect(written(other)).toHaveLength(2)
   })
 
+  it('leaves out a family with a child who died, and an unknown one', async () => {
+    const of = handle => ({
+      profile: {participants: {people: [], families: [{family: {handle}}]}},
+    })
+    const add = tree['/api/families/']().data
+    add.push({handle: 'f2', father_handle: 'p1', child_ref_list: []})
+    add.push({handle: 'f3', father_handle: 'p1', mother_handle: 'p5'})
+    tree['/api/families/'] = () => ({data: add})
+    events = [
+      tale('e1', 'Of their parents', 'One.', of('f1')),
+      tale('e2', 'Of others', 'Two.', of('f2')),
+      tale('e3', 'Of their own', 'Three.', of('f3')),
+      tale('e4', 'Of nobody knows whom', 'Four.', of('gone')),
+    ]
+    expect(written(await open())).toEqual(['Of others'])
+    expect(written(await open({linkedPerson: {handle: 'p6'}}))).toHaveLength(4)
+  })
+
   it('asks who the reader is when the link is not known', async () => {
     expect(written(await open({linkedPerson: null}))).toHaveLength(1)
     tree['/api/users/-/'] = () => ({data: {name: 'wren', person_handle: null}})
@@ -415,16 +433,24 @@ describe('written stories that could hurt the reader', () => {
     expect(words(page.renderRoot)).toContain("Some stories didn't load.")
   })
 
-  it('shows none of them when a story does not name its people', async () => {
-    events[0].profile = {date: ''}
+  it.each([
+    ['without its people', undefined],
+    ['that names nobody', {people: [], families: []}],
+  ])('leaves out only the story %s', async (_name, participants) => {
+    const odd = tale('e3', 'The odd one', 'Three.', {profile: {participants}})
+    events.push(odd)
     const page = await open()
-    expect(headings(page).slice(1)).toEqual(['Told by the family'])
+    expect(written(page)).toEqual(['The kite field'])
+    expect(page.renderRoot.querySelector('#failed')).toBe(null)
+    const other = await open({linkedPerson: {handle: 'p6'}})
+    expect(written(other)).toHaveLength(3)
+    expect(other.renderRoot.querySelector('#failed')).toBe(null)
   })
 
   it('shows only the title of a painful story', async () => {
     events = [
       tale('e4', 'The mill, 1902', 'He was murdered.\nThe end.', {
-        profile: {date: '1902-03-04', participants: {people: []}},
+        profile: {date: '1902-03-04', participants: {people: [{handle: 'p1'}]}},
       }),
     ]
     const page = await open()

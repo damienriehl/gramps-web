@@ -314,10 +314,14 @@ describe('personal home', () => {
   })
 
   it('clears seen memory and the session cache on sign-out, mounted or not', async () => {
+    sessionStorage.setItem('grampsjs_personal_home_derived_2', '{}')
     sessionStorage.setItem('grampsjs_personal_home_derived', '{}')
     clearSeen.mockClear()
     window.dispatchEvent(new Event('local-data:cleared'))
     expect(clearSeen).toHaveBeenCalledOnce()
+    expect(
+      sessionStorage.getItem('grampsjs_personal_home_derived_2')
+    ).toBeNull()
     expect(sessionStorage.getItem('grampsjs_personal_home_derived')).toBeNull()
   })
 
@@ -334,7 +338,7 @@ describe('personal home', () => {
       },
     ]
     sessionStorage.setItem(
-      'grampsjs_personal_home_derived',
+      'grampsjs_personal_home_derived_2',
       JSON.stringify({
         identity: JSON.stringify([JSON.stringify([auth.sub, auth.tree]), 'me']),
         derived: slimmed,
@@ -401,7 +405,7 @@ describe('personal home', () => {
       {event: {handle: 'e1', gramps_id: 'E1'}, people: ['p1'], faces: {}},
     ]
     sessionStorage.setItem(
-      'grampsjs_personal_home_derived',
+      'grampsjs_personal_home_derived_2',
       JSON.stringify({
         identity,
         derived: slimmed,
@@ -455,7 +459,7 @@ describe('personal home', () => {
       },
     ]
     sessionStorage.setItem(
-      'grampsjs_personal_home_derived',
+      'grampsjs_personal_home_derived_2',
       JSON.stringify({
         identity: JSON.stringify([JSON.stringify([auth.sub, auth.tree]), 'me']),
         derived: slimmed,
@@ -560,7 +564,7 @@ describe('personal home', () => {
     })
     it('lets nobody lead when the lead tag is not one', async () => {
       seeded({sub: 'nolead', tree: 't'}, 'me')
-      const key = 'grampsjs_personal_home_derived'
+      const key = 'grampsjs_personal_home_derived_2'
       const saved = JSON.parse(sessionStorage.getItem(key))
       sessionStorage.setItem(
         key,
@@ -578,7 +582,7 @@ describe('personal home', () => {
         '/api/tags/?keys=handle,name'
       )
       const saved = JSON.parse(
-        sessionStorage.getItem('grampsjs_personal_home_derived')
+        sessionStorage.getItem('grampsjs_personal_home_derived_2')
       )
       expect(saved.tags).toEqual({home: 'th', lead: 'tl'})
     })

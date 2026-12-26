@@ -32,7 +32,9 @@ import {
 } from '../personalHome.js'
 import './GrampsjsImg.js'
 
-const CACHE_KEY = 'grampsjs_personal_home_derived'
+// The number changes with the rules, so that no tab keeps what they now leave out
+const CACHE_KEY = 'grampsjs_personal_home_derived_2'
+const OLD_CACHE_KEY = 'grampsjs_personal_home_derived'
 const TIME_LIMIT = 8000
 const SMALL_PICTURES = 5
 const FACES = 3
@@ -49,6 +51,7 @@ const forget = () => {
   visit = null
   try {
     sessionStorage.removeItem(CACHE_KEY)
+    sessionStorage.removeItem(OLD_CACHE_KEY)
   } catch {
     // storage may be off
   }

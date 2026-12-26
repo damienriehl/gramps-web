@@ -6,9 +6,8 @@ import {
   FAMILIES_URL,
   PEOPLE_URL,
   isPainful,
-  lostDescendants,
+  lostStories,
   storyExcerpt,
-  storyPeople,
 } from '../personalHome.js'
 import {listStories, recordingsConfig} from '../recordings/api.js'
 import {isToldBy, savedWords} from '../recordings/format.js'
@@ -222,7 +221,7 @@ export class GrampsjsViewStories extends GrampsjsView {
   }
 
   // The same rule as on Home: a story with a child of the reader who died does
-  // not meet them here. Without a sure answer there is no list at all.
+  // not meet them here. Until it is sure whom they lost, there is no list.
   async _loadWritten() {
     const get = url => this.appState.apiGet(url, {background: true})
     const ask = async url => {
@@ -240,12 +239,8 @@ export class GrampsjsViewStories extends GrampsjsView {
     const [people, families] = await Promise.all(
       [PEOPLE_URL, FAMILIES_URL].map(ask)
     )
-    const lost = lostDescendants({people, families, me})
-    if (!lost.size) return stories
-    return stories.filter(event => {
-      if (!event.profile?.participants) throw new Error('people unknown')
-      return !storyPeople(event).some(handle => lost.has(handle))
-    })
+    const isLost = lostStories({people, families, me})
+    return stories.filter(event => !isLost(event))
   }
 
   async _loadRecordings() {

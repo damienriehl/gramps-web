@@ -88,6 +88,7 @@ function buildGraph(people, families) {
   }
   return {
     person,
+    family,
     parents: cached(parents),
     children: cached(kidsOf),
     spouses: cached(spousesOf),
@@ -201,17 +202,48 @@ const lostAmong = (graph, below) =>
     )
   )
 
-// The same for a page without the rest of the Home. A reader that is not in
-// these lists is an error: nobody can tell then whom they lost.
-export function lostDescendants({people, families, me}) {
+// Whether a story includes one of the lost: as a person, or as a parent or a
+// child in a family of the story. A family that is not known may hold any, and
+// so may a story without anybody: the server drops those it cannot find.
+function includesLost(graph, lost) {
+  const inFamily = new Set()
+  lost.forEach(h => {
+    const {family_list: own, parent_family_list: parents} = graph.person.get(h)
+    ;[...(own ?? []), ...(parents ?? [])].forEach(f => inFamily.add(f))
+  })
+  graph.family.forEach((f, handle) => {
+    const children = (f.child_ref_list ?? []).map(c => c?.ref)
+    if ([f.father_handle, f.mother_handle, ...children].some(h => lost.has(h)))
+      inFamily.add(handle)
+  })
+  return event => {
+    if (!lost.size) return false
+    const named = storyPeople(event)
+    const families = (event?.profile?.participants?.families ?? []).map(
+      f => f?.family?.handle ?? f?.handle
+    )
+    return (
+      named.length + families.length === 0 ||
+      named.some(h => lost.has(h)) ||
+      families.some(h => !graph.family.has(h) || inFamily.has(h))
+    )
+  }
+}
+
+// The same rule for a page without the rest of the Home. A reader that is not
+// in these lists is an error: nobody can tell then whom they lost.
+export function lostStories({people, families, me}) {
   const graph = buildGraph(people, families)
   if (!graph.person.has(me)) throw new Error('reader not in the tree')
-  return lostAmong(graph, descendantsOf(graph, people, families, me))
+  return includesLost(
+    graph,
+    lostAmong(graph, descendantsOf(graph, people, families, me))
+  )
 }
 
 // ---- stories -----------------------------------------------------------
 
-export const storyPeople = event =>
+const storyPeople = event =>
   (event?.profile?.participants?.people ?? []).map(
     p => p?.person?.handle ?? p?.handle
   )
@@ -362,6 +394,7 @@ export function deriveHome({people, families, stories, media, me, tags}) {
     : new Set()
   // a descendant who died: no picture or story that includes them appears
   const lost = lostAmong(graph, below)
+  const isLost = includesLost(graph, lost)
   links.forEach((handles, m) => {
     if (handles.some(h => lost.has(h))) {
       links.delete(m)
@@ -477,9 +510,10 @@ export function deriveHome({people, families, stories, media, me, tags}) {
   ;(stories ?? []).forEach(event => {
     if (!event?.handle || !hasTag(event, homeTag)) return
     if (!storyText(event) || isPainful(event)) return
-    const named = storyPeople(event)
-    if (named.some(h => lost.has(h))) return
-    const handles = [...new Set(named.filter(h => graph.person.has(h)))]
+    if (isLost(event)) return
+    const handles = [
+      ...new Set(storyPeople(event).filter(h => graph.person.has(h))),
+    ]
     if (handles.length === 0) return
     const faces = {}
     handles.forEach(h => {
