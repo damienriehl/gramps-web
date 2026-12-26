@@ -275,6 +275,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
           min-height: 44px;
           color: var(--md-sys-color-on-surface-variant);
           font-size: 0.9375rem;
+          text-decoration: underline;
         }
 
         .stop {
