@@ -3,7 +3,10 @@
 // The page /privacy shows exactly this text and nothing else. A test compares
 // it with the approved version, so a change here needs a new approval first.
 // ============================================================================
+export const policyDate = 'December 26, 2026'
 export const privacyPolicy = `# Privacy on our family site
+
+Last updated ${policyDate}
 
 This site is for our family. It isn't public, shows no ads, and sells nothing about anyone.
 
@@ -16,6 +19,10 @@ This site is for our family. It isn't public, shows no ads, and sells nothing ab
 - **Family admins** can see everything on the site, correct it, and undo changes.
 
 Only family admins can see living relatives' contact details. We cover details that someone could misuse, such as Social Security numbers.
+
+**What we count.** We count visits and page views to learn which parts of the site the family uses. We don't record who viewed what. Your browser remembers for a day which pages it has counted, and that list never leaves your device.
+
+**Invitations.** Family admins can see whether you've joined, and they may keep short notes, such as "called in December."
 
 ## When you record a story
 
@@ -54,7 +61,7 @@ If you want a story erased sooner, ask an admin.
 
 ## Companies and tools we use
 
-- **Cloudflare** carries the site's traffic, stores backups and recordings, and sends our sign-up email.
+- **Cloudflare** carries the site's traffic, stores backups and recordings, and sends our sign-up email. Cloudflare keeps a sample of requests to the site for about a month. These can include your internet address and the pages you opened.
 - **Resend** sends password reset email. Personal invitations come from Damien's own Gmail.
 - **Map services** send map pictures to your browser, so they can see your internet address.
 - **AI tools** helped us prepare the tree, such as by transcribing old family interviews. Those transcripts were made on Damien's own computer.

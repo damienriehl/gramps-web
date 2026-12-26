@@ -19,6 +19,7 @@ import {isGuestIdentity} from '../companionJoin.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
 import {familyProfileName} from '../personName.js'
+import {countRecord} from '../pageCounts.js'
 import {splitTechnical} from '../technicalRecords.js'
 
 const editTitle = {
@@ -212,6 +213,14 @@ export class GrampsjsViewObject extends GrampsjsView {
       this._data?.gramps_id === this.grampsId &&
       (changed.has('_data') || changed.has('active') || changed.has('appState'))
     ) {
+      if (
+        this.isConnected &&
+        !this.loading &&
+        !this.error &&
+        this._className === this.appState.path?.page
+      ) {
+        countRecord(this.appState, this._data)
+      }
       const title = !this.appState.permissions?.canEdit ? this._pageTitle() : ''
       if (
         !changed.has('active') &&

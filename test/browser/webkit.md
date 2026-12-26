@@ -30,7 +30,7 @@ node test/browser/webkit-stack.mjs down "$work/state"
 - Look at every screenshot in `out/webkit` and `out/chromium`. A fault in both is
   general. A fault in WebKit alone is Safari's.
 - A last argument picks parts, such as `invite,photos`. The parts are `invite`,
-  `photos`, `tree`, `map`, `tours`, `search`, `suggest`, `account`, `join`, `refresh`,
+  `counts`, `photos`, `tree`, `map`, `tours`, `search`, `suggest`, `account`, `join`, `refresh`,
   `worker`, `build`, `dialogs`, `sweep` and `reset`. `reset` ends every session of
   the owner, so do not run it beside another part.
 - `SITE_BUILD=/repo/dist` serves a local build in place of the image's.
@@ -38,6 +38,10 @@ node test/browser/webkit-stack.mjs down "$work/state"
 - One stack holds 20 invitations. `invite` and `suggest` use one each.
 - `PROJECT` and `SUBNET_PREFIX` keep two stacks apart. With another `PROJECT`,
   change the network name above as well.
+- Run `counts` with a fresh stack. It uses a spare invitation, checks that the
+  admin sends no reports and intercepts the relative's reports before they reach
+  the server. Check the visit, stories, written story and person requests across
+  reloads. Each request should use the same address with no referrer or retry key.
 - The map draws in software here and is slow. That says nothing about a phone.
 
 This is the engine, not an iPhone. It cannot show the notch, Safari's toolbar, the

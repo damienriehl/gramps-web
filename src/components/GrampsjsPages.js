@@ -46,6 +46,8 @@ import '../views/GrampsjsViewAdminSettings.js'
 import '../views/GrampsjsViewUserManagement.js'
 import '../views/GrampsjsViewRecent.js'
 import '../views/GrampsjsViewReview.js'
+import '../views/GrampsjsViewActivity.js'
+import '../views/GrampsjsViewRecording.js'
 import '../views/GrampsjsViewMySuggestions.js'
 import '../views/GrampsjsViewIdentity.js'
 import '../views/GrampsjsViewRevisions.js'
@@ -240,6 +242,22 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
         .appState="${this.appState}"
         .settings="${this.settings}"
       ></grampsjs-view-tree>
+      ${this.appState.path.page === 'activity' &&
+      !isAdminPage(this.appState, 'activity')
+        ? html`<grampsjs-view-activity
+            class="page"
+            active
+            .appState=${this.appState}
+          ></grampsjs-view-activity>`
+        : ''}
+      ${this.appState.path.page === 'recording' &&
+      !isAdminPage(this.appState, 'recording')
+        ? html`<grampsjs-view-recording
+            class="page"
+            active
+            .appState=${this.appState}
+          ></grampsjs-view-recording>`
+        : ''}
       ${this.appState.path.page === 'review'
         ? html`<grampsjs-view-review
             class="page"
