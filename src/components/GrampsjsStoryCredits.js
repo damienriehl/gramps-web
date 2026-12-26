@@ -34,6 +34,8 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
       suggested: {attribute: false},
       // fill in the first storyteller and the only person of that page
       fill: {type: Boolean},
+      // named before the recording
+      teller: {attribute: false},
       _teller: {state: true},
       _subjects: {state: true},
       _tellers: {state: true},
@@ -45,6 +47,7 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
     this.story = null
     this.suggested = null
     this.fill = false
+    this.teller = null
     this._teller = null
     this._subjects = []
     this._tellers = []
@@ -80,6 +83,8 @@ class GrampsjsStoryCredits extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
+    if (this.teller && !this._teller && !this._touched)
+      this._teller = this.teller
     if (changed.has('story') && this.story && !this._touched) {
       this._teller = person(this.story.storyteller) ?? this._teller
       const subjects = (this.story.subjects ?? []).map(person).filter(Boolean)

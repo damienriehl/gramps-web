@@ -1,13 +1,14 @@
 import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {loadStory} from '../recordings/api.js'
+import {loadStory, recordingsConfig} from '../recordings/api.js'
 import {
   describeSpark,
   fullWords,
   isToldBy,
   savedWords,
 } from '../recordings/format.js'
+import {answersOf, isInterview} from '../recordings/interview.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader, WAITING} from '../recordings/uploader.js'
@@ -15,7 +16,7 @@ import {fireEvent} from '../util.js'
 import './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
 import './GrampsjsStoryDiscard.js'
-import './GrampsjsStoryPlayer.js'
+import {renderListen} from './storyListen.js'
 import {storyProblem} from './GrampsjsStoryCard.js'
 
 const done = {
@@ -113,6 +114,9 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       spark: {attribute: false},
       // stopped by itself at the longest a story may be
       longest: {type: Number},
+      // the recording is an interview with `teller`, if they are named already
+      interview: {type: Boolean},
+      teller: {attribute: false},
       _story: {state: true},
       _sums: {state: true},
       _suggested: {state: true},
@@ -122,6 +126,8 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       // the recorder found no room on the device
       full: {type: Boolean},
       _waiting: {state: true},
+      _features: {state: true},
+      _busy: {state: true},
       _told: {state: true},
     }
   }
@@ -132,6 +138,8 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     this.storyId = ''
     this.spark = null
     this.longest = 0
+    this.interview = false
+    this.teller = null
     this._story = null
     this._sums = null
     this._suggested = null
@@ -140,6 +148,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     this._problem = ''
     this._waiting = false
     this.full = false
+    this._busy = false
   }
 
   connectedCallback() {
@@ -174,6 +183,24 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     listen(this._uploader, 'state', ({state, words}) => {
       this._waiting = state === WAITING
       this._told = words
+    })
+    this.addEventListener(
+      'story:busy',
+      ({detail}) => {
+        this._busy = detail.busy
+      },
+      {signal}
+    )
+    // After an answer was left out or put back
+    this.addEventListener(
+      'story:changed',
+      ({detail}) => {
+        this._story = detail.story
+      },
+      {signal}
+    )
+    recordingsConfig(this.appState.auth).then(config => {
+      this._features = config?.features
     })
     this._waiting = this._uploader.state === WAITING
     this._told = this._uploader.words
@@ -231,7 +258,13 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   render() {
     if (this._done) return this._renderDone()
     return html`
-      <h1 tabindex="-1">${this._('Your story')}</h1>
+      <h1 tabindex="-1">
+        ${this._(
+          this.interview || isInterview(this._story)
+            ? 'Your interview'
+            : 'Your story'
+        )}
+      </h1>
       ${this.longest
         ? html`<p class="note" role="status" id="full">
             ${this.longest === 7200000
@@ -255,6 +288,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
           .appState=${this.appState}
           .story=${this._story}
           .suggested=${this._suggested}
+          .teller=${this.teller}
           ?fill=${!this._story?.storyteller}
           @story-credits:changed=${this._named}
         ></grampsjs-story-credits>
@@ -294,11 +328,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
 
   _renderListen() {
     if (this._story) {
-      return html`<grampsjs-story-player
-        .appState=${this.appState}
-        .story=${this._story}
-        eager
-      ></grampsjs-story-player>`
+      return renderListen(this, this._story, this._features, {eager: true})
     }
     const {recordedMs = 0, savedMs = 0} = this._sums ?? {}
     const _ = this._.bind(this)
@@ -318,7 +348,15 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderEnd() {
-    const can = this._story?.can ?? []
+    const allowed = this._story?.can ?? []
+    // Nothing is left to hear, so there is nothing to share.
+    const isEmpty =
+      this._features?.interview === true &&
+      isInterview(this._story) &&
+      answersOf(this._story).every(({isOut}) => isOut)
+    const can = isEmpty
+      ? allowed.filter(action => !['share', 'send'].includes(action))
+      : allowed
     return html`
       ${this._problem
         ? html`<p role="alert" class="error">${this._problem}</p>
@@ -342,7 +380,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
               big
               .appState=${this.appState}
               .can=${can}
-              ?busy=${Boolean(this._choice)}
+              ?busy=${Boolean(this._choice) || this._busy}
               ?own=${this._isOwn}
               @story:action=${({detail}) => this._choose(detail.action)}
             ></grampsjs-story-actions>

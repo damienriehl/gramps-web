@@ -16,16 +16,24 @@ import {
   clock,
   describeSpark,
   fullWords,
+  personForService,
   readSpark,
   savedWords,
   spokenLength,
 } from '../recordings/format.js'
+import {
+  cleanQuestion,
+  isInterview,
+  nameFor,
+  nextQuestion,
+} from '../recordings/interview.js'
 import {
   planStory,
   sharedOutbox,
   unfinishedStories,
   waitingStories,
 } from '../recordings/outbox.js'
+import {questionsAbout, spareQuestions} from '../recordings/questions.js'
 import {
   canRecord,
   INTERRUPTED,
@@ -46,6 +54,9 @@ import '../components/GrampsjsImg.js'
 import {storyProblem} from '../components/GrampsjsStoryCard.js'
 import '../components/GrampsjsStoryDiscard.js'
 import '../components/GrampsjsStoryFinish.js'
+import '../components/GrampsjsStoryInterviewee.js'
+import '../components/GrampsjsStoryStarters.js'
+import '../components/GrampsjsInterviewQuestions.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
 // How long one story may be, and when the page says that it ends soon
@@ -311,6 +322,142 @@ export class GrampsjsViewRecord extends GrampsjsView {
           list-style: none;
         }
 
+        /* The heading takes the place of the two ways once a story runs. */
+        .top {
+          display: grid;
+          align-items: center;
+          max-width: 40rem;
+          margin-block-end: 20px;
+        }
+
+        .top > * {
+          grid-area: 1 / 1;
+        }
+
+        .top h1 {
+          margin: 0;
+        }
+
+        .ways {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+          gap: 8px;
+        }
+
+        .ways.gone {
+          visibility: hidden;
+        }
+
+        .ways button {
+          min-height: 60px;
+          padding-inline: 12px;
+        }
+
+        .question {
+          display: grid;
+          gap: 10px;
+          max-width: 76rem;
+          margin-block-end: 20px;
+          scroll-margin-top: 80px;
+        }
+
+        .question p {
+          margin: 0;
+        }
+
+        .question .words {
+          font-size: 1.5rem;
+          font-weight: var(--grampsjs-font-weight-heading);
+          line-height: 1.25;
+        }
+
+        /* Room for three lines, so that the next question moves nothing */
+        .interview .words {
+          min-height: 3.75em;
+        }
+
+        .interview .next-words {
+          min-height: 2.9em;
+        }
+
+        .steps {
+          display: grid;
+          grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+          gap: 10px;
+          max-width: 40rem;
+        }
+
+        .steps button {
+          min-height: 64px;
+          padding-inline: 12px;
+        }
+
+        .own {
+          display: grid;
+          gap: 12px;
+        }
+
+        .own label {
+          font-weight: var(--grampsjs-font-weight-medium);
+        }
+
+        .own input {
+          box-sizing: border-box;
+          width: 100%;
+          min-height: 52px;
+          padding: 8px 14px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 12px;
+          background: var(--md-sys-color-surface);
+          color: var(--md-sys-color-on-surface);
+          font: inherit;
+          font-size: 1.125rem;
+        }
+
+        .setup {
+          display: grid;
+          gap: 24px;
+          max-width: 46rem;
+          margin-block: 32px;
+        }
+
+        .whom {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 4px 20px;
+          margin: 0 0 16px;
+          font-size: 1.25rem;
+        }
+
+        .record.again {
+          display: inline-flex;
+          width: auto;
+          height: auto;
+          min-height: 60px;
+          margin: 4px;
+          padding: 10px 28px;
+          border-radius: 30px;
+          outline-offset: 2px;
+          font-size: 1.25rem;
+          justify-self: start;
+        }
+
+        .record.again .dot {
+          width: 18px;
+          height: 18px;
+        }
+
+        @media (max-width: 899px) {
+          .asks .stage {
+            min-height: 200px;
+          }
+
+          .asks .stage video {
+            max-height: 28vh;
+          }
+        }
+
         @media (min-width: 900px) {
           .desk {
             grid-template-columns: minmax(0, 1.7fr) minmax(18rem, 1fr);
@@ -357,6 +504,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
       _finishing: {state: true},
       _asking: {state: true},
       _refusal: {state: true},
+      _way: {state: true},
+      _teller: {state: true},
+      _picks: {state: true},
+      _starter: {state: true},
+      _writing: {state: true},
+      _moving: {state: true},
       _tick: {state: true},
     }
   }
@@ -382,6 +535,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
     // The story that Record starts next, see planStory
     this._planned = null
     this._tick = 0
+    this._way = 'story'
+    this._clearQuestions()
     this._recorder = null
     this._warn = event => {
       if (this._recorder?.state !== RECORDING) return
@@ -417,6 +572,18 @@ export class GrampsjsViewRecord extends GrampsjsView {
     else this._recorder?.interrupt('left')
   }
 
+  // Nothing asked, picked or named yet
+  _clearQuestions() {
+    // Undefined until the reader says whom they interview, null for "later"
+    this._teller = undefined
+    this._picks = []
+    this._starter = null
+    this._writing = false
+    this._moving = false
+    this._asked = []
+    this._skipped = {}
+  }
+
   // Somebody else signed in. What the last person recorded waits for them.
   _forget() {
     this._recorder?.interrupt('left')
@@ -430,6 +597,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._open = []
     this._mine = []
     this._heard = false
+    this._clearQuestions()
   }
 
   async _arrive() {
@@ -444,7 +612,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._planned = null
     this._suggested = null
     this._finishing = null
+    this._clearQuestions()
     const id = new URLSearchParams(search).get('story')
+    this._way =
+      new URLSearchParams(search).get('way') === 'interview'
+        ? 'interview'
+        : 'story'
     this._config ??= await recordingsConfig(auth)
     if (!this._config || this._account !== account) return
     if (id) this._finishing = {id}
@@ -463,6 +636,22 @@ export class GrampsjsViewRecord extends GrampsjsView {
   // The service can pause one kind of phone and leave the rest running.
   get _paused() {
     return this._config.can_record === false
+  }
+
+  _has(feature) {
+    return this._config?.features?.[feature] === true
+  }
+
+  // Whether the page shows an interview. What is recorded decides, once
+  // something is.
+  get _asks() {
+    return this._has('interview') && this._mode === 'interview'
+  }
+
+  get _mode() {
+    const {key, mode} = this._recorder ?? {}
+    if (key) return mode
+    return this._has('interview') ? this._way : 'story'
   }
 
   get _longest() {
@@ -651,6 +840,8 @@ export class GrampsjsViewRecord extends GrampsjsView {
     }
     if (this._finishing) {
       return html`<grampsjs-story-finish
+        .teller=${this._finishing.teller ?? null}
+        ?interview=${this._finishing.interview ?? false}
         .appState=${this.appState}
         storyKey=${this._finishing.key ?? ''}
         storyId=${this._finishing.id ?? ''}
@@ -664,10 +855,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
     const {state} = this._recorder
     const started = [RECORDING, INTERRUPTED].includes(state)
     const ready = this._able && !this._paused
+    if (this._asks && (ready || started)) return this._renderInterview(started)
     return html`
-      <h1>${this._('Tell a story')}</h1>
+      ${this._renderTop(started, ready)}
       ${ready || started ? this._renderAbout() : this._renderUnable()}
       ${started ? '' : this._renderUnfinished()}
+      ${ready || started ? this._renderStarter(started) : nothing}
       ${ready || started
         ? html`<div class="desk">
             <div class="stage">${this._renderStage()}</div>
@@ -679,6 +872,346 @@ export class GrampsjsViewRecord extends GrampsjsView {
       <p class="hidden-words" role="status">${this._sayState()}</p>
       ${started ? '' : this._renderMine()}
     `
+  }
+
+  // Both ways are in view. Without interviews, the heading stands alone.
+  _renderTop(started, ready) {
+    const title = this._asks ? 'Interview someone' : 'Tell a story'
+    if (!this._has('interview') || !(ready || started))
+      return html`<h1>${this._(title)}</h1>`
+    const choice = (way, words) => html`<button
+      type="button"
+      id="way-${way}"
+      aria-pressed=${this._way === way}
+      ?disabled=${started || this._isStarting}
+      @click=${() => this._choose(way)}
+    >
+      ${this._(words)}
+    </button>`
+    return html`<div class="top">
+      <h1 class=${started ? '' : 'hidden-words'}>${this._(title)}</h1>
+      <div
+        class="ways ${started ? 'gone' : ''}"
+        role="group"
+        aria-label=${this._('What would you like to do?')}
+      >
+        ${choice('story', 'Tell a story')}
+        ${choice('interview', 'Interview someone')}
+      </div>
+    </div>`
+  }
+
+  // Each way has a story of its own at the service.
+  _choose(way) {
+    if (this._way === way) return
+    this._way = way
+    this._planned = null
+    this._refusal = ''
+  }
+
+  get _answering() {
+    return this._asks
+      ? this._teller?.handle
+      : this.appState.linkedPerson?.handle
+  }
+
+  get _aboutName() {
+    return nameFor(this._spark, this._suggested, this._answering)
+  }
+
+  // Questions about the item, if this reader sees it. Nobody is asked what
+  // they remember about themselves.
+  get _about() {
+    const {type, handle} = this._spark ?? {}
+    const isSelf = type === 'person' && handle === this._answering
+    if (!this._suggested || isSelf) return []
+    return questionsAbout(type, this._aboutName, this._.bind(this))
+  }
+
+  // The starter that somebody chose stays above the picture.
+  _renderStarter(started) {
+    if (!this._has('starters') || this._mode !== 'story') return nothing
+    const words = started ? this._recorder.question?.text : this._starter
+    if (!words) return nothing
+    return html`<div class="question" id="starter">
+      <p class="words" tabindex="-1">${words}</p>
+      ${started
+        ? nothing
+        : html`<div>
+            <button
+              type="button"
+              class="plain"
+              id="no-starter"
+              @click=${() => {
+                this._starter = null
+              }}
+            >
+              ${this._('Start without a question')}
+            </button>
+          </div>`}
+    </div>`
+  }
+
+  _renderStarters(running) {
+    if (!this._has('starters') || this._mode !== 'story') return nothing
+    return html`<grampsjs-story-starters
+      .appState=${this.appState}
+      .about=${this._about}
+      ?compact=${running}
+      @starter:chosen=${({detail}) => this._takeStarter(detail.text)}
+    ></grampsjs-story-starters>`
+  }
+
+  async _takeStarter(starter) {
+    this._starter = starter
+    if (this._recorder.state === RECORDING) {
+      await this._ask({index: null, text: cleanQuestion(starter)})
+    }
+    await this.updateComplete
+    const words = this.renderRoot.querySelector('#starter .words')
+    words?.focus({preventScroll: true})
+    words?.scrollIntoView?.({block: 'nearest'})
+  }
+
+  // ---- An interview ----
+
+  _renderInterview(started) {
+    const isSet = started || this._teller !== undefined
+    return html`
+      ${started
+        ? html`<h1 class="hidden-words">${this._('Interview someone')}</h1>`
+        : html`${this._renderTop(started, true)} ${this._renderAbout()}
+          ${this._renderUnfinished()}`}
+      ${started ? this._renderAsking() : nothing}
+      ${!isSet
+        ? html`<div class="setup">
+            <grampsjs-story-interviewee
+              .appState=${this.appState}
+              from=${this._spark?.type === 'person' ? this._spark.handle : ''}
+              @story-interviewee:chosen=${({detail}) =>
+                this._interview(detail.person)}
+            ></grampsjs-story-interviewee>
+          </div>`
+        : html`${started ? nothing : this._renderWhom()}
+            <div class="desk ${started ? 'asks' : ''}">
+              <div class="stage">${this._renderStage()}</div>
+              <div class="side">
+                ${started ? this._renderRunning() : this._renderReady()}
+              </div>
+            </div>`}
+      ${isSet && !started ? this._renderPicking() : nothing}
+      <p class="hidden-words" role="status">${this._sayState()}</p>
+      ${started ? '' : this._renderMine()}
+    `
+  }
+
+  async _interview(somebody) {
+    this._teller = somebody
+    await this.updateComplete
+    this.renderRoot.querySelector('.whom span')?.focus()
+  }
+
+  _renderWhom() {
+    const name = this._teller?.name
+    return html`<p class="whom">
+      <span tabindex="-1"
+        >${name
+          ? this._('Interview with %s', name)
+          : this._('You can name them later.')}</span
+      >
+      <button
+        type="button"
+        class="plain"
+        id="change-whom"
+        ?disabled=${this._isStarting}
+        @click=${() => {
+          this._teller = undefined
+        }}
+      >
+        ${this._(name ? 'Change' : 'Name them now')}
+      </button>
+    </p>`
+  }
+
+  _renderPicking() {
+    return html`<div class="setup">
+      <grampsjs-interview-questions
+        .appState=${this.appState}
+        .about=${this._about}
+        name=${this._aboutName}
+        .picks=${this._picks}
+        @questions:chosen=${({detail}) => {
+          this._picks = detail.picks
+        }}
+      ></grampsjs-interview-questions>
+      ${this._picks.length
+        ? html`<button
+            type="button"
+            class="record again"
+            ?disabled=${this._isStarting}
+            @click=${() => this._start()}
+          >
+            <span class="dot" aria-hidden="true"></span>
+            ${this._(this._isStarting ? 'Getting ready…' : 'Record')}
+          </button>`
+        : nothing}
+    </div>`
+  }
+
+  get _next() {
+    const spare = [...this._about, ...spareQuestions.map(text => this._(text))]
+    return nextQuestion(this._picks, spare, this._asked)
+  }
+
+  // The question in large letters, and what comes after it
+  _renderAsking() {
+    const {question, state} = this._recorder
+    const next = this._next
+    const isPaused = state === INTERRUPTED
+    return html`<section
+      class="question interview"
+      aria-label=${this._('Question')}
+    >
+      <p class="words" id="question" role="status">
+        ${question?.text ??
+        (question?.index
+          ? this._('Ask your own question now.')
+          : this._('Say hello, and ask what you like.'))}
+      </p>
+      ${isPaused
+        ? nothing
+        : html`<div class="steps">
+              <button
+                type="button"
+                class="main"
+                id="next"
+                aria-describedby="next-words"
+                ?disabled=${!next}
+                @click=${() => this._goOn(next)}
+              >
+                ${this._('Next question')}
+              </button>
+              <button
+                type="button"
+                id="skip"
+                ?disabled=${!next}
+                @click=${() => this._goOn(next, {skip: true})}
+              >
+                ${this._('Skip')}
+              </button>
+            </div>
+            <p class="quiet next-words" id="next-words">
+              ${next
+                ? this._('Next: %s', next)
+                : this._('That was the last question. You can ask your own.')}
+            </p>`}
+    </section>`
+  }
+
+  _renderOwn() {
+    if (!this._writing) {
+      return html`<div>
+        <button
+          type="button"
+          id="own"
+          @click=${() => {
+            this._writing = true
+          }}
+        >
+          ${this._('Ask my own')}
+        </button>
+      </div>`
+    }
+    return html`<form class="own" @submit=${this._askOwn}>
+      <label for="own-words"
+        >${this._('Write your question, or just say it')}</label
+      >
+      <input id="own-words" type="text" maxlength="200" autocomplete="off" />
+      <div class="row">
+        <button type="submit" id="ask-own">${this._('Ask it now')}</button>
+        <button
+          type="button"
+          @click=${() => {
+            this._writing = false
+          }}
+        >
+          ${this._('Go back')}
+        </button>
+      </div>
+    </form>`
+  }
+
+  _askOwn(event) {
+    event.preventDefault()
+    const {value} = this.renderRoot.querySelector('#own-words')
+    this._writing = false
+    this._goOn(cleanQuestion(value))
+  }
+
+  // What was said to a question that is skipped stays out of the interview,
+  // until somebody puts it back after Stop.
+  async _goOn(text, {skip = false} = {}) {
+    const recorder = this._recorder
+    const before = recorder.question
+    const index = (before?.index ?? -1) + 1
+    if (!(await this._ask({index, text}))) return
+    if (text) this._asked = [...this._asked, text]
+    if (!skip || !before) return
+    this._skipped = {...this._skipped, [before.index]: true}
+    const {_skipped: skipped} = this
+    await sharedOutbox()
+      .updateStory(
+        recorder.key,
+        old => old && {...old, patch: {...old.patch, left_out: skipped}}
+      )
+      .catch(() => {})
+  }
+
+  // Two quick taps are one.
+  async _ask(question) {
+    if (this._moving) return false
+    this._moving = true
+    try {
+      await this._recorder.ask(question)
+    } finally {
+      this._moving = false
+    }
+    return this._recorder.question === question
+  }
+
+  // Before the first question: whom, which questions, and the first of them
+  _prepare(story) {
+    const recorder = this._recorder
+    if (story) {
+      const {interview, patch} = story
+      this._teller = interview?.teller ?? null
+      this._picks = interview?.picks ?? []
+      this._skipped = {...patch?.left_out}
+      return
+    }
+    recorder.mode = this._asks ? 'interview' : 'story'
+    recorder.question = null
+    recorder.extra = {}
+    if (this._asks) {
+      const [text = null] = this._picks
+      const teller = this._teller ?? null
+      this._asked = text ? [text] : []
+      recorder.question = {index: 0, text}
+      recorder.extra = {
+        interview: {teller, picks: this._picks},
+        ...(teller ? {patch: {storyteller: personForService(teller)}} : {}),
+      }
+    } else if (this._has('starters') && this._starter) {
+      recorder.question = {index: null, text: cleanQuestion(this._starter)}
+    }
+  }
+
+  // What was asked before a reload is not asked again.
+  async _recall(key) {
+    const takes = await sharedOutbox()
+      .takes(key)
+      .catch(() => [])
+    this._asked = takes.map(({question}) => question?.text).filter(Boolean)
   }
 
   _renderAbout() {
@@ -855,6 +1388,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
               )}
             </p>`
         : nothing}
+      ${this._renderStarters(false)}
     `
   }
 
@@ -1040,6 +1574,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
               recorder.bringCameraBack()
             )}
       </div>
+      ${this._asks ? this._renderOwn() : this._renderStarters(true)}
       ${hasVideo && !canFlip
         ? this._renderDevices(
             'Camera',
@@ -1148,6 +1683,10 @@ export class GrampsjsViewRecord extends GrampsjsView {
       recorder.spark = this._spark
       if (!story && !(await this._askForStory())) return
     }
+    if (!recorder.key) {
+      this._prepare(story)
+      if (story && isInterview(story)) await this._recall(story.key)
+    }
     const {key, remoteId, spark} = this._planned ?? {}
     if (!recorder.key && !story) recorder.spark = spark
     await recorder.start({video: !this._voiceOnly, story, remoteId, key})
@@ -1167,7 +1706,13 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._asking = true
     const outbox = sharedOutbox()
     try {
-      this._planned ??= await planStory(outbox, this._account, this._spark)
+      this._planned ??= await planStory(
+        outbox,
+        this._account,
+        this._spark,
+        undefined,
+        this._asks ? 'interview' : 'story'
+      )
       const plan = this._planned
       if (!plan.remoteId) {
         const remoteId = await openStory(this.appState.auth, plan)
@@ -1193,7 +1738,11 @@ export class GrampsjsViewRecord extends GrampsjsView {
     const key = await recorder.stop()
     const longest = full ? this._longest : 0
     const {spark, full: noRoom} = recorder
-    this._finishing = {key, spark, longest, full: noRoom}
+    this._finishing = {
+      ...{key, spark, longest, full: noRoom},
+      interview: isInterview(recorder),
+      teller: isInterview(recorder) ? this._teller : null,
+    }
   }
 
   async _finishLater(row) {
@@ -1202,11 +1751,16 @@ export class GrampsjsViewRecord extends GrampsjsView {
       row.key,
       old => old && {...old, finished: true}
     )
-    this._finishing = {key: row.key, spark: row.spark}
+    this._finishing = {
+      ...{key: row.key, spark: row.spark},
+      interview: isInterview(row),
+      teller: row.interview?.teller,
+    }
   }
 
   _another() {
     this._refusal = ''
+    this._clearQuestions()
     this._finishing = null
     this._renew()
     this._refresh()

@@ -3,9 +3,10 @@
 // the seconds that were never written here.
 //
 // stories: {key, account, remoteId, mode, spark, createdAt, finished, synced,
-//           patch, action, discarded, planned}
+//           patch, action, discarded, planned, interview}. An interview keeps
+//           {teller, picks} here, to go on after a reload.
 // takes:   {story, n, remoteId, mime, kind, camera, ended, durationMs, parts,
-//           endSent, cut}
+//           endSent, cut, question}, with {index, text} if there was one
 // parts:   {story, take, seq, data, bytes, ms, sent, whole}, without data once
 //           sent. `whole` is for MP4: see FragmentWalker.
 import {playableMs} from './mp4.js'
@@ -493,11 +494,12 @@ const sameItem = (a, b) => a?.type === b?.type && a?.handle === b?.handle
 // the service hears of it, so that another try, also after a reload, asks with
 // the same key and the very same words. What is learned later about the item,
 // such as its title, must not change them.
-export async function planStory(outbox, account, spark, locks) {
+export async function planStory(outbox, account, spark, locks, mode = 'story') {
   const rows = await outbox.stories(account).catch(() => [])
   for (const row of rows) {
     const isNew = Date.now() - row.createdAt < PLAN_MS
-    if (row.planned && isNew && sameItem(row.spark, spark)) {
+    const isSame = row.mode === mode && sameItem(row.spark, spark)
+    if (row.planned && isNew && isSame) {
       const release = await holdStory(row.key, locks)
       release?.()
       if (release) return row
@@ -506,7 +508,7 @@ export async function planStory(outbox, account, spark, locks) {
   return outbox.addStory({
     key: crypto.randomUUID(),
     account,
-    mode: 'story',
+    mode,
     spark: spark && {...spark},
     planned: true,
   })

@@ -3,6 +3,7 @@ import {css, html, LitElement, nothing} from 'lit'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {
   loadStory,
+  recordingsConfig,
   recordingsRequest,
   storyAction,
   storyPath,
@@ -13,12 +14,16 @@ import {
   sparkWords,
   isToldBy,
 } from '../recordings/format.js'
+import {isInterview, startersOf} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
 import './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
-import './GrampsjsStoryPlayer.js'
+import {renderListen} from './storyListen.js'
+import {storyProblem} from './storyProblem.js'
+
+export {storyProblem}
 
 const states = {
   undecided: 'Not shared yet',
@@ -27,14 +32,6 @@ const states = {
   held: 'Held by an admin',
   hidden: 'Hidden by a person in the story',
 }
-
-export const storyProblem = (error, translate) =>
-  error?.words ||
-  translate(
-    error?.status
-      ? 'That didn’t work. Please try again.'
-      : 'No connection. Please try again when you’re back online.'
-  )
 
 // One story: who tells it, what it is about, the player, and what this person
 // may do with it. Fires `story:changed` after an action.
@@ -114,6 +111,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       _error: {state: true},
       _editing: {state: true},
       _suggested: {state: true},
+      _features: {state: true},
     }
   }
 
@@ -130,6 +128,15 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   // A list may leave out the takes.
   willUpdate(changed) {
     const {story} = this
+    if (
+      changed.has('story') &&
+      !this._features &&
+      (isInterview(story) || startersOf(story).length)
+    ) {
+      recordingsConfig(this.appState.auth).then(config => {
+        this._features = config?.features
+      })
+    }
     if (!changed.has('story') || !story || story.takes) return
     loadStory(this.appState.auth, story.id).then(
       whole => {
@@ -175,10 +182,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       ${this._renderSpark()}
       ${story.state === 'deleted' && !story.takes?.length
         ? nothing
-        : html`<grampsjs-story-player
-            .appState=${this.appState}
-            .story=${story}
-          ></grampsjs-story-player>`}
+        : renderListen(this, story, this._features)}
       ${story.notice
         ? html`<p class="note" id="notice">${story.notice}</p>`
         : nothing}

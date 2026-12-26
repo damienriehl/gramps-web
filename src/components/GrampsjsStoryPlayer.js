@@ -12,6 +12,7 @@ import {
   takeId,
 } from '../recordings/playback.js'
 import {recordingStyles} from '../recordings/styles.js'
+import {fireEvent} from '../util.js'
 import './GrampsjsIcon.js'
 
 const IDLE = 'idle'
@@ -170,6 +171,8 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changed) {
+    if (changed.has('_index'))
+      fireEvent(this, 'story-player:take', {index: this._index})
     if (
       this.eager &&
       (changed.has('story') || changed.has('eager')) &&
@@ -360,6 +363,19 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
       media.currentTime = 0
       this._measuring = false
     }
+  }
+
+  // Plays from the start of a take, and goes on from there
+  async playTake(id) {
+    const index = this._takes.findIndex(take => takeId(take) === id)
+    if (index < 0) return
+    if (this._shown === index) this._media.currentTime = 0
+    else {
+      this._pause()
+      this._index = index
+    }
+    this._position = startOf(this._takes, index)
+    await this._play()
   }
 
   _toggle() {

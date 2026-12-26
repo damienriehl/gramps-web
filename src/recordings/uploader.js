@@ -354,10 +354,16 @@ export class Uploader extends EventTarget {
     return storyPath(row.remoteId, `/takes/${encodeURIComponent(take)}${rest}`)
   }
 
-  async _openTake(row, {n, mime, kind, camera}) {
+  async _openTake(row, {n, mime, kind, camera, question}) {
     const {take} = await this._request(storyPath(row.remoteId, '/takes'), {
       method: 'POST',
-      body: {mime, kind, camera, question_index: null, question_text: null},
+      body: {
+        mime,
+        kind,
+        camera,
+        question_index: question?.index ?? null,
+        question_text: question?.text ?? null,
+      },
       idempotencyKey: `${row.key}.${n}`,
     })
     const remoteId = take?.id ?? take

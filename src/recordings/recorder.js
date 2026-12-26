@@ -98,6 +98,7 @@ export class StoryRecorder extends EventTarget {
   constructor({
     account,
     spark = null,
+    mode = 'story',
     outbox = sharedOutbox(),
     media = globalThis.navigator?.mediaDevices,
     Recorder = globalThis.MediaRecorder,
@@ -112,6 +113,7 @@ export class StoryRecorder extends EventTarget {
     Object.assign(this, {
       account,
       spark,
+      mode,
       partMs,
       maxPartBytes,
       _outbox: outbox,
@@ -124,6 +126,11 @@ export class StoryRecorder extends EventTarget {
     })
     this.state = READY
     this.key = null
+    // What is being answered: {index, text}, or null. A story has no index, and
+    // a question that nobody wrote down has no text.
+    this.question = null
+    // What else the row of a new story holds
+    this.extra = {}
     // What the page shows
     this.stream = null
     this.facing = 'user'
@@ -242,14 +249,18 @@ export class StoryRecorder extends EventTarget {
     if (story) {
       const {recordedMs} = await this._outbox.summary(key)
       this._pastMs = recordedMs
-      this._takes = (await this._outbox.takes(key)).length
+      const takes = await this._outbox.takes(key)
+      this._takes = takes.length
+      this.mode = story.mode ?? 'story'
+      this.question = takes[takes.length - 1]?.question ?? null
     } else {
       await this._outbox.addStory({
         key,
         account: this.account,
-        mode: 'story',
+        mode: this.mode,
         spark: this.spark,
         remoteId,
+        ...this.extra,
       })
     }
     this.key = key
@@ -428,6 +439,7 @@ export class StoryRecorder extends EventTarget {
       mime: recorder.mimeType || wanted,
       kind,
       camera: this._cameraSide(),
+      ...(this.question ? {question: this.question} : {}),
     }
     this._write(() => this._outbox.addTake(row))
   }
@@ -564,6 +576,16 @@ export class StoryRecorder extends EventTarget {
   }
 
   // ---- What the person can do while recording ----
+
+  // Ends the answer to one question and begins the answer to the next
+  ask(question) {
+    return this._next(async () => {
+      if (this.state !== RECORDING) return
+      await this._switch(() => {
+        this.question = question
+      })
+    })
+  }
 
   flip() {
     const facing = this.facing === 'user' ? 'environment' : 'user'
