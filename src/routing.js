@@ -131,6 +131,7 @@ export const PAGE_TITLES = {
   activity: 'Activity',
   recording: 'Recording',
   'my-suggestions': 'My suggestions',
+  'open-questions': 'Open questions',
   identity: 'Find yourself in the tree',
   blog: 'Blog',
   people: 'People',

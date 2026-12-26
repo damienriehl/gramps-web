@@ -1,0 +1,801 @@
+import {css, html, nothing} from 'lit'
+import {repeat} from 'lit/directives/repeat.js'
+import {mdiChevronDown, mdiChevronUp} from '@mdi/js'
+import {activityDate, activityStyles} from '../activity.js'
+import {companionRequest} from '../companionApi.js'
+import {
+  companionErrorMessage,
+  focusCompanionMessage,
+} from '../companionDisplay.js'
+import {fireEvent} from '../util.js'
+import '../components/GrampsjsIcon.js'
+import '../components/GrampsjsPagination.js'
+import {GrampsjsView} from './GrampsjsView.js'
+
+const size = 20
+const limit = 2000
+const strengths = new Map([
+  ['weak', 'Weak clue'],
+  ['medium', 'Medium clue'],
+  ['strong', 'Strong clue'],
+])
+
+function bookLink(value) {
+  if (!value) return null
+  try {
+    const url = new URL(value, window.location.href)
+    return ['http:', 'https:'].includes(url.protocol) ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+class GrampsjsViewOpenQuestions extends GrampsjsView {
+  static get properties() {
+    return {
+      _list: {state: true},
+      _detail: {state: true},
+      _message: {state: true},
+      _error: {state: true},
+      _busy: {state: true},
+      _retryWaiting: {state: true},
+      _closing: {state: true},
+      _length: {state: true},
+    }
+  }
+
+  static get styles() {
+    return [
+      ...GrampsjsView.styles,
+      ...activityStyles,
+      css`
+        :host {
+          max-width: 46rem;
+          container-type: inline-size;
+        }
+        h1 {
+          margin: 0 0 12px;
+          font-size: 1.75rem;
+          line-height: 1.25;
+        }
+        h2,
+        h3,
+        h4,
+        label {
+          color: inherit;
+          margin: 0;
+          font-weight: var(--grampsjs-font-weight-heading);
+        }
+        h3,
+        h4,
+        label {
+          font-size: 1.0625rem;
+        }
+        article {
+          border-top: 1px solid var(--companion-border);
+          padding-block: 12px 20px;
+        }
+        .intro,
+        .closed {
+          margin-block: 0 24px;
+        }
+        .closed {
+          margin-top: 32px;
+        }
+        .toggle {
+          display: flex;
+          width: calc(100% + 8px);
+          max-width: none;
+          justify-content: space-between;
+          gap: 12px;
+          margin-inline: -4px;
+          padding-inline: 4px;
+          color: inherit;
+          line-height: 1.35;
+        }
+        .toggle:focus-visible {
+          outline-offset: -2px;
+        }
+        .toggle:hover {
+          text-decoration: underline;
+        }
+        grampsjs-icon {
+          flex-shrink: 0;
+        }
+        .question,
+        .answer,
+        .text {
+          white-space: pre-wrap;
+        }
+        .people,
+        .actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 8px 20px;
+        }
+        a:link,
+        a:visited {
+          text-decoration: underline;
+          text-underline-offset: 3px;
+        }
+        .comparison {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          background: var(--md-sys-color-surface-container-highest);
+          margin-block: 20px;
+        }
+        .comparison > div {
+          padding: 18px;
+        }
+        .comparison > div:only-child,
+        .now {
+          grid-column: 1 / -1;
+        }
+        .comparison > div + .now {
+          border-top: 1px solid var(--companion-border);
+        }
+        .now {
+          background: var(--companion-surface);
+        }
+        .comparison p {
+          margin-top: 6px;
+          font-size: 1.125rem;
+        }
+        @container (min-width: 440px) {
+          .comparison > div + div:not(.now) {
+            border-inline-start: 1px solid var(--companion-border);
+          }
+        }
+        @container (width < 440px) {
+          .comparison {
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .comparison > div + div {
+            border-top: 1px solid var(--companion-border);
+          }
+        }
+        .detail > section,
+        form,
+        .guidance {
+          margin-top: 24px;
+        }
+        ul {
+          padding-inline-start: 1.25em;
+          list-style: disc;
+        }
+        li {
+          margin-top: 10px;
+        }
+        label {
+          min-height: 44px;
+        }
+        textarea {
+          display: block;
+          box-sizing: border-box;
+          width: 100%;
+          resize: vertical;
+          font: inherit;
+          color: inherit;
+          background: var(--md-sys-color-surface);
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 6px;
+          padding: 12px;
+          margin-block: 8px 12px;
+        }
+        .send {
+          border-radius: 24px;
+          padding: 8px 22px;
+          background: var(--md-sys-color-on-surface);
+          color: var(--md-sys-color-surface);
+        }
+        .actions button {
+          font-weight: var(--grampsjs-font-weight-medium);
+        }
+        [role='alert'],
+        [role='status'] {
+          margin-block: 12px;
+        }
+        [role='alert'] {
+          color: var(--md-sys-color-error);
+        }
+        :focus-visible,
+        textarea:focus {
+          outline: 2px solid var(--companion-accent);
+          outline-offset: 3px;
+        }
+        grampsjs-pagination {
+          --md-icon-button-state-layer-width: 44px;
+          --md-icon-button-state-layer-height: 44px;
+          --md-icon-button-icon-size: 24px;
+        }
+      `,
+    ]
+  }
+
+  constructor() {
+    super()
+    this._drafts = new Map()
+    this._page = 1
+  }
+
+  disconnectedCallback() {
+    this._stop()
+    this._drafts.clear()
+    this._auth = null
+    super.disconnectedCallback()
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    this.requestUpdate()
+  }
+
+  shouldUpdate(changed) {
+    return this.active || changed.has('active') || changed.has('appState')
+  }
+
+  willUpdate(changed) {
+    const {auth, permissions, path} = this.appState
+    const admin = !!permissions?.canEdit
+    const allowed = permissions?.canViewPrivate ?? admin
+    const reader =
+      this.isConnected && allowed && !auth?.session?.signal?.aborted
+        ? auth
+        : null
+    const changedReader =
+      this._auth !== reader ||
+      this._session !== reader?.session ||
+      this._admin !== admin
+    const id = this.active && reader ? path?.pageId || '' : ''
+    if (!changedReader && !changed.has('active') && id === this._id) return
+
+    if (this._busy) this._list = null
+    this._stop()
+    if (changedReader) {
+      this._drafts.clear()
+      this._page = 1
+      this._auth = reader
+      this._session = reader?.session
+      this._admin = admin
+    }
+    if (changedReader || changed.has('active')) this._list = null
+    this._returnTo = this._id && !id && !changedReader ? this._id : ''
+    this._id = id
+    this._detail = null
+    this._closing = false
+    this._length = this._drafts.get(id)?.length || 0
+    this._message = ''
+    this._error = ''
+    this._errorStatus = null
+    this._needsLoad = this.active && !!reader && (!this._list || !!id)
+    this.loading = this._needsLoad
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    if (this._needsLoad) {
+      this._needsLoad = false
+      this._load()
+    } else if (this.active && this._returnTo) {
+      focusCompanionMessage(this, '[data-return], [data-list]')
+      this._returnTo = ''
+    }
+  }
+
+  _stop() {
+    this._request?.abort()
+    this._request = null
+    clearTimeout(this._retryTimer)
+    this._failures = 0
+    this._retryWaiting = false
+    this._busy = false
+  }
+
+  _navigate(id) {
+    fireEvent(this, 'nav', {
+      path: id ? 'open-questions/' + id : 'open-questions',
+      replace: !!this._id,
+    })
+  }
+
+  _changePage({detail: {page}}) {
+    this._stop()
+    this._page = page
+    this._list = null
+    if (this._id) this._navigate('')
+    else {
+      this._load()
+      focusCompanionMessage(this, 'h1')
+    }
+  }
+
+  async _load() {
+    if (this._request || this._retryWaiting || !this.active || !this._auth)
+      return
+    const request = new AbortController()
+    this._request = request
+    this.loading = true
+    this._error = ''
+    const read = path =>
+      companionRequest(this._auth, '/questions' + path, {
+        signal: request.signal,
+      })
+    try {
+      if (!this._list) {
+        this._list = await read(`?page=${this._page}&size=${size}`)
+        if (this._page > 1 && !this._list.questions.length) {
+          this._page = 1
+          this._list = await read(`?page=1&size=${size}`)
+        }
+      }
+      if (this._id) {
+        const path = '/' + encodeURIComponent(this._id)
+        const detail = await read(path)
+        const all = this._admin ? await read(path + '/answers') : null
+        this._detail = {...detail, all: all?.answers}
+        this._updateRow(detail.question, all?.answers.length)
+      }
+      this._failures = 0
+      if (this._id) {
+        focusCompanionMessage(this, '[aria-expanded="true"]')
+      }
+    } catch (error) {
+      if (!request.signal.aborted) this._showError(error)
+    } finally {
+      if (this._request === request) {
+        this._request = null
+        this.loading = false
+      }
+    }
+  }
+
+  _showError(error) {
+    this._errorStatus = error.status
+    if (error.status === 503) {
+      this._error = this._('Open questions are not available right now.')
+    } else if (error.status === 404 && this._id && this._list) {
+      this._error = this._('This question is no longer available.')
+      this._detail = null
+      const questions = this._list.questions.filter(q => q.id !== this._id)
+      this._list = {
+        ...this._list,
+        questions,
+        total:
+          this._list.total - (this._list.questions.length - questions.length),
+      }
+    } else {
+      if (error.status === 401 || error.status === 403) {
+        this._detail = null
+        this._list = null
+      }
+      this._error =
+        error.status === 403
+          ? this._('No access')
+          : error.status === 401
+          ? this._('Sign in again to see open questions.')
+          : error.status === 409
+          ? this._('This question changed. Please check it again.')
+          : error.status === 422 || error.status === 429 || error.retryRequired
+          ? companionErrorMessage(error, this._.bind(this))
+          : this._('Could not reach the site. Try again.')
+      this._failures += 1
+      if (this._failures > 1) {
+        this._retryWaiting = true
+        this._retryTimer = setTimeout(() => {
+          this._retryWaiting = false
+        }, 1000 * 2 ** Math.min(this._failures - 2, 6))
+      }
+    }
+    focusCompanionMessage(this, '#question-error')
+  }
+
+  _updateRow(question, count) {
+    this._list = {
+      ...this._list,
+      questions: this._list.questions.map(q =>
+        q.id === question.id
+          ? {...q, ...question, ...(this._admin && {answer_count: count})}
+          : q
+      ),
+    }
+  }
+
+  async _post(action, body) {
+    if (this._request || this._retryWaiting || !this._detail) return
+    const request = new AbortController()
+    this._request = request
+    this._busy = true
+    this._message = ''
+    this._error = ''
+    try {
+      const result = await companionRequest(
+        this._auth,
+        `/questions/${encodeURIComponent(this._id)}/${action}`,
+        {method: 'POST', body, signal: request.signal}
+      )
+      const {question, answers, all} = this._detail
+      if (action === 'answer') {
+        const add = rows =>
+          rows.some(row => row.id === result.answer.id)
+            ? rows
+            : [...rows, result.answer]
+        this._detail = {
+          ...this._detail,
+          answers: add(answers),
+          all: all && add(all),
+        }
+        this._drafts.delete(this._id)
+        this._length = 0
+        this._message = this._('Answer sent. An admin will read it.')
+      } else {
+        this._detail = {
+          ...this._detail,
+          question: {...question, closed: result.closed},
+        }
+        this._closing = false
+        this._message = this._(
+          result.closed ? 'Question closed.' : 'Question reopened.'
+        )
+      }
+      this._updateRow(this._detail.question, this._detail.all?.length)
+      this._failures = 0
+      focusCompanionMessage(this, '#question-status')
+    } catch (error) {
+      if (!request.signal.aborted) {
+        if (error.status === 409) this._detail = null
+        this._showError(error)
+      }
+    } finally {
+      if (this._request === request) {
+        this._request = null
+        this._busy = false
+      }
+    }
+  }
+
+  renderContent() {
+    if (!this.active) return nothing
+    if (!this._auth) return html`<p>${this._('No access')}</p>`
+    if (this._error && this._errorStatus === 503) {
+      return this._renderError()
+    }
+    const questions = this._list?.questions ?? []
+    const selected = this._detail?.question
+    const outside = this._id && !questions.some(q => q.id === this._id)
+    const rows = outside && selected ? [selected] : questions
+    const open = rows.filter(q => !q.closed)
+    const closed = rows.filter(q => q.closed)
+    return html`
+      <h1
+        tabindex="-1"
+        ?data-list=${this._returnTo &&
+        !questions.some(q => q.id === this._returnTo)}
+      >
+        ${this._('Open questions')}
+      </h1>
+      <p class="intro">
+        ${this._(
+          'Some things about our family are still uncertain. If you remember something or have a document, tell us.'
+        )}
+      </p>
+      ${this.loading
+        ? html`<p role="status">${this._('Loading…')}</p>`
+        : nothing}
+      ${!this._detail && this._error ? this._renderError() : nothing}
+      ${outside
+        ? html`<button
+            type="button"
+            data-back
+            @click=${() => this._navigate('')}
+          >
+            ${this._('Back to open questions')}
+          </button>`
+        : nothing}
+      ${!this.loading && !this._error && !open.length && !outside
+        ? html`<p role="status">${this._('No open questions right now.')}</p>`
+        : nothing}
+      ${repeat(
+        open,
+        q => q.id,
+        q => this._renderQuestion(q)
+      )}
+      ${closed.length
+        ? html`
+            <h2 class="closed">${this._('Closed questions')}</h2>
+            ${repeat(
+              closed,
+              q => q.id,
+              q => this._renderQuestion(q)
+            )}
+          `
+        : nothing}
+      ${this._list?.total > size && !outside
+        ? html` <grampsjs-pagination
+            .appState=${this.appState}
+            .page=${this._page}
+            .pageSize=${size}
+            .pages=${Math.ceil(this._list.total / size)}
+            .total=${this._list.total}
+            @page:changed=${this._changePage}
+          >
+          </grampsjs-pagination>`
+        : nothing}
+    `
+  }
+
+  _renderError() {
+    return html`
+      <p id="question-error" role="alert" tabindex="-1">${this._error}</p>
+      ${!this._detail && ![401, 403, 404, 503].includes(this._errorStatus)
+        ? html`<button
+            type="button"
+            ?disabled=${this._retryWaiting}
+            @click=${this._load}
+          >
+            ${this._('Retry')}
+          </button>`
+        : nothing}
+    `
+  }
+
+  _renderQuestion(q) {
+    const expanded = this._id === q.id
+    const toggle = html`
+      <button
+        type="button"
+        class="toggle"
+        aria-expanded=${expanded}
+        ?data-return=${this._returnTo === q.id}
+        @click=${() => this._navigate(expanded ? '' : q.id)}
+      >
+        <span>${q.title}</span>
+        <grampsjs-icon
+          aria-hidden="true"
+          color="currentColor"
+          .path=${expanded ? mdiChevronUp : mdiChevronDown}
+        ></grampsjs-icon>
+      </button>
+    `
+    const count = q.answer_count ?? this._detail?.all?.length
+    return html`
+      <article>
+        ${q.closed ? html`<h3>${toggle}</h3>` : html`<h2>${toggle}</h2>`}
+        <p class="question">${q.question}</p>
+        ${this._admin && count != null
+          ? html`<p class="muted">
+              ${this._(count === 1 ? '1 answer' : '%s answers', count)}
+            </p>`
+          : nothing}
+        ${expanded && this._detail ? this._renderDetail(q) : nothing}
+      </article>
+    `
+  }
+
+  _renderDetail(q) {
+    const {tree_said: tree, book_says: book, shown_now: now, clues, people} = q
+    const side = (label, value, current = false) =>
+      value?.trim()
+        ? html` <div class=${current ? 'now' : ''}>
+            <strong>${this._(label)}</strong>
+            <p class="text">${value}</p>
+          </div>`
+        : nothing
+    const heading = label =>
+      q.closed
+        ? html`<h4>${this._(label)}</h4>`
+        : html`<h3>${this._(label)}</h3>`
+    const section = (label, value) =>
+      value?.trim()
+        ? html` <section>
+            ${heading(label)}
+            <p class="text">${value}</p>
+          </section>`
+        : nothing
+    return html`
+      <div class="detail">
+        ${people.length
+          ? html`<div class="people">
+              ${people.map(person =>
+                person.handle && person.tree_id
+                  ? html`<a href="/person/${encodeURIComponent(person.tree_id)}"
+                      >${person.name}</a
+                    >`
+                  : html`<span>${person.name}</span>`
+              )}
+            </div>`
+          : nothing}
+        ${tree?.trim() || book?.trim() || now?.trim()
+          ? html` <div class="comparison">
+              ${side('Our tree said', tree)} ${side('The book says', book)}
+              ${side('What the site shows now', now, true)}
+            </div>`
+          : nothing}
+        ${clues.length
+          ? html`<section>
+              ${heading('Clues')}
+              <ul>
+                ${clues.map(clue => {
+                  const label = strengths.get(clue.strength)
+                  const link = bookLink(clue.link)
+                  return html`<li>
+                    <strong>${label ? this._(label) : clue.strength}</strong>
+                    <p class="text">${clue.text}</p>
+                    ${link
+                      ? html`<a
+                          href=${link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          >${this._('See the family book')}</a
+                        >`
+                      : nothing}
+                  </li>`
+                })}
+              </ul>
+            </section>`
+          : nothing}
+        ${section('What the clues suggest', q.points_to)}
+        ${section('What would settle it', q.would_settle)}
+        ${q.closed ? nothing : this._renderAnswerForm()}
+        ${this._message
+          ? html`<p id="question-status" tabindex="-1" role="status">
+              ${this._message}
+            </p>`
+          : nothing}
+        ${this._error ? this._renderError() : nothing}
+        ${this._renderAnswers(heading)}
+        <p class="guidance muted">
+          ${this._(
+            "To change a date or name, open the person's page and suggest it there."
+          )}
+        </p>
+        ${this._admin ? this._renderAdmin(q) : nothing}
+      </div>
+    `
+  }
+
+  _renderAnswerForm() {
+    return html`
+      <form
+        @submit=${event => {
+          event.preventDefault()
+          const text = event.currentTarget.elements.answer.value.trim()
+          if (text) this._post('answer', {text})
+          else event.currentTarget.elements.answer.focus()
+        }}
+      >
+        <label for="answer">${this._('What do you know?')}</label>
+        <p class="muted" id="hint">
+          ${this._('For example: who told you, or what the document says.')}
+        </p>
+        <textarea
+          id="answer"
+          name="answer"
+          required
+          rows="5"
+          maxlength=${limit}
+          aria-describedby="hint"
+          ?readonly=${this._busy}
+          .value=${this._drafts.get(this._id) ?? ''}
+          @input=${event => {
+            const {value} = event.target
+            this._drafts.set(this._id, value)
+            this._length = value.length
+            this._message = ''
+            this._error = ''
+          }}
+        ></textarea>
+        <div class="actions">
+          <button
+            class="send"
+            type="submit"
+            ?disabled=${this._busy || this._retryWaiting}
+          >
+            ${this._('Send answer')}
+          </button>
+          ${this._length >= limit - 200
+            ? html`<span class="muted"
+                >${this._('%s of %s characters', this._length, limit)}</span
+              >`
+            : nothing}
+        </div>
+      </form>
+    `
+  }
+
+  _renderAnswers(heading) {
+    const {answers, all} = this._detail
+    const rows = all ?? answers
+    if (!rows.length) return nothing
+    return html`<section>
+      ${heading(all ? 'All answers' : 'Your answers')}
+      <ul>
+        ${rows.map(
+          answer => html`<li>
+            <strong>${answer.author}</strong>
+            <time class="muted" datetime=${answer.at}
+              >${activityDate(this.appState, answer.at)}</time
+            >
+            <p class="answer">${answer.text}</p>
+          </li>`
+        )}
+      </ul>
+    </section>`
+  }
+
+  _renderAdmin(q) {
+    const disabled = this._busy || this._retryWaiting
+    if (q.closed)
+      return html` <button
+        type="button"
+        ?disabled=${disabled}
+        @click=${() => this._post('reopen', {})}
+      >
+        ${this._('Reopen question')}
+      </button>`
+    if (!this._closing)
+      return html` <button
+        id="close"
+        type="button"
+        aria-expanded="false"
+        ?disabled=${disabled}
+        @click=${() => {
+          this._closing = true
+          focusCompanionMessage(this, '#outcome')
+        }}
+      >
+        ${this._('Close question')}
+      </button>`
+    return html`
+      <form
+        @submit=${event => {
+          event.preventDefault()
+          const {outcome, source} = event.currentTarget.elements
+          if (!outcome.value.trim()) outcome.focus()
+          else if (!source.value.trim()) source.focus()
+          else
+            this._post('close', {
+              outcome: outcome.value.trim(),
+              source: source.value.trim(),
+            })
+        }}
+      >
+        <label for="outcome">${this._('Outcome')}</label>
+        <textarea
+          id="outcome"
+          name="outcome"
+          rows="3"
+          maxlength=${limit}
+          required
+          ?readonly=${this._busy}
+        ></textarea>
+        <label for="source">${this._('Source')}</label>
+        <textarea
+          id="source"
+          name="source"
+          rows="2"
+          maxlength=${limit}
+          required
+          ?readonly=${this._busy}
+        ></textarea>
+        <div class="actions">
+          <button type="submit" ?disabled=${disabled}>
+            ${this._('Close question')}
+          </button>
+          <button
+            type="button"
+            ?disabled=${this._busy}
+            @click=${() => {
+              this._closing = false
+              focusCompanionMessage(this, '#close')
+            }}
+          >
+            ${this._('Cancel')}
+          </button>
+        </div>
+      </form>
+    `
+  }
+}
+
+customElements.define('grampsjs-view-open-questions', GrampsjsViewOpenQuestions)

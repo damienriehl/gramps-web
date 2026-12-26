@@ -32,6 +32,8 @@ import {
   mdiClipboardCheck,
   mdiClipboardTextOutline,
   mdiClipboardText,
+  mdiCommentQuestion,
+  mdiCommentQuestionOutline,
   mdiDownload,
   mdiDownloadOutline,
   mdiFileExport,
@@ -79,6 +81,12 @@ const MAIN = [
     href: '/my-suggestions',
     pages: ['my-suggestions'],
     label: 'My suggestions',
+  },
+  {
+    id: 'open-questions',
+    href: '/open-questions',
+    pages: ['open-questions'],
+    label: 'Open questions',
   },
   {
     id: 'bookmarks',
@@ -139,6 +147,7 @@ const ICONS = {
   review: [mdiClipboardCheckOutline, mdiClipboardCheck],
   activity: [mdiHistory],
   'my-suggestions': [mdiClipboardTextOutline, mdiClipboardText],
+  'open-questions': [mdiCommentQuestionOutline, mdiCommentQuestion],
   blog: [mdiRss],
   tree: [mdiFamilyTree],
   stories: [mdiBookOpenVariantOutline, mdiBookOpenVariant],
@@ -334,7 +343,8 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
     if (isGuestIdentity(this.appState)) {
       return ['home', 'tree', 'bookmarks'].includes(id)
     }
-    if (id === 'my-suggestions') return !!this.appState.auth
+    if (id === 'my-suggestions' || id === 'open-questions')
+      return !!this.appState.auth
     if (id === 'export' || id === 'reports') return canExport(this.appState)
     if (id === 'chat') return this.canUseChat
     if (id === 'dna' && this.appState.frontendConfig?.hideDNALink) return false

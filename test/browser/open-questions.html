@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Open questions</title>
+  <link rel="stylesheet" href="../../fonts/fonts.css" />
+  <link rel="stylesheet" href="../../global.css" />
+  <body>
+    <grampsjs-view-open-questions></grampsjs-view-open-questions>
+    <script type="module">
+      import '../../src/views/GrampsjsViewOpenQuestions.js'
+      import {applyScheme} from '../../src/theme.js'
+
+      const query = new URLSearchParams(location.search)
+      const admin = query.has('admin')
+      applyScheme(undefined, undefined, query.has('dark') ? 'dark' : 'light')
+      const common = {
+        closed: false,
+        people: [],
+        clues: [],
+        points_to: '',
+        would_settle: '',
+        tree_said: '',
+        book_says: '',
+        shown_now: '',
+      }
+      const questions = [
+        {
+          ...common,
+          id: 'orchard',
+          title: 'The orchard house',
+          question:
+            'Did Iris and her sister move to the orchard in 1910 or 1911?',
+          people: [
+            {name: 'Iris Vale', tree_id: 'I9', handle: 'iris'},
+            {name: 'Fern Vale'},
+          ],
+          tree_said: 'The sisters moved there in 1910.',
+          book_says:
+            'They moved in the spring of 1911, just before the apple trees flowered.',
+          shown_now: 'Iris lived at the orchard by 1911.',
+          clues: [
+            {strength: 'weak', text: 'A pencil note on a photo reads “1910?”'},
+            {
+              strength: 'medium',
+              text: 'The family book mentions a spring move.',
+              link: '#book',
+            },
+            {
+              strength: 'strong',
+              text: 'A letter from Fern has the orchard address in May 1911.',
+            },
+          ],
+          points_to: 'They were both there by May 1911.',
+          would_settle: 'A dated lease or a letter about the move.',
+        },
+        {
+          ...common,
+          id: 'picnic',
+          title: 'The picnic by the mill',
+          question: 'Who took the photograph of the picnic?',
+          people: [{name: 'Linden Sommerfeld-Schmetterlingswiesenbauer'}],
+          would_settle: 'A print with a name written on the back.',
+        },
+        {
+          ...common,
+          id: 'boat',
+          title: 'The blue boat',
+          question: 'What was the name painted on the bow?',
+          closed: true,
+          shown_now: 'The boat was called Willow.',
+        },
+      ]
+      const author = 'Ash Vale'
+      const answers = {
+        orchard: [
+          {
+            id: 1,
+            text: 'Fern kept a box of letters in the attic.',
+            author: 'Briar Vale',
+            at: '2026-12-20T15:00:00Z',
+          },
+        ],
+        picnic: [],
+        boat: [],
+      }
+      const reply = (data, status = 200) =>
+        new Response(JSON.stringify(data), {status})
+      window.fetch = async (url, options) => {
+        const path = new URL(url, location.href).pathname
+        const [, , , service, id, action] = path.split('/')
+        if (service !== 'questions') return reply({}, 404)
+        if (!id) {
+          const rows = admin
+            ? questions.map(q => ({...q, answer_count: answers[q.id].length}))
+            : questions.filter(q => !q.closed)
+          return reply({questions: rows, total: rows.length, page: 1, size: 20})
+        }
+        const question = questions.find(q => q.id === id)
+        if (!question || (!admin && question.closed)) return reply({}, 404)
+        const own = answers[id].filter(a => a.author === author)
+        if (!action) return reply({question, answers: own})
+        if (action === 'answers' && admin) return reply({answers: answers[id]})
+        const body = JSON.parse(options.body)
+        if (action === 'answer' && !question.closed) {
+          const existing = own.find(a => a.text === body.text)
+          if (existing) return reply({answer: existing})
+          const answer = {
+            id: answers[id].length + 1,
+            author,
+            text: body.text,
+            at: new Date().toISOString(),
+          }
+          answers[id].push(answer)
+          return reply({answer}, 201)
+        }
+        if (!admin) return reply({}, 403)
+        question.closed = action === 'close'
+        return reply({closed: question.closed})
+      }
+
+      const view = document.querySelector('grampsjs-view-open-questions')
+      view.active = true
+      const update = () => {
+        view.appState = {
+          ...view.appState,
+          path: {page: 'open-questions', pageId: location.hash.slice(1)},
+        }
+      }
+      view.appState = {
+        auth: {getValidAccessToken: async () => 'preview'},
+        permissions: {canViewPrivate: true, canEdit: admin},
+        i18n: {lang: 'en', strings: {}},
+      }
+      view.addEventListener('nav', ({detail: {path, replace}}) => {
+        const id = path.split('/')[1]
+        history[replace ? 'replaceState' : 'pushState'](
+          {},
+          '',
+          location.search + (id ? '#' + id : '')
+        )
+        update()
+      })
+      window.addEventListener('popstate', update)
+      view.addEventListener('click', event => {
+        if (event.composedPath().some(el => el.localName === 'a'))
+          event.preventDefault()
+      })
+      update()
+    </script>
+  </body>
+</html>
