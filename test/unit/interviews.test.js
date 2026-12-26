@@ -447,6 +447,21 @@ describe('an interview', () => {
     expect(service.stories[0].storyteller).toBeFalsy()
   })
 
+  it('finds somebody else before a language was chosen', async () => {
+    const page = await open('?way=interview')
+    const appState = {...state(), i18n: {strings, lang: ''}}
+    page.appState = appState
+    await settle()
+    const whom = find(page, 'grampsjs-story-interviewee')
+    const faces = find(whom, 'grampsjs-story-people')
+    faces._find = 'Tilda'
+    await faces._search('Tilda')
+    const [asked] = appState.apiGet.mock.calls
+      .flat()
+      .filter(url => url.startsWith('/api/search/'))
+    expect(new URLSearchParams(asked.split('?')[1]).get('locale')).toBe('en')
+  })
+
   it('keeps harder questions apart until somebody opens them', async () => {
     const page = await setUp()
     const picker = find(page, 'grampsjs-interview-questions')
