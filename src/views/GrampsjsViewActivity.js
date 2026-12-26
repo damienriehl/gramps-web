@@ -1,11 +1,13 @@
 import {css, html, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import {activityStyles} from '../activity.js'
+import {fetchPages} from '../paging.js'
 import {companionRequest} from '../companionApi.js'
 import {GrampsjsView} from './GrampsjsView.js'
 import '../components/GrampsjsInvitations.js'
 import '../components/GrampsjsWhatsNew.js'
 import '../components/GrampsjsSiteUse.js'
+import '../components/GrampsjsPausedAccounts.js'
 
 class GrampsjsViewActivity extends GrampsjsView {
   static get styles() {
@@ -42,6 +44,8 @@ class GrampsjsViewActivity extends GrampsjsView {
       _invitations: {state: true},
       _waiting: {state: true},
       _figures: {state: true},
+      _accounts: {state: true},
+      _admins: {state: true},
     }
   }
 
@@ -53,6 +57,8 @@ class GrampsjsViewActivity extends GrampsjsView {
     this._invitations = null
     this._waiting = null
     this._figures = null
+    this._accounts = null
+    this._admins = {}
     if (session) this._load(auth, session)
   }
 
@@ -63,7 +69,42 @@ class GrampsjsViewActivity extends GrampsjsView {
     if (this._session !== session || !this.isConnected) return
     this._invitations = invitations
     const waiting = await read('waiting')
-    if (this._session === session) this._waiting = waiting
+    if (this._session !== session || !this.isConnected) return
+    this._waiting = waiting
+    this._loadReading()
+  }
+
+  async _loadReading() {
+    const {auth, apiGet} = this.appState
+    const session = this._session
+    const report = await companionRequest(auth, '/activity/reading').catch(
+      () => null
+    )
+    if (session !== this._session) return
+    this._accounts =
+      report?.mode && report.mode !== 'off' && Array.isArray(report.accounts)
+        ? report.accounts
+        : null
+    if (this._accounts?.some(row => row.decision))
+      this._loadAdmins(apiGet, session)
+  }
+
+  async _loadAdmins(apiGet, session) {
+    const {data} = await fetchPages(apiGet, '/api/users/', {
+      background: true,
+    }).catch(() => ({}))
+    if (session === this._session && Array.isArray(data)) {
+      this._admins = Object.fromEntries(
+        data.map(user => [user.user_id, user.full_name || user.name])
+      )
+    }
+  }
+
+  _decided({detail: {accounts}}) {
+    this._accounts = accounts
+    if (accounts.some(row => row.decision && !this._admins[row.decision.by])) {
+      this._loadAdmins(this.appState.apiGet, this._session)
+    }
   }
 
   async _loadFigures() {
@@ -98,7 +139,10 @@ class GrampsjsViewActivity extends GrampsjsView {
             >`
         )}
       </div>
-      ${links.every(([count]) => count === 0)
+      ${links.every(([count]) => count === 0) &&
+      !this._accounts?.some(
+        row => row.state === 'paused' && !row.decision?.pending
+      )
         ? html`<p>${this._('Nothing is waiting for an admin.')}</p>`
         : nothing}
     `
@@ -130,6 +174,15 @@ class GrampsjsViewActivity extends GrampsjsView {
           : html`
               <section aria-labelledby="waiting">
                 <h2 id="waiting">${this._('Needs an admin')}</h2>
+                ${this._accounts?.length
+                  ? html`<grampsjs-paused-accounts
+                      .appState=${this.appState}
+                      .accounts=${this._accounts}
+                      .admins=${this._admins}
+                      @reading:decided=${this._decided}
+                      @reading:refresh=${this._loadReading}
+                    ></grampsjs-paused-accounts>`
+                  : nothing}
                 ${this._renderWaiting()}
               </section>
               <grampsjs-whats-new

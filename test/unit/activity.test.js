@@ -57,6 +57,7 @@ beforeEach(() => {
   routes = {
     '/activity/invitations': snapshot,
     '/activity/waiting': {sign_ups: 1, suggestions: 2, reports: 0},
+    '/activity/reading': {mode: 'off', accounts: []},
     '/activity/joins': {joins: [{name: 'Elm', at: at(23), person: null}]},
     '/activity/notes': {note},
     '/activity/notes/1': {deleted: true},
@@ -165,6 +166,21 @@ it('shows the empty waiting state and keeps the review links', async () => {
   const root = await mount()
   expect(words(root)).toContain('Nothing is waiting for an admin.')
   expect(root.querySelectorAll('a')).toHaveLength(3)
+})
+
+it('puts pauses first and leaves waiting counts available when reading fails', async () => {
+  routes['/activity/reading'] = {
+    mode: 'full',
+    accounts: [{name: 'P-101', user_id: 'a', state: 'paused'}],
+  }
+  const root = await mount()
+  const panel = root.querySelector('#waiting').nextElementSibling
+  expect(panel.localName).toBe('grampsjs-paused-accounts')
+  expect(words(panel.renderRoot)).toContain('The amount is no longer known.')
+  routes['/activity/reading'] = null
+  const withoutReading = await mount()
+  expect(withoutReading.querySelector('grampsjs-paused-accounts')).toBeNull()
+  expect(words(withoutReading)).toContain('2 Suggestions')
 })
 
 it('drops a late reply after losing editor access', async () => {
@@ -411,6 +427,7 @@ it('loads site use last and displays only the supplied page totals and names', a
   expect(requests.map(r => r.path)).toEqual([
     '/activity/invitations',
     '/activity/waiting',
+    '/activity/reading',
     '/activity/joins',
     '/stories',
     '/activity/views',

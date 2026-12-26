@@ -140,6 +140,7 @@ class GrampsjsNewcomer extends GrampsjsAppStateMixin(LitElement) {
       focusCompanionMessage(this, '#newcomer-said')
     } catch (error) {
       if (auth !== this._auth) return
+      if (auth.readingBlock) return
       if ([403, 404, 409].includes(error.status)) {
         // An admin was quicker, or the person changed their request.
         this._newcomer = null

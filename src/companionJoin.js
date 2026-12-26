@@ -159,6 +159,7 @@ export function joinAccountKey(auth) {
 }
 
 export function isGuestIdentity(appState) {
+  if (appState.identity?.paused && appState.identity.confirmed) return false
   return appState.permissions?.canViewPrivate === false
 }
 

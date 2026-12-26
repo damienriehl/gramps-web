@@ -1,5 +1,6 @@
 import {
   captureTabSession,
+  readingRefusal,
   retryRateLimited,
   sendWithAuthRetry,
   SessionExpiredError,
@@ -12,12 +13,22 @@ import {combineAbortSignals} from './abortSignals.js'
 export class CompanionError extends Error {
   constructor(
     status,
-    {error, message, item, disagreement, placement, field, retryRequired} = {}
+    {
+      error,
+      message,
+      item,
+      disagreement,
+      placement,
+      field,
+      retryRequired,
+      account,
+    } = {}
   ) {
     super(message ?? error?.message)
     this.status = status
     this.code = typeof error === 'string' ? error : error?.type
     this.item = item
+    this.account = account
     this.disagreement = disagreement
     this.placement = placement
     this.field = field
@@ -189,14 +200,22 @@ async function request(path, method, body, auth, idempotencyKey, pageSignal) {
         signal?.throwIfAborted()
         return response
       },
-      {session, replay401: method === 'GET' || Boolean(idempotencyKey)}
+      {
+        session,
+        replay401: method === 'GET' || Boolean(idempotencyKey),
+        allowBlocked: path === '/me/identity' || path === '/me/confirmations',
+      }
     )
     const data =
       response.status === 204 ? null : await response.json().catch(() => null)
     signal?.throwIfAborted()
     auth?.assertSession?.(session)
     if (!response.ok || (!data && response.status !== 204)) {
-      throw new CompanionError(response.status, {...data, retryRequired})
+      readingRefusal(auth, response, data)
+      throw new CompanionError(response.status, {
+        ...data,
+        retryRequired,
+      })
     }
     return data
   } finally {

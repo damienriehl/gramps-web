@@ -321,6 +321,7 @@ class GrampsjsViewIdentity extends GrampsjsView {
   }
 
   _renderPage(identity) {
+    if (identity?.reading && identity.confirmed) return nothing
     if (this._claim?.linked || identity?.verified_link) {
       const id = this.appState.linkedPerson?.gramps_id
       return html`${this._renderHeading("You're all set.")}

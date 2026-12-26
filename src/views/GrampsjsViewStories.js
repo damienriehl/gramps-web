@@ -150,6 +150,13 @@ export class GrampsjsViewStories extends GrampsjsView {
   constructor() {
     super()
     this._forget()
+    this._resumeReading = ({detail}) => {
+      if (this.active && detail.auth === this.appState.auth && this._failed) {
+        this._failed = false
+        if (!this._written) this._part('_written', this._loadWritten())
+        if (!this._mine || !this._all) this._loadRecordings()
+      }
+    }
     this._heard = ({detail: {key}}) => {
       if (this._device.some(row => row.key === key)) this._readDevice()
     }
@@ -158,10 +165,12 @@ export class GrampsjsViewStories extends GrampsjsView {
   connectedCallback() {
     super.connectedCallback()
     sharedOutbox().addEventListener('change', this._heard)
+    window.addEventListener('reading:resumed', this._resumeReading)
   }
 
   disconnectedCallback() {
     sharedOutbox().removeEventListener('change', this._heard)
+    window.removeEventListener('reading:resumed', this._resumeReading)
     super.disconnectedCallback()
   }
 

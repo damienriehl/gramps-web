@@ -140,6 +140,14 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._searchId = 0
     // Parameters of the latest request, to skip repeating it
     this._lastSearch = ''
+    this._resumeReading = ({detail}) => {
+      if (
+        detail.auth === this.appState.auth &&
+        this.active &&
+        this._interrupted
+      )
+        this._executeSearch(this._page)
+    }
     this._debouncedSearch = debounce(() => this._executeSearch(), 300)
     // Searches while typing; checks the length when it runs
     this._debouncedLiveSearch = debounce(() => {
@@ -403,6 +411,11 @@ export class GrampsjsViewSearch extends GrampsjsView {
     const data = await this.appState.apiGet(`/api/search/?${params}`)
     if (searchId !== this._searchId) return
     this.loading = false
+    this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
+    if (this._interrupted) {
+      this._lastSearch = ''
+      return
+    }
     if ('data' in data) {
       this.error = false
       const total = parseInt(data.total_count, 10)
@@ -446,8 +459,14 @@ export class GrampsjsViewSearch extends GrampsjsView {
 
   connectedCallback() {
     super.connectedCallback()
+    window.addEventListener('reading:resumed', this._resumeReading)
     window.addEventListener('nav', event => this._handleNav(event))
     window.addEventListener('search:query', event => this._handleQuery(event))
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('reading:resumed', this._resumeReading)
+    super.disconnectedCallback()
   }
 
   // a search submitted from the app bar, with the object types selected there

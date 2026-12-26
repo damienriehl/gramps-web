@@ -164,6 +164,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (!url) return
     const result = await this.appState.apiGet(url)
     if (seq !== this._relSeq) return
+    if (result.error && this.appState.auth?.readingBlock) return
     this._chartTooLarge = chartTooLarge(result)
     if (this._chartTooLarge) {
       this._filterEventHandles = new Set()
@@ -193,6 +194,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
       )}&keys=handle`
     )
     if (seq !== this._placeSeq) return
+    if (result.error && this.appState.auth?.readingBlock) return
     if ('data' in result) {
       this._filterPlaceHandles = new Set(result.data.map(p => p.handle))
     } else if ('error' in result) {
@@ -367,7 +369,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
         const fetched = Object.fromEntries(result.data.map(e => [e.handle, e]))
         this._details = {...this._details, ...fetched}
         this._timelineEl()?.updateDetails(this._details)
-      } else {
+      } else if (!this.appState.auth?.readingBlock) {
         this._details = {}
         this._timelineEl()?.updateDetails({})
         fireEvent(this, 'grampsjs:error', {message: result.error})

@@ -173,6 +173,14 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     super.connectedCallback()
     this._listeners = new AbortController()
     const {signal} = this._listeners
+    window.addEventListener(
+      'reading:resumed',
+      ({detail}) => {
+        if (detail.auth === this.appState.auth && this.storyId && !this._story)
+          this._load()
+      },
+      {signal}
+    )
     this._outbox = sharedOutbox()
     this._uploader = sharedUploader(this.appState.auth)
     const listen = (target, name, heard) =>
@@ -270,6 +278,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       if (!this.spark && story.spark?.type) this._describe(story.spark)
       this._problem = ''
     } catch (error) {
+      if (this.appState.auth.readingBlock) return
       this._problem = storyProblem(error, this._.bind(this))
     }
   }
@@ -353,6 +362,9 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderListen() {
+    if (this.storyId && this.appState.auth.readingBlock) {
+      return html`<p role="status">${this._('Your story is saved.')}</p>`
+    }
     if (this._story) {
       return renderListen(this, this._story, this._features, {
         eager: true,

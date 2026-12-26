@@ -508,6 +508,9 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
       forget()
       this._restart()
     }
+    this._resumeReading = () => {
+      if (!this._view) this._restart()
+    }
     this._handleVisible = () => {
       this._startDeadline()
       this._maybeStart()
@@ -542,6 +545,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     super.connectedCallback()
     window.addEventListener('local-data:cleared', this._handleReset)
     window.addEventListener('db:changed', this._handleChanged)
+    window.addEventListener('reading:resumed', this._resumeReading)
     document.addEventListener('visibilitychange', this._handleVisible)
     window.addEventListener('token:refreshed', this._handleRefreshed)
     window.addEventListener('scroll', this._handleScroll, {
@@ -565,6 +569,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
   disconnectedCallback() {
     window.removeEventListener('local-data:cleared', this._handleReset)
     window.removeEventListener('db:changed', this._handleChanged)
+    window.removeEventListener('reading:resumed', this._resumeReading)
     document.removeEventListener('visibilitychange', this._handleVisible)
     window.removeEventListener('token:refreshed', this._handleRefreshed)
     window.removeEventListener('scroll', this._handleScroll, {capture: true})

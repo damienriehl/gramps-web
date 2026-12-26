@@ -1343,11 +1343,58 @@ export class RateLimitError extends Error {
   }
 }
 
-export async function retryRateLimited(send, {signal, onRetry} = {}) {
+export const readingStatusPath = '/api/users/-/reading/'
+export const readingDeadlinePath = '/api/metadata/?surnames=true'
+
+// The API nests the error. The companion and recordings put its code at
+// the top level. Only these two status/code pairs interrupt normal reading.
+export function readingRefusal(auth, response, body) {
+  const code = body?.error?.type ?? body?.error
+  const paused = response.status === 403 && code === 'member_paused'
+  if (!paused && !(response.status === 429 && code === 'member_break')) return
+  const seconds = Number(response.headers.get('Retry-After'))
+  const block = {
+    code,
+    message: body.error?.message ?? body.message,
+    until:
+      !paused && seconds > 0 && Number.isFinite(seconds)
+        ? Date.now() + seconds * 1000
+        : null,
+  }
+  const previous = auth?.readingBlock
+  if (
+    auth &&
+    (!previous ||
+      (paused && previous.code !== code) ||
+      (previous.code === code && !previous.until && block.until))
+  ) {
+    auth.readingBlock = block
+    fireEvent(window, 'reading:blocked', {auth, block})
+  }
+  return block
+}
+
+export async function retryRateLimited(send, {signal, onRetry, auth} = {}) {
   for (let attempt = 0; ; attempt += 1) {
     signal?.throwIfAborted()
     const response = await send()
     signal?.throwIfAborted()
+    if ([403, 429].includes(response.status) && response.clone) {
+      const body = await response
+        .clone()
+        .json()
+        .catch(() => null)
+      signal?.throwIfAborted()
+      const block = readingRefusal(auth, response, body)
+      if (block) {
+        if (auth)
+          throw Object.assign(new Error(block.message), {
+            status: response.status,
+            code: block.code,
+          })
+        return response
+      }
+    }
     if (response.status !== 429) return response
     if (attempt === 5) throw new RateLimitError()
     const header = response.headers.get('Retry-After')?.trim()
@@ -1389,6 +1436,7 @@ export class Auth {
   // Start a new generation when the tab changes credentials.
   unpinTree(stored = readAuthSession()) {
     this.invalidate()
+    this.readingBlock = null
     const {sub, tree} = tokenClaims(stored.accessToken)
     this._sessionController = new AbortController()
     this.session = Object.freeze({
@@ -1418,7 +1466,9 @@ export class Auth {
     }
 
     // Keep the mounted page while cancelling requests made with the old grant.
+    const {readingBlock} = this
     this.unpinTree(stored)
+    this.readingBlock = readingBlock
     this.tabTreeId = previousTree
     this.onSessionReplaced?.()
     fireEvent(window, 'token:refreshed')
@@ -1434,7 +1484,9 @@ export class Auth {
       throw new SessionExpiredError()
     }
     storeAuthSession(data)
+    const {readingBlock} = this
     this.unpinTree()
+    this.readingBlock = readingBlock
     this.onSessionReplaced?.()
   }
 
@@ -1620,6 +1672,7 @@ export class Auth {
           }
         },
         {
+          auth: this,
           signal: session.signal,
           onRetry: () => {
             limited = true
@@ -1676,12 +1729,32 @@ async function getOptionalAccessToken(auth, session) {
 export async function sendWithAuthRetry(
   auth,
   send,
-  {session = auth?.session, replay401 = true, skipAuth = false} = {}
+  {
+    session = auth?.session,
+    replay401 = true,
+    skipAuth = false,
+    allowBlocked = false,
+  } = {}
 ) {
   const check = () => auth?.assertSession?.(session)
   const signal = session?.signal
   try {
     check()
+    if (!skipAuth && !allowBlocked && auth?.readingBlock) {
+      const {code, message, until} = auth.readingBlock
+      const status = code === 'member_break' ? 429 : 403
+      return {
+        response: Response.json(
+          {error: code, message},
+          {
+            status,
+            headers: until
+              ? {'Retry-After': String(Math.ceil((until - Date.now()) / 1000))}
+              : {},
+          }
+        ),
+      }
+    }
     const token =
       auth && !skipAuth ? await getOptionalAccessToken(auth, session) : null
     check()
@@ -1729,7 +1802,15 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
             ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
           },
         }),
-      {session}
+      {
+        session,
+        allowBlocked: [
+          readingStatusPath,
+          '/api/users/-/',
+          '/api/metadata/',
+          readingDeadlinePath,
+        ].includes(endpoint),
+      }
     )
     auth?.assertSession?.(session)
     status = resp.status
@@ -1743,6 +1824,7 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
     const body = await resp.json().catch(() => ({}))
     auth?.assertSession?.(session)
     resJson = body
+    readingRefusal(auth, resp, body)
     if (resp.status === 403) {
       throw new Error(
         resJson?.error?.message || resJson?.message || 'Authorization error'
@@ -1898,6 +1980,7 @@ export async function apiPutPostDelete(
     auth?.assertSession?.(session)
     resJson = responseBody
     status = resp.status
+    readingRefusal(auth, resp, responseBody)
     if (resp.status === 401) {
       if (requireFresh) {
         throw new Error(resJson.message)
@@ -1971,7 +2054,7 @@ export async function updateTaskStatus(
   while (canPoll() && !doneStates.includes(status?.state) && i < maxPolls) {
     // eslint-disable-next-line no-await-in-loop
     status = await fetchStatus(auth, taskId)
-    if (!canPoll()) {
+    if (!canPoll() || auth?.readingBlock) {
       break
     }
     // Guard: fetchStatus returns undefined when the API call fails (network

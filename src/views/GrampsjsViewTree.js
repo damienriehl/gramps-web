@@ -475,6 +475,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       return
     }
     this.loading = false
+    if (data.error && this.appState.auth?.readingBlock) return
     this._chartTooLarge = chartTooLarge(data)
     if (this._chartTooLarge) {
       this.error = false

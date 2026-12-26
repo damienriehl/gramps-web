@@ -54,6 +54,19 @@ class GrampsjsStories extends GrampsjsAppStateMixin(LitElement) {
     this._stories = []
     this._on = false
     this.hidden = true
+    this._resumeReading = ({detail}) => {
+      if (detail.auth === this.appState.auth && this._interrupted) this._load()
+    }
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('reading:resumed', this._resumeReading)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('reading:resumed', this._resumeReading)
+    super.disconnectedCallback()
   }
 
   willUpdate(changed) {
@@ -76,6 +89,7 @@ class GrampsjsStories extends GrampsjsAppStateMixin(LitElement) {
       this._account === account
     this._stories = []
     this._on = false
+    this._interrupted = false
     if (!person && !spark) return
     const {auth} = this.appState
     if (!(await recordingsConfig(auth)) || !current()) return
@@ -86,6 +100,7 @@ class GrampsjsStories extends GrampsjsAppStateMixin(LitElement) {
         this._stories = stories.filter(({state}) => state === 'saved')
       }
     } catch {
+      this._interrupted = Boolean(auth.readingBlock)
       // The Record button still works, and the page is whole without them.
     }
   }

@@ -241,10 +241,12 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('db:changed', this._handleDbChanged)
+    window.addEventListener('reading:resumed', this._handleDbChanged)
   }
 
   disconnectedCallback() {
     window.removeEventListener('db:changed', this._handleDbChanged)
+    window.removeEventListener('reading:resumed', this._handleDbChanged)
     super.disconnectedCallback()
   }
 
@@ -307,13 +309,13 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       return
     }
     const [me] = await this._people([handle], 'self,families')
-    if (handle !== this._branchOf) return
+    if (handle !== this._branchOf || this.appState.auth?.readingBlock) return
     this._me = me ?? null
     const parents = await this._people(parentHandles(me), 'self,families')
-    if (handle !== this._branchOf) return
+    if (handle !== this._branchOf || this.appState.auth?.readingBlock) return
     this._parents = parents
     const grandparents = await this._people(parents.flatMap(parentHandles))
-    if (handle !== this._branchOf) return
+    if (handle !== this._branchOf || this.appState.auth?.readingBlock) return
     this._grandparents = grandparents
   }
 

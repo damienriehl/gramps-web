@@ -1105,6 +1105,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this.appState.apiGet(url).then(data => {
       if (url !== this._oldUrl) return
       this.loading = false
+      if (data.error && this.appState.auth?.readingBlock) return
       if ('data' in data) {
         this._errorMessage = ''
         this.error = false

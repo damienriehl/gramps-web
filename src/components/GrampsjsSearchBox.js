@@ -211,6 +211,20 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
     // Incremented per request; responses of older requests are dropped
     this._searchId = 0
     this._debouncedSearch = debounce(() => this._search(), 300)
+    this._resumeReading = ({detail}) => {
+      if (detail.auth === this.appState.auth && this._open && this._interrupted)
+        this._search()
+    }
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('reading:resumed', this._resumeReading)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('reading:resumed', this._resumeReading)
+    super.disconnectedCallback()
   }
 
   render() {
@@ -453,10 +467,11 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
       return
     }
     this._loading = false
+    this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
     if ('data' in data) {
       this._results = data.data
       this._total = parseInt(data.total_count, 10)
-    } else {
+    } else if (!this._interrupted) {
       this._results = []
       this._total = 0
     }
