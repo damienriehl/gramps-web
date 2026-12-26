@@ -37,6 +37,7 @@ import {
 } from './util.js'
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
+import {whenRecordingIsOver} from './recordings/busy.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
 import {isOpenCompanionState} from './companionDisplay.js'
 import {
@@ -1692,13 +1693,15 @@ export class GrampsJs extends LitElement {
 
   _handleUpdateAvailable(e) {
     const updateAvailable = e.target
-    this._showMessage(this._('A new version of the app is available.'), {
-      action: {
-        label: this._('Refresh'),
-        handler: () => updateAvailable.applyUpdate(),
-      },
-      timeout: 0,
-    })
+    whenRecordingIsOver(() =>
+      this._showMessage(this._('A new version of the app is available.'), {
+        action: {
+          label: this._('Refresh'),
+          handler: () => updateAvailable.applyUpdate(),
+        },
+        timeout: 0,
+      })
+    )
   }
 
   _handleDbUpgradeComplete() {

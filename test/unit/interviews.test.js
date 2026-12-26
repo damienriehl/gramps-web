@@ -22,6 +22,7 @@ import {
   questionsAbout,
   spareQuestions,
 } from '../../src/recordings/questions.js'
+import {GrampsJs} from '../../src/GrampsJs.js'
 import '../../src/components/GrampsjsRecordButton.js'
 import '../../src/components/GrampsjsStoryCard.js'
 import '../../src/views/GrampsjsViewRecord.js'
@@ -1183,6 +1184,139 @@ describe('a site update that wants to load the page again', () => {
     expect(before).toBe('interrupted')
     const {recordedMs} = await sharedOutbox().summary(recorder.key)
     expect(recordedMs).toBe(5000)
+  })
+
+  const app = () => {
+    const shown = []
+    const element = document.createElement('grampsjs-snackbar')
+    element.appState = state()
+    document.body.append(element)
+    const self = {
+      _: translate,
+      shadowRoot: {getElementById: () => element},
+      _showMessage: GrampsJs.prototype._showMessage,
+    }
+    vi.spyOn(element, 'show').mockImplementation(({message}) =>
+      shown.push(message)
+    )
+    const target = {applyUpdate: vi.fn()}
+    const arrive = () =>
+      GrampsJs.prototype._handleUpdateAvailable.call(self, {target})
+    return {shown, arrive, self}
+  }
+  const news = 'A new version of the app is available.'
+  const height = () =>
+    document.documentElement.style.getPropertyValue('--recording-bar-height')
+
+  it('says so at once while nothing is recorded', () => {
+    const {shown, arrive} = app()
+    arrive()
+    expect(shown).toEqual([news])
+  })
+
+  it.each([
+    ['is left', page => (page.active = false)],
+    ['is removed', page => page.remove()],
+    ['has nobody signed in', page => (page.appState = {auth: {claims: {}}})],
+    [
+      'recorded nothing because of an error',
+      page => {
+        page._recorder._pastMs = 0
+        page._recorder._take.ms = 0
+        page._recorder._change({state: 'ready', problem: 'silent'})
+      },
+    ],
+    [
+      'goes on to another story',
+      async page => {
+        const {finish} = await finishOf(page)
+        finish.dispatchEvent(new CustomEvent('story-finish:another'))
+      },
+    ],
+  ])('says so once, after the page %s', async (_, end) => {
+    const {shown, arrive, self} = app()
+    const page = await record()
+    expect(height()).toBe('0px')
+    arrive()
+    await settle()
+    expect(shown).toEqual([])
+    // Anything else is said at once, above the bar.
+    self._showMessage('No connection')
+    expect(shown).toEqual(['No connection'])
+    await end(page)
+    await settle()
+    expect(shown).toEqual(['No connection', news])
+    expect(height()).toBe('')
+  })
+
+  it('waits also when it comes while a recording starts', async () => {
+    const {shown, arrive} = app()
+    const {mediaDevices} = navigator
+    const {getUserMedia} = mediaDevices
+    let allow
+    mediaDevices.getUserMedia = async asked => {
+      await new Promise(resolve => {
+        allow = resolve
+      })
+      return getUserMedia(asked)
+    }
+    const page = await open()
+    find(page, '.record').click()
+    // The service was not even asked for a story.
+    arrive()
+    expect(shown).toEqual([])
+    await settle()
+    expect(page._recorder.state).toBe('starting')
+    arrive()
+    expect(shown).toEqual([])
+    allow()
+    await settle()
+    expect(page._recorder.state).toBe('recording')
+    expect(shown).toEqual([])
+    speak(5)
+    page.active = false
+    await settle()
+    expect(new Set(shown)).toEqual(new Set([news]))
+  })
+
+  it('leaves the bar free when it was there before Record, and stays', async () => {
+    const {arrive, self} = app()
+    const element = self.shadowRoot.getElementById()
+    element.show.mockRestore()
+    arrive()
+    await settle()
+    const label = () => find(element, '[data-open] .label')?.textContent
+    expect(label()).toBe(news)
+    const page = await record()
+    // Its place is above the bar now, see the next test.
+    expect(height()).toBe('0px')
+    page.active = false
+    await settle()
+    expect(height()).toBe('')
+    expect(label()).toBe(news)
+  })
+
+  it('hides no trouble of the recording', async () => {
+    const {shown, arrive} = app()
+    const page = await record()
+    arrive()
+    page._waiting = true
+    page._sums = {recordedMs: 5000, savedMs: 1000, waiting: 1}
+    await settle()
+    expect(find(page, '#saved').textContent).toContain('No connection')
+    await page._recorder.interrupt('asleep')
+    await settle()
+    expect(find(page, '#stopped').textContent).toContain('Recording stopped.')
+    expect(height()).toBe('')
+    expect(shown).toEqual([])
+  })
+
+  it('leaves room for the bar under every short message', () => {
+    const {styles} = customElements.get('grampsjs-snackbar')
+    const places = styles.at(-1).cssText.match(/inset: auto [^;]+;/g)
+    expect(places).toHaveLength(2)
+    for (const place of places)
+      expect(place).toContain('var(--recording-bar-height, 0px)')
   })
 
   it.each([

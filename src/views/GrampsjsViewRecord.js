@@ -788,7 +788,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     const sums = await sharedOutbox()
       .summary(key)
       .catch(() => null)
-    if (sums && key === this._recorder.key) this._sums = sums
+    if (sums && key === this._recorder?.key) this._sums = sums
   }
 
   // What is said to be saved follows what arrives.
@@ -900,10 +900,14 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   // The browser scrolls what has the focus to a place above the bar.
   _keepClear() {
-    const bar = this.isConnected && this.renderRoot.querySelector('.bar')
-    document.documentElement.style.scrollPaddingBlockEnd = bar
-      ? `${bar.offsetHeight + 12}px`
-      : ''
+    const isOpen = this.isConnected && this.active
+    const bar = isOpen && this.renderRoot.querySelector('.bar')
+    const {style} = document.documentElement
+    style.scrollPaddingBlockEnd = bar ? `${bar.offsetHeight + 12}px` : ''
+    // Short messages of the app appear above it, too.
+    if (bar)
+      style.setProperty('--recording-bar-height', `${bar.offsetHeight}px`)
+    else style.removeProperty('--recording-bar-height')
   }
 
   // ---- How loud the voice is, for a recording without a picture ----
@@ -1821,6 +1825,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   async _start(options) {
     this._opening = true
+    this._hold()
     try {
       await this._begin(options)
     } finally {
