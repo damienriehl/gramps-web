@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {SessionExpiredError} from '../../src/api.js'
 import {
   forgetRecordingsConfig,
   recordingsRequest,
@@ -1031,6 +1032,36 @@ describe('sharing from a card', () => {
     await settle()
     expect(changed).toHaveBeenCalledWith({id: story.id, story})
     expect(words(card)).not.toContain(waiting)
+  })
+
+  it('sends a saved exclusion on the next outbox change after signing back in', async () => {
+    const {auth} = card.appState
+    const uploader = sharedUploader(auth)
+    const {claims} = auth
+    const {answer} = service
+    const wait = vi.spyOn(uploader, '_wait')
+    service.answer = (...args) => {
+      if (args[1] !== 'PATCH') return answer(...args)
+      auth.claims = {}
+      throw new SessionExpiredError()
+    }
+    await press(answersIn(), '.leave')
+    expect(uploader.state).toBe('idle')
+    const row = await uploader.choiceFor(story.id)
+    expect(row.patch.left_out).toEqual({0: true})
+    const calls = service.calls.length
+    service.answer = answer
+    await sharedOutbox().updateStory(row.key, old => old)
+    await uploader._running
+    expect(service.calls).toHaveLength(calls)
+    expect(wait).not.toHaveBeenCalled()
+
+    auth.claims = claims
+    expect(sharedUploader(auth)).toBe(uploader)
+    await sharedOutbox().updateStory(row.key, old => old)
+    await uploader._running
+    expect(story.takes[0].left_out).toBe(true)
+    expect(await uploader.choiceFor(story.id)).toBeUndefined()
   })
 
   it('waits for an answer that is being left out, and reports the pending edit', async () => {

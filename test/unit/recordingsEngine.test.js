@@ -495,6 +495,32 @@ describe('sending', () => {
     expect(parts(key)).toEqual([])
   })
 
+  it('sends the rest of a running recording after a session renewal', async () => {
+    const recorder = recorderFor()
+    await recorder.start()
+    for (const text of ['one', 'two', 'three']) {
+      later(4000)
+      recorders[0].give(text)
+    }
+    await vi.waitFor(() => expect(texts(recorder.key)).toHaveLength(3))
+    const service = fakeService()
+    const {uploader} = uploaderFor(service)
+    service.fail = call => {
+      if (!call.endsWith('/parts/1/done')) return null
+      service.fail = null
+      return new SessionExpiredError()
+    }
+    uploader.wake()
+    await uploader._running
+    expect(service.calls.at(-1)).toBe(
+      'POST /stories/s1/takes/t-front/parts/2/done'
+    )
+    expect((await outbox.summary(recorder.key)).waiting).toBe(0)
+    expect(recorder.state).toBe(RECORDING)
+    await recorder.stop()
+    await uploader._running
+  })
+
   it('gets everything through a broken network', async () => {
     const service = fakeService()
     let left = 12
@@ -828,13 +854,40 @@ describe('leaving answers out', () => {
     }
   )
 
-  it.each(['expired', 'signed out', 'other account'])(
+  it('retries Leave out after a session renewal and confirms it before finish', async () => {
+    const {uploader, service, patches, takes} = await prepare({finished: true})
+    let retry
+    uploader._wait.mockImplementation(
+      () =>
+        new Promise(resolve => {
+          retry = resolve
+        })
+    )
+    service.fail = call => {
+      if (!call.startsWith('PATCH')) return null
+      service.fail = null
+      return new SessionExpiredError()
+    }
+    uploader.wake()
+    await vi.waitFor(() => expect(uploader._wait).toHaveBeenCalledOnce())
+    expect(service.calls).not.toContain('POST /stories/s1/finish')
+    expect(takes[0].left_out).toBe(false)
+    retry()
+    await uploader._running
+    expect(takes[0].left_out).toBe(true)
+    expect(patches).toEqual([{left_out: leftOut}])
+    expect(service.calls.slice(0, 2)).toEqual([
+      'PATCH /stories/s1',
+      'POST /stories/s1/finish',
+    ])
+  })
+
+  it.each(['signed out', 'other account'])(
     'stops exclusion retries when %s and goes on for the owner',
     async why => {
       const {uploader, service, patches} = await prepare({finished: true})
       service.fail = call => {
         if (!call.startsWith('PATCH')) return null
-        if (why === 'expired') return new SessionExpiredError()
         uploader._auth.claims = why === 'signed out' ? {} : {sub: 'leo'}
         return new TypeError('interrupted')
       }
@@ -845,7 +898,10 @@ describe('leaving answers out', () => {
       expect(uploader.refused.size).toBe(0)
       expect((await outbox.story(key)).patch.left_out).toEqual(leftOut)
       await outbox.updateStory(key, old => old)
+      await uploader._running
       expect(uploader._running).toBeNull()
+      expect(uploader._wait).not.toHaveBeenCalled()
+      expect([...service.senders]).toEqual(['rosa'])
       service.fail = null
       uploader._auth.claims = {sub: 'rosa'}
       uploader.wake()
@@ -855,17 +911,32 @@ describe('leaving answers out', () => {
     }
   )
 
-  it('cancels a pending retry on sign-out', async () => {
-    const {uploader, service} = await prepare()
-    service.fail = () => new RecordingsError(409, {error: 'conflict'})
-    uploader.wake()
-    await uploader._running
-    const [, signal] = uploader._wait.mock.calls[0]
-    uploader._auth.claims = {}
-    window.dispatchEvent(new Event('user:loggedout'))
-    expect(signal.aborted).toBe(true)
-    expect(uploader.state).toBe('idle')
-  })
+  it.each([{}, {sub: 'leo'}])(
+    'forgets a pending retry when the owner is away at expiry (%o)',
+    async claims => {
+      const {uploader, service, patches} = await prepare({finished: true})
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']})
+      uploader._wait.mockImplementation(
+        ms => new Promise(resolve => setTimeout(resolve, ms))
+      )
+      service.fail = () => new RecordingsError(409, {error: 'conflict'})
+      uploader.wake()
+      await uploader._running
+      expect(uploader.state).toBe('waiting')
+      uploader._auth.claims = claims
+      await vi.advanceTimersByTimeAsync(1250)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(uploader._wait).toHaveBeenCalledOnce()
+      expect(uploader.state).toBe('idle')
+      expect([...service.senders]).toEqual(['rosa'])
+      service.fail = null
+      uploader._auth.claims = {sub: 'rosa'}
+      await outbox.updateStory(key, old => old)
+      await uploader._running
+      expect(patches).toEqual([{left_out: leftOut}])
+      expect(service.calls).toContain('POST /stories/s1/finish')
+    }
+  )
 
   it('keeps another choice when dismissing a stored question', async () => {
     const {uploader} = uploaderFor(fakeService())
