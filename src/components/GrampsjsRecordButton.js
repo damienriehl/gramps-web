@@ -74,8 +74,11 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     return {
       from: {type: String},
       label: {type: String},
+      // where interviews are open, both ways to record stand side by side
+      ways: {type: Boolean},
       visit: {type: Number},
       _on: {state: true},
+      _interviews: {state: true},
       _holds: {state: true},
     }
   }
@@ -84,6 +87,7 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.from = ''
     this.label = ''
+    this.ways = false
     this.visit = 0
     this._on = false
     // An empty place of the same size
@@ -122,6 +126,7 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     // This kind of phone may be paused while everything else works.
     const isOn = Boolean(config) && config.can_record !== false
     this._answer = isOn
+    this._interviews = isOn && config.features?.interview === true
     if (home) remember(account, isOn)
     this._place(isOn && (!home || holds || home.isOnItsWay), holds)
     // Parts from an earlier visit go out from whatever page comes first.
@@ -131,6 +136,7 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
   // A full page load, so that only the recorder's page handles the camera
   render() {
     if (!this._on && !this._holds) return nothing
+    if (this.ways && this._interviews) return this._renderWays()
     const query = this.from ? `?from=${encodeURIComponent(this.from)}` : ''
     return html`<a
       class="button ${this._on ? '' : 'waits'}"
@@ -140,6 +146,22 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
       <span class="dot" aria-hidden="true"></span>
       ${this._(this.label || 'Record')}
     </a>`
+  }
+
+  _renderWays() {
+    const link = (words, query) => html`<a
+      class="button"
+      rel="external"
+      href="/record${query}"
+    >
+      <span class="dot" aria-hidden="true"></span>
+      ${this._(words)}
+    </a>`
+    const from = this.from ? `from=${encodeURIComponent(this.from)}` : ''
+    return html`<div class="row">
+      ${link('Tell a story', from && `?${from}`)}
+      ${link('Interview someone', `?way=interview${from && `&${from}`}`)}
+    </div>`
   }
 }
 

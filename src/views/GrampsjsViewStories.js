@@ -295,6 +295,7 @@ export class GrampsjsViewStories extends GrampsjsView {
       <grampsjs-record-button
         .appState=${this.appState}
         label="Record a story"
+        ways
       ></grampsjs-record-button>`
     if (!this._shown) {
       return html`${heading}
