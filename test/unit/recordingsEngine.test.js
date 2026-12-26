@@ -894,6 +894,14 @@ describe('leaving answers out', () => {
       expect(service.calls).toEqual([])
       expect((await outbox.story(key)).synced).toBeFalsy()
       service.fail = null
+      // A restricted account gets no story content back.
+      const full = uploader._request
+      uploader._request = async (path, options) => {
+        const answer = await full(path, options)
+        return options?.method === 'PATCH'
+          ? {id: 's1', state: 'recording'}
+          : answer
+      }
       await uploader._sendStory(key)
       expect(patches).toEqual([{left_out: leftOut}])
       expect(service.calls).toEqual([

@@ -372,9 +372,15 @@ export class Uploader extends EventTarget {
         body: {left_out: out},
       })
       story = answer.story ?? answer
-      if (!Array.isArray(story.takes) || isStillIn(story, out))
+      // During a break or pause the service confirms without any story content.
+      const brief =
+        !('takes' in story) &&
+        story.id === remoteId &&
+        ['recording', 'saved'].includes(story.state)
+      if (!brief && (!Array.isArray(story.takes) || isStillIn(story, out)))
         throw new RecordingsError(503)
       if (
+        !brief &&
         !pending.every(take =>
           story.takes.some(
             one =>
@@ -566,7 +572,8 @@ export class Uploader extends EventTarget {
     this._tell('saved', {key, id: remoteId})
   }
 
-  // A recording must never become shareable on the way to deletion.
+  // A recording must never become shareable on the way to deletion. The service
+  // keeps what it has for the admins, for as long as any other deleted story.
   async _throwAway({key, remoteId}) {
     if (this._auth.readingBlock) return
     this._setState(SENDING)
