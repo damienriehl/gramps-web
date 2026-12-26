@@ -13,6 +13,7 @@ import {
   hasDied,
   isPainful,
   leadAllowed,
+  lostStories,
   pickVisit,
   readSeen,
   relationKey,
@@ -1464,6 +1465,23 @@ describe('privacy: nothing that includes a descendant who died', () => {
       p.death_ref_index = p.handle === 'frank' ? 1 : -1
     })
     expect(ids(run(t, {stories})).sort()).toEqual(['s1', 's2', 's3', 's4'])
+  })
+
+  it('takes a story without anybody for one of theirs', () => {
+    const {people, families} = build({})
+    const none = {profile: {participants: {people: [], families: []}}}
+    const isLost = lostStories({people, families, me: 'robin'})
+    expect([{}, none, story('s1', ['frank'])].map(isLost)).toEqual([
+      true,
+      true,
+      false,
+    ])
+    people.forEach(p => {
+      p.death_ref_index = -1
+    })
+    const isNone = lostStories({people, families, me: 'robin'})
+    expect([{}, none].map(isNone)).toEqual([false, false])
+    expect(() => lostStories({people, families, me: 'nobody'})).toThrow()
   })
 
   it('leaves an unlinked reader unaffected', () => {

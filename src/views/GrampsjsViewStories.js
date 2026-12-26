@@ -221,7 +221,7 @@ export class GrampsjsViewStories extends GrampsjsView {
   }
 
   // The same rule as on Home: a story with a child of the reader who died does
-  // not meet them here. Without a sure answer there is no list at all.
+  // not meet them here. Until it is sure whom they lost, there is no list.
   async _loadWritten() {
     const get = url => this.appState.apiGet(url, {background: true})
     const ask = async url => {
@@ -239,8 +239,6 @@ export class GrampsjsViewStories extends GrampsjsView {
     const [people, families] = await Promise.all(
       [PEOPLE_URL, FAMILIES_URL].map(ask)
     )
-    if (stories.some(({profile}) => !profile?.participants))
-      throw new Error('people unknown')
     const isLost = lostStories({people, families, me})
     return stories.filter(event => !isLost(event))
   }

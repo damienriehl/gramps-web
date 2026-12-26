@@ -203,7 +203,8 @@ const lostAmong = (graph, below) =>
   )
 
 // Whether a story includes one of the lost: as a person, or as a parent or a
-// child in a family of the story. A family that is not known may hold any.
+// child in a family of the story. A family that is not known may hold any, and
+// so may a story without anybody: the server drops those it cannot find.
 function includesLost(graph, lost) {
   const inFamily = new Set()
   lost.forEach(h => {
@@ -215,12 +216,18 @@ function includesLost(graph, lost) {
     if ([f.father_handle, f.mother_handle, ...children].some(h => lost.has(h)))
       inFamily.add(handle)
   })
-  return event =>
-    lost.size > 0 &&
-    (storyPeople(event).some(h => lost.has(h)) ||
-      (event?.profile?.participants?.families ?? [])
-        .map(f => f?.family?.handle ?? f?.handle)
-        .some(h => !graph.family.has(h) || inFamily.has(h)))
+  return event => {
+    if (!lost.size) return false
+    const named = storyPeople(event)
+    const families = (event?.profile?.participants?.families ?? []).map(
+      f => f?.family?.handle ?? f?.handle
+    )
+    return (
+      named.length + families.length === 0 ||
+      named.some(h => lost.has(h)) ||
+      families.some(h => !graph.family.has(h) || inFamily.has(h))
+    )
+  }
 }
 
 // The same rule for a page without the rest of the Home. A reader that is not
