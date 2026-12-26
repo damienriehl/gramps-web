@@ -29,6 +29,7 @@ import './GrampsjsFormExternalSearch.js'
 import {companionFact} from './GrampsjsCompanionOverlays.js'
 import './GrampsjsCompanionClaims.js'
 import './GrampsjsCompanionSuggest.js'
+import './GrampsjsContacts.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
 import {personProfileName} from '../personName.js'
 import {canOpenPage} from '../routing.js'
@@ -311,6 +312,15 @@ export class GrampsjsPerson extends GrampsjsObject {
           )
         : ''}
       ${this.preview ? '' : this._renderButtons()}
+      ${this.companionEnabled &&
+      !this.edit &&
+      !this.preview &&
+      this.appState.permissions?.canEdit
+        ? html`<grampsjs-contacts
+            .appState=${this.appState}
+            .handle=${this.data.handle}
+          ></grampsjs-contacts>`
+        : ''}
     `
   }
 

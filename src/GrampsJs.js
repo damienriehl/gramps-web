@@ -49,6 +49,7 @@ import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {firstName} from './firstName.js'
 import {clearAllIdentityDrafts} from './identityDraft.js'
+import {forgetTours} from './tours.js'
 import {
   LOADING_STATE_INITIAL,
   LOADING_STATE_UNAUTHORIZED,
@@ -613,9 +614,14 @@ export class GrampsJs extends LitElement {
     if (decision.redirect) {
       window.location.href = decision.redirect
     }
-    if (decision.navigateTo) {
-      window.history.pushState({}, '', decision.navigateTo)
+    const path = decision.navigateTo && `/${decision.navigateTo}`
+    if (path && window.location.pathname !== path) {
+      // Only the way in adds a step. Back from the sign-in page would otherwise
+      // lead to that page again, however often somebody taps it.
+      const how = this._preReadyPath === path ? 'replaceState' : 'pushState'
+      window.history[how]({}, '', path)
     }
+    this._preReadyPath = path || window.location.pathname
     switch (decision.view) {
       case 'initial':
         return this._renderInitial()
@@ -663,6 +669,7 @@ export class GrampsJs extends LitElement {
     if (decision.view !== 'continue') {
       return this._renderPreReadyView(decision)
     }
+    this._preReadyPath = ''
     if (!this.appState.settings.lang) {
       // this can only happen if the user has not set the language
       // AND the browser's language was not detected for some reason.
@@ -675,7 +682,8 @@ export class GrampsJs extends LitElement {
       return this._renderSchemaMismatch()
     }
     if (this.appState.path.page === 'login' && this._metadataConfirmed) {
-      window.history.pushState({}, '', '')
+      // An old step of the sign-in page becomes Home, so Back can pass it.
+      window.history.replaceState({}, '', '/')
       this._updateAppState({path: {page: 'home', pageId: '', pageId2: ''}})
     }
     if (this.appState.path.page === 'settings' && !this.appState.path.pageId) {
@@ -1872,7 +1880,10 @@ export class GrampsJs extends LitElement {
     // before that happens (#1325).
     this._sessionExpired = !!e?.detail?.sessionExpired
     // After an expired session the same relative goes on with the same words.
-    if (!this._sessionExpired) clearAllIdentityDrafts()
+    if (!this._sessionExpired) {
+      clearAllIdentityDrafts()
+      forgetTours()
+    }
     if (!e?.detail?.redirecting) {
       this.loadingState = LOADING_STATE_UNAUTHORIZED
     }
@@ -1884,7 +1895,9 @@ export class GrampsJs extends LitElement {
       if (this._sessionExpired) {
         sessionStorage.setItem(SESSION_EXPIRED_KEY, 'true')
       }
-      window.location.href = this._sessionExpired ? '/login' : '/'
+      // Somebody who signed out to use a sign-up link keeps that link.
+      if (this._joinLink) window.location.reload()
+      else window.location.href = this._sessionExpired ? '/login' : '/'
     } else if (this._sessionExpired) {
       this._handleNav({detail: {path: 'login', replace: true}})
     }
@@ -1904,6 +1917,8 @@ export class GrampsJs extends LitElement {
     }
 
     this._sessionInvalidated = true
+    // Somebody signed out in another tab, perhaps for somebody else.
+    forgetTours()
     this.style.display = 'none'
     auth.invalidate()
     this._historyPoller.stop()

@@ -253,6 +253,14 @@ export function reviewerGuestClaim(value) {
     name,
     text: typeof value.note === 'string' ? value.note : '',
     sharedBy: typeof value.shared_by === 'string' ? value.shared_by : '',
+    relativesSay: Array.isArray(value.relatives_say)
+      ? value.relatives_say.filter(
+          said =>
+            typeof said?.name === 'string' &&
+            ['yes', 'no'].includes(said.answer)
+        )
+      : [],
+    relativesNotAsked: value.relatives_not_asked === true,
     actions: Array.isArray(value.actions)
       ? value.actions.filter(action => ['confirm', 'reject'].includes(action))
       : [],

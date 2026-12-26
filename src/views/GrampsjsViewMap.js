@@ -1,6 +1,7 @@
 import {html, css} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import {repeat} from 'lit/directives/repeat.js'
+import '@material/web/button/text-button.js'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/list/list'
@@ -24,6 +25,8 @@ import {
   TYPE_PERSON,
 } from '../components/GrampsjsMapSearchbox.js'
 import '../components/GrampsjsMapTimeSlider.js'
+import '../components/GrampsjsMapTourLayer.js'
+import '../components/GrampsjsMapTours.js'
 import '../components/GrampsjsPlaceBox.js'
 import '../components/GrampsjsPersonBox.js'
 import '../components/GrampsjsMapTileLayer.js'
@@ -73,6 +76,14 @@ import {
   findRelatives,
 } from '../mapRelatives.js'
 import {STORY_ZOOM, isHighlight, isStory} from '../stories.js'
+import {
+  fetchTours,
+  getTourPlace,
+  placeTours,
+  saveTourPlace,
+  tourBounds,
+} from '../tours.js'
+import {TourHistory} from '../tourHistory.js'
 import {PlaceVectorsController} from '../placeVectorsController.ts'
 
 const EMPTY_ARRAY = []
@@ -118,6 +129,73 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         grampsjs-map {
           display: block;
           height: 100%;
+        }
+
+        [hidden] {
+          display: none !important;
+        }
+
+        /* A tour stands beside the map, or below it on a phone, and covers none
+           of it. */
+        .stage.touring {
+          display: flex;
+          flex-direction: row-reverse;
+        }
+
+        /* no time slider below */
+        .page:has(> .touring) {
+          height: var(--grampsjs-content-height);
+        }
+
+        .touring grampsjs-map {
+          flex: 1;
+          min-width: 0;
+          min-height: 0;
+        }
+
+        grampsjs-map-tours {
+          flex: none;
+          box-sizing: border-box;
+          width: min(420px, 42%);
+          height: 100%;
+        }
+
+        /* A phone held sideways has the width for both. */
+        @media (max-width: 991px) {
+          grampsjs-map-tours {
+            width: 50%;
+          }
+        }
+
+        @media (max-width: 767px) and (min-aspect-ratio: 1/1) {
+          grampsjs-map-tours {
+            width: 58%;
+          }
+        }
+
+        @media (max-height: 260px) {
+          grampsjs-map-tours {
+            width: calc(100% - 48px);
+          }
+        }
+
+        /* The text keeps its share of the screen (see the panel), and the map
+           gets what is left. */
+        @media (max-width: 767px) and (max-aspect-ratio: 1/1) {
+          .stage.touring {
+            flex-direction: column;
+          }
+
+          .touring grampsjs-map {
+            height: auto;
+          }
+
+          grampsjs-map-tours {
+            width: 100%;
+            height: auto;
+            min-height: 62%;
+            max-height: 100%;
+          }
         }
 
         .empty {
@@ -194,6 +272,23 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
           pointer-events: none;
         }
 
+        .tours-missing {
+          position: absolute;
+          /* clear of the buttons on the right */
+          inset: auto 64px 72px 12px;
+          z-index: 1;
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0 8px;
+          width: fit-content;
+          padding: 4px 8px 4px 16px;
+          border-radius: 12px;
+          background: var(--md-sys-color-surface-container-high);
+          color: var(--md-sys-color-on-surface);
+          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+        }
+
         /* Above the credits, which take two lines on a phone */
         @media (max-width: 599px) {
           .wikidata-hint {
@@ -239,6 +334,12 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       _stories: {type: Boolean},
       _storyPlaces: {attribute: false},
       _highlights: {attribute: false},
+      _tours: {attribute: false},
+      // whether the reader's tour could not be loaded
+      _toursMissing: {type: Boolean},
+      _placedTours: {attribute: false},
+      // where the reader is within the tours; null outside them
+      _tourPlace: {attribute: false},
     }
   }
 
@@ -255,6 +356,15 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._storyPlaces = []
     this._storyHandlesByPlace = new Map()
     this._highlights = EMPTY_HANDLES
+    this._tours = []
+    this._toursMissing = false
+    this._placedTours = []
+    this._tourPlace = getTourPlace()
+    this._tourHistory = new TourHistory(this, place => {
+      if (window.location.pathname !== '/map') return
+      if (place) this._setTourPlace(place)
+      else if (this._isTouring) this._leaveTours()
+    })
     this._filteredPlaces = []
     this._dataLayers = []
     const layerSettings = getMapLayerSettings()
@@ -400,6 +510,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   _select(selection) {
+    if (selection) this._setTourPlace(null)
     this._selection = selection
     this._hoveredPlace = ''
     this._placeVectors.cancel()
@@ -486,7 +597,92 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     return EMPTY_ARRAY
   }
 
+  // The tours that the reader can see. Without any, their place in them waits.
+  get _isTouring() {
+    return this._tourPlace !== null && this._placedTours.length > 0
+  }
+
+  get _tourStops() {
+    const {key} = this._isTouring ? this._tourPlace : {}
+    return (
+      this._placedTours.find(tour => tour.key === key)?.stops ?? EMPTY_ARRAY
+    )
+  }
+
+  _setTourPlace(place) {
+    if (place === this._tourPlace) return
+    const wasTouring = this._isTouring
+    this._tourPlace = place
+    saveTourPlace(place)
+    if (this.active) this._tourHistory.show(place)
+    if (this._isTouring) {
+      if (!wasTouring) this._viewBeforeTour = getMapViewport()
+      this._fitTour()
+    }
+  }
+
+  // Closing the tours brings back the map as it was, and the button that opened
+  // them.
+  async _leaveTours() {
+    const view = this._viewBeforeTour
+    this._setTourPlace(null)
+    await this.updateComplete
+    this._mapEl?._map?.resize()
+    if (view) {
+      this._mapEl?._map?.jumpTo({center: [view.lng, view.lat], zoom: view.zoom})
+    } else {
+      this._fitPending = true
+      this._keepViewport = false
+      this._fitShownPlaces()
+    }
+    const filter = this.renderRoot.querySelector('grampsjs-map-family-filter')
+    await filter?.updateComplete
+    filter?.renderRoot.querySelector('.tours')?.focus()
+  }
+
+  _handleTourChange({detail}) {
+    if (detail) this._setTourPlace(detail)
+    else this._leaveTours()
+  }
+
+  // The map has to take its new size before anything can fit into it.
+  async _fitTour() {
+    await this.updateComplete
+    const stops = this._tourStops
+    if (!stops.length || !this._mapEl?._map || this._isMapHidden) return
+    this._mapEl._map.resize()
+    this._mapEl.fitBounds(tourBounds(stops, this._tourPlace.index), {
+      // clear of the buttons on the right
+      padding: {top: 40, right: 75, bottom: 40, left: 40},
+      maxZoom: 11,
+    })
+  }
+
+  async _fetchTours() {
+    if (!this.appState.permissions?.canViewPrivate) return
+    // a failed refresh ends no tour
+    const found = await fetchTours(this.appState.auth)
+    this._tours = found ?? this._tours
+    // The reader was in a tour before a reload, and it does not come back.
+    this._toursMissing =
+      !found && !this._tours.length && this._tourPlace !== null
+    if (this._toursMissing && this.active) this._tourHistory.show(null)
+    this._placeTours()
+  }
+
+  // Both the tours and the places arrive in their own time, perhaps while
+  // another page is open, when nothing here updates.
+  _placeTours() {
+    const wasTouring = this._isTouring
+    this._placedTours = placeTours(this._tours, this._dataPlaces)
+    if (this._isTouring && !wasTouring) {
+      if (this.active) this._tourHistory.show(this._tourPlace)
+      this._fitTour()
+    }
+  }
+
   get _placesForMap() {
+    if (this._tourStops.length) return EMPTY_ARRAY
     const selectedHandle =
       this._selection?.type === 'place' ? this._selection.handle : null
     const selectedPlace =
@@ -534,6 +730,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   // One entry for each story, so that a pin can count those of one place.
   get _storiesForMap() {
+    if (this._tourStops.length) return EMPTY_ARRAY
     const shown = this._shownStories
     return this._storyPlaces.flatMap(({handle, profile: {name, lat, long}}) =>
       [...(shown.get(handle) ?? [])].map(() => ({handle, name, lat, long}))
@@ -545,8 +742,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     const saved = getMapViewport()
     const zoom = saved ? saved.zoom : DEFAULT_ZOOM
     return html`<div class="page">
-        ${this._renderFamilyFilter()}
-        <div class="stage">
+        ${this._isTouring ? '' : this._renderFamilyFilter()}
+        <div class="stage ${this._isTouring ? 'touring' : ''}">
           <grampsjs-map
             .appState="${this.appState}"
             layerSwitcher
@@ -577,6 +774,12 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
                 ? this._filteredPlaces
                 : EMPTY_ARRAY}"
             ></grampsjs-map-person-lines-layer>
+            <grampsjs-map-tour-layer
+              .stops="${this._tourStops}"
+              .index="${this._tourPlace?.index ?? -1}"
+              @map:tour-stop="${({detail: {index}}) =>
+                this._setTourPlace({key: this._tourPlace.key, index})}"
+            ></grampsjs-map-tour-layer>
             <grampsjs-map-places-layer
               .places="${this._placesForMap}"
               .stories="${this._storiesForMap}"
@@ -584,13 +787,22 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
               .highlightedHandles="${this._highlightedHandles}"
             ></grampsjs-map-places-layer
           ></grampsjs-map>
+          ${this._isTouring
+            ? html`<grampsjs-map-tours
+                .appState="${this.appState}"
+                .tours="${this._placedTours}"
+                .place="${this._tourPlace}"
+                @map:tour-change="${this._handleTourChange}"
+              ></grampsjs-map-tours>`
+            : ''}
           ${this._wikidataVisible && this._zoom < WIKIDATA_MIN_ZOOM
             ? html`<div class="wikidata-hint">
                 ${this._('Zoom in to see Wikidata buildings')}
               </div>`
             : ''}
-          ${this._renderStoryHint()}
+          ${this._renderStoryHint()} ${this._renderToursMissing()}
           <grampsjs-map-searchbox
+            ?hidden="${this._isTouring}"
             @mapsearch:input="${this._handleSearchInput}"
             @mapsearch:clear="${this._handleSearchClear}"
             @mapsearch:selected="${this._handleSearchSelected}"
@@ -610,6 +822,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         </div>
       </div>
       <grampsjs-map-time-slider
+        ?hidden="${this._isTouring}"
         min="${this._minYear}"
         value="${this._year}"
         span="${this._yearSpan}"
@@ -640,6 +853,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         this._shownStoryPlaces.length > 0}"
         ?hasStories="${this._storiesByPlace.size > 0}"
         ?stories="${this._stories}"
+        ?hasTours="${this._placedTours.length > 0}"
+        @map:tours-open="${this._openTours}"
         @map:stories-toggle="${this._handleStoriesToggle}"
         @map:group-change="${this._handleGroupChange}"
         @map:pick-person="${this._handlePickPerson}"
@@ -669,7 +884,25 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._fitShownPlaces()
   }
 
+  _openTours() {
+    this._clearSearchBox()
+    this._setTourPlace({key: '', index: -1})
+  }
+
+  // Until the tour is back, its steps are out of the history, so Back leaves
+  // the map at once.
+  _renderToursMissing() {
+    if (!this._toursMissing || this._isTouring) return ''
+    return html`<div class="tours-missing" role="alert">
+      <span>${this._('Your tour could not be loaded.')}</span>
+      <md-text-button @click="${this._fetchTours}"
+        >${this._('Try again')}</md-text-button
+      >
+    </div>`
+  }
+
   _renderStoryHint() {
+    if (this._isTouring) return ''
     if (!this._stories || this._selection || this._storyPlaces.length) return ''
     return html`<div class="wikidata-hint" role="status">
       ${this._('No stories about these people yet.')}
@@ -749,6 +982,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   // Explains an empty map and offers the ways out.
   _renderEmpty() {
+    if (this._isTouring) return ''
     if (this._shownCount?.places !== 0 || this._selection) return ''
     if (this._storiesForMap.length) return ''
     if (this._dataPlaces.length === 0) return ''
@@ -848,6 +1082,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   // Lists places that the map cannot tell apart, or all that it shows.
   _showPlaceList(handles, name) {
+    this._setTourPlace(null)
     this._placeVectors.cancel()
     this._hoveredPlace = ''
     if (!this._personFilter) this._valueSearch = ''
@@ -1004,7 +1239,9 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       if (this._mapEl?._map) {
         this._mapEl._map.resize()
         this._fitShownPlaces()
+        if (this._isTouring) this._fitTour()
       }
+      if (this._isTouring) this._tourHistory.show(this._tourPlace)
       this._applyPendingPlace()
       this._applyPendingPerson()
       // /map?stories starts with the stories.
@@ -1226,6 +1463,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   _fitShownPlaces() {
     if (
       !this._fitPending ||
+      this._isTouring ||
       this._shownEventHandles === undefined ||
       this._placesRequest ||
       this._eventsRequest ||
@@ -1561,6 +1799,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     // The saved layer settings can have the building layer switched on.
     this._updateWikidataBuildings({immediate: true})
     this._fitShownPlaces()
+    if (this._isTouring) this._fitTour()
   }
 
   _handleMoveEnd(e) {
@@ -1658,6 +1897,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._fetchDataLayers()
     this._fetchEvents()
     this._fetchGroupPersonName()
+    this._fetchTours()
   }
 
   async _fetchFamilyLinks() {
@@ -1682,6 +1922,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._fetchFamilyLinks()
     this._fetchDataLayers()
     this._fetchEvents()
+    this._fetchTours()
     if (this._selection?.type === 'place') {
       this._reloadPlaceVectors()
     }
@@ -1767,6 +2008,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     if ('data' in data) {
       this.error = false
       this._dataPlaces = data.data
+      this._placeTours()
       this._applyPlaceFilter()
     } else if ('error' in data) {
       this.error = true

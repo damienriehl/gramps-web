@@ -6,7 +6,7 @@ password reset, a new version, and going offline. It runs in WebKit, and in
 Chromium for comparison. All people, places and pictures are invented.
 
 WebKit comes from the official Playwright Docker image, so nothing is installed
-on the host. Use the image that matches the Playwright version.
+on the host. The host needs ffmpeg for the invented recording. Use the image that matches the Playwright version.
 
 ```sh
 export RELEASE_DIR=/path/to/release        # holds compose.yaml
@@ -30,7 +30,7 @@ node test/browser/webkit-stack.mjs down "$work/state"
 - Look at every screenshot in `out/webkit` and `out/chromium`. A fault in both is
   general. A fault in WebKit alone is Safari's.
 - A last argument picks parts, such as `invite,photos`. The parts are `invite`,
-  `photos`, `tree`, `map`, `search`, `suggest`, `account`, `join`, `refresh`,
+  `photos`, `tree`, `map`, `tours`, `search`, `suggest`, `account`, `join`, `refresh`,
   `worker`, `build`, `dialogs`, `sweep` and `reset`. `reset` ends every session of
   the owner, so do not run it beside another part.
 - `SITE_BUILD=/repo/dist` serves a local build in place of the image's.

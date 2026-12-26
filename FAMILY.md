@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.22.1` and can be
+repository root. The image version defaults to `26.12.0-family.26` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -46,8 +46,12 @@ theme; it needs companion rc3.14.
 `family.22` also carries “Which one is you?” with cards and one search field, the welcome and
 “That's not me” on a relative's own page, and one-tap answers for admins; it needs companion rc3.15.
 
-`family.22.1` also carries sign-up without a wait while the family link has an open window, the answer page
+`family.24` also carries sign-up without a wait while the family link has an open window, the answer page
 and “Who joined” for admins; it needs companion rc3.15.1 and also works with rc3.15.
+
+`family.26` also carries tours and voices on the map, contact details for admins on a person page,
+an account for each relative who shares an email address, and
+the question whether a relative knows somebody who waits; it needs companion rc3.16.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
@@ -146,6 +150,21 @@ opens the stories of one spot. Without the button, the whole world shows only st
 `Map highlight`. The others show from zoom level 7 (`STORY_ZOOM` in `src/stories.js`) or with a
 family filter. The button appears only if the tree has a story with a place, and the list beside it
 names the places with stories too.
+
+A story can carry the voice that tells it: attach a **private** sound file to the event, with the
+attributes `Speaker` (a name) and `Seconds` (the length). The story then shows one button to play it.
+Mono AAC in an `.m4a` file plays everywhere. Only the first private sound file of an event counts, and
+nothing loads before the click.
+
+## Tours on the map
+
+Beside **Stories**, **Tours** lists ordered walks through the family's places. A tour draws a numbered
+line, and the panel shows one stop at a time with Back and Next, the arrow keys, or a swipe. Each stop
+says in plain words how sure it is, and opens its story. The button appears only to Members and higher
+roles, and only if the companion serves tours that they can read. The words come from the companion's
+private `tours` file (see its `docs/companion.md`), so none are here. The place in a tour stays with
+the browser tab until sign-out. The browser's Back goes from a story to its stop, from there to the list, and
+then to the map. At least two fifths of a phone's screen show the text.
 
 ## Zooming into a scan
 

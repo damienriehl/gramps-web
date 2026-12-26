@@ -578,8 +578,312 @@ await part('map', async () => {
   await page.getByPlaceholder('Search').first().fill('Example Town 1')
   await sleep(2500)
   await shoot(page, 'map-4-search')
+  await page.locator('#searchresult-list md-list-item').first().tap()
+  await page.locator('#collapse-toggle button').waitFor()
+  await sleep(2500)
+  await shoot(page, 'map-5-place')
+  // Beside the arrow under the card, a tap belongs to the map.
+  const row = page.locator('grampsjs-map-searchbox #collapse-toggle')
+  const arrow = await row.boundingBox()
+  const hit = (x, y) =>
+    page.evaluate(
+      point => {
+        let node = document.elementFromPoint(...point)
+        for (
+          let inner = node?.shadowRoot?.elementFromPoint(...point);
+          inner && inner !== node;
+          inner = node.shadowRoot?.elementFromPoint(...point)
+        )
+          node = inner
+        return node?.closest('button, canvas')?.localName ?? node?.localName
+      },
+      [x, y]
+    )
+  const middle = arrow && arrow.y + arrow.height / 2
+  const found = arrow && [
+    await hit(arrow.x + 20, middle),
+    await hit(arrow.x + arrow.width / 2, middle),
+    await hit(arrow.x + arrow.width - 20, middle),
+  ]
+  check(
+    arrow && found[0] === 'canvas' && found[1] !== 'canvas',
+    'map: taps beside the collapse arrow reach the map',
+    found
+  )
   await inspect(page, 'map')
   record('info', 'map problems', page.problems)
+})
+
+await part('tours', async () => {
+  const page = await signedIn('iPhone 15', {deviceScaleFactor: 1})
+  await page.goto('/map')
+  const panel = page.locator('grampsjs-map-tours')
+  const heading = panel.locator('h2')
+  const button = name => panel.getByRole('button', {name, exact: true})
+  await page.getByRole('button', {name: 'Tours', exact: true}).click()
+  await sleep(1500)
+  await shoot(page, 'tours-1-list')
+  check((await panel.locator('button.tour').count()) === 2, 'tours: two cards')
+  await panel.locator('button.tour').first().click()
+  await sleep(2500)
+  await shoot(page, 'tours-2-start')
+  // One of its six stops names a record that nobody can read.
+  check((await panel.locator('button.jump').count()) === 5, 'tours: five stops')
+  await button('Start the tour').click()
+  const names = []
+  for (let n = 0; n < 5; n += 1) {
+    await sleep(1800)
+    names.push(await heading.innerText())
+    await shoot(page, `tours-3-stop-${n + 1}`)
+    if (n < 4) await button('Next').click()
+  }
+  check(
+    names.join() ===
+      'Larkmoor,Saltgate,Appleby Cross,Larkmoor again,The old mill',
+    'tours: every stop in its order',
+    names
+  )
+  await inspect(page, 'tours')
+  await button('Back').click()
+  await button('Next').focus()
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await sleep(1500)
+  record('info', 'tours: after the arrow keys', await heading.innerText())
+  while ((await heading.innerText()) !== 'Larkmoor')
+    await button('Back').click()
+  await button('Read the story').click()
+  const voice = panel.locator('grampsjs-voice-clip button')
+  await voice.waitFor()
+  await voice.scrollIntoViewIfNeeded()
+  await shoot(page, 'tours-4-story')
+  await voice.click()
+  const state = () =>
+    panel
+      .locator('grampsjs-voice-clip')
+      .evaluate(({_state, _position}) => [_state, _position])
+  await sleep(4000)
+  await shoot(page, 'tours-5-playing')
+  const playing = await state()
+  check(
+    playing[0] === 'playing' && playing[1] > 0.5,
+    'tours: the voice plays',
+    playing
+  )
+  await panel
+    .getByRole('button', {name: 'Show Details'})
+    .or(panel.getByRole('link', {name: 'Show Details'}))
+    .first()
+    .click()
+  await page.waitForURL(/\/event\//)
+  await sleep(1500)
+  await shoot(page, 'tours-6-story-page')
+  const quiet = await page
+    .locator('grampsjs-voice-clip')
+    .first()
+    .evaluate(({_state}) => _state)
+    .catch(() => 'gone')
+  check(quiet !== 'playing', 'tours: the voice stops with the page', quiet)
+  await page.goBack()
+  await heading.waitFor()
+  await sleep(1500)
+  check(
+    (await heading.innerText()) === 'Larkmoor',
+    'tours: back at the same stop',
+    await heading.innerText()
+  )
+  await page.reload()
+  await heading.waitFor()
+  await sleep(2500)
+  check(
+    (await heading.innerText()) === 'Larkmoor',
+    'tours: the same stop after a reload'
+  )
+  await shoot(page, 'tours-7-back')
+  await button('Leave the tours').click()
+  await sleep(1500)
+  await shoot(page, 'tours-8-left')
+  check(
+    (await panel.count()) === 0 &&
+      (await page.getByPlaceholder('Search').first().isVisible()),
+    'tours: the map is back'
+  )
+  // Large text, and a wide screen with the panel beside the map
+  for (const [name, device, zoom] of [
+    ['large', 'iPhone SE', 1.6],
+    ['wide', 'Desktop Chrome', 1],
+  ]) {
+    const other = await signedIn(device, {deviceScaleFactor: 1})
+    await other.goto('/map')
+    await other.getByRole('button', {name: 'Tours', exact: true}).waitFor()
+    await sleep(1500)
+    if (zoom !== 1)
+      await other.evaluate(value => {
+        document.documentElement.style.zoom = value
+      }, zoom)
+    await shoot(other, `tours-9-${name}-map`)
+    await other.getByRole('button', {name: 'Tours', exact: true}).click()
+    await other.locator('button.tour').first().click()
+    await other.locator('button.jump').first().click()
+    await sleep(2500)
+    await shoot(other, `tours-9-${name}`)
+    if (zoom === 1) await inspect(other, `tours ${name}`)
+  }
+  // The phone's Back button, step by step, and the keyboard in a story
+  const back = await signedIn('iPhone 15', {deviceScaleFactor: 1})
+  await back.setViewportSize({width: 360, height: 740})
+  const tour = back.locator('grampsjs-map-tours')
+  const place = async () => {
+    await sleep(900)
+    if (new URL(back.url()).pathname !== '/map') return 'another page'
+    if (!(await tour.count())) return 'map'
+    if (await tour.locator('.story').count()) return 'story'
+    if (await tour.locator('button.tour').count()) return 'list'
+    return tour.locator('h2').innerText()
+  }
+  await back.goto('/')
+  await settle(back)
+  await back.evaluate(() => {
+    const link = document.createElement('a')
+    link.href = '/map'
+    document.body.append(link)
+    link.click()
+  })
+  await back.getByRole('button', {name: 'Tours', exact: true}).click()
+  await tour.locator('button.tour').first().click()
+  await tour.getByRole('button', {name: 'Start the tour'}).click()
+  await sleep(500)
+  const more = tour.locator('md-text-button.more')
+  const focused = () =>
+    tour.evaluate(({shadowRoot}) => shadowRoot.activeElement?.className ?? '')
+  await more.focus()
+  await back.keyboard.press('Enter')
+  await tour
+    .locator('grampsjs-map-story h3, grampsjs-map-story h4')
+    .or(tour.getByText('They flew it for a week'))
+    .first()
+    .waitFor()
+  await sleep(700)
+  await shoot(back, 'tours-10-story-360')
+  const gap = await tour.evaluate(({shadowRoot}) =>
+    Math.round(
+      shadowRoot.querySelector('.story').getBoundingClientRect().top -
+        shadowRoot.querySelector('.body').getBoundingClientRect().top
+    )
+  )
+  check(gap >= 0 && gap < 24, 'tours: the story starts at the top', gap)
+  check((await focused()) === 'story', 'tours: the keyboard goes along')
+  await tour.getByRole('button', {name: 'Close the story'}).click()
+  check(
+    (await place()) === 'Larkmoor' && (await focused()) === 'more',
+    'tours: closing the story leads back to its stop'
+  )
+  await back.keyboard.press('Enter')
+  await sleep(500)
+  await back.keyboard.press('ArrowRight')
+  const way = [await place()]
+  await more.click()
+  way.push(await place())
+  for (let n = 0; n < 4; n += 1) {
+    await back.goBack()
+    way.push(await place())
+  }
+  check(
+    way.join() === 'Saltgate,story,Saltgate,list,map,another page',
+    'tours: Back goes from story to stop, list, map and the page before',
+    way
+  )
+  // From Home into the middle of a tour, and the ways out inside the panel
+  await back.goForward()
+  await back.goForward()
+  await back.goForward()
+  const again = [await place()]
+  await back.goto('/')
+  await back.goto('/map')
+  again.push(await place())
+  await tour.getByRole('button', {name: 'All tours'}).click()
+  again.push(await place())
+  await back.goBack()
+  again.push(await place())
+  check(
+    again.join() === 'Saltgate,Saltgate,list,map',
+    'tours: Back also works after a return to the map',
+    again
+  )
+  // The companion does not answer after a reload inside a story.
+  await back.goto('/')
+  await back.goto('/map')
+  await back.getByRole('button', {name: 'Tours', exact: true}).click()
+  await tour.locator('button.tour').first().click()
+  await tour.locator('button.jump').first().click()
+  await more.click()
+  await sleep(900)
+  const refuse = route => route.fulfill({status: 503, json: {}})
+  await back.route('**/companion/api/tours', refuse)
+  await back.reload()
+  const missing = back.locator('.tours-missing')
+  await missing.waitFor()
+  await sleep(1500)
+  await shoot(back, 'tours-12-missing')
+  await back.goBack()
+  const left = await place()
+  await back.goForward()
+  await back.unroute('**/companion/api/tours', refuse)
+  await missing.waitFor()
+  await missing.getByRole('button', {name: 'Try again'}).click()
+  const found = await place()
+  check(
+    left === 'another page' && found === 'Larkmoor',
+    'tours: a missing tour says so, lets Back leave, and comes back',
+    [left, found]
+  )
+  // Small, enlarged and sideways: two fifths for the text, and whole buttons
+  for (const [name, width, height] of [
+    ['360', 360, 740],
+    ['small', 320, 568],
+    ['200-percent', 180, 370],
+    ['sideways', 740, 360],
+    ['sideways-small', 568, 320],
+    ['sideways-200-percent', 370, 180],
+  ]) {
+    await back.setViewportSize({width, height})
+    await back.goto('/map')
+    await sleep(800)
+    if (!(await tour.count()))
+      await back.getByRole('button', {name: 'Tours', exact: true}).click()
+    if (await tour.locator('button.tour').count())
+      await tour.locator('button.tour').first().click()
+    if (await tour.locator('button.jump').count())
+      await tour.locator('button.jump').nth(1).click()
+    await sleep(1800)
+    await shoot(back, `tours-11-${name}`)
+    const fit = await tour.evaluate(({shadowRoot}) => {
+      const box = node => node.getBoundingClientRect()
+      const whole = node => {
+        const {left, right, top, bottom} = box(node)
+        const label = node.shadowRoot.querySelector('.label, .button')
+        return (
+          left >= 0 &&
+          top >= 0 &&
+          right <= window.innerWidth &&
+          bottom <= window.innerHeight &&
+          label.scrollWidth <= label.clientWidth + 1
+        )
+      }
+      const {height: read} = box(shadowRoot.querySelector('.body'))
+      return {
+        share: Math.round((100 * read) / window.innerHeight),
+        back: whole(shadowRoot.querySelector('.back')),
+        next: whole(shadowRoot.querySelector('.next')),
+      }
+    })
+    check(
+      fit.share >= 40 && fit.back && fit.next,
+      `tours ${name}: room to read, and whole buttons`,
+      fit
+    )
+  }
+  record('info', 'tours problems', page.problems)
 })
 
 await part('search', async () => {
@@ -709,6 +1013,54 @@ await part('account', async () => {
     'Back after signing out shows no family page',
     page.url()
   )
+  // Signed in again, Back passes the sign-in page.
+  const again = await visitor('iPhone 15', {deviceScaleFactor: 1})
+  await signIn(again, address, state.owner)
+  await settle(again)
+  await again.goto('/people')
+  await again.goto('/map')
+  await sleep(1500)
+  await again.evaluate(() =>
+    document.querySelector('gramps-js').appState.signout()
+  )
+  await again.waitForURL(/login/)
+  await sleep(1300)
+  await again.locator('#username input, input#username').first().fill(address)
+  await again
+    .locator('#password input, input#password')
+    .first()
+    .fill(state.owner)
+  await again.keyboard.press('Enter')
+  await again.waitForURL(url => url.pathname === '/')
+  await settle(again)
+  const way = []
+  for (let n = 0; n < 3; n += 1) {
+    await again.goBack().catch(() => {})
+    await sleep(1500)
+    way.push(new URL(again.url()).pathname)
+  }
+  check(
+    way[0] === '/map' && way[1] === '/people' && !way.includes('/login'),
+    'Back after signing in again does not stick on the sign-in page',
+    way
+  )
+  // Contact details with text at 200%
+  await again.setViewportSize({width: 180, height: 370})
+  await again.goto('/person/P0001')
+  const contacts = again.locator('grampsjs-contacts')
+  await contacts.getByRole('button', {name: 'Contact details'}).click()
+  const add = contacts.locator('#add')
+  await add.waitFor()
+  await add.scrollIntoViewIfNeeded()
+  await sleep(700)
+  await shoot(again, 'account-5-contacts-200-percent')
+  const inside = await contacts.evaluate(({shadowRoot}) => {
+    const [panel, button] = ['.panel', '#add'].map(name =>
+      shadowRoot.querySelector(name).getBoundingClientRect()
+    )
+    return [button.left >= panel.left, button.right <= panel.right]
+  })
+  check(!inside.includes(false), 'the button for a contact wraps', inside)
 })
 
 await part('reset', async () => {

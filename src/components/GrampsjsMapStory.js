@@ -3,10 +3,11 @@ import {mdiStar} from '@mdi/js'
 
 import {sharedStyles} from '../SharedStyles.js'
 import {displayDate} from '../displayDate.js'
-import {storyParagraphs} from '../stories.js'
+import {storyClip, storyParagraphs} from '../stories.js'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {participantRefRows} from './GrampsjsParticipants.js'
 import './GrampsjsIcon.js'
+import './GrampsjsVoiceClip.js'
 
 // One story in the details of a place: its title, its text and its people.
 export class GrampsjsMapStory extends GrampsjsConnectedComponent {
@@ -72,7 +73,7 @@ export class GrampsjsMapStory extends GrampsjsConnectedComponent {
   getUrl() {
     if (!this.handle) return ''
     const lang = this.appState?.i18n?.lang || 'en'
-    return `/api/events/${this.handle}?extend=note_list&profile=all&locale=${lang}`
+    return `/api/events/${this.handle}?extend=note_list,media_list&profile=all&locale=${lang}`
   }
 
   renderContent() {
@@ -80,12 +81,21 @@ export class GrampsjsMapStory extends GrampsjsConnectedComponent {
     if (!event) return ''
     const people = participantRefRows(event.profile?.participants, [], '')
     const date = displayDate(event.profile?.date ?? '')
+    const clip = storyClip(event.extended?.media)
     return html`
       ${this._renderTitle(event.description)}
       ${date ? html`<p class="date">${date}</p>` : ''}
       ${storyParagraphs(event.extended?.notes).map(
         text => html`<p>${text}</p>`
       )}
+      ${clip
+        ? html`<grampsjs-voice-clip
+            handle="${clip.handle}"
+            speaker="${clip.speaker}"
+            seconds="${clip.seconds}"
+            .appState="${this.appState}"
+          ></grampsjs-voice-clip>`
+        : ''}
       ${people.length
         ? html`<p id="people">
             ${this._('People in this story:')}

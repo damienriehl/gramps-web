@@ -86,13 +86,29 @@ export function answerJoinQuestion(token, answer, options) {
   )
 }
 
-// With a choice, the caller opens the invitation of that person.
-export function redeemJoin(token, password, options, choice) {
+// With a choice, the caller opens the invitation of that person. The choice
+// 'none' makes an account for somebody else at the same mailbox.
+export function redeemJoin(token, password, options, {choice, name} = {}) {
   return requestWithLink(
     '/join/verify/redeem',
-    {token, password, ...(choice && {choice})},
+    {token, password, ...(choice && {choice}), ...(name && {name})},
     {...options, once: true}
   )
+}
+
+// Several people at one mailbox can have the same password. Name them, but only
+// to somebody who knows it. Without an answer, the caller shows its old message.
+export async function peopleWithPassword(username, password) {
+  try {
+    const {people} = await requestWithLink(
+      '/join/who',
+      {username, password},
+      {once: true, signal: AbortSignal.timeout(20000)}
+    )
+    return people.filter(person => person?.username)
+  } catch {
+    return []
+  }
 }
 
 // Ask whether a reviewer still has to confirm the holder of this password.

@@ -680,31 +680,287 @@ it('takes a new Member straight to "Which one is you?"', async () => {
   expect(assign).toHaveBeenCalledExactlyOnceWith('/identity')
 })
 
-it('asks relatives who share a mailbox which of them this is', async () => {
+const tom = {id: 'tom', name: 'Tom Finch', kind: 'account'}
+const wren = {id: 'wren', name: 'Wren <b>Finch</b>', kind: 'invitation'}
+const pick = async (view, who) => {
+  view.renderRoot.querySelector(`[data-person="${who}"]`).click()
+  await view.updateComplete
+}
+
+it('gives somebody else at a mailbox an account with a name of their own', async () => {
   const fetch = answers(
-    {available: true},
     {
-      status: 'choose',
-      people: [
-        {id: 'one', name: 'Aster Finch'},
-        {id: 'two', name: 'Wren <b>Finch</b>'},
-      ],
+      available: true,
+      email: 'home@example.test',
+      name: 'Ina Finch',
+      people: [tom],
     },
-    {username: 'synthetic', status: 'member', person: true},
+    {username: 'hers', status: 'member', person: false},
     session
   )
   const {view, link} = open('verify', {fetch})
   const signedIn = vi.fn()
   view.addEventListener('join:signed-in', signedIn)
-  await choosePassword(view)
+  await shown(view, 'Is this you?')
+  await pick(view, 'none')
+  const form = getForm(view)
+  // She typed her name when she asked for the mail.
+  expect([
+    form.elements.display_name.value,
+    form.elements.last_name.value,
+  ]).toEqual(['Ina', 'Finch'])
+  fill(form, {password, confirmation: password})
+  form.requestSubmit()
+  await vi.waitFor(() => expect(signedIn).toHaveBeenCalledOnce())
+  expect(body(fetch, 1)).toEqual({
+    token: verification,
+    password,
+    choice: 'none',
+    name: 'Ina Finch',
+  })
+  expect(body(fetch, 2).username).toBe('hers')
+  expect(link.token).toBe('')
+})
+
+it('asks for a name if the typed one belongs to somebody there', async () => {
+  const fetch = answers({available: true, name: 'Tom Finch', people: [tom]})
+  const {view} = open('verify', {fetch})
+  await shown(view, 'Is this you?')
+  await pick(view, 'none')
+  fill(getForm(view), {password, confirmation: password})
+  getForm(view).requestSubmit()
+  await shown(view, 'Enter your first and last name.')
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('sends somebody with an account to the sign-in page, and lets them go back', async () => {
+  const {view} = open('verify', {
+    fetch: answers({
+      available: true,
+      name: 'Tom Finch',
+      people: [tom, wren, {id: 'bea', name: 'Bea Finch', kind: 'waiting'}],
+    }),
+  })
   await shown(view, 'Which of you is this?')
   expect(view.renderRoot.querySelector('b')).toBeNull()
-  view.renderRoot.querySelector('[data-person="two"]').click()
-  await vi.waitFor(() => expect(signedIn).toHaveBeenCalledOnce())
-  expect(body(fetch, 2)).toEqual({token: verification, password, choice: 'two'})
-  expect(signedIn.mock.calls[0][0].detail).toEqual({unlinked: false})
-  expect(link.token).toBe('')
-  expect(view._password).toBeUndefined()
+  await pick(view, 'tom')
+  await shown(view, 'Hi, Tom!')
+  await shown(view, 'Sign in with this email address and your own password.')
+  expect(
+    view.renderRoot.querySelector('md-filled-button').getAttribute('href')
+  ).toBe('/login?signin=1')
+  view.renderRoot.querySelector('#not-me').click()
+  await shown(view, 'Which of you is this?')
+  await pick(view, 'bea')
+  await shown(view, "You've already signed up.")
+  expect(view.renderRoot.textContent).not.toMatch(/confirm|admin|review/i)
+})
+
+it('opens an invitation at a shared mailbox, without a question if the name settles it', async () => {
+  const fetch = answers(
+    {available: true, name: 'Wren Finch', people: [tom, wren], you: 'wren'},
+    {username: 'wren', status: 'member', person: true},
+    session
+  )
+  const {view} = open('verify', {fetch})
+  await shown(view, 'Set your password')
+  await shown(view, 'This account is for Wren <b>Finch</b>.')
+  view.renderRoot.querySelector('#not-me').click()
+  await shown(view, 'Which of you is this?')
+  await pick(view, 'wren')
+  await choosePassword(view)
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+  expect(body(fetch, 1)).toEqual({
+    token: verification,
+    password,
+    choice: 'wren',
+  })
+})
+
+it('lets whoever opens the mail correct the name', async () => {
+  const fetch = answers(
+    {available: true, name: 'Tom Finch'},
+    {username: 'x', status: 'pending', soon: true}
+  )
+  const {view} = open('verify', {fetch})
+  await shown(view, 'This account is for Tom Finch.')
+  view.renderRoot.querySelector('#other-name').click()
+  await view.updateComplete
+  fill(getForm(view), {
+    display_name: 'Ina Finch',
+    password,
+    confirmation: password,
+  })
+  getForm(view).requestSubmit()
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  expect(body(fetch, 1)).toEqual({
+    token: verification,
+    password,
+    name: 'Ina Finch',
+  })
+})
+
+const focused = view => view.renderRoot.activeElement
+const back = async view => {
+  const moved = new Promise(resolve => {
+    window.addEventListener('popstate', () => setTimeout(resolve), {once: true})
+  })
+  window.history.back()
+  await moved
+  // The app reads the link of the page again, and gets a new object.
+  view.link = {...view.link}
+  await view.updateComplete
+}
+
+it('goes back to the list from a wrong tap, by its button and by the phone', async () => {
+  const fetch = answers({
+    available: true,
+    name: 'Ina Finch',
+    people: [tom, wren],
+  })
+  const {view} = open('verify', {fetch})
+  await shown(view, 'Which of you is this?')
+  await pick(view, 'none')
+  expect(getForm(view).elements.display_name.value).toBe('Ina')
+  view.renderRoot.querySelector('#back').click()
+  await shown(view, 'Which of you is this?')
+  await pick(view, 'none')
+  await back(view)
+  expect(view.renderRoot.textContent).toContain('Which of you is this?')
+  await pick(view, 'tom')
+  await shown(view, 'Hi, Tom!')
+  await back(view)
+  expect(view.renderRoot.textContent).toContain('Which of you is this?')
+  // Moving around asks the server nothing.
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(window.history.state.join.token).toBe(verification)
+})
+
+it('leads from a certain guess to the list and back', async () => {
+  const {view} = open('verify', {
+    fetch: answers({
+      available: true,
+      name: 'Wren Finch',
+      people: [tom, wren],
+      you: 'wren',
+    }),
+  })
+  await shown(view, 'This account is for Wren')
+  view.renderRoot.querySelector('#not-me').click()
+  await shown(view, 'Which of you is this?')
+  await pick(view, 'tom')
+  await shown(view, 'Hi, Tom!')
+  view.renderRoot.querySelector('#not-me').click()
+  await shown(view, 'Which of you is this?')
+})
+
+it('moves the focus to the name, and an error about the name to the name', async () => {
+  const fetch = answers(
+    {available: true, name: 'Tom Finch'},
+    [{error: 'invalid_input', field: 'display_name'}, 422],
+    [{error: 'invalid_input', field: 'password'}, 422]
+  )
+  const {view} = open('verify', {fetch})
+  await shown(view, 'This account is for Tom Finch.')
+  view.renderRoot.querySelector('#other-name').click()
+  await vi.waitFor(() => expect(focused(view)?.id).toBe('display_name'))
+  fill(getForm(view), {
+    display_name: 'Ina Finch',
+    password,
+    confirmation: password,
+  })
+  getForm(view).requestSubmit()
+  await vi.waitFor(() =>
+    expect(
+      view.renderRoot.querySelector('#display_name-error').textContent
+    ).toBe('Enter your first and last name.')
+  )
+  expect(view.renderRoot.querySelector('#password-error').hidden).toBe(true)
+  await vi.waitFor(() => expect(focused(view)?.id).toBe('display_name'))
+  getForm(view).requestSubmit()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.querySelector('#password-error').textContent).toBe(
+      'Choose a different password.'
+    )
+  )
+  view.renderRoot.querySelector('#back').click()
+  await shown(view, 'This account is for Tom Finch.')
+  await vi.waitFor(() => expect(focused(view)?.tagName).toBe('H1'))
+})
+
+it('lets the second of a couple go on at a phone where the first is signed in', async () => {
+  localStorage.setItem('refresh_token', 'his-session')
+  const fetch = answers({available: true, name: 'Ina Finch', people: [tom]})
+  const {view, link} = open('verify', {fetch})
+  await shown(view, "You're already signed in.")
+  expect(fetch).not.toHaveBeenCalled()
+  const signout = vi.fn(async () => localStorage.removeItem('refresh_token'))
+  view.appState = {...view.appState, signout}
+  await view.updateComplete
+  view.renderRoot.querySelector('#sign-out').click()
+  await shown(view, 'Is this you?')
+  expect(signout).toHaveBeenCalledOnce()
+  expect(body(fetch, 0)).toEqual({token: verification})
+  expect(link.token).toBe(verification)
+})
+
+it('signs out even if another tab signed in meanwhile', async () => {
+  localStorage.setItem('refresh_token', 'another-session')
+  const {view} = open('verify', {fetch: answers({available: true})})
+  await shown(view, "You're already signed in.")
+  view.appState = {...view.appState, signout: async () => {}}
+  await view.updateComplete
+  view.renderRoot.querySelector('#sign-out').click()
+  await shown(view, 'Set your password')
+  expect(localStorage.getItem('refresh_token')).toBeNull()
+})
+
+it('says so when a mailbox is full, or fills up meanwhile', async () => {
+  const {view} = open('verify', {
+    fetch: answers({available: true, name: 'Ina Finch', people: [tom]}, [
+      {error: 'mailbox_full'},
+      409,
+    ]),
+  })
+  await shown(view, 'Is this you?')
+  await pick(view, 'none')
+  await choosePassword(view)
+  await shown(view, "can't hold any more accounts")
+  expect(view.renderRoot.querySelector('[data-person="none"]')).toBeNull()
+})
+
+it('starts over at the list if somebody took an account while the name was open', async () => {
+  const {view} = open('verify', {
+    fetch: answers(
+      {available: true, name: 'Tom Finch'},
+      {status: 'choose', people: [tom], full: false}
+    ),
+  })
+  await shown(view, 'This account is for Tom Finch.')
+  view.renderRoot.querySelector('#other-name').click()
+  await view.updateComplete
+  fill(getForm(view), {
+    display_name: 'Ina Finch',
+    password,
+    confirmation: password,
+  })
+  getForm(view).requestSubmit()
+  await shown(view, 'Is this you?')
+  await pick(view, 'tom')
+  await shown(view, 'Hi, Tom!')
+  view.renderRoot.querySelector('#not-me').click()
+  await shown(view, 'Is this you?')
+})
+
+it('asks when somebody took an account meanwhile', async () => {
+  const {view} = open('verify', {
+    fetch: answers(
+      {available: true},
+      {status: 'choose', people: [tom], full: false}
+    ),
+  })
+  await choosePassword(view)
+  await shown(view, 'Is this you?')
 })
 
 it('tells a held person that the account is on its way, and nothing of a check', async () => {

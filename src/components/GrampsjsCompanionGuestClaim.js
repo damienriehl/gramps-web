@@ -240,6 +240,30 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
               <span id="shared-by">${claim.sharedBy}</span>
             </p>`
           : nothing}
+        ${claim.relativesNotAsked
+          ? html`<p id="relatives-not-asked">
+              ${this._(
+                'We ask no relatives about this person, because the name they typed looks like an address or a number.'
+              )}
+            </p>`
+          : nothing}
+        ${claim.relativesSay.length
+          ? html`<div id="relatives-say">
+              <p><strong>${this._('What relatives say')}</strong></p>
+              <ul>
+                ${claim.relativesSay.map(
+                  ({name, answer}) => html`<li>
+                    ${this._(
+                      answer === 'yes'
+                        ? '%s knows them'
+                        : "%s doesn't know them",
+                      name
+                    )}
+                  </li>`
+                )}
+              </ul>
+            </div>`
+          : nothing}
         ${claim.anchor
           ? html`<p>
               <strong>${this._('Ancestor only')}</strong><br /><span id="start"

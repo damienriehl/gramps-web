@@ -5,6 +5,7 @@ import {
   mdiChevronLeft,
   mdiChevronRight,
   mdiFormatListBulleted,
+  mdiMapMarkerPath,
   mdiStar,
   mdiStarOutline,
 } from '@mdi/js'
@@ -238,6 +239,21 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
             gap: 8px;
           }
 
+          /* two buttons beside the choices leave no room for their pictures */
+          .stories + .tours grampsjs-icon,
+          .stories:has(+ .tours) grampsjs-icon {
+            display: none;
+          }
+
+          /* where the choices would not fit beside them, these take a line */
+          .row:has(.tours) {
+            flex-wrap: wrap;
+          }
+
+          .row:has(.tours) .scroller {
+            flex: 1 1 150px;
+          }
+
           .scopes {
             display: flex;
             flex: 1 1 100%;
@@ -280,6 +296,8 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
       // whether the tree has stories, and whether the map shows them
       hasStories: {type: Boolean},
       stories: {type: Boolean},
+      // whether there are tours to follow
+      hasTours: {type: Boolean},
       _moreStart: {state: true},
       _moreEnd: {state: true},
     }
@@ -299,6 +317,7 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
     this.canList = false
     this.hasStories = false
     this.stories = false
+    this.hasTours = false
     this._moreStart = false
     this._moreEnd = false
   }
@@ -345,6 +364,7 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
             ${this._moreEnd ? this._renderMore('end', mdiChevronRight) : ''}
           </div>
           ${this.hasStories ? this._renderStories() : ''}
+          ${this.hasTours ? this._renderTours() : ''}
         </div>
         ${this._renderScopes()}
       </div>
@@ -431,6 +451,22 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
         aria-hidden="true"
       ></grampsjs-icon>
       <span>${this._('Stories')}</span>
+    </button>`
+  }
+
+  _renderTours() {
+    return html`<button
+      class="group tours"
+      @click="${() => fireEvent(this, 'map:tours-open')}"
+    >
+      <grampsjs-icon
+        path="${mdiMapMarkerPath}"
+        color="currentColor"
+        height="20"
+        width="20"
+        aria-hidden="true"
+      ></grampsjs-icon>
+      <span>${this._('Tours')}</span>
     </button>`
   }
 

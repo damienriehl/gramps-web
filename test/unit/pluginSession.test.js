@@ -123,6 +123,15 @@ describe('signing out', () => {
     expect(navigatedTo).toBe('/')
   })
 
+  it('stays at a sign-up link, on a fresh page', () => {
+    const app = makeApp()
+    app._pluginsLoading = true
+    app._joinLink = {mode: 'verify', token: 'synthetic'}
+    app._handleLogout()
+    expect(navigatedTo).toBeNull()
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
   it('leaves the navigation to the identity provider', () => {
     const app = makeApp()
     app._pluginsLoading = true

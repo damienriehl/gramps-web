@@ -7,7 +7,7 @@ import '../../src/components/GrampsjsMapFamilyFilter.js'
 import '../../src/views/GrampsjsViewMap.js'
 import '../../src/components/GrampsjsEvent.js'
 import {objectDescription} from '../../src/util.js'
-import {appState, mount} from './companionFixtures.js'
+import {appState, mount, reply} from './companionFixtures.js'
 
 vi.mock('../../src/components/GrampsjsMap.js', () => ({}))
 
@@ -82,6 +82,10 @@ const person = (handle, ...refs) => ({
 })
 
 async function openMap(eventList = events) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => reply({tours: []}))
+  )
   const apiGet = vi.fn(async url => {
     if (url.startsWith('/api/places/coordinates/')) return {data: places}
     if (url.startsWith('/api/events/?keys')) return {data: eventList}

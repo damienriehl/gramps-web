@@ -1104,6 +1104,8 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
     // Wait for the DOM to be ready
     clearTimeout(this._observerTimer)
     this._observerTimer = setTimeout(() => {
+      // The page can be gone by now, and nobody would end an observer that starts then.
+      if (!this.isConnected) return
       if (this._sectionObserver) {
         this._teardownIntersectionObserver()
       }
