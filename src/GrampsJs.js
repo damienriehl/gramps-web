@@ -46,6 +46,7 @@ import {
   isGuestIdentity,
   joinAccountKey,
 } from './companionJoin.js'
+import {countSection} from './pageCounts.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {firstName} from './firstName.js'
@@ -1602,7 +1603,8 @@ export class GrampsJs extends LitElement {
     }
     const pageTitle = PAGE_TITLES[page]
     if (pageTitle) {
-      document.title = `${this._(pageTitle)} · ${suffix}`
+      const separator = ['activity', 'recording'].includes(page) ? ' – ' : ' · '
+      document.title = `${this._(pageTitle)}${separator}${suffix}`
     } else {
       document.title = suffix
     }
@@ -1767,6 +1769,22 @@ export class GrampsJs extends LitElement {
   }
 
   updated(changed) {
+    if (
+      (changed.has('appState') || changed.has('loadingState')) &&
+      this.loadingState === LOADING_STATE_READY &&
+      !this._sessionInvalidated &&
+      !this._sessionExpired
+    ) {
+      const previous = changed.get('appState')
+      const sameReader =
+        previous?.auth === this.appState.auth &&
+        previous?.permissions?.canViewPrivate &&
+        !previous.permissions.canEdit
+      countSection(
+        this.appState,
+        !changed.has('loadingState') && sameReader ? previous.path : undefined
+      )
+    }
     if (changed.has('appState')) {
       this._applyDocumentLanguage()
     }

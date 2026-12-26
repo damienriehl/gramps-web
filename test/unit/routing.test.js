@@ -9,7 +9,22 @@ import {
   LOADING_STATE_READY,
   selectPreReadyView,
   treeFromPath,
+  isAdminPage,
+  canOpenPage,
+  PAGE_TITLES,
 } from '../../src/routing.js'
+
+describe('activity routes', () => {
+  it.each(['activity', 'recording'])('limits %s to editors', page => {
+    const editor = {permissions: {canEdit: true, canViewPrivate: true}}
+    const contributor = {permissions: {canEdit: false, canViewPrivate: true}}
+    expect(PAGE_TITLES[page]).toBeTruthy()
+    expect(isAdminPage(editor, page)).toBe(false)
+    expect(isAdminPage(contributor, page)).toBe(true)
+    expect(canOpenPage(contributor, page)).toBe(false)
+    expect(canOpenPage(editor, page)).toBe(true)
+  })
+})
 
 describe('selectPreReadyView', () => {
   it('shows the initial loading view', () => {

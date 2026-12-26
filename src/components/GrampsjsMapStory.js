@@ -3,7 +3,8 @@ import {mdiStar} from '@mdi/js'
 
 import {sharedStyles} from '../SharedStyles.js'
 import {displayDate} from '../displayDate.js'
-import {storyClip, storyParagraphs} from '../stories.js'
+import {countPage} from '../pageCounts.js'
+import {isStory, storyClip, storyParagraphs} from '../stories.js'
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
 import {participantRefRows} from './GrampsjsParticipants.js'
 import './GrampsjsIcon.js'
@@ -68,6 +69,25 @@ export class GrampsjsMapStory extends GrampsjsConnectedComponent {
     super()
     this.handle = ''
     this.title = ''
+    // The shared observer sets active when the card enters the viewport.
+    // Its initial value is true even for cards below the fold.
+    this.active = false
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    const event = this._data?.data
+    if (
+      this.isConnected &&
+      this.active &&
+      !this.loading &&
+      !this.error &&
+      this.appState.path?.page === 'map' &&
+      event?.handle === this.handle &&
+      isStory(event)
+    ) {
+      countPage(this.appState, 'story', this.handle)
+    }
   }
 
   getUrl() {
