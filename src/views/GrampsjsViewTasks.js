@@ -1,3 +1,4 @@
+import {fetchPages} from '../paging.js'
 import {css, html} from 'lit'
 import {mdiPlus} from '@mdi/js'
 
@@ -86,7 +87,7 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
       this.appState.i18n.lang || 'en'
     }&sort=-gramps_id&extend=tag_list`
     this._latestUri = uri
-    const data = await this.appState.apiGet(uri)
+    const data = await fetchPages(this.appState.apiGet, uri)
     // a later request has replaced this one
     if (uri !== this._latestUri) {
       return

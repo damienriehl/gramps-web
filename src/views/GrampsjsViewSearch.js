@@ -129,6 +129,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._data = []
     this._totalCount = -1
     this._page = 1
+    this._pageSize = PAGE_SIZE
     this._pages = -1
     // names close to a query that found nothing
     this._suggestions = []
@@ -199,7 +200,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
               page="${this._page}"
               pages="${this._pages}"
               total="${this._totalCount}"
-              pageSize="${PAGE_SIZE}"
+              pageSize="${this._pageSize}"
               .appState="${this.appState}"
               @page:changed="${this._handlePageChanged}"
             ></grampsjs-pagination>
@@ -375,7 +376,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
       locale: this.appState.i18n.lang || 'en',
       profile: 'all',
       page,
-      pagesize: PAGE_SIZE,
+      pagesize: this._pageSize,
       type: this._getSelectedObjectTypes().join(','),
     }).toString()
     if (params === this._lastSearch) return
@@ -416,7 +417,10 @@ export class GrampsjsViewSearch extends GrampsjsView {
         0,
         total - data.data.length + this._data.length
       )
-      this._pages = Math.ceil(total / PAGE_SIZE)
+      if (this._page === 1 && data.data.length && data.data.length < total) {
+        this._pageSize = Math.min(this._pageSize, data.data.length)
+      }
+      this._pages = Math.ceil(total / this._pageSize)
       this._suggestions = []
       if (this._totalCount === 0) this._fetchSuggestions(searchId)
     } else if ('error' in data) {

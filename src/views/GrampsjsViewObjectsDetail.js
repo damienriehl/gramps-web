@@ -1,4 +1,5 @@
 /* eslint-disable class-methods-use-this */
+import {fetchList} from '../paging.js'
 import {html, css} from 'lit'
 
 import {GrampsjsView} from './GrampsjsView.js'
@@ -92,7 +93,9 @@ export class GrampsjsViewObjectsDetail extends GrampsjsView {
     } else {
       this._data = []
       this.loading = true
-      this.appState.apiGet(this.getUrl()).then(data => {
+      const url = this.getUrl()
+      fetchList(this.appState.apiGet, url).then(data => {
+        if (url !== this.getUrl()) return
         this.loading = false
         if ('data' in data) {
           this.error = false

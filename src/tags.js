@@ -3,6 +3,7 @@ list. The cache is cleared on every database change, on logout and when the
 tree changes. The result has the same shape as appState.apiGet: {data} or
 {error}. */
 
+import {fetchPages} from './paging.js'
 import {getTreeId} from './api.js'
 
 let cache = null
@@ -18,7 +19,7 @@ window.addEventListener('user:loggedout', clearTagCache)
 export function fetchAllTags(appState) {
   const treeId = getTreeId()
   if (!cache || cache.treeId !== treeId) {
-    const promise = appState.apiGet('/api/tags/?pagesize=500').then(res => {
+    const promise = fetchPages(appState.apiGet, '/api/tags/').then(res => {
       // allow retrying after an error
       if (!Array.isArray(res?.data) && cache?.promise === promise) {
         cache = null

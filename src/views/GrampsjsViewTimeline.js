@@ -1,3 +1,5 @@
+import {fetchList} from '../paging.js'
+import {chartLimitMessage, chartTooLarge} from '../chartLimit.js'
 import {html, css} from 'lit'
 import {mdiFilter} from '@mdi/js'
 import '../components/GrampsjsFilterChip.js'
@@ -59,6 +61,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     return {
       ...super.properties,
       _data: {type: Array},
+      _chartTooLarge: {state: true},
       _activeFilter: {type: Object},
       _personFilterMode: {type: String},
       _placeFilterMode: {type: String},
@@ -161,6 +164,11 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (!url) return
     const result = await this.appState.apiGet(url)
     if (seq !== this._relSeq) return
+    this._chartTooLarge = chartTooLarge(result)
+    if (this._chartTooLarge) {
+      this._filterEventHandles = new Set()
+      return
+    }
     if ('data' in result) {
       const people = mode === 'self' ? [result.data] : result.data
       this._filterEventHandles = new Set(
@@ -211,6 +219,8 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   _resetClickedState() {
+    this._chartTooLarge = false
+    this._relSeq = (this._relSeq ?? 0) + 1
     this._clickedHandle = null
     this._clickedDetail = null
     this._details = {}
@@ -303,14 +313,13 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
       return
     }
     const locale = this.appState.i18n.lang || 'en'
-    const result = await this.appState.apiGet(
+    const result = await fetchList(
+      this.appState.apiGet,
       `/api/events/?handles=${toFetch.join(',')}&profile=self&locale=${locale}`
     )
-    if (
-      'data' in result &&
-      result.data.length > 0 &&
-      this._clickedHandle === handle
-    ) {
+    if (this._clickedHandle !== handle) return
+    if (result.error) fireEvent(this, 'grampsjs:error', {message: result.error})
+    if (result.data?.length) {
       const fetched = Object.fromEntries(result.data.map(e => [e.handle, e]))
       this._details = {...this._details, ...fetched}
       this._clickedDetail = this._details[handle] ?? result.data[0]
@@ -347,17 +356,21 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._pendingHandlesKey = key
     this._detailsLoading = true
     const locale = this.appState.i18n.lang || 'en'
-    const result = await this.appState.apiGet(
-      `/api/events/?handles=${key}&profile=self&locale=${locale}`
+    const missing = handles.filter(h => !(h in this._details))
+    const result = await fetchList(
+      this.appState.apiGet,
+      `/api/events/?handles=${missing.join(',')}&profile=self&locale=${locale}`
     )
     if (key === this._pendingHandlesKey) {
       this._detailsLoading = false
       if ('data' in result) {
-        this._details = Object.fromEntries(result.data.map(e => [e.handle, e]))
+        const fetched = Object.fromEntries(result.data.map(e => [e.handle, e]))
+        this._details = {...this._details, ...fetched}
         this._timelineEl()?.updateDetails(this._details)
       } else {
         this._details = {}
         this._timelineEl()?.updateDetails({})
+        fireEvent(this, 'grampsjs:error', {message: result.error})
       }
     }
   }
@@ -380,6 +393,7 @@ export class GrampsjsViewTimeline extends GrampsjsStaleDataMixin(GrampsjsView) {
     ]
     return html`
       <grampsjs-timeline
+        .chartError=${this._chartTooLarge ? this._(chartLimitMessage) : ''}
         .events="${this._filteredData}"
         .detailsLoading="${this._detailsLoading}"
         .appState="${this.appState}"

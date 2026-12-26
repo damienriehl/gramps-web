@@ -86,6 +86,7 @@ export class GrampsjsTimeline extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       events: {type: Array},
+      chartError: {type: String},
       detailsLoading: {type: Boolean},
       _width: {type: Number},
       _height: {type: Number},
@@ -187,7 +188,8 @@ export class GrampsjsTimeline extends GrampsjsAppStateMixin(LitElement) {
         <div class="timeline-filter-options">
           <slot name="filter-options"></slot>
         </div>
-        <div class="chart-area">
+        ${this.chartError ? html`<p role="alert">${this.chartError}</p>` : ''}
+        <div class="chart-area" ?hidden=${!!this.chartError}>
           <div
             class="chart-hint ${ready &&
             this._hasVisibleEvents &&

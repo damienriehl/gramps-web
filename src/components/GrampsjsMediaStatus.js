@@ -1,3 +1,4 @@
+import {fetchPages} from '../paging.js'
 import {css, html} from 'lit'
 import '@material/web/progress/circular-progress.js'
 import '@material/web/dialog/dialog.js'
@@ -51,6 +52,10 @@ export class GrampsjsMediaStatus extends GrampsjsConnectedComponent {
         }
       `,
     ]
+  }
+
+  _getData(url) {
+    return fetchPages(this.appState.apiGet, url)
   }
 
   renderContent() {

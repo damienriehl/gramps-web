@@ -118,8 +118,12 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
     this.loading = false
   }
 
+  _getData(url) {
+    return this.appState.apiGet(url)
+  }
+
   async _updateGetData(url) {
-    const data = await this.appState.apiGet(url)
+    const data = await this._getData(url)
     if ('data' in data) {
       this._data = {data: data.data}
       this.error = false

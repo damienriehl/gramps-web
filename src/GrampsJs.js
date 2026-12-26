@@ -37,6 +37,7 @@ import {
 } from './util.js'
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
+import {incompleteListMessage} from './paging.js'
 import {whenRecordingIsOver} from './recordings/busy.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
 import {isOpenCompanionState} from './companionDisplay.js'
@@ -1678,7 +1679,14 @@ export class GrampsJs extends LitElement {
   }
 
   _handleError(e) {
-    const {message, silent = false, source = 'api', detail = {}} = e.detail
+    const {
+      message: original,
+      silent = false,
+      source = 'api',
+      detail = {},
+    } = e.detail
+    const message =
+      original === incompleteListMessage ? this._(original) : original
     this.appState.addNotification({type: 'error', message, source, detail})
     if (guestBreaks.includes(message)) {
       this._showMessage(this._(message), {dismissible: true})

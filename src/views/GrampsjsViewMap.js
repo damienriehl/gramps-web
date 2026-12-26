@@ -1,3 +1,4 @@
+import {fetchList} from '../paging.js'
 import {html, css} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import {repeat} from 'lit/directives/repeat.js'
@@ -1432,7 +1433,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   // The events of the families the person is a parent in that are not also
-  // the person's own events, each with its profile. Empty if they fail to load.
+  // the person's own events, each with its profile.
   async _fetchFamilyEvents(extPerson) {
     const ownHandles = new Set(
       (extPerson.event_ref_list || []).map(ref => ref.ref)
@@ -1442,10 +1443,12 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     )
     if (handles.length === 0) return []
     const lang = this.appState.i18n.lang || 'en'
-    const result = await this.appState.apiGet(
+    const result = await fetchList(
+      this.appState.apiGet,
       `/api/events/?handles=${handles.join(',')}&profile=self&locale=${lang}`
     )
-    return 'data' in result ? result.data : []
+    if (result.error) fireEvent(this, 'grampsjs:error', {message: result.error})
+    return result.data ?? []
   }
 
   // Before the first fit, the zoom level says nothing about the whole world, so
@@ -2055,11 +2058,16 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     const request = {}
     this._highlightsRequest = request
     const handles = stories.map(({handle}) => handle).join(',')
-    const {data} = await this.appState.apiGet(
-      `/api/events/?handles=${handles}&extend=tag_list`
+    const {data, error} = await fetchList(
+      this.appState.apiGet,
+      `/api/events/?handles=${handles}&extend=tag_list&keys=handle,extended`
     )
     if (request !== this._highlightsRequest) return
     this._highlightsRequest = null
+    if (error) {
+      fireEvent(this, 'grampsjs:error', {message: error})
+      return
+    }
     this._highlights = new Set(
       (data ?? []).filter(isHighlight).map(({handle}) => handle)
     )
@@ -2088,7 +2096,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         },
       ],
     }
-    const data = await this.appState.apiGet(
+    const data = await fetchList(
+      this.appState.apiGet,
       `/api/media/?rules=${encodeURIComponent(JSON.stringify(rules))}`
     )
     this.loading = false

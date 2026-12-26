@@ -3,6 +3,7 @@ The home page of a signed-in relative: a greeting, one-click ways to their own
 branch and to the tree, and the latest news of the tree in plain sentences
 */
 
+import {fetchList} from '../paging.js'
 import {LitElement, css, html, nothing} from 'lit'
 import {mdiAccountPlus, mdiImage, mdiMagnify, mdiMap} from '@mdi/js'
 
@@ -283,14 +284,19 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   // The people with these handles, in this order
   async _people(handles, profile = 'self') {
     if (!handles.length) return []
-    const people = await this._get(
+    const session = this._session
+    const fields =
+      profile === 'name' ? 'keys=handle,gramps_id,profile' : 'extend=media_list'
+    const result = await fetchList(
+      this.appState.apiGet,
       `/api/people/?handles=${handles.join(',')}&locale=${
         this.appState.i18n.lang || 'en'
-      }&profile=${profile}&extend=media_list`
+      }&profile=${profile}&${fields}`,
+      {background: true}
     )
-    return handles
-      .map(handle => people?.find(person => person.handle === handle))
-      .filter(Boolean)
+    if (session !== this._session || result.error) return []
+    const byHandle = new Map(result.data.map(person => [person.handle, person]))
+    return handles.map(handle => byHandle.get(handle)).filter(Boolean)
   }
 
   async _loadBranch(handle) {
@@ -318,15 +324,30 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     )
     const transactions = []
     let news = []
-    for (let page = 1; page <= HISTORY_PAGES; page += 1) {
+    const session = this._session
+    let size = HISTORY_PAGE
+    let total
+    for (
+      let page = 1;
+      transactions.length < HISTORY_PAGE * HISTORY_PAGES;
+      page += 1
+    ) {
       // each page tells whether the next is needed
       // eslint-disable-next-line no-await-in-loop
-      const more = await this._get(
-        `/api/news/?page=${page}&pagesize=${HISTORY_PAGE}`
+      const result = await this.appState.apiGet(
+        `/api/news/?page=${page}&pagesize=${size}`,
+        {background: true}
       )
-      if (!more) break
+      const more = result?.data
+      if (session !== this._session || !Array.isArray(more)) return
+      if (page === 1) {
+        total = Number(result.total_count ?? Infinity)
+        if (more.length) size = more.length
+      }
+      if (Number(result.total_count ?? Infinity) !== total) return
       transactions.push(...more)
-      const complete = more.length < HISTORY_PAGE
+      const complete = transactions.length >= total || more.length < size
+      if (complete && transactions.length < total && total !== Infinity) return
       news = treeNews(transactions, {accounts, complete})
       if (complete) break
       if (news.filter(({partial}) => !partial).length > NEWS_SHOWN) break
@@ -334,7 +355,8 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const handles = [
       ...new Set(news.map(({handle}) => handle).filter(Boolean)),
     ].slice(0, HISTORY_PAGE)
-    const people = await this._people(handles)
+    const people = await this._people(handles, 'name')
+    if (session !== this._session) return
     this._newsPeople = Object.fromEntries(
       people.map(person => [person.handle, person])
     )

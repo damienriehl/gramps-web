@@ -1,3 +1,4 @@
+import {fetchPages} from '../paging.js'
 import {html} from 'lit'
 
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
@@ -17,6 +18,10 @@ export class GrampsjsFilterTags extends GrampsjsConnectedComponent {
     this.rules = []
   }
 
+  _getData(url) {
+    return fetchPages(this.appState.apiGet, url)
+  }
+
   renderContent() {
     const entries = (this._data.data ?? []).map(tag => ({
       label: tag.name,
@@ -32,7 +37,7 @@ export class GrampsjsFilterTags extends GrampsjsConnectedComponent {
 
   // eslint-disable-next-line class-methods-use-this
   getUrl() {
-    return '/api/tags/'
+    return '/api/tags/?keys=handle,name'
   }
 }
 

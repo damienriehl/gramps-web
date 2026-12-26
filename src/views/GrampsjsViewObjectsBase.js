@@ -2,6 +2,7 @@
 Base view for lists of Gramps objects, e.g. people, events, ...
 */
 
+import {fetchPages} from '../paging.js'
 import {html, css} from 'lit'
 import {
   mdiPlus,
@@ -1069,7 +1070,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     const request = {}
     this._selectAllRequest = request
     this._selectingAll = true
-    const data = await this.appState.apiGet(this._selectAllUrl)
+    const data = await fetchPages(this.appState.apiGet, this._selectAllUrl)
     if (this._selectAllRequest !== request) {
       return
     }
@@ -1102,6 +1103,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     const url = this._fullUrl
     this._oldUrl = url
     this.appState.apiGet(url).then(data => {
+      if (url !== this._oldUrl) return
       this.loading = false
       if ('data' in data) {
         this._errorMessage = ''
@@ -1112,6 +1114,14 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
           private: this._renderPrivacyCell(row.private),
         }))
         this._totalCount = data.total_count
+        if (
+          this._page === 1 &&
+          data.data.length &&
+          data.data.length < Number(this._totalCount)
+        ) {
+          this._pageSize = Math.min(this._pageSize, data.data.length)
+          this._oldUrl = this._fullUrl
+        }
         this._pages = Math.ceil(this._totalCount / this._pageSize)
       } else if ('error' in data) {
         this.error = true

@@ -8,6 +8,7 @@ references to records not in the database. `applied` tells that the changes
 are in the database.
 */
 
+import {fetchList} from '../paging.js'
 import {html, css, LitElement} from 'lit'
 import {mdiArrowRight} from '@mdi/js'
 
@@ -327,27 +328,30 @@ class GrampsjsRecordChanges extends GrampsjsAppStateMixin(LitElement) {
   async _fetchRecords(changes) {
     const {lang} = this.appState.i18n
     const toFetch = handlesToFetch(changes, {applied: this.applied})
-    await Promise.all(
-      Object.entries(toFetch).map(async ([objClass, handles]) => {
-        const endpoint = objectTypeToEndpoint[objClass]
-        const missing = handles.filter(handle => !this._requested.has(handle))
-        if (!endpoint || missing.length === 0) return
-        missing.forEach(handle => this._requested.add(handle))
-        const profile = objClass === 'tag' ? '' : `&profile=self&locale=${lang}`
-        const result = await this.appState.apiGet(
-          `/api/${endpoint}/?handles=${missing.join(',')}${profile}`
-        )
-        if (!Array.isArray(result?.data)) {
-          // a failed request can be retried with the next changes
-          missing.forEach(handle => this._requested.delete(handle))
-          return
-        }
-        this._objects = {
-          ...this._objects,
-          ...Object.fromEntries(result.data.map(obj => [obj.handle, obj])),
-        }
+    const requested = []
+    const fetched = {}
+    for (const [objClass, handles] of Object.entries(toFetch)) {
+      const endpoint = objectTypeToEndpoint[objClass]
+      const missing = handles.filter(handle => !this._requested.has(handle))
+      if (!endpoint || missing.length === 0) continue
+      missing.forEach(handle => this._requested.add(handle))
+      requested.push(...missing)
+      const profile = objClass === 'tag' ? '' : `&profile=self&locale=${lang}`
+      // eslint-disable-next-line no-await-in-loop
+      const result = await fetchList(
+        this.appState.apiGet,
+        `/api/${endpoint}/?handles=${missing.join(',')}${profile}`
+      )
+      if (!Array.isArray(result?.data)) {
+        // a failed request can be retried with the next changes
+        requested.forEach(handle => this._requested.delete(handle))
+        return
+      }
+      result.data.forEach(obj => {
+        fetched[obj.handle] = obj
       })
-    )
+    }
+    if (requested.length) this._objects = {...this._objects, ...fetched}
   }
 }
 

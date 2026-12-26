@@ -227,7 +227,7 @@ export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
       JSON.stringify(rules)
     )}&locale=${
       this.appState.i18n.lang || 'en'
-    }&sort=name&extend=person_ref_list&profile=references`
+    }&sort=name&extend=person_ref_list&profile=references&keys=handle,gramps_id,primary_name,profile,extended`
     return uri
   }
 

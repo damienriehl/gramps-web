@@ -1,3 +1,4 @@
+import {fetchPages} from '../paging.js'
 import {css, html} from 'lit'
 import {mdiPlus} from '@mdi/js'
 
@@ -112,6 +113,7 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   renderPosts() {
+    if (this.error) return html``
     if (this._firstLoaded && this._dataSources.length === 0) {
       if (!this.appState.permissions.canAdd) {
         return html`<p>${this._('None')}.</p>`
@@ -177,6 +179,7 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   handleUpdateStaleData() {
+    this._postIndex = null
     this._fetchData()
   }
 
@@ -184,25 +187,39 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   // all posts, sorts them here and then fetches the full posts of the page.
   async _fetchData() {
     this.loading = true
+    const session = this.appState.auth?.session
+    const page = this._page
     try {
-      const posts = await this._fetchSortedPosts()
+      if (!this._postIndex || this._postIndex.session !== session) {
+        this._postIndex = {session, posts: this._fetchSortedPosts()}
+      }
+      const index = this._postIndex
+      const posts = await index.posts
+      if (index !== this._postIndex || page !== this._page) return
       if (posts === null) {
+        this._postIndex = null
         return
       }
+      this.error = false
       this._totalCount = posts.length
       this._pages = Math.ceil(this._totalCount / this._pageSize)
-      const start = (this._page - 1) * this._pageSize
-      this._dataSources = await this._fetchPosts(
+      const start = (page - 1) * this._pageSize
+      const sources = await this._fetchPosts(
         posts.slice(start, start + this._pageSize)
       )
+      if (index === this._postIndex && page === this._page)
+        this._dataSources = sources
     } finally {
-      this.loading = false
-      this._firstLoaded = true
+      if (page === this._page) {
+        this.loading = false
+        this._firstLoaded = true
+      }
     }
   }
 
   async _fetchSortedPosts() {
-    const data = await this.appState.apiGet(
+    const data = await fetchPages(
+      this.appState.apiGet,
       `/api/sources/?rules=${encodeURIComponent(
         JSON.stringify(blogRules)
       )}&keys=handle,gramps_id,attribute_list,change`
@@ -212,7 +229,6 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._errorMessage = data.error
       return null
     }
-    this.error = false
     return sortBlogPosts(data.data ?? [])
   }
 
@@ -221,7 +237,8 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (posts.length === 0) {
       return []
     }
-    const data = await this.appState.apiGet(
+    const data = await fetchPages(
+      this.appState.apiGet,
       `/api/sources/?rules=${encodeURIComponent(
         JSON.stringify(grampsIdRules(posts.map(post => post.gramps_id)))
       )}&locale=${this.appState.i18n.lang || 'en'}&profile=all&extend=all`

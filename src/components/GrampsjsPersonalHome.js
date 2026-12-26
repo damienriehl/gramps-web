@@ -4,6 +4,7 @@ who has died, a few smaller ones, and up to three stories from the family.
 Whatever is unsure is left out.
 */
 
+import {fetchList} from '../paging.js'
 import {LitElement, css, html, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 
@@ -929,7 +930,9 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _get(url) {
-    const result = await this.appState.apiGet(url, {background: true})
+    const result = await fetchList(this.appState.apiGet, url, {
+      background: true,
+    })
     if (!result || !('data' in result)) throw new Error('request failed')
     return result.data
   }
@@ -939,12 +942,13 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     if (cached) {
       return {derived: cached.derived, tags: cached.tags, fromCache: true}
     }
-    const [people, families, stories, media, tagList] = await Promise.all(
-      [PEOPLE_URL, FAMILIES_URL, STORIES_URL, MEDIA_URL, TAGS_URL].map(url =>
-        this._get(url)
-      )
+    const [people, families, tagList] = await Promise.all(
+      [PEOPLE_URL, FAMILIES_URL, TAGS_URL].map(url => this._get(url))
     )
     const tags = tagHandles(tagList)
+    const [stories, media] = tags.home
+      ? await Promise.all([this._get(STORIES_URL), this._get(MEDIA_URL)])
+      : [[], []]
     const me = this.appState.linkedPerson?.handle ?? null
     const derived = deriveHome({people, families, stories, media, me, tags})
     if (tags.home) {
