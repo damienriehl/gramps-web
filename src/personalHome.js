@@ -191,7 +191,30 @@ function descendantsOf(graph, people, families, me) {
   return all
 }
 
+// The descendants who died: nothing that includes them meets the reader
+const lostAmong = (graph, below) =>
+  new Set(
+    [...below].filter(
+      h =>
+        Number.isInteger(graph.person.get(h)?.death_ref_index) &&
+        graph.person.get(h).death_ref_index >= 0
+    )
+  )
+
+// The same for a page without the rest of the Home. A reader that is not in
+// these lists is an error: nobody can tell then whom they lost.
+export function lostDescendants({people, families, me}) {
+  const graph = buildGraph(people, families)
+  if (!graph.person.has(me)) throw new Error('reader not in the tree')
+  return lostAmong(graph, descendantsOf(graph, people, families, me))
+}
+
 // ---- stories -----------------------------------------------------------
+
+export const storyPeople = event =>
+  (event?.profile?.participants?.people ?? []).map(
+    p => p?.person?.handle ?? p?.handle
+  )
 
 export function storyText(event) {
   const paragraphs = storyParagraphs(event?.extended?.notes)
@@ -338,13 +361,7 @@ export function deriveHome({people, families, stories, media, me, tags}) {
     ? descendantsOf(graph, people ?? [], families ?? [], reader)
     : new Set()
   // a descendant who died: no picture or story that includes them appears
-  const lost = new Set(
-    [...below].filter(
-      h =>
-        Number.isInteger(graph.person.get(h)?.death_ref_index) &&
-        graph.person.get(h).death_ref_index >= 0
-    )
-  )
+  const lost = lostAmong(graph, below)
   links.forEach((handles, m) => {
     if (handles.some(h => lost.has(h))) {
       links.delete(m)
@@ -460,9 +477,7 @@ export function deriveHome({people, families, stories, media, me, tags}) {
   ;(stories ?? []).forEach(event => {
     if (!event?.handle || !hasTag(event, homeTag)) return
     if (!storyText(event) || isPainful(event)) return
-    const named = (event.profile?.participants?.people ?? []).map(
-      p => p?.person?.handle ?? p?.handle
-    )
+    const named = storyPeople(event)
     if (named.some(h => lost.has(h))) return
     const handles = [...new Set(named.filter(h => graph.person.has(h)))]
     if (handles.length === 0) return

@@ -10,6 +10,7 @@ import {
 } from '../recordings/api.js'
 import {
   describeSpark,
+  findPerson,
   person,
   sparkWords,
   isToldBy,
@@ -75,6 +76,15 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
           font-size: 0.9375rem;
         }
 
+        .person {
+          display: inline;
+          min-height: 0;
+          padding: 8px 0;
+          border: 0;
+          color: var(--grampsjs-color-link-font);
+          text-align: start;
+        }
+
         .spark {
           justify-content: flex-start;
           gap: 14px;
@@ -107,6 +117,10 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       story: {attribute: false},
       // on this person's own page, their name is not repeated
       page: {type: String},
+      // in a list of the reader's own stories, a shared one says so, too
+      own: {type: Boolean},
+      // the names lead to the pages of the people it is about
+      links: {type: Boolean},
       _busy: {state: true},
       _error: {state: true},
       _editing: {state: true},
@@ -119,6 +133,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.story = null
     this.page = ''
+    this.own = false
+    this.links = false
     this._busy = false
     this._error = ''
     this._editing = false
@@ -159,7 +175,10 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     const state =
       story.state === 'deleted'
         ? this._deletedWords()
-        : this._(states[story.visibility] ?? '')
+        : this._(
+            states[story.visibility] ??
+              (this.own && story.visibility === 'shared' ? 'Shared' : '')
+          )
     const name = teller?.name
       ? this._('Told by %s', teller.name)
       : this._('Storyteller not named yet')
@@ -170,7 +189,9 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         <h3>${name}</h3>
         ${about.length
           ? html`<p>
-              ${this._('About %s', about.map(one => one.name).join(', '))}
+              ${this.links
+                ? this._renderAbout(about)
+                : this._('About %s', about.map(one => one.name).join(', '))}
             </p>`
           : nothing}
         <p class="quiet">
@@ -194,6 +215,23 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       ${this._editing ? this._renderCredits() : this._renderActions()}
     </article>`
+  }
+
+  _renderAbout(people) {
+    const [before, after = ''] = this._('About %s', '|').split('|')
+    return html`${before}${people.map(
+      ({handle, name}, index) =>
+        html`${index ? ', ' : ''}${handle
+          ? html`<button
+              type="button"
+              role="link"
+              class="person"
+              @click=${() => this._openPerson(handle)}
+            >
+              ${name}
+            </button>`
+          : name}`
+    )}${after}`
   }
 
   _date() {
@@ -264,10 +302,16 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   }
 
   // The site's addresses use other ids than the recording does.
-  async _openSpark() {
-    const found = await describeSpark(this.appState, this.story.spark).catch(
-      () => null
-    )
+  _openSpark() {
+    return this._open(describeSpark(this.appState, this.story.spark))
+  }
+
+  _openPerson(handle) {
+    return this._open(findPerson(this.appState, handle))
+  }
+
+  async _open(asked) {
+    const found = await asked.catch(() => null)
     if (found) fireEvent(this, 'nav', {path: found.path})
     else this._error = this._('This page is not open to you.')
   }

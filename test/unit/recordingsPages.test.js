@@ -179,8 +179,9 @@ describe('the Record button', () => {
     const buttons = shown(home)
     expect(buttons).toHaveLength(1)
     const [button] = buttons
-    expect(button.parentElement.localName).toBe('grampsjs-personal-home')
-    expect(button.parentElement.slot).toBe(inside ? 'welcome' : '')
+    const {parentElement: around} = button.parentElement
+    expect(around.localName).toBe('grampsjs-personal-home')
+    expect(around.slot).toBe(inside ? 'welcome' : '')
     expect(!!button.closest('grampsjs-member-home')).toBe(inside)
   })
 

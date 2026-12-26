@@ -109,6 +109,50 @@ const face = handle => {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="450" height="450"><rect width="450" height="450" fill="${shade}"/><path d="M75 450C75 300 150 285 225 285S375 300 375 450Z" fill="#3f4650"/><circle cx="225" cy="185" r="85" fill="#ece7df"/></svg>`
 }
 
+const tale = (index, type, description, text, year) => ({
+  handle: `event-${index}`,
+  gramps_id: `E${index}`,
+  type,
+  description,
+  place: '',
+  date: {
+    _class: 'Date',
+    calendar: 0,
+    modifier: 0,
+    quality: 0,
+    dateval: [0, 0, year, false],
+    sortval: year * 365,
+    text: '',
+    year,
+  },
+  extended: {notes: [{text: {string: text}}]},
+  profile: {date: `${year}-05-06`, participants: {people: [], families: []}},
+})
+const events = [
+  tale(
+    1,
+    'Story',
+    'The long ferry home',
+    'Vera crossed the strait in a storm and arrived with the mail dry.',
+    1979
+  ),
+  tale(
+    2,
+    'Shipwreck',
+    'The wreck of the Larkmoor Lass',
+    'The ship ran onto the bar at night. Everybody reached the beach.\n\nThe bell hangs in the school.',
+    1911
+  ),
+  tale(3, 'Birth', '', '', 1901),
+  tale(
+    4,
+    'Story',
+    'Edda and the bread oven',
+    'Edda baked on Saturdays, and the whole street knew by the smell. Children came with a coin and left with a roll, and nobody ever left without one.',
+    1938
+  ),
+]
+
 // ---- The accounts ----
 
 const accounts = {
@@ -168,6 +212,12 @@ function gramps(path, url, me) {
   if (path === '/api/people/')
     return url.searchParams.has('gramps_id') ? [found].filter(Boolean) : people
   if (/^\/api\/people\/[^/]+$/.test(path)) return found ?? null
+  if (path === '/api/events/') {
+    const wanted = url.searchParams.get('handles')?.split(',')
+    return wanted
+      ? events.filter(({handle}) => wanted.includes(handle))
+      : events
+  }
   if (path === '/api/search/') {
     const wanted = url.searchParams.get('query').replace(/\*/g, '')
     return people
@@ -628,6 +678,8 @@ export async function startSite({port = 0, host = '127.0.0.1', partMs} = {}) {
       if (pathname === '/api/oidc/config/') return send(200, {enabled: false})
       const me = accountOf(request)
       if (!me) return send(401, {})
+      // like the real one, which knows no language without a name
+      if (url.searchParams.get('locale') === '') return send(422, {})
       const found = gramps(pathname, url, me)
       return found ? send(200, found) : send(404, {})
     }

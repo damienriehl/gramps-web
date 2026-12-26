@@ -475,6 +475,7 @@ const look = page =>
           ? box(a)
           : null,
       place: box(a),
+      stories: box(home.querySelector('a[href="/stories"]')),
       next: box(outer.nextElementSibling),
       scroll: scrollY,
       count: all(document, 'grampsjs-record-button').length,
@@ -516,6 +517,7 @@ const under = (at, size) => {
   assert(at.wide <= 0)
   assert(at.button, 'no button')
   assert(at.button.height >= 44)
+  assert.equal(at.stories.top, at.button.top, 'not beside each other')
   const gap = at.button.top - at.lead.bottom
   assert(gap >= 12 && gap <= (size === 'held' ? 50 : 28), `gap ${gap}`)
   if (at.small && size === 'phone')
@@ -549,6 +551,7 @@ for (const [size, viewport] of Object.entries(sizes))
         await sleep(100)
         const waiting = await look(page)
         assert.equal(waiting.button, null, 'answered already')
+        assert(waiting.stories, 'no way to the stories')
         assert(waiting.place, 'no place held')
         await shoot(page, `${who}-late-remembered-waiting`, size, false)
         await page.locator('grampsjs-record-button a[href]').waitFor()
@@ -583,9 +586,11 @@ for (const [size, viewport] of Object.entries(sizes))
         await sleep(100)
         const before = await look(page)
         assert.equal(before.place, null)
+        assert(before.stories.height >= 44)
         await sleep(2200)
         const after = await look(page)
         assert.equal(after.next.top, before.next.top, 'moved')
+        assert.deepEqual(after.stories, before.stories)
         assert.equal(after.place, null)
         await ready(page)
         await shoot(page, `${who}-late-first`, size)
@@ -611,10 +616,11 @@ for (const [size, viewport] of Object.entries(sizes))
         await ready(page)
         const at = await look(page)
         assert.equal(at.place, null)
+        assert(at.stories.top - at.lead.bottom <= 28, 'not below the lead')
         await shoot(page, `${who}-off`, size)
         await page.locator('grampsjs-record-button').evaluate(e => e.remove())
         assert.equal((await look(page)).next.top, at.next.top)
-        return 'no button, no gap'
+        return 'only Stories, no gap'
       }
     )
     await test(

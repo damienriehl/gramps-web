@@ -1,0 +1,513 @@
+import {css, html, nothing} from 'lit'
+import {repeat} from 'lit/directives/repeat.js'
+
+import {displayDate} from '../displayDate.js'
+import {
+  FAMILIES_URL,
+  PEOPLE_URL,
+  isPainful,
+  lostDescendants,
+  storyExcerpt,
+  storyPeople,
+} from '../personalHome.js'
+import {listStories, recordingsConfig} from '../recordings/api.js'
+import {isToldBy, savedWords} from '../recordings/format.js'
+import {sharedOutbox} from '../recordings/outbox.js'
+import {recordingStyles} from '../recordings/styles.js'
+import {loadWrittenStories, storyParagraphs} from '../stories.js'
+import '../components/GrampsjsRecordButton.js'
+import '../components/GrampsjsStoryCard.js'
+import {GrampsjsView} from './GrampsjsView.js'
+
+// How long the first parts wait for the others, so that less moves
+const PATIENCE = 3000
+
+const newestFirst = (a, b) => new Date(b.created_at) - new Date(a.created_at)
+
+// What the reader recorded or tells, and what the others have shared. No story
+// is in both. An admin may also read what others have not shared yet, and that
+// is in neither.
+export function sortStories({mine = [], all = [], reader = null}) {
+  const isOwn = story => story.recorder?.you || isToldBy(story, reader)
+  const own = new Map(
+    [...mine, ...all.filter(isOwn)].map(story => [story.id, story])
+  )
+  return {
+    own: [...own.values()].sort(newestFirst),
+    family: all
+      .filter(
+        ({id, state, visibility}) =>
+          state === 'saved' && visibility === 'shared' && !own.has(id)
+      )
+      .sort(newestFirst),
+  }
+}
+
+// Everything that somebody told: recordings, and the stories in the tree
+export class GrampsjsViewStories extends GrampsjsView {
+  static get styles() {
+    return [
+      super.styles,
+      recordingStyles,
+      css`
+        :host {
+          line-height: 1.45;
+          font-size: 1.0625rem;
+        }
+
+        h1 {
+          margin: 0 0 16px;
+        }
+
+        section {
+          margin-block-start: 36px;
+        }
+
+        h2 {
+          margin: 0 0 14px;
+          font-size: 1.375rem;
+        }
+
+        ul {
+          display: grid;
+          grid-template-columns: repeat(
+            auto-fill,
+            minmax(min(100%, 30rem), 1fr)
+          );
+          align-items: start;
+          gap: 16px;
+          max-width: 80rem;
+          margin: 0;
+          padding: 0;
+          list-style: none;
+        }
+
+        li {
+          display: grid;
+          gap: 12px;
+          min-width: 0;
+        }
+
+        li p,
+        li h3 {
+          margin: 0;
+        }
+
+        .note {
+          display: grid;
+          gap: 10px;
+          justify-items: start;
+        }
+
+        .written {
+          gap: 0 32px;
+        }
+
+        .written li {
+          gap: 4px;
+          padding: 12px 0 16px;
+          border-block-start: 1px solid var(--recording-line);
+        }
+
+        .written h3 {
+          font-size: 1.1875rem;
+          line-height: 1.3;
+        }
+
+        .written a {
+          display: inline-flex;
+          align-items: center;
+          min-height: 44px;
+        }
+
+        section > p {
+          margin: 16px 0 0;
+        }
+
+        #failed {
+          display: grid;
+          gap: 10px;
+          justify-items: start;
+          margin-block-start: 36px;
+        }
+      `,
+    ]
+  }
+
+  static get properties() {
+    return {
+      _config: {state: true},
+      // Undefined until it came. A part that failed stays that way.
+      _mine: {state: true},
+      _all: {state: true},
+      _queue: {state: true},
+      _device: {state: true},
+      _written: {state: true},
+      _failed: {state: true},
+      _shown: {state: true},
+    }
+  }
+
+  constructor() {
+    super()
+    this._forget()
+    this._heard = ({detail: {key}}) => {
+      if (this._device.some(row => row.key === key)) this._readDevice()
+    }
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    sharedOutbox().addEventListener('change', this._heard)
+  }
+
+  disconnectedCallback() {
+    sharedOutbox().removeEventListener('change', this._heard)
+    super.disconnectedCallback()
+  }
+
+  _forget() {
+    // An answer to an earlier question comes too late.
+    this._turn = (this._turn ?? 0) + 1
+    this._config = undefined
+    this._mine = undefined
+    this._all = undefined
+    this._queue = undefined
+    this._device = []
+    this._written = undefined
+    this._failed = false
+    this._shown = false
+  }
+
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    const account = this.appState.auth?.claims?.sub
+    if (!this.active || (account === this._account && !changed.has('active')))
+      return
+    this._account = account
+    this._load()
+  }
+
+  get _isAdmin() {
+    return Boolean(this.appState.permissions?.canEdit)
+  }
+
+  // Every part for itself: one that fails takes nothing from the others.
+  async _part(name, step) {
+    const {_turn: turn} = this
+    try {
+      const found = await step
+      if (turn === this._turn) this[name] = found
+    } catch {
+      if (turn === this._turn) this._failed = true
+    }
+  }
+
+  async _load() {
+    this._forget()
+    const {_turn: turn} = this
+    const parts = Promise.all([
+      this._part('_written', this._loadWritten()),
+      this._loadRecordings(),
+    ])
+    let timer
+    await Promise.race([
+      parts,
+      new Promise(resolve => {
+        timer = setTimeout(resolve, PATIENCE)
+      }),
+    ])
+    clearTimeout(timer)
+    if (turn === this._turn) this._shown = true
+  }
+
+  // The same rule as on Home: a story with a child of the reader who died does
+  // not meet them here. Without a sure answer there is no list at all.
+  async _loadWritten() {
+    const get = url => this.appState.apiGet(url, {background: true})
+    const ask = async url => {
+      const {data} = await get(url)
+      if (!data || typeof data !== 'object') throw new Error('request failed')
+      return data
+    }
+    const [stories, me] = await Promise.all([
+      loadWrittenStories(get, this.appState.i18n?.lang),
+      // No link may only mean that a request failed.
+      this.appState.linkedPerson?.handle ??
+        ask('/api/users/-/').then(user => user.person_handle),
+    ])
+    if (!me || !stories.length) return stories
+    const [people, families] = await Promise.all(
+      [PEOPLE_URL, FAMILIES_URL].map(ask)
+    )
+    const lost = lostDescendants({people, families, me})
+    if (!lost.size) return stories
+    return stories.filter(event => {
+      if (!event.profile?.participants) throw new Error('people unknown')
+      return !storyPeople(event).some(handle => lost.has(handle))
+    })
+  }
+
+  async _loadRecordings() {
+    const {auth} = this.appState
+    const {_turn: turn} = this
+    const config = await recordingsConfig(auth)
+    if (turn !== this._turn) return
+    this._config = config
+    if (!config) return
+    await Promise.all([
+      this._readDevice(),
+      this._part('_mine', listStories(auth, {mine: 1})),
+      this._part('_all', listStories(auth, {})),
+      this._isAdmin
+        ? this._part('_queue', listStories(auth, {queue: 1}))
+        : null,
+    ])
+  }
+
+  // What this device has and the service does not have yet
+  async _readDevice() {
+    const {_account: account, _turn: turn, _device: before} = this
+    const outbox = sharedOutbox()
+    const rows = await outbox
+      .stories(account)
+      .then(stories =>
+        Promise.all(
+          stories
+            .filter(({synced, discarded}) => !synced && !discarded)
+            .map(async row => ({...row, ...(await outbox.summary(row.key))}))
+        )
+      )
+      .catch(() => null)
+    if (!rows || turn !== this._turn) return
+    this._device = rows.filter(({parts}) => parts)
+    // One that has arrived is now the service's to tell.
+    if (before.some(({key}) => !this._device.some(row => row.key === key))) {
+      const {auth} = this.appState
+      this._part('_mine', listStories(auth, {mine: 1}))
+    }
+  }
+
+  // ---- What the page shows ----
+
+  renderContent() {
+    const heading = html`<h1>${this._('Stories')}</h1>
+      <grampsjs-record-button
+        .appState=${this.appState}
+        label="Record a story"
+      ></grampsjs-record-button>`
+    if (!this._shown) {
+      return html`${heading}
+        <p role="status">${this._('Loading…')}</p>`
+    }
+    const {linkedPerson: reader} = this.appState
+    const {own, family} = sortStories({
+      mine: this._mine?.stories,
+      all: this._all?.stories,
+      reader,
+    })
+    const parts = [
+      this._renderOwn(own),
+      // Until it is known who the reader is, one of theirs could be here.
+      reader === undefined ? nothing : this._renderFamily(family),
+      this._renderQueue(),
+      this._renderWritten(),
+    ]
+    const isEmpty = [parts[0], parts[1], parts[3]].every(
+      part => part === nothing
+    )
+    return html`${heading} ${parts}
+    ${isEmpty && !this._failed
+      ? html`<p id="empty">
+          ${this._(
+            'No stories yet. They appear here as soon as somebody tells one.'
+          )}
+        </p>`
+      : nothing}
+    ${this._failed
+      ? html`<div id="failed">
+          <p role="alert">${this._("Some stories didn't load.")}</p>
+          <button type="button" @click=${this._load}>
+            ${this._('Try again')}
+          </button>
+        </div>`
+      : nothing}`
+  }
+
+  _renderSection(id, title, content, isCut) {
+    return html`<section aria-labelledby=${id}>
+      <h2 id=${id}>${this._(title)}</h2>
+      ${content}
+      ${isCut
+        ? html`<p class="quiet">
+            ${this._(
+              'This list is long, so the oldest recordings are missing.'
+            )}
+          </p>`
+        : nothing}
+    </section>`
+  }
+
+  _renderCard(story, isOwn) {
+    return html`<grampsjs-story-card
+      .appState=${this.appState}
+      .story=${story}
+      ?own=${isOwn}
+      links
+    ></grampsjs-story-card>`
+  }
+
+  _renderOwn(stories) {
+    const known = new Set(stories.map(({id}) => id))
+    const here = new Map(this._device.map(row => [row.remoteId, row]))
+    const entries = [
+      ...this._device
+        .filter(({remoteId}) => !known.has(remoteId))
+        .map(row => ({key: row.key, row})),
+      ...stories
+        .map(story => ({key: story.id, story, row: here.get(story.id)}))
+        // Somebody who tapped Record and said nothing has no story.
+        .filter(
+          ({story, row}) => row || story.state === 'saved' || story.duration_ms
+        ),
+    ]
+    const isCut = this._mine?.more
+    if (!entries.length && !isCut) return nothing
+    return this._renderSection(
+      'own',
+      'Your stories',
+      html`<ul @story:changed=${this._changed}>
+        ${repeat(
+          entries,
+          ({key}) => key,
+          ({story, row}) => html`<li>
+            ${row ? this._renderHere(row) : nothing}
+            ${story?.state === 'saved'
+              ? this._renderCard(story, true)
+              : nothing}
+            ${!row && story.state !== 'saved'
+              ? this._renderElsewhere(story)
+              : nothing}
+          </li>`
+        )}
+      </ul>`,
+      isCut
+    )
+  }
+
+  _renderHere(row) {
+    const about = row.spark?.title
+    const waiting = about
+      ? this._('Your story about %s is waiting on this device.', about)
+      : this._('Your last story is waiting on this device.')
+    const words = row.finished ? waiting : this._unfinishedWords(row)
+    return html`<div class="note">
+      <p><strong>${words}</strong> ${savedWords(row, this._.bind(this))}</p>
+      ${row.finished
+        ? nothing
+        : html`<a class="button" rel="external" href="/record"
+            >${this._(
+              this._config.can_record === false
+                ? 'Finish it'
+                : 'Continue your story'
+            )}</a
+          >`}
+    </div>`
+  }
+
+  _unfinishedWords({spark}) {
+    return spark?.title
+      ? this._("Your story about %s isn't finished yet.", spark.title)
+      : this._("One of your stories isn't finished yet.")
+  }
+
+  _renderElsewhere(story) {
+    return html`<div class="note">
+      <p>
+        <strong>${this._unfinishedWords(story)}</strong>
+        ${this._('You can finish it on the device you recorded it with.')}
+      </p>
+    </div>`
+  }
+
+  _renderFamily(stories) {
+    const isCut = this._all?.more
+    if (!stories.length && !isCut) return nothing
+    return this._renderSection(
+      'family',
+      'Told by the family',
+      html`<ul @story:changed=${this._changed}>
+        ${repeat(
+          stories,
+          ({id}) => id,
+          story => html`<li>${this._renderCard(story, false)}</li>`
+        )}
+      </ul>`,
+      isCut
+    )
+  }
+
+  // For admins: how many stories wait for a decision, and the way to the
+  // deleted ones
+  _renderQueue() {
+    if (!this._config || !this._isAdmin) return nothing
+    const {stories = [], more} = this._queue ?? {}
+    const count = stories.filter(({state}) => state === 'saved').length
+    return html`<p id="queue">
+      <a class="button" href="/new-stories"
+        >${count
+          ? this._('Waiting for you: %s', more ? `${count}+` : count)
+          : this._('New and deleted stories')}</a
+      >
+    </p>`
+  }
+
+  _renderWritten() {
+    if (!this._written?.length) return nothing
+    return this._renderSection(
+      'written',
+      'Written stories',
+      html`<ul class="written">
+          ${this._written.map(event => this._renderEvent(event))}
+        </ul>
+        <p>
+          <a class="button" href="/map?stories"
+            >${this._('See them on the map')}</a
+          >
+        </p>`
+    )
+  }
+
+  _renderEvent(event) {
+    const title = event.description?.trim() || this._('Story')
+    // Of a painful story only the title: the reader decides to go on.
+    const isHard = isPainful(event)
+    const [first = ''] = isHard ? [] : storyParagraphs(event.extended?.notes)
+    const when = isHard ? '' : displayDate(event.profile?.date ?? '')
+    return html`<li>
+      <h3><a href="/event/${event.gramps_id}">${title}</a></h3>
+      ${when ? html`<p class="quiet">${when}</p>` : nothing}
+      ${first && first !== title
+        ? html`<p>${storyExcerpt(first, 160)}</p>`
+        : nothing}
+    </li>`
+  }
+
+  // After a story was shared, hidden or deleted here
+  _changed({detail: {id, story}}) {
+    const renew = list =>
+      list && {
+        ...list,
+        stories: list.stories.flatMap(old => {
+          if (old.id !== id) return [old]
+          return story?.state === 'saved' ? [story] : []
+        }),
+      }
+    this._mine = renew(this._mine)
+    this._all = renew(this._all)
+    if (this._isAdmin)
+      this._part('_queue', listStories(this.appState.auth, {queue: 1}))
+  }
+}
+
+customElements.define('grampsjs-view-stories', GrampsjsViewStories)

@@ -1,0 +1,563 @@
+import {readFileSync} from 'node:fs'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {forgetRecordingsConfig} from '../../src/recordings/api.js'
+import {sharedOutbox} from '../../src/recordings/outbox.js'
+import {isGuestPage, PAGE_TITLES} from '../../src/routing.js'
+import {loadWrittenStories} from '../../src/stories.js'
+import '../../src/components/GrampsjsMainMenu.js'
+import '../../src/components/GrampsjsRecordingPages.js'
+import '../../src/views/GrampsjsViewDashboard.js'
+import {sortStories} from '../../src/views/GrampsjsViewStories.js'
+import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
+
+const strings = JSON.parse(readFileSync('lang/en.json', 'utf8'))
+const day = number => `2026-12-${String(number).padStart(2, '0')}T12:00:00Z`
+const story = (id, extra = {}) => ({
+  id,
+  state: 'saved',
+  visibility: 'shared',
+  recorder: {person: 'p8', name: 'Wren Finch', you: false},
+  storyteller: {person: 'p2', name: `Teller ${id}`},
+  subjects: [{person: 'p1', name: 'Orrin Finch'}],
+  spark: null,
+  takes: [{take: 't1', kind: 'audio', mime: 'audio/webm', duration_ms: 65000}],
+  created_at: day(20),
+  duration_ms: 65000,
+  can: [],
+  ...extra,
+})
+const mine = (id, extra) =>
+  story(id, {
+    recorder: {person: 'p9', name: 'Rowan Finch', you: true},
+    ...extra,
+  })
+const tale = (handle, description, text, extra = {}) => ({
+  handle,
+  gramps_id: handle.toUpperCase(),
+  type: 'Story',
+  description,
+  date: {},
+  extended: {notes: [{text: {string: text}}]},
+  profile: {participants: {people: [], families: []}},
+  ...extra,
+})
+const about = (...handles) => ({
+  profile: {
+    participants: {
+      people: handles.map(handle => ({person: {handle}, role: 'Primary'})),
+      families: [],
+    },
+  },
+})
+// The reader p9, their child p5 who died, and their child p6 who lives
+const family = {
+  '/api/users/-/': () => ({data: {name: 'rowan', person_handle: 'p9'}}),
+  '/api/people/': () => ({
+    data: [
+      {handle: 'p9', family_list: ['f1'], death_ref_index: -1},
+      {handle: 'p5', parent_family_list: ['f1'], death_ref_index: 1},
+      {handle: 'p6', parent_family_list: ['f1'], death_ref_index: -1},
+    ],
+  }),
+  '/api/families/': () => ({
+    data: [
+      {
+        handle: 'f1',
+        father_handle: 'p9',
+        child_ref_list: [{ref: 'p5'}, {ref: 'p6'}],
+      },
+    ],
+  }),
+}
+
+let answers
+let events
+let tree
+let asked
+let account = 0
+const reply = (data, status = 200) =>
+  new Response(JSON.stringify(data), {status})
+const list = (stories, more = false) => reply({stories, more})
+const state = (extra = {}) => ({
+  auth: {
+    claims: {sub: `teller-${account}`},
+    getValidAccessToken: async () =>
+      `e30.${btoa(JSON.stringify({sub: `teller-${account}`}))}.x`,
+  },
+  i18n: {strings, lang: 'en'},
+  permissions: {canEdit: false, canViewPrivate: true},
+  settings: {},
+  linkedPerson: {handle: 'p9'},
+  dbInfo: {object_counts: {people: 3}},
+  path: {page: 'stories'},
+  apiGet: vi.fn(async url => {
+    if (url.startsWith('/api/people/p1'))
+      return {data: {handle: 'p1', gramps_id: 'I1'}}
+    const path = url.split('?')[0]
+    if (tree[path]) return tree[path]()
+    if (!url.startsWith('/api/events/')) return {data: []}
+    const query = new URLSearchParams(url.split('?')[1])
+    // The API refuses a language without a name.
+    if (!events || query.get('locale') === '') return {error: 'no'}
+    const handles = query.get('handles')
+    return {
+      data: handles
+        ? events.filter(({handle}) => handles.split(',').includes(handle))
+        : events.map(({handle, type, date}) => ({handle, type, date})),
+    }
+  }),
+  ...extra,
+})
+const admin = {canEdit: true, canViewPrivate: true}
+
+const settle = async () => {
+  for (let turn = 0; turn < 30; turn += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise(resolve => {
+      setTimeout(resolve)
+    })
+  }
+}
+async function open(extra) {
+  const page = document.createElement('grampsjs-view-stories')
+  Object.assign(page, {active: true, appState: state(extra)})
+  document.body.append(page)
+  await settle()
+  return page
+}
+const words = node => node.textContent.replace(/\s+/g, ' ').trim()
+const headings = page =>
+  [...page.renderRoot.querySelectorAll('h1, h2')].map(words)
+const cards = (page, id) =>
+  [
+    ...page.renderRoot.querySelectorAll(
+      `[aria-labelledby=${id}] grampsjs-story-card`
+    ),
+  ].map(card => card.story.id)
+
+beforeEach(() => {
+  account += 1
+  sessionStorage.clear()
+  asked = []
+  events = []
+  tree = {...family}
+  answers = {
+    config: () => reply({enabled: true, features: {}}),
+    mine: () => list([]),
+    all: () => list([]),
+    queue: () => list([]),
+  }
+  vi.stubGlobal('fetch', async url => {
+    const [, path, query = ''] = url.match(/api\/(\w+)\??(.*)$/)
+    const name = path === 'stories' ? query.split('=')[0] || 'all' : path
+    asked.push(name)
+    return answers[name]?.() ?? reply({}, 404)
+  })
+  vi.stubGlobal('indexedDB', fakeIndexedDb())
+  vi.stubGlobal('IDBKeyRange', FakeKeyRange)
+})
+
+afterEach(() => {
+  document.body.replaceChildren()
+  forgetRecordingsConfig()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('whose story it is', () => {
+  const reader = {handle: 'p9'}
+  const ids = ({own, family}) => [own, family].map(s => s.map(({id}) => id))
+
+  it('puts every story in one place, the newest first', () => {
+    const told = story('told', {
+      storyteller: {person: 'p9', name: 'Rowan Finch'},
+      created_at: day(9),
+    })
+    const old = story('old', {created_at: day(1)})
+    const fresh = story('fresh', {created_at: day(24)})
+    const a = mine('a', {created_at: day(3), visibility: 'private'})
+    const b = mine('b', {created_at: day(12)})
+    const sorted = sortStories({
+      mine: [a, b],
+      all: [old, b, told, fresh, a],
+      reader,
+    })
+    expect(ids(sorted)).toEqual([
+      ['b', 'told', 'a'],
+      ['fresh', 'old'],
+    ])
+  })
+
+  it('never shows an admin the unshared stories of others as shared', () => {
+    const others = ['undecided', 'private', 'sent', 'held', 'hidden'].map(
+      visibility => story(visibility, {visibility})
+    )
+    const all = [
+      ...others,
+      story('recording', {state: 'recording'}),
+      story('deleted', {state: 'deleted'}),
+      story('yes'),
+    ]
+    expect(ids(sortStories({all, reader}))).toEqual([[], ['yes']])
+  })
+
+  it('knows the reader’s own although one list failed', () => {
+    expect(ids(sortStories({all: [mine('a')], reader: null}))).toEqual([
+      ['a'],
+      [],
+    ])
+  })
+})
+
+describe('the page', () => {
+  const everything = () => {
+    answers.mine = () => list([mine('a', {visibility: 'private'}), mine('b')])
+    answers.all = () => list([mine('b'), story('c')])
+    events = [
+      tale('e2', 'The ferry', 'It sank.\nAll lived.', {type: 'Shipwreck'}),
+      tale('e1', 'The kite field', 'Every spring they flew kites.\nThe end.', {
+        date: {sortval: 5},
+        profile: {date: '1923-05-06', participants: {people: []}},
+      }),
+      {handle: 'e3', type: 'Birth', gramps_id: 'E3'},
+    ]
+  }
+
+  it('shows the parts in order, each story once and with its state', async () => {
+    everything()
+    const page = await open()
+    expect(headings(page)).toEqual([
+      'Stories',
+      'Your stories',
+      'Told by the family',
+      'Written stories',
+    ])
+    expect(cards(page, 'own')).toEqual(['a', 'b'])
+    expect(cards(page, 'family')).toEqual(['c'])
+    const states = [...page.renderRoot.querySelectorAll('grampsjs-story-card')]
+      .map(card => card.renderRoot.querySelector('.state'))
+      .map(chip => chip && words(chip))
+    expect(states).toEqual(['Private', 'Shared', null])
+    expect(page.renderRoot.querySelector('#queue')).toBe(null)
+    expect(asked).not.toContain('queue')
+    const written = page.renderRoot.querySelector('[aria-labelledby=written]')
+    const links = [...written.querySelectorAll('a')]
+    expect(links.map(link => [words(link), link.getAttribute('href')])).toEqual(
+      [
+        ['The kite field', '/event/E1'],
+        ['The ferry', '/event/E2'],
+        ['See them on the map', '/map?stories'],
+      ]
+    )
+    expect(words(written)).toContain('Every spring they flew kites.')
+    expect(words(written)).not.toContain('The end.')
+    expect(words(written)).toContain('1923')
+  })
+
+  it.each([
+    ['mine', ['Your stories', 'Told by the family', 'Written stories']],
+    ['all', ['Your stories', 'Written stories']],
+  ])('keeps the rest when %s fails', async (name, rest) => {
+    everything()
+    answers[name] = () => reply({}, 500)
+    const page = await open()
+    expect(headings(page).slice(1)).toEqual(rest)
+    expect(words(page.renderRoot)).toContain("Some stories didn't load.")
+    everything()
+    page.renderRoot.querySelector('#failed button').click()
+    await settle()
+    expect(headings(page)).toHaveLength(4)
+    expect(page.renderRoot.querySelector('#failed')).toBe(null)
+  })
+
+  it('has the written stories of a reader who chose no language', async () => {
+    everything()
+    const page = await open({i18n: {strings, lang: ''}})
+    expect(headings(page)).toContain('Written stories')
+    expect(page.renderRoot.querySelector('#failed')).toBe(null)
+  })
+
+  it('keeps the recordings when the tree fails', async () => {
+    everything()
+    events = null
+    const page = await open()
+    expect(headings(page).slice(1)).toEqual([
+      'Your stories',
+      'Told by the family',
+    ])
+    expect(page.renderRoot.querySelector('#failed')).not.toBe(null)
+  })
+
+  it('keeps the rest when the device’s store fails', async () => {
+    everything()
+    vi.spyOn(sharedOutbox(), 'stories').mockRejectedValue(new Error('closed'))
+    expect(headings(await open())).toHaveLength(4)
+  })
+
+  it('has the written stories while recording is off', async () => {
+    everything()
+    answers.config = () => reply({enabled: false})
+    const page = await open({permissions: admin})
+    expect(headings(page).slice(1)).toEqual(['Written stories'])
+    expect(page.renderRoot.querySelector('grampsjs-record-button').hidden).toBe(
+      true
+    )
+    expect(page.renderRoot.querySelector('#queue')).toBe(null)
+    expect(asked).toEqual(['config'])
+  })
+
+  it('keeps the recordings on a phone that cannot record', async () => {
+    everything()
+    answers.config = () => reply({enabled: true, can_record: false})
+    const page = await open()
+    expect(headings(page)).toHaveLength(4)
+    expect(page.renderRoot.querySelector('grampsjs-record-button').hidden).toBe(
+      true
+    )
+  })
+
+  it('says one sentence when there is nothing', async () => {
+    const page = await open()
+    expect(headings(page)).toEqual(['Stories'])
+    expect(words(page.renderRoot)).toContain('No stories yet.')
+  })
+
+  it('says that a list was cut', async () => {
+    everything()
+    answers.all = () => list([story('c')], true)
+    const page = await open()
+    const part = id =>
+      words(page.renderRoot.querySelector(`[aria-labelledby=${id}]`))
+    expect(part('family')).toContain('the oldest recordings are missing')
+    expect(part('own')).not.toContain('missing')
+  })
+
+  it('waits with the family’s until it knows who the reader is', async () => {
+    everything()
+    const page = await open({linkedPerson: undefined})
+    expect(headings(page)).not.toContain('Told by the family')
+    page.appState = {...page.appState, linkedPerson: {handle: 'p2'}}
+    await settle()
+    expect(cards(page, 'own')).toContain('c')
+    expect(headings(page)).not.toContain('Told by the family')
+  })
+
+  it('leads to the person that a story is about', async () => {
+    everything()
+    const page = await open()
+    const card = page.renderRoot.querySelector(
+      '[aria-labelledby=family] grampsjs-story-card'
+    )
+    const went = new Promise(resolve => {
+      page.addEventListener('nav', ({detail}) => resolve(detail.path))
+    })
+    const link = card.renderRoot.querySelector('.person')
+    expect(words(link)).toBe('Orrin Finch')
+    expect(words(link.parentElement)).toBe('About Orrin Finch')
+    link.click()
+    expect(await went).toBe('person/I1')
+  })
+
+  it('takes a story away that is no longer shared', async () => {
+    everything()
+    const page = await open()
+    const card = page.renderRoot.querySelector(
+      '[aria-labelledby=family] grampsjs-story-card'
+    )
+    card.dispatchEvent(
+      new CustomEvent('story:changed', {
+        bubbles: true,
+        composed: true,
+        detail: {id: 'c', story: story('c', {visibility: 'held'})},
+      })
+    )
+    await settle()
+    expect(headings(page)).not.toContain('Told by the family')
+  })
+})
+
+describe('written stories that could hurt the reader', () => {
+  const written = page =>
+    [...page.renderRoot.querySelectorAll('.written h3')].map(words)
+  beforeEach(() => {
+    answers.all = () => list([story('c')])
+    events = [
+      tale('e1', 'The kite field', 'They flew kites.', about('p6', 'p1')),
+      tale('e2', 'The last summer', 'It rained.', about('p1', 'p5')),
+    ]
+  })
+
+  it('leaves out a child who died, and says nothing of it', async () => {
+    const page = await open()
+    expect(written(page)).toEqual(['The kite field'])
+    expect(words(page.renderRoot)).not.toContain('The last summer')
+    expect(page.renderRoot.querySelector('#failed')).toBe(null)
+    const other = await open({linkedPerson: {handle: 'p6'}})
+    expect(written(other)).toHaveLength(2)
+  })
+
+  it('asks who the reader is when the link is not known', async () => {
+    expect(written(await open({linkedPerson: null}))).toHaveLength(1)
+    tree['/api/users/-/'] = () => ({data: {name: 'wren', person_handle: null}})
+    expect(written(await open({linkedPerson: null}))).toHaveLength(2)
+  })
+
+  it.each([
+    ['the people fail', '/api/people/', {error: 'no'}],
+    ['the families fail', '/api/families/', {error: 'no'}],
+    ['the account fails', '/api/users/-/', {error: 'no'}],
+    ['the reader is not among the people', '/api/people/', {data: []}],
+  ])('shows none of them when %s', async (_name, path, answer) => {
+    tree[path] = () => answer
+    const page = await open({linkedPerson: null})
+    expect(headings(page).slice(1)).toEqual(['Told by the family'])
+    expect(words(page.renderRoot)).toContain("Some stories didn't load.")
+  })
+
+  it('shows none of them when a story does not name its people', async () => {
+    events[0].profile = {date: ''}
+    const page = await open()
+    expect(headings(page).slice(1)).toEqual(['Told by the family'])
+  })
+
+  it('shows only the title of a painful story', async () => {
+    events = [
+      tale('e4', 'The mill, 1902', 'He was murdered.\nThe end.', {
+        profile: {date: '1902-03-04', participants: {people: []}},
+      }),
+    ]
+    const page = await open()
+    expect(words(page.renderRoot.querySelector('.written'))).toBe(
+      'The mill, 1902'
+    )
+  })
+})
+
+describe('what is still on this device', () => {
+  const keep = async (key, extra) => {
+    const outbox = sharedOutbox()
+    await outbox.addStory({key, account: `teller-${account}`, ...extra})
+    await outbox.addTake({story: key, n: 0, mime: 'audio/webm', kind: 'audio'})
+    await outbox.addPart({
+      story: key,
+      take: 0,
+      seq: 0,
+      data: new ArrayBuffer(3),
+      ms: 4000,
+    })
+  }
+
+  it('stands once, with what the service knows of it', async () => {
+    await keep(`k${account}`, {
+      remoteId: 'a',
+      spark: {type: 'person', handle: 'p1', title: 'Orrin Finch'},
+    })
+    await keep(`w${account}`, {remoteId: 'b', finished: true, spark: null})
+    answers.mine = () =>
+      list([mine('a', {state: 'recording'}), mine('b', {state: 'recording'})])
+    const page = await open()
+    const rows = [...page.renderRoot.querySelectorAll('li')].map(words)
+    expect(rows).toHaveLength(2)
+    const text = rows.join(' ')
+    expect(text).toContain("Your story about Orrin Finch isn't finished yet.")
+    expect(text).toContain('Continue your story')
+    expect(text).toContain('Your last story is waiting on this device.')
+    expect(page.renderRoot.querySelector('li a').getAttribute('href')).toBe(
+      '/record'
+    )
+  })
+
+  it('names the ones on another device, and none without a word', async () => {
+    answers.mine = () =>
+      list([
+        mine('a', {state: 'recording'}),
+        mine('empty', {state: 'recording', takes: [], duration_ms: 0}),
+      ])
+    const page = await open()
+    const rows = [...page.renderRoot.querySelectorAll('li')].map(words)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toContain('on the device you recorded it with')
+  })
+})
+
+describe('for admins', () => {
+  const link = page => page.renderRoot.querySelector('#queue a')
+
+  it('counts what needs a decision, and not the deleted ones', async () => {
+    answers.queue = () =>
+      list([
+        story('x', {visibility: 'undecided'}),
+        story('y', {visibility: 'held'}),
+        story('z', {state: 'deleted'}),
+      ])
+    const page = await open({permissions: admin})
+    expect(words(link(page))).toBe('Waiting for you: 2')
+    expect(link(page).getAttribute('href')).toBe('/new-stories')
+  })
+
+  it.each([
+    ['nothing waits', () => list([story('z', {state: 'deleted'})])],
+    ['the count failed', () => reply({}, 500)],
+  ])('keeps the way to the deleted ones when %s', async (_name, queue) => {
+    answers.queue = queue
+    const page = await open({permissions: admin})
+    expect(words(link(page))).toBe('New and deleted stories')
+    expect(link(page).getAttribute('href')).toBe('/new-stories')
+  })
+})
+
+describe('the way there', () => {
+  it('is in the menu of a Member, and not of a Guest', async () => {
+    const menu = document.createElement('grampsjs-main-menu')
+    menu.appState = state()
+    document.body.append(menu)
+    await menu.updateComplete
+    const item = () => menu.renderRoot.querySelector('#nav-stories')
+    expect(item().previousElementSibling.id).toBe('nav-tree')
+    expect(item().getAttribute('aria-current')).toBe('page')
+    menu.appState = state({
+      permissions: {canEdit: false, canViewPrivate: false},
+    })
+    await menu.updateComplete
+    expect(item()).toBe(null)
+    expect(isGuestPage('stories')).toBe(false)
+    expect(PAGE_TITLES.stories).toBe('Stories')
+  })
+
+  it('opens from the page’s address', async () => {
+    const pages = document.createElement('grampsjs-recording-pages')
+    pages.appState = state()
+    document.body.append(pages)
+    await settle()
+    expect(pages.renderRoot.querySelector('grampsjs-view-stories')).not.toBe(
+      null
+    )
+  })
+
+  it.each([
+    ['on', true],
+    ['off', false],
+  ])('stands on Home while recording is %s', async (_name, enabled) => {
+    answers.config = () => reply({enabled})
+    const home = document.createElement('grampsjs-view-dashboard')
+    Object.assign(home, {active: true, appState: state()})
+    document.body.append(home)
+    await settle()
+    const [link, button] = home.renderRoot.querySelector('.tell').children
+    expect(words(link)).toBe('Stories')
+    expect(link.getAttribute('href')).toBe('/stories')
+    expect(button.hidden).toBe(!enabled)
+    if (enabled)
+      expect(words(button.renderRoot.querySelector('a'))).toBe('Record a story')
+  })
+})
+
+it('asks for many written stories in groups', async () => {
+  events = Array.from({length: 230}, (_one, index) =>
+    tale(`e${index}`, `Story ${index}`, 'Once.')
+  )
+  const {apiGet} = state()
+  expect(await loadWrittenStories(apiGet)).toHaveLength(230)
+  expect(apiGet).toHaveBeenCalledTimes(4)
+})

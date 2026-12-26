@@ -4,8 +4,9 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import '../views/GrampsjsViewNewStories.js'
 import '../views/GrampsjsViewPrivacy.js'
 import '../views/GrampsjsViewRecord.js'
+import '../views/GrampsjsViewStories.js'
 
-// The pages /record, /new-stories and /privacy
+// The pages /stories, /record, /new-stories and /privacy
 class GrampsjsRecordingPages extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return css`
@@ -30,6 +31,13 @@ class GrampsjsRecordingPages extends GrampsjsAppStateMixin(LitElement) {
             ?active=${page === 'record'}
             .appState=${this.appState}
           ></grampsjs-view-record>`
+        : nothing}
+      ${page === 'stories'
+        ? html`<grampsjs-view-stories
+            class="page"
+            active
+            .appState=${this.appState}
+          ></grampsjs-view-stories>`
         : nothing}
       ${page === 'new-stories'
         ? html`<grampsjs-view-new-stories
