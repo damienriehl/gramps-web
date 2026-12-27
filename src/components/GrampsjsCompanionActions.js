@@ -171,8 +171,13 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     if (
       changed.has('item') &&
       this._override &&
-      this.item?.namesakes?.map(person => person.handle).join() !==
-        this._override.join()
+      (changed.get('item')?.revision !== this.item?.revision ||
+        !this.item?.actions?.includes('add_anyway') ||
+        this.item.namesakes?.length !== this._override.length ||
+        this._override.some(({handle, role}, index) => {
+          const person = this.item.namesakes[index]
+          return person.handle !== handle || person.role !== role
+        }))
     ) {
       this._prompt = ''
       this._placement = null
@@ -586,7 +591,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     this._otherParent = otherParent
     this._override =
       action === 'add_anyway'
-        ? this.item.namesakes.map(person => person.handle)
+        ? this.item.namesakes.map(({handle, role}) => ({handle, role}))
         : null
     if (action === 'add_anyway') action = 'accept'
     if (action === 'close') {
@@ -700,13 +705,18 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     } catch (error) {
       if (!isCurrent()) return
       this._otherParent = null
+      const freshDecision =
+        error.status === 409 && (this._override || fields?.other_parent)
+      if (freshDecision) {
+        this._override = null
+        this._prompt = ''
+      }
       if (
         error.status === 409 &&
         ['namesake', 'match_changed'].includes(error.code)
       ) {
         this._prompt = ''
         this._placement = null
-        this._override = null
         const namesake = error.code === 'namesake'
         const item = error.item
           ? {
@@ -735,7 +745,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         focusCompanionMessage(this, '#action-error')
         return
       }
-      const placement = action === 'accept' && companionPlacement(error)
+      const placement =
+        !freshDecision && action === 'accept' && companionPlacement(error)
       const stale =
         action === 'accept' &&
         error.status === 409 &&

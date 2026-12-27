@@ -98,6 +98,9 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     const rows = (this.context?.rows ?? []).filter(row => row.people.length)
+    const proposed = rows
+      .flatMap(row => row.people)
+      .find(person => person.proposed)
     return html`
       <h3>${this._('Family picture')}</h3>
       ${rows.length
@@ -107,7 +110,7 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
                 <h4>${this._(row.label || 'Person and family')}</h4>
                 <ul class="people">
                   ${uniquePeople(row.people).map(person =>
-                    this._renderPerson(person)
+                    this._renderPerson(person, proposed)
                   )}
                 </ul>
               </section>
@@ -117,7 +120,13 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  _renderPerson(person) {
+  _renderPerson(person, proposed) {
+    const repeatsPerson =
+      person.subject &&
+      !person.old &&
+      proposed?.name &&
+      (person.new === proposed.name ||
+        person.new?.startsWith(proposed.name + ' · '))
     return html`
       <li class=${classMap({branch: true, adopted: person.adopted})}>
         <div
@@ -140,7 +149,7 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
           ${person.old && person.old !== person.new
             ? html`<del>${person.old}</del>`
             : ''}
-          ${person.new ? html`<ins>${person.new}</ins>` : ''}
+          ${person.new && !repeatsPerson ? html`<ins>${person.new}</ins>` : ''}
         </div>
       </li>
     `

@@ -1,7 +1,14 @@
 import {css, html, LitElement, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 
-import {closeMatches, omittedFacts, reviewCard} from '../reviewCard.js'
+import {
+  closeMatches,
+  omittedFacts,
+  reviewCard,
+  reviewPlace,
+} from '../reviewCard.js'
+import {personProfileName} from '../personName.js'
+import {matchStyles, renderChoice} from './companionMatches.js'
 import {fireEvent} from '../util.js'
 import {describeValue} from '../chatProposal.js'
 import {companionItemPath, companionRequest} from '../companionApi.js'
@@ -52,6 +59,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
       companionStyles,
+      matchStyles,
       css`
         :host {
           display: block;
@@ -84,6 +92,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         }
         .comparison,
         .evidence {
+          margin: 16px 0;
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 8px;
@@ -112,29 +121,30 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           color: inherit;
           letter-spacing: 4px;
         }
-        .namesake {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 8px;
-          min-height: 44px;
+        .change p {
+          margin: 0 0 16px;
         }
-        .namesake a,
-        .family-link {
-          display: inline-flex;
-          align-items: center;
-          min-height: 44px;
-          min-width: 44px;
+        .namesake a {
           color: var(--companion-accent);
         }
-        .namesake input {
-          margin: 0;
-          min-width: 44px;
+        .namesake summary,
+        .namesake-links a,
+        .family-link {
           min-height: 44px;
-          accent-color: var(--companion-accent);
+          min-width: 44px;
         }
-        ul {
-          padding-inline-start: 1.25em;
+        .namesake summary {
+          cursor: pointer;
+          line-height: 1.5;
+          padding-block: 10px;
+          box-sizing: border-box;
+        }
+        .namesake-links a,
+        .family-link {
+          display: flex;
+          align-items: center;
+          width: fit-content;
+          color: var(--companion-accent);
         }
         .checks ul,
         .notes ul {
@@ -145,7 +155,8 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         .notes {
           margin-bottom: 16px;
         }
-        li {
+        .checks li,
+        .notes li {
           padding-block: 6px;
           border-bottom: 1px solid var(--companion-border);
         }
@@ -252,18 +263,29 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     )
       return
     const people = [...item.namesakes]
+    const choices =
+      item.actions?.includes('close') && closeMatches(item).length > 1
     if (item.namesakes_total > 5) people.push(item.person)
     const links = new Map()
     this._personLinks = links
     await Promise.all(
-      people.map(async ({handle}) => {
+      people.map(async ({handle, can_close: canClose}) => {
         try {
+          const fields =
+            choices && canClose
+              ? 'profile=all&keys=gramps_id,profile'
+              : 'keys=gramps_id'
           const {data} = await apiGet(
-            `/api/people/${encodeURIComponent(handle)}?keys=gramps_id`,
+            `/api/people/${encodeURIComponent(handle)}?${fields}`,
             {background: true}
           )
-          if (data?.gramps_id)
-            links.set(handle, '/person/' + encodeURIComponent(data.gramps_id))
+          const {father, mother} = data?.profile?.primary_parent_family ?? {}
+          const parents = [father, mother]
+            .map(parent => personProfileName(parent, {unnamed: ''}))
+            .filter(Boolean)
+          const href =
+            data?.gramps_id && '/person/' + encodeURIComponent(data.gramps_id)
+          links.set(handle, {href, parents})
         } catch {
           // A record that cannot be read still has its review label.
         }
@@ -364,6 +386,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
       this._(review ? 'Nothing yet' : 'Nothing recorded')
     const {agreements} = item
     const card = review && reviewCard(item, translate)
+    const place = review && reviewPlace(item)
     const quiet = check =>
       ['ok', 'information', 'unknown'].includes(check.status)
     const passed = review && checks?.filter(quiet)
@@ -377,6 +400,11 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
             : nothing}
           ${review
             ? html`
+                ${place?.unlisted
+                  ? html`<p>
+                      ${this._("This place isn't in the place list.")}
+                    </p>`
+                  : nothing}
                 ${card.explanation ? html`<p>${card.explanation}</p>` : nothing}
                 ${card.namesake ? this._renderNamesakes(item) : nothing}
                 ${card.outcome ? html`<p>${card.outcome}</p>` : nothing}
@@ -399,6 +427,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
               </p>`}
           ${!this._matchConflict &&
           !card?.exact &&
+          !card?.namesake &&
           (this._stale || item.conflict)
             ? html`
                 <p
@@ -417,7 +446,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                         ${review
                           ? nothing
                           : html`${this._('Revision %s', item.revision)} ·`}
-                        ${this._('The current value has changed.')}
+                        ${this._('The tree changed after this was suggested.')}
                         ${this._stale
                           ? this._('Review the current value and decide again.')
                           : ''}
@@ -441,7 +470,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                       ? this._('%s suggests', author)
                       : this._('Proposed value')}
                   </dt>
-                  <dd>${proposal || value('proposed')}</dd>
+                  <dd>${proposal || place?.name || value('proposed')}</dd>
                 </div>
               </dl>`}
           ${renderCompanionParentImpact(item, translate)}
@@ -549,7 +578,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     const translate = this._.bind(this)
     const matches = closeMatches(item)
     const canClose = item.actions?.includes('close') && matches.length
-    const family = this._personLinks?.get(item.person?.handle)
+    const family = this._personLinks?.get(item.person?.handle)?.href
     const author = companionAuthorName(item.author, translate)
     const descriptions = {
       child: [
@@ -573,41 +602,41 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         '%s suggests adding %s as a child.',
       ],
     }
+    const life = person => {
+      const {birth_year: birth, death_year: death} = person
+      if (birth != null && death == null) return translate('born %s', birth)
+      return [birth, death].filter(year => year != null).join('–')
+    }
+    const link = person => {
+      const href = this._personLinks?.get(person.handle)?.href
+      return href
+        ? html`<a href=${href}>${person.name}</a>`
+        : html`<strong>${person.name}</strong>`
+    }
     const render = person => {
       const [existing, suggested] = descriptions[person.role] ?? []
-      const href = this._personLinks?.get(person.handle)
-      const years = [person.birth_year, person.death_year]
-        .filter(year => year != null)
-        .join('–')
-      const life =
-        person.birth_year && !person.death_year
-          ? translate('born %s', person.birth_year)
-          : years
-      return html`<div class="namesake">
-        ${canClose && matches.length > 1 && matches.includes(person)
-          ? html`<input
-              type="radio"
-              name="namesake"
-              value=${person.handle}
-              aria-label=${[person.name, years].join(' ')}
-              .checked=${this._matchPerson === person.handle}
-              @change=${() => {
-                this._matchPerson = person.handle
-              }}
-            />`
-          : nothing}
-        <span
-          >${existing ? translate(existing, item.person?.name) : ''}
-          ${href
-            ? html`<a href=${href}>${person.name}</a>`
-            : html`<strong>${person.name}</strong>`}${life
-            ? ', ' + life
-            : ''}.${suggested
-            ? ' ' + translate(suggested, author, item.proposed_name)
-            : ''}</span
-        >
-      </div>`
+      const years = life(person)
+      return html`<p class="namesake">
+        ${existing ? translate(existing, item.person?.name) : ''}
+        ${link(person)}${years ? ', ' + years : ''}.${suggested
+          ? ' ' + translate(suggested, author, item.proposed_name)
+          : ''}
+      </p>`
     }
+    const choices = canClose && matches.length > 1
+    const others = choices
+      ? item.namesakes.filter(person => !matches.includes(person))
+      : item.namesakes
+    const plural = {
+      child: '%s already has %s children named %s.',
+      parent: '%s already has %s parents named %s.',
+      spouse: '%s already has %s spouses named %s.',
+      sibling: '%s already has %s siblings named %s.',
+    }
+    const count = others.length ? matches.length : item.namesakes_total
+    const linked =
+      choices &&
+      matches.filter(person => this._personLinks?.get(person.handle)?.href)
     return html`
       ${item.namesakes_total > 5
         ? html`<p>
@@ -622,15 +651,58 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
               : translate('Look at the family first.')}
           </p>`
         : nothing}
-      ${item.namesakes.length === 1
-        ? render(item.namesakes[0])
-        : html`<ul>
-            ${item.namesakes.map(person => html`<li>${render(person)}</li>`)}
-          </ul>`}
+      ${choices
+        ? html`
+            <p class="namesake">
+              ${translate(
+                plural[matches[0].role],
+                item.person?.name,
+                count,
+                item.proposed_name || matches[0].name
+              )}
+              ${translate('%s suggests adding another.', author)}
+            </p>
+            <ul class="matches">
+              ${matches.map(person =>
+                renderChoice(
+                  this,
+                  {
+                    ...person,
+                    parents:
+                      this._personLinks?.get(person.handle)?.parents ?? [],
+                  },
+                  {
+                    life: life(person),
+                    enabled: true,
+                    checked: this._matchPerson === person.handle,
+                    choose: () => {
+                      this._matchPerson = person.handle
+                    },
+                  }
+                )
+              )}
+            </ul>
+            ${linked.length
+              ? html`<details class="namesake namesake-links">
+                  <summary>${translate('View people')}</summary>
+                  ${linked.map(
+                    person => html`<a
+                      href=${this._personLinks.get(person.handle).href}
+                    >
+                      ${person.name}${life(person) ? ', ' + life(person) : ''}
+                    </a>`
+                  )}
+                </details>`
+              : nothing}
+          `
+        : nothing}
+      ${others.map(render)}
       ${canClose && item.unmatched?.length
         ? html`<p>
-            ${this._('Same person leaves out these details.')}
-            ${omittedFacts(item, translate)}
+            ${translate(
+              "If you choose Same person, this isn't added: %s.",
+              omittedFacts(item, translate)
+            )}
           </p>`
         : nothing}
     `

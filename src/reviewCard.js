@@ -25,6 +25,19 @@ export function introductionSummary({relation, relative}, translate) {
   )
 }
 
+const placeQuestions = {
+  'birth.place': 'Was %s born in %s?',
+  'death.place': 'Did %s die in %s?',
+  'burial.place': 'Was %s buried in %s?',
+  'marriage.place': 'Did %s marry in %s?',
+}
+
+export function reviewPlace(item) {
+  if (!Object.hasOwn(placeQuestions, item.field) || !item.proposed) return null
+  const name = item.proposed.replace(/” \(not in the place list\)$/, '”')
+  return {name, unlisted: name !== item.proposed}
+}
+
 function question(item, translate) {
   const name =
     item.person?.name ||
@@ -51,6 +64,8 @@ function question(item, translate) {
     return translate('What should change in the photo of %s?', name)
   if (item.kind === 'place_report')
     return translate('Which place did %s mean by %s?', author, value || name)
+  const place = reviewPlace(item)
+  if (place) return translate(placeQuestions[item.field], name, place.name)
   if (
     item.kind === 'death' ||
     (item.kind === 'correction' && item.field === 'death.date')
@@ -89,15 +104,29 @@ function question(item, translate) {
 }
 
 export function omittedFacts(item, translate) {
+  // The journal sends a display line with the name, date, place and other parent.
+  let details = item.proposed ?? ''
+  if (item.proposed_name && details.startsWith(item.proposed_name))
+    details = details.slice(item.proposed_name.length).replace(/^ · /, '')
+  const [first, ...rest] = details.split(' · Other parent: ')[0].split(' · ')
+  const hasDate = /\d{3,4}/.test(first) && !first.startsWith('“')
+  const date = hasDate ? first : ''
+  const place = (hasDate ? rest : [first, ...rest]).join(' · ')
   const facts = {
-    birth: 'Birth',
-    death: 'Death',
-    date: 'Date',
-    place: 'Place',
-    other_parent: 'Other parent',
-    gender: 'Gender',
+    birth: date ? translate('birth in %s', date) : translate('birth'),
+    death: date ? translate('death in %s', date) : translate('death'),
+    date: date ? translate('date %s', date) : translate('date'),
+    place: place ? translate('place %s', place) : translate('place'),
+    other_parent: item.other_parent_name
+      ? translate('other parent %s', item.other_parent_name)
+      : translate('other parent'),
+    gender: translate('gender'),
+    family: translate(
+      'the link to %s',
+      item.person?.name ?? translate('Unknown')
+    ),
   }
-  return (item.unmatched ?? []).map(key => translate(facts[key])).join(', ')
+  return (item.unmatched ?? []).map(key => facts[key]).join(', ')
 }
 
 export function closeMatches(item) {
@@ -192,6 +221,35 @@ export function reviewCard(item, translate) {
     action =>
       !['accept', 'reject', 'reverse', 'close', 'add_anyway'].includes(action)
   )
+  const decisions = first.filter(
+    action =>
+      actions.includes(action) &&
+      !(action === 'add_anyway' && item.namesakes_total > 5)
+  )
+  if (
+    !finished &&
+    decisions.includes('reject') &&
+    decisions.length === 1 &&
+    !otherParents.length
+  ) {
+    if (namesake)
+      explanation = translate(
+        'The tree already has a possible match, but this person cannot be used here.'
+      )
+    else if (
+      item.kind === 'correction' &&
+      item.field?.includes('.') &&
+      item.state !== 'unapplicable'
+    )
+      explanation = translate(
+        'This event is no longer linked to %s.',
+        item.person?.name ?? translate('Unknown')
+      )
+    else
+      explanation = translate(
+        'The tree cannot apply this suggestion as it stands.'
+      )
+  }
   return {
     question: heading,
     outcome,
@@ -202,14 +260,7 @@ export function reviewCard(item, translate) {
       !item.namesakes?.length &&
       item.agreements?.count > 0,
     explanation,
-    actions: [
-      ...first.filter(
-        action =>
-          actions.includes(action) &&
-          !(action === 'add_anyway' && item.namesakes_total > 5)
-      ),
-      ...extras,
-    ],
+    actions: [...decisions, ...extras],
     otherParents,
     secondary:
       first.includes('close') && actions.includes('reject') ? ['reject'] : [],

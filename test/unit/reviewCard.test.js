@@ -15,6 +15,25 @@ const card = fields =>
     translate
   )
 
+test.each([
+  ['birth', 'Was Theodore Reed born in'],
+  ['death', 'Did Theodore Reed die in'],
+  ['burial', 'Was Theodore Reed buried in'],
+  ['marriage', 'Did Theodore Reed marry in'],
+])(
+  'asks about the %s place without the list notice in the question',
+  (event, start) => {
+    const fields = {
+      field: event + '.place',
+      proposed: '“Unlisted Corner” (not in the place list)',
+    }
+    expect(card(fields).question).toBe(start + ' “Unlisted Corner”?')
+    expect(card({...fields, proposed: 'Pine Harbor'}).question).toBe(
+      start + ' Pine Harbor?'
+    )
+  }
+)
+
 test('a death still hidden from visitors takes priority over an exact match', () => {
   const death = {
     kind: 'death',

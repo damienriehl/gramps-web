@@ -99,6 +99,20 @@ export function renderMatch(host, person, details, enabled, listed = false) {
         text ? text + (text.endsWith('.') ? ' ' : ' · ') + reason : reason,
       ''
     )
+  return renderChoice(host, person, {
+    enabled,
+    checked: host._person?.handle === person.handle,
+    choose: () => host._choose(person),
+    listed,
+    more,
+  })
+}
+
+export function renderChoice(
+  host,
+  person,
+  {enabled, checked, choose, listed, more, life}
+) {
   return html`<li>
     <label class="match">
       ${listed
@@ -107,8 +121,9 @@ export function renderMatch(host, person, details, enabled, listed = false) {
           >`
         : nothing}
       <span
-        ><strong>${person.name || host._('Unknown')}</strong>
-        ${person.years}</span
+        ><strong>${person.name || host._('Unknown')}</strong>${life
+          ? ', ' + life
+          : ' ' + (person.years ?? '')}</span
       >
       ${person.parents.length
         ? html`<span class="detail"
@@ -125,9 +140,9 @@ export function renderMatch(host, person, details, enabled, listed = false) {
         type="radio"
         name="match"
         value=${person.handle}
-        .checked=${host._person?.handle === person.handle}
+        .checked=${checked}
         ?disabled=${!enabled}
-        @change=${() => host._choose(person)}
+        @change=${choose}
       />
       <grampsjs-icon
         aria-hidden="true"

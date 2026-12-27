@@ -54,8 +54,13 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           padding-block: 8px;
           border-bottom: 1px solid var(--companion-border);
         }
-        p {
+        p,
+        blockquote {
+          margin-inline: 0;
           margin-block: 6px;
+        }
+        #disagreement-thread {
+          margin-block-end: 16px;
         }
         li p {
           white-space: pre-wrap;
@@ -94,6 +99,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           gap: 8px;
         }
         .side {
+          text-align: start;
           white-space: pre-wrap;
         }
       `,
@@ -233,14 +239,10 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           : ''}
         ${open.length
           ? html`${review
-                ? html`<p class="side">
-                    <strong
-                      >${companionAuthorName(
-                        this.item.author,
-                        this._.bind(this)
-                      )}</strong
-                    >: ${this.item.proposed}
-                  </p>`
+                ? this._side(
+                    companionAuthorName(this.item.author, this._.bind(this)),
+                    this.item.proposed
+                  )
                 : nothing}
               <ul>
                 ${this._renderComments(open)}
@@ -258,17 +260,24 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  _side(author, text, id) {
+    const name = html`<strong>${author}</strong>`
+    return html`<p class="side" id=${id ?? nothing}>${name}: ${text}</p>`
+  }
+
   _renderComments(comments) {
     return repeat(
       comments,
       comment => comment.id,
       comment => html`<li>
-        <strong>${comment.author || this._('A relative')}</strong>${this
-          .review && comment.state === 'open'
-          ? html`:<span class="side" id="reason-${comment.id}">
-                ${comment.reason}</span
-              >`
-          : html`· ${this._renderDate(comment.created_at)}
+        ${this.review && comment.state === 'open'
+          ? this._side(
+              comment.author || this._('A relative'),
+              comment.reason,
+              'reason-' + comment.id
+            )
+          : html`<strong>${comment.author || this._('A relative')}</strong> ·
+              ${this._renderDate(comment.created_at)}
               <p id="reason-${comment.id}">${comment.reason}</p>`}
         ${comment.state === 'open'
           ? this._renderControls(comment)

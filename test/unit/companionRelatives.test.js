@@ -39,6 +39,8 @@ async function openForm(kind, target = person(), outcome = undefined) {
   const posts = []
   stubCompanion((url, options) => {
     posts.push([url, JSON.parse(options.body)])
+    if (url.endsWith('/validate'))
+      return reply({source: 'ready', admin_review: false})
     return reply({item: item({mine: true}), applied: false}, 201)
   }, outcome)
   const form = mount('grampsjs-companion-suggest', {person: target})
@@ -69,6 +71,34 @@ async function openForm(kind, target = person(), outcome = undefined) {
 }
 
 describe('adding a child', () => {
+  it('previews and submits adoption in the selected family', async () => {
+    const drafts = []
+    const {root, type, send, posts} = await openForm(
+      'birth',
+      person({profile: {families: [couple]}}),
+      draft => {
+        drafts.push(draft)
+        return {outcome: 'votes', needed: 1}
+      }
+    )
+    await type('given', 'Pia')
+    await type('source', 'Family record')
+    const adopted = root.querySelector('[name=adopted]')
+    adopted.checked = true
+    adopted.dispatchEvent(new Event('change', {bubbles: true}))
+    await vi.waitFor(() =>
+      expect(drafts.at(-1)).toMatchObject({kind: 'adoption', family: 'F1'})
+    )
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts.map(([url]) => url)).toEqual([
+      '/companion/api/items/validate',
+      '/companion/api/items',
+    ])
+    expect(posts[0][1]).toMatchObject({kind: 'adoption', family: 'F1'})
+    expect(posts[1][1]).toEqual(posts[0][1])
+  })
+
   it('checks the selected family for matches before sending a child', async () => {
     const drafts = []
     const {type, choose, text} = await openForm(
@@ -165,8 +195,11 @@ describe('adding a child', () => {
     await type('given', 'Wren')
     await type('source', 'Birth record')
     await send()
-    await vi.waitFor(() => expect(posts).toHaveLength(1))
-    expect(posts[0][1]).toMatchObject({
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
+    expect(posts[0][0]).toBe('/companion/api/items/validate')
+    expect(posts[1][0]).toBe('/companion/api/items')
+    expect(posts[1][1]).toEqual(posts[0][1])
+    expect(posts[1][1]).toMatchObject({
       family: 'F1',
       new_person: {name: {first_name: 'Wren', surname: 'Testerman'}},
     })

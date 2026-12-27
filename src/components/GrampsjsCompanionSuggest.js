@@ -365,7 +365,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return {
       ...(name && {name}),
       ...(other && {other_parent_name: other}),
-      kind: this._kind,
+      kind:
+        this._kind === 'birth' && this._kept('adopted')
+          ? 'adoption'
+          : this._kind,
       person: this.person.handle,
       ...(this._kind === 'correction' && {field: this._target}),
       ...(family && {family}),
@@ -701,7 +704,11 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         value: this._fatherSurname,
       })}
       <label class="adopted">
-        <md-checkbox name="adopted" ?disabled=${this._busy}></md-checkbox>
+        <md-checkbox
+          name="adopted"
+          .checked=${!!this._kept('adopted')}
+          ?disabled=${this._busy}
+        ></md-checkbox>
         ${this._('Adopted')}
       </label>
     `
@@ -1059,6 +1066,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _onChange(event) {
     if (event.target.name === 'date') this._keep('dateChecked', true)
+    if (event.target.name === 'adopted') {
+      this._keep('adopted', event.target.checked)
+      this._draftChanged()
+    }
   }
 
   _draftChanged() {
@@ -1236,7 +1247,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       ? {...body, placement_token: placementToken}
       : body
     try {
-      if (body.kind === 'parent') {
+      if (
+        body.kind === 'parent' ||
+        (body.family && ['birth', 'adoption'].includes(body.kind))
+      ) {
         const validation = await companionRequest(auth, '/items/validate', {
           method: 'POST',
           body: payload,

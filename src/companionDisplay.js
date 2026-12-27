@@ -331,12 +331,15 @@ export const companionStyles = css`
     );
   }
   md-text-button {
-    --md-text-button-leading-space: 0px;
+    --md-text-button-leading-space: 12px;
     --md-text-button-trailing-space: 12px;
     --md-text-button-label-text-color: var(--md-sys-color-on-surface);
     --md-text-button-focus-label-text-color: var(--md-sys-color-on-surface);
     --md-text-button-hover-label-text-color: var(--md-sys-color-on-surface);
     --md-text-button-pressed-label-text-color: var(--md-sys-color-on-surface);
+  }
+  md-text-button:first-child {
+    --md-text-button-leading-space: 0px;
   }
   md-filled-button,
   grampsjs-form-select-object[primary] {
