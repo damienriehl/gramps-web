@@ -144,6 +144,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       this._more = false
       this._prompt = ''
       this._override = null
+      this._otherParent = null
       this._confirmation = ''
       this._placement = null
       this._error = ''
@@ -155,6 +156,17 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       this._placement.revision !== this.item?.revision
     ) {
       this._placement = null
+    }
+    if (
+      changed.has('item') &&
+      this._otherParent &&
+      (changed.get('item')?.revision !== this.item?.revision ||
+        !this.item.namesakes?.some(
+          person => person.handle === this._otherParent && person.can_use
+        ))
+    ) {
+      this._prompt = ''
+      this._otherParent = null
     }
     if (
       changed.has('item') &&
@@ -172,6 +184,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     const review =
       this.appState.permissions?.canEdit && !this.allowed && this.item
     const card = review && reviewCard(this.item, this._.bind(this))
+    const otherParents = card && !this.undoOnly ? card.otherParents : []
     const available =
       card && !this.undoOnly
         ? [...card.actions, ...card.secondary]
@@ -193,6 +206,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         : undefined
     if (
       !actions.length &&
+      !otherParents.length &&
       !discussion &&
       !refusal &&
       !this._error &&
@@ -241,8 +255,11 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     return html`
       ${review ? thread : nothing}
       <div class="actions">
+        ${otherParents.map(person =>
+          this._button('accept', card, true, person)
+        )}
         ${primary.map((action, index) =>
-          this._button(action, card, index === 0)
+          this._button(action, card, index === 0 && !otherParents.length)
         )}
         ${!review ? thread : nothing}
         ${more
@@ -278,7 +295,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       ${refusal ? html`<p class="vote-refusal">${this._(refusal)}</p>` : ''}
       ${actions.includes(this._prompt) ||
-      (this._prompt === 'accept' && actions.includes('add_anyway'))
+      (this._prompt === 'accept' &&
+        (actions.includes('add_anyway') || otherParents.length))
         ? this._renderPrompt()
         : ''}
       ${actions.includes(this._confirmation) ||
@@ -299,7 +317,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  _button(action, card, first) {
+  _button(action, card, first, otherParent) {
     const label = card
       ? {
           accept: card.death ? 'Confirm' : 'Accept',
@@ -314,6 +332,9 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       !this._prompt &&
       first &&
       ['accept', 'close', 'add_anyway'].includes(action)
+    const text = otherParent
+      ? this._('Add %s with %s', this.item.proposed_name, otherParent.name)
+      : this._(label)
     const disabled =
       (action === 'close' &&
         this.item.already?.reason !== 'same_value' &&
@@ -326,8 +347,12 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       ? html`<md-filled-button
           data-action=${action}
           ?disabled=${disabled}
-          @click=${() => this._choose(action)}
-          >${this._(label)}</md-filled-button
+          @click=${() => this._choose(action, otherParent?.handle)}
+          >${text}${otherParent &&
+          card.otherParents.length > 1 &&
+          otherParent.birth_year
+            ? ` · ${this._('born %s', otherParent.birth_year)}`
+            : nothing}</md-filled-button
         >`
       : html`<md-text-button
           data-action=${action}
@@ -553,19 +578,27 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     return matches.find(person => person.handle === this.matchPerson)?.handle
   }
 
-  async _choose(action) {
+  async _choose(action, otherParent) {
     if (this._busy || this._prompt || this._confirmation || this._placement)
       return
     this._error = ''
     this._success = null
+    this._otherParent = otherParent
     this._override =
       action === 'add_anyway'
         ? this.item.namesakes.map(person => person.handle)
         : null
     if (action === 'add_anyway') action = 'accept'
-    if (action === 'close' && this.item.already?.reason !== 'same_value') {
+    if (action === 'close') {
+      const reason = this.item.already?.reason ?? 'namesake'
+      if (reason === 'same_value') return this._act('close', {reason})
       const person = this._closePerson()
-      if (person) await this._act('close', {person})
+      if (person)
+        await this._act('close', {
+          reason,
+          person,
+          ...(reason === 'namesake' && {unmatched: this.item.unmatched ?? []}),
+        })
     } else if (action === 'reverse' || action === 'undo') {
       this._confirmation = action
     } else if (action === 'accept' && this.item.name_split) {
@@ -616,6 +649,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     const previous = this.item
     if (action === 'accept' && this._override)
       fields = {...fields, add_anyway: true, namesakes: this._override}
+    if (action === 'accept' && this._otherParent)
+      fields = {...fields, other_parent: this._otherParent}
     const {auth} = this.appState
     const session = auth?.session
     const isCurrent = () =>
@@ -631,6 +666,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       this._prompt = ''
       this._placement = null
       this._override = null
+      this._otherParent = null
       const confirmed =
         action === 'accept' &&
         awaitsConfirmation(previous) &&
@@ -663,6 +699,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       fireEvent(this, 'companion:item-updated', {item, message, action})
     } catch (error) {
       if (!isCurrent()) return
+      this._otherParent = null
       if (
         error.status === 409 &&
         ['namesake', 'match_changed'].includes(error.code)

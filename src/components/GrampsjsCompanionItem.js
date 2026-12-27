@@ -119,7 +119,8 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           gap: 8px;
           min-height: 44px;
         }
-        .namesake a {
+        .namesake a,
+        .family-link {
           display: inline-flex;
           align-items: center;
           min-height: 44px;
@@ -198,7 +199,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     this._load()
   }
 
-  async _load(focusError = false) {
+  async _load(focusError = false, conflictItem) {
     const request = ++this._request
     const {itemId, report} = this
     this._error = ''
@@ -220,18 +221,13 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         report ||
         detail.item.revision >= (this._detail?.item.revision ?? 0)
       ) {
-        if (
-          this._matchConflict &&
-          detail.item.revision === this._detail?.item.revision &&
-          ((this._matchConflict === 'namesake' &&
-            !detail.item.namesakes?.length) ||
-            (this._matchConflict === 'match_changed' && detail.item.already))
-        )
-          return
+        // A match can change without a new revision. Keep the decision data
+        // from the 409 while reloading the family picture and checks.
+        if (conflictItem && detail.item.revision === conflictItem.revision)
+          detail.item = conflictItem
         this._matchConflict = null
         this._detail = detail
-        if (detail.item.namesakes?.length && this.appState.permissions?.canEdit)
-          this._loadPersonLinks(detail.item.namesakes)
+        this._loadPersonLinks(detail.item)
         if (this.hideHeading && !report)
           fireEvent(this, 'companion:review-detail', {item: detail.item})
       }
@@ -247,9 +243,16 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  async _loadPersonLinks(people) {
+  async _loadPersonLinks(item) {
     const {apiGet, auth} = this.appState
-    if (!apiGet) return
+    if (
+      !apiGet ||
+      !this.appState.permissions?.canEdit ||
+      !item.namesakes?.length
+    )
+      return
+    const people = [...item.namesakes]
+    if (item.namesakes_total > 5) people.push(item.person)
     const links = new Map()
     this._personLinks = links
     await Promise.all(
@@ -287,16 +290,11 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         ? {acceptConflict, votesRestarted, placementConflict, undoMessage}
         : null
     this._detail = this._stale ? {item} : {...this._detail, item}
-    if (
-      matchConflict &&
-      item.namesakes?.length &&
-      this.appState.permissions?.canEdit
-    )
-      this._loadPersonLinks(item.namesakes)
+    if (matchConflict) this._loadPersonLinks(item)
     if (this._stale && !placementConflict)
       focusCompanionMessage(this, '.conflict')
     if (this.hideHeading) fireEvent(this, 'companion:review-detail', {item})
-    this._load()
+    this._load(false, matchConflict ? item : undefined)
   }
 
   render() {
@@ -551,6 +549,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     const translate = this._.bind(this)
     const matches = closeMatches(item)
     const canClose = item.actions?.includes('close') && matches.length
+    const family = this._personLinks?.get(item.person?.handle)
     const author = companionAuthorName(item.author, translate)
     const descriptions = {
       child: [
@@ -610,6 +609,19 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
       </div>`
     }
     return html`
+      ${item.namesakes_total > 5
+        ? html`<p>
+            ${translate(
+              'There are %s people with this name in the family.',
+              item.namesakes_total
+            )}
+            ${family
+              ? html`<a class="family-link" href=${family}
+                  >${translate('Look at the family first.')}</a
+                >`
+              : translate('Look at the family first.')}
+          </p>`
+        : nothing}
       ${item.namesakes.length === 1
         ? render(item.namesakes[0])
         : html`<ul>

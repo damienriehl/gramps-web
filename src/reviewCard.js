@@ -92,6 +92,7 @@ export function omittedFacts(item, translate) {
   const facts = {
     birth: 'Birth',
     death: 'Death',
+    date: 'Date',
     place: 'Place',
     other_parent: 'Other parent',
     gender: 'Gender',
@@ -150,6 +151,12 @@ export function reviewCard(item, translate) {
   const exact = !finished && !death && !disputed && item.already
   const namesake =
     !finished && !death && !disputed && !exact && item.namesakes?.length
+  const otherParents =
+    namesake && actions.includes('accept')
+      ? item.namesakes.filter(
+          person => person.role === 'other_parent' && person.can_use === true
+        )
+      : []
   let explanation = ''
   let heading = question(item, translate)
   let first = ['accept', 'reject', 'reverse']
@@ -195,7 +202,15 @@ export function reviewCard(item, translate) {
       !item.namesakes?.length &&
       item.agreements?.count > 0,
     explanation,
-    actions: [...first.filter(action => actions.includes(action)), ...extras],
+    actions: [
+      ...first.filter(
+        action =>
+          actions.includes(action) &&
+          !(action === 'add_anyway' && item.namesakes_total > 5)
+      ),
+      ...extras,
+    ],
+    otherParents,
     secondary:
       first.includes('close') && actions.includes('reject') ? ['reject'] : [],
     death,

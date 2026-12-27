@@ -836,7 +836,7 @@ test('the waiting suggestion link selects its own card', async () => {
 
 test('the answer puts Undo beside a filled Next and folds the details', async () => {
   const first = item({id: 'first', actions: ['accept', 'reject']})
-  const saved = {...first, state: 'applied', actions: ['reverse']}
+  const saved = {...first, state: 'validated', actions: ['note', 'reverse']}
   const second = item({id: 'second'})
   let items = [first, second]
   const root = reviewQueue((url, opts) => {
@@ -846,17 +846,12 @@ test('the answer puts Undo beside a filled Next and folds the details', async ()
       if (url.endsWith('/reverse')) {
         items = [first, second]
         return reply({
-          item: {...first, state: 'reversed', actions: []},
-          applied: false,
-          admin_review: false,
-          created: null,
+          item: {...first, state: 'reversed', actions: ['note']},
         })
       }
       items = [second]
       return reply({
         item: saved,
-        applied: true,
-        admin_review: false,
         created: null,
       })
     }

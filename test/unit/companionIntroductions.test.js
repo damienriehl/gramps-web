@@ -473,17 +473,34 @@ it.each([true, false])(
       if (url.endsWith('/items/outcome'))
         return reply({outcome: 'votes', admin_review: !applied})
       if (options.method === 'POST')
-        return reply({
-          item: item({
-            kind: 'birth',
-            person: entry.relative,
-            state: applied ? 'applied' : 'pending',
-            actions: applied ? [] : ['accept', 'reject'],
-          }),
-          applied,
-          admin_review: !applied,
-          created: applied ? 'marlow' : null,
-        })
+        return reply(
+          {
+            item: item({
+              kind: 'birth',
+              field: 'children',
+              person: {...entry.relative, years: ''},
+              mine: true,
+              admin_review: !applied,
+              proposed_name: entry.name,
+              proposed: entry.name,
+              state: applied ? 'applied' : 'pending',
+              actions: applied
+                ? ['note', 'reverse', 'undo']
+                : [
+                    'withdraw',
+                    'add_detail',
+                    'note',
+                    'park',
+                    'accept',
+                    'reject',
+                  ],
+            }),
+            applied,
+            admin_review: !applied,
+            created: applied ? 'marlow' : null,
+          },
+          201
+        )
       return reply({
         people: url.includes('include=marlow')
           ? [
@@ -544,67 +561,76 @@ it.each(['accepted', 'review', 'namesake', 'failed', 'conflict'])(
       birth_year: 1971,
       relative: {name: 'Ina Moss', handle: 'ina'},
     }
+    const namesakes = [
+      {
+        handle: 'P3',
+        name: 'Marlow Vale',
+        birth_year: null,
+        death_year: null,
+        role: 'child',
+        can_close: true,
+      },
+    ]
     const change = item({
       id: 'addition',
       revision: 7,
-      person: entry.relative,
+      person: {...entry.relative, years: ''},
+      field: 'children',
+      current: 'Nothing recorded',
       kind: 'birth',
       proposed: 'Marlow Vale · 1971',
       proposed_name: 'Marlow Vale',
       other_parent_name: null,
       already: null,
-      namesakes:
-        outcome === 'namesake'
-          ? [
-              {
-                handle: 'P3',
-                name: 'Marlow Vale',
-                birth_year: null,
-                death_year: null,
-                role: 'child',
-                can_close: true,
-              },
-            ]
-          : [],
-      unmatched: [],
+      namesakes: outcome === 'namesake' ? namesakes : [],
+      namesakes_total: outcome === 'namesake' ? 1 : 0,
+      unmatched: outcome === 'namesake' ? ['birth'] : [],
+      admin_review: ['review', 'namesake'].includes(outcome),
+      mine: true,
       actions:
         outcome === 'namesake'
-          ? ['close', 'add_anyway', 'reject']
+          ? ['accept', 'close', 'add_anyway', 'reject']
           : ['accept', 'reject'],
     })
     const fetch = vi.fn((url, opts) => {
       if (url.endsWith('/items/outcome'))
-        return reply({outcome: 'votes', admin_review: false})
-      if (url.endsWith('/items'))
         return reply({
-          item: change,
-          applied: false,
-          admin_review: outcome === 'review',
-          created: null,
+          outcome: 'votes',
+          needed: 1,
+          admin_review: change.admin_review,
         })
+      if (url.endsWith('/items'))
+        return reply(
+          {
+            item: change,
+            applied: false,
+            admin_review: change.admin_review,
+            created: null,
+          },
+          201
+        )
       if (url.endsWith('/accept')) {
         if (outcome === 'failed') return reply({}, 503)
         if (outcome === 'conflict')
           return reply(
             {
+              error: 'conflict',
               code: 'namesake',
-              namesakes: [
-                {
-                  handle: 'P3',
-                  name: 'Marlow Vale',
-                  birth_year: null,
-                  death_year: null,
-                  role: 'child',
-                  can_close: true,
-                },
-              ],
+              message: 'Review the current item before trying again.',
+              item: {
+                ...change,
+                admin_review: true,
+                namesakes_total: 1,
+                unmatched: ['birth'],
+                actions: ['accept', 'close', 'add_anyway', 'reject'],
+                namesakes,
+              },
+              namesakes,
             },
             409
           )
         return reply({
-          item: {...change, state: 'applied', actions: []},
-          applied: true,
-          admin_review: false,
+          item: {...change, state: 'validated', actions: ['note', 'reverse']},
           created: 'marlow',
         })
       }

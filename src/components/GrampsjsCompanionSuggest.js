@@ -347,7 +347,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     const marriage =
       this._kind === 'correction' && this._target.startsWith('marriage.')
     const spouse = this._kind === 'marriage' && this._spouse?.handle
-    const family = marriage && this._selectedFamily(this._marriages)
+    const family = marriage
+      ? this._selectedFamily(this._marriages)
+      : this._kind === 'birth' && this._selectedChildFamily
     const proposed = (given, surname) => {
       const name = {
         first_name: this._kept(given)?.trim() ?? '',
@@ -629,6 +631,11 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   get _childFamily() {
     const options = this._otherParentOptions.map(([key]) => key)
     return options.includes(this._family) ? this._family : options[0]
+  }
+
+  get _selectedChildFamily() {
+    const family = this._childFamily
+    return family === ONE_PARENT || family === NEW_PARENT ? null : family
   }
 
   // The other parent fills the opposite role unless the relative says so.
@@ -1157,8 +1164,8 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
             name: other,
             gender: this._newParentRole === 'father' ? 1 : 0,
           }
-        } else if (this._childFamily !== ONE_PARENT) {
-          body.family = this._childFamily
+        } else if (this._selectedChildFamily) {
+          body.family = this._selectedChildFamily
         }
         if (!name) return missing('[name="given"]', 'Enter the child’s name.')
         body.kind = form.querySelector('[name=adopted]').checked
@@ -1305,9 +1312,10 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       const accepted = await companionAction(auth, item, 'accept')
       if (
         accepted.item &&
-        (accepted.applied || accepted.item.state === 'applied')
+        (accepted.applied ||
+          ['applied', 'validated'].includes(accepted.item.state))
       )
-        return accepted
+        return {...accepted, applied: true}
       return {...result, waiting: true}
     } catch {
       // The suggestion was saved. Only its review can be retried.

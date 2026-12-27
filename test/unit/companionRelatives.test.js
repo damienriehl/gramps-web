@@ -69,6 +69,37 @@ async function openForm(kind, target = person(), outcome = undefined) {
 }
 
 describe('adding a child', () => {
+  it('checks the selected family for matches before sending a child', async () => {
+    const drafts = []
+    const {type, choose, text} = await openForm(
+      'birth',
+      person({profile: {families: [couple]}}),
+      draft => {
+        drafts.push(draft)
+        return {
+          outcome: 'votes',
+          needed: 1,
+          admin_review: draft.family === 'F1',
+        }
+      }
+    )
+    await type('given', 'Pia')
+    await type('surname', 'Testerman')
+    await vi.waitFor(() =>
+      expect(drafts.at(-1)).toEqual({
+        kind: 'birth',
+        person: 'P1',
+        family: 'F1',
+        name: {first_name: 'Pia', surname: 'Testerman'},
+      })
+    )
+    await vi.waitFor(() =>
+      expect(text('#outcome')).toContain('An admin will review this')
+    )
+    await choose('family', 'one-parent')
+    await vi.waitFor(() => expect(drafts.at(-1)).not.toHaveProperty('family'))
+  })
+
   it('offers a child on a page without any family', async () => {
     const {root, posts, type, send} = await openForm('birth')
     expect(root.querySelector('[data-kind=birth]').label).toBe('Add a child')
@@ -603,7 +634,7 @@ it('uses both proposed names for a preview and tells the relative when an admin 
     person(),
     draft => {
       drafts.push(draft)
-      return {outcome: 'votes', admin_review: true}
+      return {outcome: 'votes', needed: 1, admin_review: true}
     }
   )
   await choose('family', 'new-parent')
@@ -623,7 +654,23 @@ it('uses both proposed names for a preview and tells the relative when an admin 
     )
   )
   stubCompanion(() =>
-    reply({item: item({mine: true}), admin_review: true, applied: false})
+    reply(
+      {
+        item: item({
+          kind: 'birth',
+          field: 'children',
+          mine: true,
+          proposed_name: 'Perrin Reed',
+          other_parent_name: 'Rowan Reed',
+          admin_review: true,
+          actions: ['withdraw', 'add_detail'],
+        }),
+        admin_review: true,
+        applied: false,
+        created: null,
+      },
+      201
+    )
   )
   await type('source', 'Family record')
   await send()
