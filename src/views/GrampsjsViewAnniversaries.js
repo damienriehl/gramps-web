@@ -6,6 +6,13 @@ import '../components/GrampsjsTimedelta.js'
 import {GrampsjsConnectedComponent} from '../components/GrampsjsConnectedComponent.js'
 import {eventTitleFromProfile} from '../util.js'
 import {displayDate} from '../displayDate.js'
+import {eventTypeKey} from '../mapFilters.js'
+
+const MOST = 10
+
+// A second version of a birth, death or marriage, such as "Alternate Birth", is
+// not a day to remember. The list shows the version that the tree stands by.
+const isAlternate = event => /^Alternate /i.test(eventTypeKey(event?.type))
 
 export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
   static get styles() {
@@ -66,12 +73,15 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
   }
 
   renderContent() {
+    const events = this._data.data
+      .filter(event => !isAlternate(event))
+      .slice(0, MOST)
     return html`<h3>${this._('Anniversaries')}</h3>
-      ${this._data.data.length === 0
+      ${events.length === 0
         ? html`<p>${this._('None')}.</p>`
         : html`
             <md-list class="large">
-              ${this._data.data.map(event => this._renderEvent(event))}
+              ${events.map(event => this._renderEvent(event))}
             </md-list>
           `} `
   }
@@ -140,7 +150,7 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
     const d = now.getDate()
     return `/api/events/?dates=*/${m}/${d}&profile=all&sort=-date&locale=${
       this.appState.i18n.lang || 'en'
-    }&pagesize=10&page=1`
+    }&pagesize=${MOST + 5}&page=1`
   }
 }
 
