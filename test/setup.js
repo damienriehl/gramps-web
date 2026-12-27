@@ -16,3 +16,19 @@ Object.defineProperty(HTMLElement.prototype, Symbol.toStringTag, {
       : this.constructor.name
   },
 })
+
+// happy-dom has no IntersectionObserver; GrampsjsObject starts one a moment
+// after it connects, which can fire after a test has ended.
+if (typeof globalThis.IntersectionObserver === 'undefined') {
+  globalThis.IntersectionObserver = class IntersectionObserver {
+    observe() {}
+
+    unobserve() {}
+
+    disconnect() {}
+
+    takeRecords() {
+      return []
+    }
+  }
+}

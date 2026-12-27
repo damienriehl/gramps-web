@@ -1,0 +1,1100 @@
+import {createHash} from 'node:crypto'
+import {readFileSync} from 'node:fs'
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+
+import {
+  forgetRecordingsConfig,
+  loadStories,
+  recordingsConfig,
+  reportOutcome,
+} from '../../src/recordings/api.js'
+import {readSpark, savedWords} from '../../src/recordings/format.js'
+import {privacyPolicy} from '../../src/recordings/privacyPolicy.js'
+import {
+  canOpenPage,
+  LOADING_STATE_NO_TREE,
+  LOADING_STATE_READY,
+  LOADING_STATE_UNAUTHORIZED,
+  selectPreReadyView,
+} from '../../src/routing.js'
+import '../../src/components/GrampsjsRecordButton.js'
+import '../../src/components/GrampsjsRecordingPages.js'
+import '../../src/components/GrampsjsStories.js'
+import {permissionHelp} from '../../src/views/GrampsjsViewRecord.js'
+import '../../src/views/GrampsjsViewDashboard.js'
+import {mayPlay} from '../../src/recordings/playback.js'
+import {sharedOutbox} from '../../src/recordings/outbox.js'
+import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
+import {restRecordings} from './recordingsRest.js'
+import {recordingStrings} from './recordingsStrings.js'
+
+const strings = JSON.parse(readFileSync('lang/en.json', 'utf8'))
+const on = {enabled: true, features: {}, part_ms: 4000}
+const story = {
+  id: 's1',
+  state: 'saved',
+  visibility: 'shared',
+  recorder: {person: 'p9', name: 'Wren Finch', you: false},
+  storyteller: {person: 'p2', name: 'Aster Finch'},
+  subjects: [{person: 'p1', name: 'Rowan Finch'}],
+  spark: null,
+  takes: [{take: 't1', kind: 'audio', mime: 'audio/webm', duration_ms: 65000}],
+  created_at: '2026-12-20T12:00:00Z',
+  duration_ms: 65000,
+  can: [],
+}
+
+let answers
+let sent
+let account = 0
+const reply = (data, status = 200) =>
+  new Response(JSON.stringify(data), {status})
+const state = (extra = {}) => ({
+  auth: {
+    claims: {sub: `reader-${account}`},
+    getValidAccessToken: async () =>
+      `e30.${btoa(JSON.stringify({sub: `reader-${account}`}))}.x`,
+  },
+  i18n: {strings, lang: 'en'},
+  permissions: {canEdit: false, canViewPrivate: true},
+  settings: {},
+  linkedPerson: {handle: 'p9'},
+  dbInfo: {object_counts: {people: 3}},
+  path: {page: 'record'},
+  apiGet: vi.fn(async () => ({data: []})),
+  ...extra,
+})
+
+const settle = async () => {
+  for (let turn = 0; turn < 12; turn += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise(resolve => {
+      setTimeout(resolve)
+    })
+  }
+}
+
+async function mount(tag, properties = {}) {
+  const element = document.createElement(tag)
+  Object.assign(element, {appState: state()}, properties)
+  document.body.append(element)
+  await settle()
+  return element
+}
+
+const words = element =>
+  element.renderRoot.textContent.replace(/\s+/g, ' ').trim()
+
+beforeEach(() => {
+  account += 1
+  sessionStorage.clear()
+  sent = []
+  answers = {'/config': () => reply(on), '/stories': () => reply({stories: []})}
+  vi.stubGlobal('fetch', async (url, {method, body, headers} = {}) => {
+    const path = url.replace('/recordings/api', '')
+    sent.push({
+      path,
+      method,
+      headers,
+      body: typeof body === 'string' ? JSON.parse(body) : null,
+    })
+    const answer = answers[path] ?? answers[path.split('?')[0]]
+    return answer ? answer() : reply({}, 404)
+  })
+  vi.stubGlobal('indexedDB', fakeIndexedDb())
+  vi.stubGlobal('IDBKeyRange', FakeKeyRange)
+})
+
+afterEach(async () => {
+  vi.useRealTimers()
+  await restRecordings(state().auth)
+  forgetRecordingsConfig()
+  vi.unstubAllGlobals()
+})
+
+describe('while recording is off', () => {
+  const ways = {
+    'the service is missing': () => reply({}, 404),
+    'the service is broken': () => reply({}, 502),
+    'the answer is not from the service': () => new Response('<html></html>'),
+    'the network is gone': () => Promise.reject(new TypeError('offline')),
+    'the service says so': () => reply({enabled: false}),
+    'the answer only looks like yes': () => reply({enabled: 'true'}),
+  }
+  it.each(Object.entries(ways))('shows nothing when %s', async (_name, way) => {
+    answers['/config'] = way
+    const button = await mount('grampsjs-record-button')
+    const stories = await mount('grampsjs-stories', {person: 'p1'})
+    for (const element of [button, stories]) {
+      expect(element.hidden).toBe(true)
+      expect(element.renderRoot.childElementCount).toBe(0)
+    }
+    expect(sent.every(({path}) => path === '/config')).toBe(true)
+  })
+
+  it('stops waiting after two seconds', async () => {
+    vi.useFakeTimers()
+    answers['/config'] = () => new Promise(() => {})
+    const asked = recordingsConfig(state().auth)
+    await vi.advanceTimersByTimeAsync(2001)
+    expect(await asked).toBe(null)
+  })
+
+  it('says so on the page itself, and asks nothing else', async () => {
+    answers['/config'] = () => reply({enabled: false})
+    const page = await mount('grampsjs-view-record', {active: true})
+    expect(words(page)).toContain("Recording isn't available right now.")
+    expect(page.renderRoot.querySelector('button')).toBe(null)
+  })
+})
+
+describe('on a slow line', () => {
+  const asked = () => sent.filter(({path}) => path === '/config').length
+  const go = path => window.history.replaceState({}, '', path)
+  const after = ms => vi.advanceTimersByTimeAsync(ms)
+  const openPage = async () => {
+    const page = document.createElement('grampsjs-view-record')
+    Object.assign(page, {appState: state(), active: true})
+    document.body.append(page)
+    await after(50)
+    return page
+  }
+  const slow = (ms, answer) => () =>
+    new Promise(resolve => {
+      setTimeout(() => resolve(answer()), ms)
+    })
+
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => go('/'))
+
+  it('asks again on the next page, and not twice on the same', async () => {
+    const {auth} = state()
+    answers['/config'] = () => Promise.reject(new TypeError('offline'))
+    go('/a')
+    expect(await recordingsConfig(auth)).toBe(null)
+    expect(await recordingsConfig(auth)).toBe(null)
+    expect(asked()).toBe(1)
+    answers['/config'] = () => reply(on)
+    expect(await recordingsConfig(auth)).toBe(null)
+    go('/b')
+    const both = [recordingsConfig(auth), recordingsConfig(auth)]
+    expect(await Promise.all(both)).toEqual([on, on])
+    expect(asked()).toBe(2)
+  })
+
+  it('keeps an answer that came late for the next page', async () => {
+    const {auth} = state()
+    answers['/config'] = slow(5000, () => reply(on))
+    go('/a')
+    const first = recordingsConfig(auth)
+    await after(2001)
+    expect(await first).toBe(null)
+    await after(4000)
+    // Nothing appears on a page that did without it.
+    expect(await recordingsConfig(auth)).toBe(null)
+    go('/b')
+    expect(await recordingsConfig(auth)).toEqual(on)
+    expect(asked()).toBe(1)
+  })
+
+  it.each([
+    ['off', () => reply({enabled: false})],
+    ['a refusal', () => reply({}, 403)],
+    ['no service', () => reply({}, 502)],
+  ])('remembers %s', async (_name, answer) => {
+    const {auth} = state()
+    answers['/config'] = answer
+    for (const path of ['/a', '/b', '/a']) {
+      go(path)
+      // eslint-disable-next-line no-await-in-loop
+      expect(await recordingsConfig(auth)).toBe(null)
+    }
+    expect(asked()).toBe(1)
+    const page = await openPage()
+    expect(words(page)).toContain("Recording isn't available right now.")
+    expect(page.renderRoot.querySelector('#ask-again')).toBe(null)
+    expect(asked()).toBe(1)
+  })
+
+  it('waits longer on the record page', async () => {
+    answers['/config'] = slow(8000, () => reply(on))
+    const page = await openPage()
+    await after(7000)
+    expect(words(page)).toBe('Loading…')
+    await after(1500)
+    expect(page.renderRoot.querySelector('h1').textContent).toBe('Tell a story')
+    expect(words(page)).not.toContain("isn't available")
+    expect(asked()).toBe(1)
+  })
+
+  it('offers another try there, and asks only then', async () => {
+    answers['/config'] = () => new Promise(() => {})
+    const page = await openPage()
+    await after(9000)
+    expect(words(page)).toBe('Loading…')
+    await after(1500)
+    expect(words(page)).toContain("Recording isn't available right now.")
+    await after(60000)
+    expect(asked()).toBe(1)
+    answers['/config'] = slow(3000, () => reply(on))
+    page.renderRoot.querySelector('#ask-again').click()
+    await after(100)
+    expect(words(page)).toBe('Loading…')
+    await after(3500)
+    expect(asked()).toBe(2)
+    expect(words(page)).not.toContain("isn't available")
+    expect(page._config).toEqual(on)
+  })
+
+  it('changes nothing with an answer after the person left', async () => {
+    answers['/config'] = slow(5000, () => reply(on))
+    const page = await openPage()
+    page.active = false
+    await after(6000)
+    expect(page._config).toBe(undefined)
+    expect(page._recorder).toBe(null)
+    page.active = true
+    await after(100)
+    expect(page._config).toEqual(on)
+    expect(asked()).toBe(1)
+  })
+})
+
+describe('the Record button', () => {
+  it('opens the recorder as a full page load, from this item', async () => {
+    const button = await mount('grampsjs-record-button', {from: 'person:p1'})
+    const link = button.renderRoot.querySelector('a')
+    expect(link.getAttribute('href')).toBe('/record?from=person%3Ap1')
+    expect(link.getAttribute('rel')).toBe('external')
+    expect(link.textContent.trim()).toBe('Record')
+  })
+
+  it('goes away on a kind of phone that is paused', async () => {
+    answers['/config'] = () => reply({...on, can_record: false})
+    expect((await mount('grampsjs-record-button')).hidden).toBe(true)
+  })
+
+  const shown = view =>
+    [...view.renderRoot.querySelectorAll('grampsjs-record-button')].filter(
+      button => !button.hidden
+    )
+  const readers = [
+    ['a linked reader', {handle: 'p9'}, true],
+    ['a reader who may be linked', undefined, true],
+    ['a reader without a link', null, false],
+  ]
+  it.each(readers)('stands once on Home for %s', async (_n, linked, inside) => {
+    const appState = state({linkedPerson: linked})
+    const home = await mount('grampsjs-view-dashboard', {
+      active: true,
+      appState,
+    })
+    const buttons = shown(home)
+    expect(buttons).toHaveLength(1)
+    const [button] = buttons
+    const {parentElement: around} = button.parentElement
+    expect(around.localName).toBe('grampsjs-personal-home')
+    expect(around.slot).toBe(inside ? 'welcome' : '')
+    expect(!!button.closest('grampsjs-member-home')).toBe(inside)
+  })
+
+  it.each(readers)(
+    'leaves Home alone while off, for %s',
+    async (_n, linked) => {
+      answers['/config'] = () => reply({enabled: false})
+      const appState = state({linkedPerson: linked})
+      const home = await mount('grampsjs-view-dashboard', {
+        active: true,
+        appState,
+      })
+      expect(shown(home)).toHaveLength(0)
+    }
+  )
+
+  // Home as it is while its pictures are on their way, and once they are there
+  const onHome = async ({isOnItsWay}) => {
+    const home = document.createElement('grampsjs-personal-home')
+    Object.defineProperty(home, 'isOnItsWay', {get: () => isOnItsWay})
+    const button = document.createElement('grampsjs-record-button')
+    button.appState = state()
+    home.append(button)
+    document.body.append(home)
+    await settle()
+    return button
+  }
+  const link = button => button.renderRoot.querySelector('a')
+  const answerLate = () => {
+    let answer
+    answers['/config'] = () =>
+      new Promise(resolve => {
+        answer = config => resolve(reply(config))
+      })
+    return config => answer(config)
+  }
+
+  it('comes while the pictures of Home are on their way', async () => {
+    const button = await onHome({isOnItsWay: true})
+    expect(button.hidden).toBe(false)
+    expect(link(button).getAttribute('href')).toBe('/record')
+  })
+
+  it('waits for the next visit when Home stands already', async () => {
+    const button = await onHome({isOnItsWay: false})
+    expect(button.hidden).toBe(true)
+    expect(link(button)).toBe(null)
+    button.visit += 1
+    await settle()
+    expect(button.hidden).toBe(false)
+    expect(link(button).getAttribute('href')).toBe('/record')
+  })
+
+  it('keeps its place from the start when it was there before', async () => {
+    await onHome({isOnItsWay: true})
+    document.body.replaceChildren()
+    forgetRecordingsConfig()
+    const answer = answerLate()
+    const button = await onHome({isOnItsWay: false})
+    expect(button.hidden).toBe(false)
+    expect(link(button).className).toContain('waits')
+    expect(link(button).hasAttribute('href')).toBe(false)
+    answer(on)
+    await settle()
+    expect(link(button).className).not.toContain('waits')
+    expect(link(button).getAttribute('href')).toBe('/record')
+  })
+
+  it('leaves no gap with the visit after the service went off', async () => {
+    await onHome({isOnItsWay: true})
+    document.body.replaceChildren()
+    forgetRecordingsConfig()
+    answers['/config'] = () => reply({enabled: false})
+    const button = await onHome({isOnItsWay: false})
+    // Nothing moves under the reader's eyes.
+    expect(button.hidden).toBe(false)
+    expect(link(button).hasAttribute('href')).toBe(false)
+    button.visit += 1
+    await settle()
+    expect(button.hidden).toBe(true)
+    document.body.replaceChildren()
+    expect((await onHome({isOnItsWay: true})).hidden).toBe(true)
+  })
+
+  it('needs no pictures in the tree', async () => {
+    const appState = state({dbInfo: {object_counts: {people: 0}}})
+    const home = await mount('grampsjs-view-dashboard', {
+      active: true,
+      appState,
+    })
+    expect(shown(home)).toHaveLength(1)
+  })
+})
+
+describe('the recorder’s page', () => {
+  const stream = kinds => ({
+    getAudioTracks: () => kinds.filter(({kind}) => kind === 'audio'),
+    getVideoTracks: () => kinds.filter(({kind}) => kind === 'video'),
+  })
+  const track = kind => ({
+    kind,
+    readyState: 'live',
+    getSettings: () => ({}),
+    stop() {},
+  })
+  class Recorder {
+    static isTypeSupported = type => /webm/.test(type)
+
+    constructor() {
+      this.state = 'inactive'
+    }
+
+    start() {
+      this.state = 'recording'
+    }
+
+    stop() {
+      this.state = 'inactive'
+      queueMicrotask(() => this.onstop?.())
+    }
+
+    requestData() {}
+  }
+  let getUserMedia
+  beforeEach(() => {
+    getUserMedia = vi.fn(async ({video}) =>
+      stream([track('audio'), ...(video ? [track('video')] : [])])
+    )
+    vi.stubGlobal('MediaRecorder', Recorder)
+    vi.stubGlobal('MediaStream', function Stream(tracks) {
+      return stream(tracks)
+    })
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('navigator', {
+      userAgent: 'Mozilla/5.0 (Linux; Android 16)',
+      maxTouchPoints: 5,
+      mediaDevices: {getUserMedia, enumerateDevices: async () => []},
+    })
+  })
+  const open = () => mount('grampsjs-view-record', {active: true})
+  const press = async (page, selector) => {
+    page.renderRoot.querySelector(selector).click()
+    await settle()
+  }
+  const outcomes = () =>
+    sent.filter(({path}) => path === '/outcome').map(({body}) => body)
+
+  it('names two browsers when this one cannot record', async () => {
+    vi.stubGlobal('MediaRecorder', undefined)
+    const page = await open()
+    const note = page.renderRoot.querySelector('#unable')
+    expect(note.textContent.replace(/\s+/g, ' ').trim()).toBe(
+      "Recording doesn't work in this browser yet. Try Safari on an iPhone, or Chrome on Android."
+    )
+    expect(page.renderRoot.querySelector('.record')).toBe(null)
+    expect(outcomes()).toEqual([{step: 'start', result: 'unsupported'}])
+  })
+
+  it('says that it gets ready as soon as Record is tapped', async () => {
+    const wait = {}
+    const until = name =>
+      new Promise(resolve => {
+        wait[name] = resolve
+      })
+    const page = await open()
+    answers['/stories'] = async () => {
+      await until('service')
+      return reply({id: 's7'}, 201)
+    }
+    getUserMedia.mockImplementation(async () => {
+      await until('camera')
+      return stream([track('audio')])
+    })
+    const button = () => page.renderRoot.querySelector('.record')
+    const said = () =>
+      page.renderRoot.querySelector('.hidden-words[role=status]').textContent
+    button().click()
+    await page.updateComplete
+    // First while the service is asked, then while the camera opens
+    for (const name of ['service', 'camera']) {
+      // eslint-disable-next-line no-await-in-loop
+      await vi.waitFor(() => expect(wait[name]).toBeTruthy())
+      // eslint-disable-next-line no-await-in-loop
+      await page.updateComplete
+      expect(button().textContent.trim()).toBe('Getting ready…')
+      expect(button().disabled).toBe(true)
+      expect(said()).toBe('Getting ready…')
+      wait[name]()
+    }
+    await vi.waitFor(() => expect(said()).toBe('Recording audio'))
+  })
+
+  it('explains a refusal and offers to try again', async () => {
+    getUserMedia.mockRejectedValue(
+      Object.assign(new Error('no'), {name: 'NotAllowedError'})
+    )
+    const page = await open()
+    await press(page, '.record')
+    const said = words(page)
+    expect(said).toContain("Recording didn't start. Nothing was recorded.")
+    expect(said).toContain('The microphone isn’t allowed on this site yet.')
+    expect(said).toContain('On Android:')
+    expect(said).not.toContain("doesn't work in this browser")
+    expect(outcomes()).toEqual([{step: 'permission', result: 'refused'}])
+    getUserMedia.mockImplementation(async () => stream([track('audio')]))
+    await press(page, '#try-again')
+    expect(page.renderRoot.querySelector('.stop')).toBeTruthy()
+    expect(page.renderRoot.querySelector('#problem')).toBe(null)
+  })
+
+  it.each([
+    [429, 'daily_limit'],
+    [409, 'storage_full'],
+  ])('shows the words of %s %s before the camera', async (status, error) => {
+    answers['/stories'] = () =>
+      reply({error, message: 'Come back tomorrow.'}, status)
+    const page = await open()
+    await press(page, '.record')
+    expect(words(page)).toContain('Come back tomorrow.')
+    expect(getUserMedia).not.toHaveBeenCalled()
+  })
+
+  it.each(['closed', 'too_late'])(
+    'says when the service takes no more of an earlier story: %s',
+    async code => {
+      const page = await open()
+      const detail = {key: 'earlier', status: 409, code, words: 'In words.'}
+      page._uploader.refused.set('earlier', 409)
+      page._uploader.dispatchEvent(new CustomEvent('refused', {detail}))
+      await settle()
+      const note = page.renderRoot.querySelector('#refusal').textContent
+      expect(note.replace(/\s+/g, ' ').trim()).toBe(
+        'In words. This device keeps what isn’t saved yet.'
+      )
+      page._uploader.refused.clear()
+    }
+  )
+
+  it('keeps the notice of a full phone after Stop, and promises nothing', async () => {
+    const page = await open()
+    page._voiceOnly = true
+    await press(page, '.record')
+    const recorder = page._recorder
+    recorder.full = true
+    page.requestUpdate()
+    await settle()
+    const notice =
+      'This phone is almost full. Keep this page open until your story is sent.'
+    const notes = element =>
+      element.renderRoot.querySelector('#full-device')?.textContent.trim()
+    vi.stubGlobal('navigator', {
+      ...navigator,
+      userAgent: 'Mozilla/5.0 (Linux; Android 16) Chrome Mobile',
+    })
+    page.requestUpdate()
+    await settle()
+    expect(notes(page)).toBe(notice)
+    await sharedOutbox().addPart({
+      story: recorder.key,
+      take: 0,
+      seq: 0,
+      data: new ArrayBuffer(3),
+      ms: 4000,
+    })
+    page._waiting = true
+    await settle()
+    expect(words(page)).not.toContain('is on this device')
+    page._finishing = {key: recorder.key, full: true}
+    await settle()
+    const finish = page.renderRoot.querySelector('grampsjs-story-finish')
+    finish._waiting = true
+    await settle()
+    expect(notes(finish)).toBe(notice)
+    expect(words(finish)).toContain('No connection.')
+    expect(words(finish)).not.toMatch(/keeps|on this device/)
+  })
+
+  it('asks once more before a story leaves the device for good', async () => {
+    await sharedOutbox().addStory({key: 'gone', account: `reader-${account}`})
+    await sharedOutbox().addPart({
+      story: 'gone',
+      take: 0,
+      seq: 0,
+      data: new ArrayBuffer(3),
+      ms: 4000,
+    })
+    const page = await open()
+    const discard = page.renderRoot.querySelector('grampsjs-story-discard')
+    await press(discard, '#discard')
+    expect(words(discard)).toContain(
+      "Delete this recording? It hasn't been sent, so nobody can restore it."
+    )
+    await press(discard, '#no')
+    expect(await sharedOutbox().story('gone')).toBeTruthy()
+    await press(discard, '#discard')
+    await press(discard, '#yes')
+    expect(await sharedOutbox().story('gone')).toBe(undefined)
+    expect(words(page)).toContain('Deleted from this device.')
+    expect(page.renderRoot.querySelector('.unfinished')).toBe(null)
+  })
+
+  it('offers to delete a story that is over and still waits here', async () => {
+    const key = 'stuck'
+    const page = await open()
+    await sharedOutbox().addStory({
+      key,
+      account: `reader-${account}`,
+      remoteId: 's5',
+      finished: true,
+    })
+    const part = {story: key, take: 0, data: new ArrayBuffer(3), ms: 4000}
+    await sharedOutbox().addPart({...part, seq: 0})
+    await sharedOutbox().addPart({...part, seq: 1})
+    await sharedOutbox().markSent({...part, seq: 0})
+    page._uploader.refused.set(key, 409)
+    await page._refresh()
+    await settle()
+    expect(words(page)).toContain('Your last story is waiting on this device.')
+    expect(page.renderRoot.querySelector('.go-on')).toBe(null)
+    await press(page, '.unfinished .finish')
+    const finish = page.renderRoot.querySelector('grampsjs-story-finish')
+    const discard = finish.renderRoot.querySelector('grampsjs-story-discard')
+    await press(discard, '#discard')
+    expect(words(discard)).toContain(
+      'For 30 days, a family admin can restore the part that was sent.'
+    )
+    await press(discard, '#yes')
+    expect(words(finish)).toContain('It’s no longer on this device.')
+    expect(await sharedOutbox().takes(key)).toEqual([])
+  })
+
+  it('says that a story waits for its owner to be online and signed in', async () => {
+    const page = await open()
+    page._finishing = {key: 'waits'}
+    await settle()
+    const finish = page.renderRoot.querySelector('grampsjs-story-finish')
+    finish._waiting = true
+    finish._choice = 'share'
+    await settle()
+    expect(words(finish)).toContain(
+      "No connection. Your story is on this device, and it's sent when you're online and signed in here."
+    )
+    expect(words(finish)).toContain(
+      "Your choice is on this device, and it counts when you're online and signed in here."
+    )
+  })
+
+  it('asks again under the same key after a lost answer', async () => {
+    let asked = 0
+    answers['/stories'] = () => {
+      asked += 1
+      return asked === 1
+        ? Promise.reject(new TypeError('offline'))
+        : reply({id: 's7'}, 201)
+    }
+    const page = await open()
+    page._voiceOnly = true
+    asked = 0
+    await press(page, '.record')
+    page._recorder._addData(page._recorder._take, new Blob(['one']))
+    const posts = () =>
+      sent.filter(({path, method}) => path === '/stories' && method === 'POST')
+    await vi.waitFor(() => expect(posts()).toHaveLength(2))
+    const [first, second] = posts().map(
+      ({headers}) => headers['Idempotency-Key']
+    )
+    expect(first).toBe(page._recorder.key)
+    expect(second).toBe(first)
+    await vi.waitFor(() =>
+      expect(sent.some(({path}) => /takes$/.test(path))).toBe(true)
+    )
+    const take = sent.find(({path}) => /takes$/.test(path))
+    // The service allows no other characters.
+    expect(take.headers['Idempotency-Key']).toMatch(/^[A-Za-z0-9._~-]{1,128}$/)
+    expect(take.headers['Idempotency-Key']).toBe(`${first}.0`)
+  })
+
+  // The service refuses a key that comes back with other words.
+  it('repeats the request word for word after a reload', async () => {
+    window.history.replaceState({}, '', '/record?from=person:p1')
+    let isDown = true
+    answers['/stories'] = () =>
+      isDown ? Promise.reject(new TypeError('offline')) : reply({id: 's7'}, 201)
+    getUserMedia.mockRejectedValue(
+      Object.assign(new Error('no'), {name: 'NotAllowedError'})
+    )
+    const posts = () =>
+      sent.filter(({path, method}) => path === '/stories' && method === 'POST')
+    const first = await open()
+    await press(first, '.record')
+    const [plan] = await sharedOutbox().stories(`reader-${account}`)
+    expect(plan.key).toBe(posts()[0].headers['Idempotency-Key'])
+    first.remove()
+
+    const page = await open()
+    // The name of the person arrives between the tries.
+    page._spark.title = 'Rowan Finch'
+    getUserMedia.mockImplementation(async () => stream([track('audio')]))
+    await press(page, '.record')
+    page._recorder._addData(page._recorder._take, new Blob(['one']))
+    isDown = false
+    page._uploader.wake()
+    await vi.waitFor(() =>
+      expect(sent.some(({path}) => /s7.takes$/.test(path))).toBe(true)
+    )
+    const all = posts().map(({headers, body}) => [
+      headers['Idempotency-Key'],
+      JSON.stringify(body),
+    ])
+    expect(all.length).toBeGreaterThan(2)
+    expect(new Set(all.map(String)).size).toBe(1)
+    expect(posts()[0].body.spark).toMatchObject({type: 'person', handle: 'p1'})
+    window.history.replaceState({}, '', '/')
+    // The next story is another one.
+    expect(page._planned).toBe(null)
+  })
+
+  it('leaves nothing behind when the service wants no story', async () => {
+    answers['/stories'] = () =>
+      reply({error: 'daily_limit', message: 'Come back tomorrow.'}, 429)
+    await press(await open(), '.record')
+    expect(await sharedOutbox().stories(`reader-${account}`)).toEqual([])
+  })
+
+  it('warns before the longest story and then saves it', async () => {
+    getUserMedia.mockImplementation(async () => stream([track('audio')]))
+    const page = await open()
+    await press(page, '.record')
+    const minutes = vi.spyOn(page._recorder, 'elapsedMs', 'get')
+    minutes.mockReturnValue(109 * 60000)
+    page.requestUpdate()
+    await page.updateComplete
+    expect(page.renderRoot.querySelector('#ends-soon')).toBe(null)
+    minutes.mockReturnValue(110 * 60000)
+    page.requestUpdate()
+    await page.updateComplete
+    expect(words(page)).toContain('10 minutes left in this recording.')
+    minutes.mockReturnValue(120 * 60000)
+    await vi.waitFor(() =>
+      expect(
+        page.renderRoot.querySelector('grampsjs-story-finish')?.longest
+      ).toBe(7200000)
+    )
+  })
+
+  it('says that it records the voice only when there is no camera', async () => {
+    getUserMedia.mockImplementation(async ({video}) => {
+      if (video) throw Object.assign(new Error(''), {name: 'NotFoundError'})
+      return stream([track('audio')])
+    })
+    const page = await open()
+    await press(page, '.record')
+    expect(words(page)).toContain(
+      'No camera found, so this records your voice only.'
+    )
+  })
+
+  it('pauses recording but not the rest when the service says so', async () => {
+    answers['/config'] = () => reply({...on, can_record: false})
+    answers['/stories'] = () => reply({stories: [{...story, can: ['share']}]})
+    const page = await open()
+    expect(words(page)).toContain(
+      'Recording is paused on this kind of phone for now. Your saved stories are safe.'
+    )
+    expect(page.renderRoot.querySelector('.record')).toBe(null)
+    expect(page.renderRoot.querySelector('grampsjs-story-card')).toBeTruthy()
+  })
+
+  it('always links to the privacy policy, and says nothing of it', async () => {
+    for (const isFirst of [false, true]) {
+      forgetRecordingsConfig()
+      answers['/config'] = () => reply({...on, first_notice: isFirst})
+      // eslint-disable-next-line no-await-in-loop
+      const page = await open()
+      const link = page.renderRoot.querySelector('#policy')
+      expect(link.getAttribute('href')).toBe('/privacy')
+      // The recorder stays open behind it.
+      expect(link.getAttribute('target')).toBe('_blank')
+      expect(words(page)).not.toMatch(/admins|near you/)
+    }
+  })
+})
+
+describe('a story that this device cannot play yet', () => {
+  const notReady =
+    "This story isn't ready for this device yet. Please try again in a few minutes."
+  const ask = canPlay => {
+    vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue(canPlay)
+    answers['/stories/s1/media'] = () =>
+      reply({take: 't1', mime: 'video/webm;codecs=vp8', parts: ['https://b/1']})
+    answers['https://b/1'] = () => new Response('part')
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  it('says so before it gets the parts', async () => {
+    ask('')
+    const player = await mount('grampsjs-story-player', {story, eager: true})
+    await vi.waitFor(() => expect(words(player)).toContain(notReady))
+    expect(sent.some(({path}) => path === 'https://b/1')).toBe(false)
+    expect(player.renderRoot.querySelector('video').hidden).toBe(true)
+  })
+
+  it('passes over a take without anything in it', async () => {
+    ask('maybe')
+    const takes = [
+      {take: 't0', kind: 'video', duration_ms: 3000, parts: 0},
+      {...story.takes[0], parts: 16},
+    ]
+    await mount('grampsjs-story-player', {
+      story: {...story, takes},
+      eager: true,
+    })
+    await vi.waitFor(() =>
+      expect(sent.some(({path}) => path === 'https://b/1')).toBe(true)
+    )
+    expect(sent.some(({path}) => /take=t0/.test(path))).toBe(false)
+  })
+
+  it('does not play silence when a take turns out to be empty', async () => {
+    ask('maybe')
+    answers['/stories/s1/media'] = () => reply({take: 't1', parts: []})
+    const player = await mount('grampsjs-story-player', {story, eager: true})
+    await vi.waitFor(() =>
+      expect(words(player)).toContain("This recording doesn't play yet.")
+    )
+  })
+
+  it('does not turn away what Chrome recorded itself', () => {
+    const media = {canPlayType: type => (/vp09/.test(type) ? 'probably' : '')}
+    expect(mayPlay('video/mp4;codecs=vp9,opus', media)).toBe(true)
+    expect(mayPlay('video/webm;codecs=vp8,opus', media)).toBe(false)
+    expect(mayPlay('', media)).toBe(true)
+  })
+
+  it('plays the file that the home computer made meanwhile', async () => {
+    ask('')
+    const player = await mount('grampsjs-story-player', {story, eager: true})
+    await vi.waitFor(() => expect(words(player)).toContain(notReady))
+    answers['/stories/s1/media'] = () => reply({processed: 'https://b/all.mp4'})
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue()
+    vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(4)
+    player.renderRoot.querySelector('.play').click()
+    await vi.waitFor(() => expect(play).toHaveBeenCalled())
+    expect(words(player)).not.toContain(notReady)
+  })
+
+  it('says so when the player gives up on the file', async () => {
+    ask('maybe')
+    const player = await mount('grampsjs-story-player', {story})
+    const media = player.renderRoot.querySelector('video')
+    Object.defineProperty(media, 'error', {get: () => ({code: 4})})
+    player._shown = 0
+    player._retriedAt = 0
+    media.dispatchEvent(new Event('error'))
+    await settle()
+    expect(words(player)).toContain(notReady)
+    expect(media.hidden).toBe(true)
+  })
+})
+
+describe('what a story allows', () => {
+  const labels = card =>
+    [
+      ...card.renderRoot
+        .querySelector('grampsjs-story-actions')
+        .renderRoot.querySelectorAll('button'),
+    ].map(button => button.textContent.trim())
+
+  it('shows only the actions that the service names', async () => {
+    const card = await mount('grampsjs-story-card', {story})
+    expect(labels(card)).toEqual([])
+    expect(card.renderRoot.querySelector('#credits')).toBe(null)
+    card.story = {...story, can: ['hide']}
+    await settle()
+    expect(labels(card)).toContain('Hide this story about me')
+    expect(labels(card)).not.toContain('Delete')
+    card.story = {...story, can: ['edit']}
+    await settle()
+    expect(card.renderRoot.querySelector('#credits')).toBeTruthy()
+  })
+
+  const told = {storyteller: {person: 'p9', name: 'Wren Finch'}}
+  const quiet = card => card.renderRoot.querySelector('#ask')
+
+  it('sends a storyteller to an admin when only that is left', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {...story, ...told, can: ['hide']},
+    })
+    expect(quiet(card).textContent.trim()).toBe(
+      'Is this your story? Ask a family admin to change who can hear it.'
+    )
+    expect(labels(card)).toEqual(['Hide this story about me'])
+  })
+
+  it('says nothing of it to a recorder, or to others', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {...story, ...told, can: ['private', 'delete']},
+    })
+    expect(quiet(card)).toBe(null)
+    const recorder = {...story.recorder, you: true}
+    card.story = {...story, ...told, recorder, can: []}
+    await settle()
+    expect(quiet(card)).toBe(null)
+    card.story = {...story, can: ['hide']}
+    await settle()
+    expect(quiet(card)).toBe(null)
+  })
+
+  it('says who can hear a private story, by whose story it is', async () => {
+    const mine = 'Only you and family admins can hear it.'
+    const theirs = `${mine} The storyteller can too, once an admin has confirmed who they are.`
+    const after = async teller => {
+      const told = {...story, storyteller: teller, can: ['private']}
+      const card = await mount('grampsjs-story-card', {story: told})
+      const actions = card.renderRoot.querySelector('grampsjs-story-actions')
+      actions.renderRoot.querySelector('#private').click()
+      await settle()
+      answers['/stories/s1'] = () => reply(told)
+      const finish = await mount('grampsjs-story-finish', {storyId: story.id})
+      await settle()
+      finish._chosen({action: 'private'})
+      await settle()
+      return [words(actions), words(finish)]
+    }
+    const [asked, done] = await after({person: 'p9', name: 'Wren Finch'})
+    expect(asked).toContain(`${mine} After the storyteller’s death`)
+    expect(done).toContain(mine)
+    expect(done).not.toContain('The storyteller can too')
+    for (const said of await after({person: 'p2', name: 'Aster Finch'}))
+      expect(said).toContain(theirs)
+  })
+
+  it('says that an admin looks first when the service holds it', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {...story, visibility: 'held', can: ['private', 'delete']},
+    })
+    const sentence =
+      'A family admin will look at this before the family hears it.'
+    expect(words(card)).toContain(sentence)
+    card.story = {...story, visibility: 'shared'}
+    await settle()
+    expect(words(card)).not.toContain(sentence)
+
+    const finish = await mount('grampsjs-story-finish', {storyId: story.id})
+    finish._chosen({action: 'held'})
+    await settle()
+    expect(words(finish)).toContain(sentence)
+    expect(words(finish)).not.toContain('can hear this story now')
+  })
+
+  it('tells an admin what the service found for a story', async () => {
+    const card = extra =>
+      mount('grampsjs-story-card', {story: {...story, ...extra}})
+    const found = {pieces: 2, bytes: 10, notice: 'Two pieces were found.'}
+    expect(words(await card({found}))).toContain('Two pieces were found.')
+    const none = await card({found: null})
+    expect(none.renderRoot.querySelector('#found')).toBe(null)
+  })
+
+  it('tells an admin who hid a story, and what to know first', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {
+        ...story,
+        visibility: 'hidden',
+        hides: [
+          {
+            at: '2026-12-22T10:00:00Z',
+            person: 'p1',
+            name: 'Rowan Finch',
+            hidden_as: 'subject',
+            person_confirmed: false,
+          },
+        ],
+        notice: 'Somebody may have hidden this story before.',
+        can: ['share'],
+      },
+    })
+    expect(words(card)).toContain('Hidden by Rowan Finch')
+    expect(words(card)).toContain('Not confirmed yet')
+    expect(words(card)).toContain('Somebody may have hidden this story before.')
+  })
+
+  it('takes a hidden story off the page of the person', async () => {
+    answers['/stories'] = () => reply({stories: [{...story, can: ['hide']}]})
+    const page = await mount('grampsjs-stories', {person: 'p1'})
+    const card = page.renderRoot.querySelector('grampsjs-story-card')
+    answers['/stories/s1/hide'] = () => reply({id: 's1', can: []})
+    card.renderRoot.querySelector('grampsjs-story-actions').dispatchEvent(
+      new CustomEvent('story:action', {
+        bubbles: true,
+        composed: true,
+        detail: {action: 'hide'},
+      })
+    )
+    await settle()
+    expect(sent.map(({headers: _headers, ...call}) => call)).toContainEqual({
+      path: '/stories/s1/hide',
+      method: 'POST',
+      body: {},
+    })
+    expect(page.renderRoot.querySelector('grampsjs-story-card')).toBe(null)
+  })
+})
+
+describe('the words', () => {
+  const say = (text, ...values) =>
+    values.reduce((all, value) => all.replace('%s', value), text)
+
+  it('claims as saved only what the service has', () => {
+    expect(savedWords({savedMs: 241000, recordedMs: 241000}, say)).toBe(
+      'The first 4 minutes are saved.'
+    )
+    expect(savedWords({savedMs: 119000, recordedMs: 150000}, say)).toBe(
+      'The first minute is saved. The rest is still sending.'
+    )
+    expect(savedWords({savedMs: 0, recordedMs: 9000}, say)).toBe(
+      'Your story is still sending.'
+    )
+  })
+
+  it('are all in the file for translators', () => {
+    const missing = recordingStrings().filter(text => !(text in strings))
+    expect(missing).toEqual([])
+  })
+
+  it('fit the device in hand', () => {
+    expect(permissionHelp('iPhone')).toMatch(/^On an iPhone/)
+    expect(permissionHelp('Macintosh', 5)).toMatch(/^On an iPhone/)
+    expect(permissionHelp('Macintosh', 0)).toMatch(/^On a computer/)
+  })
+
+  it('read where the recording began', () => {
+    expect(readSpark('?from=person:p1')).toMatchObject({
+      type: 'person',
+      handle: 'p1',
+    })
+    expect(readSpark('?from=media:m1')?.type).toBe('photo')
+    expect(readSpark('?from=family:f1')).toBe(null)
+    expect(readSpark('?from=person:../x')).toBe(null)
+  })
+})
+
+describe('the report of how a step went', () => {
+  it.each([
+    ['an iPad that says it is a Mac', 'Mozilla/5.0 (Macintosh)', 5, 'touch'],
+    ['a Mac', 'Mozilla/5.0 (Macintosh)', 0, undefined],
+    ['an Android phone', 'Mozilla/5.0 (Linux; Android 16)', 5, undefined],
+  ])('names the device with every request: %s', async (_name, ...device) => {
+    const [userAgent, maxTouchPoints, expected] = device
+    vi.stubGlobal('navigator', {userAgent, maxTouchPoints})
+    const {auth} = state()
+    await recordingsConfig(auth)
+    await loadStories(auth, {mine: 1})
+    reportOutcome(auth, 'finish', 'ok')
+    await settle()
+    expect(sent.map(({path}) => path.split('?')[0])).toEqual([
+      '/config',
+      '/stories',
+      '/outcome',
+    ])
+    for (const {headers} of sent)
+      expect(headers['Recordings-Device']).toBe(expected)
+    expect(sent[2].body).toEqual({step: 'finish', result: 'ok'})
+  })
+})
+
+describe('the privacy policy', () => {
+  // The version that its owner approved. A new text needs a new approval.
+  const approved =
+    '4e571dcc6e6d36ed96e4d2e76a9a3e2ab94fd39fce0733530110abf865b20c65'
+
+  it('is the approved text', () => {
+    const hash = createHash('sha256').update(privacyPolicy).digest('hex')
+    expect(hash).toBe(approved)
+  })
+
+  it('shows every word, with real headings and lists', async () => {
+    answers['/config'] = () => reply({enabled: false})
+    const page = await mount('grampsjs-view-privacy', {active: true})
+    const article = page.renderRoot.querySelector('article')
+    const plain = text => text.replace(/\s+/g, ' ').trim()
+    const expected = privacyPolicy
+      .replace(/^#+ |^- |^\d+\. |\*\*/gm, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    expect(plain(article.textContent)).toBe(plain(expected))
+    const count = pattern => privacyPolicy.match(pattern)?.length ?? 0
+    // happy-dom loses the first heading's tag; the browser tests look for it.
+    expect(article.querySelectorAll('h2')).toHaveLength(count(/^## /gm))
+    expect(article.querySelectorAll('li')).toHaveLength(count(/^(- |\d+\. )/gm))
+    expect(sent.some(({path}) => path === '/config')).toBe(false)
+  })
+
+  it('opens signed out, for a visitor, and inside the app', () => {
+    const view = loading => selectPreReadyView(loading, {page: 'privacy'}).view
+    expect(view(LOADING_STATE_UNAUTHORIZED)).toBe('privacy')
+    expect(view(LOADING_STATE_NO_TREE)).toBe('privacy')
+    expect(view(LOADING_STATE_READY)).toBe('continue')
+    const guest = state({permissions: {}, guest: true})
+    expect(canOpenPage(guest, 'privacy')).toBe(true)
+  })
+})

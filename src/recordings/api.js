@@ -1,0 +1,221 @@
+// The recordings service is a separate program behind the site's own address.
+// While it does not answer, or says that it is off, the site shows nothing of it.
+import {jwtDecode} from 'jwt-decode'
+import {combineAbortSignals} from '../abortSignals.js'
+import {sendWithAuthRetry, SessionExpiredError} from '../api.js'
+
+// The only place that names the service's address
+export const RECORDINGS_API = '/recordings/api'
+const CONFIG_PATIENCE = 2000
+// The record page is about nothing else, so it waits for a slow line.
+export const LONG_PATIENCE = 10000
+
+export class RecordingsError extends Error {
+  constructor(status, {error, message} = {}) {
+    super(typeof message === 'string' ? message : `Recordings: ${status}`)
+    this.status = status
+    this.code = error
+    // Words from the service that a person can read
+    this.words = typeof message === 'string' ? message : ''
+  }
+}
+
+// An iPad says that it is a Mac, and only the page can tell.
+const isDisguisedIpad = ({userAgent = '', maxTouchPoints = 0} = {}) =>
+  /Macintosh/.test(userAgent) && maxTouchPoints > 1
+
+const headersFor = (token, body, idempotencyKey) => ({
+  ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
+  ...(token ? {Authorization: `Bearer ${token}`} : {}),
+  ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
+  ...(isDisguisedIpad(globalThis.navigator)
+    ? {'Recordings-Device': 'touch'}
+    : {}),
+})
+
+async function readAnswer(response) {
+  const data =
+    response.status === 204 ? {} : await response.json().catch(() => null)
+  if (!response.ok || !data) {
+    throw new RecordingsError(response.status, data ?? undefined)
+  }
+  return data
+}
+
+const accountOf = token => {
+  try {
+    return jwtDecode(token).sub
+  } catch {
+    return undefined
+  }
+}
+
+// With `account`, nothing leaves under anybody else's name, whoever has signed
+// in on this device meanwhile.
+export async function recordingsRequest(
+  auth,
+  path,
+  {method = 'GET', body, idempotencyKey, signal, timeout = 20000, account} = {}
+) {
+  const session = auth?.session
+  const page = combineAbortSignals(session?.signal, signal)
+  const all = combineAbortSignals(page.signal, AbortSignal.timeout(timeout))
+  try {
+    const {response} = await sendWithAuthRetry(
+      auth,
+      token => {
+        if (account && accountOf(token) !== account)
+          throw new SessionExpiredError()
+        return fetch(`${RECORDINGS_API}${path}`, {
+          method,
+          signal: all.signal,
+          headers: headersFor(token, body, idempotencyKey),
+          body: JSON.stringify(body),
+          redirect: 'error',
+          cache: 'no-store',
+          referrerPolicy: 'no-referrer',
+        })
+      },
+      {session}
+    )
+    return await readAnswer(response)
+  } finally {
+    all.cleanup?.()
+    page.cleanup?.()
+  }
+}
+
+// One answer per account and page load. `null` means off, or no answer yet.
+const configs = new Map()
+const here = () => globalThis.location?.pathname
+
+// Askers at the same time share one request. A timeout or a dead line is not
+// an answer, so the next page asks once more, and the record page also `again`.
+// Whoever got no answer on a page gets none there later either, so that nothing
+// appears under a finger.
+export async function recordingsConfig(
+  auth,
+  {patience = CONFIG_PATIENCE, again = false} = {}
+) {
+  const account = auth?.claims?.sub
+  if (!account) return null
+  let entry = configs.get(account)
+  if (entry?.missedOn === here() && !again) return null
+  if (!entry || entry.isLost) {
+    entry = {isLost: false, missedOn: null}
+    configs.set(account, entry)
+    entry.answer = askConfig(auth, entry)
+  }
+  const answer = await within(patience, entry.answer).catch(() => undefined)
+  if (answer !== undefined) {
+    if (again) entry.missedOn = null
+    return answer
+  }
+  entry.missedOn = here()
+  return null
+}
+
+// Whether the last question got no answer at all, not even "off"
+export const isConfigLost = auth =>
+  configs.get(auth?.claims?.sub)?.isLost ?? false
+
+export const forgetRecordingsConfig = () => configs.clear()
+
+async function within(ms, promise) {
+  let timer
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(reject, ms, new Error('timeout'))
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// The page asks this whether or not the service exists, so a refusal must not
+// renew or end the session: it only means "off". Answers undefined for a
+// timeout or a dead line.
+async function askConfig(auth, entry) {
+  try {
+    const answer = await within(LONG_PATIENCE, fetchConfig(auth))
+    return answer?.enabled === true ? {features: {}, ...answer} : null
+  } catch (error) {
+    if (error instanceof RecordingsError) return null
+    entry.isLost = true
+    return undefined
+  }
+}
+
+async function fetchConfig(auth) {
+  const token = auth.getValidAccessToken
+    ? await auth.getValidAccessToken()
+    : auth.accessToken
+  const response = await fetch(`${RECORDINGS_API}/config`, {
+    headers: headersFor(token),
+    signal: AbortSignal.timeout(LONG_PATIENCE),
+    redirect: 'error',
+    cache: 'no-store',
+  })
+  return readAnswer(response)
+}
+
+// Tells the service how a step went, so that a kind of phone that fails can be
+// paused. Nobody waits for it, and it may fail.
+export function reportOutcome(auth, step, result) {
+  recordingsRequest(auth, '/outcome', {
+    method: 'POST',
+    body: {step, result},
+  }).catch(() => {})
+}
+
+// Straight to the bucket, with the address and headers that the service gave.
+export async function putPart({url, headers}, bytes, signal) {
+  const all = combineAbortSignals(signal, AbortSignal.timeout(120000))
+  try {
+    const response = await fetch(url, {
+      method: 'PUT',
+      headers,
+      body: bytes,
+      signal: all.signal,
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+    })
+    if (!response.ok) {
+      // An address runs out after some minutes, so the next try asks anew.
+      const error = new RecordingsError(response.status)
+      error.bucket = true
+      throw error
+    }
+  } finally {
+    all.cleanup?.()
+  }
+}
+
+export const storyPath = (id, rest = '') =>
+  `/stories/${encodeURIComponent(id)}${rest}`
+
+export const storyAction = (auth, id, action) =>
+  recordingsRequest(auth, storyPath(id, `/${action}`), {
+    method: 'POST',
+    body: {},
+  })
+
+export const loadStory = (auth, id) =>
+  recordingsRequest(auth, storyPath(id)).then(answer => answer.story ?? answer)
+
+// `more` says that the service left out the oldest ones.
+export const listStories = (auth, query) =>
+  recordingsRequest(auth, `/stories?${new URLSearchParams(query)}`).then(
+    answer =>
+      Array.isArray(answer)
+        ? {stories: answer, more: false}
+        : {stories: answer.stories ?? [], more: Boolean(answer.more)}
+  )
+
+export const loadStories = (auth, query) =>
+  listStories(auth, query).then(({stories}) => stories)

@@ -15,6 +15,9 @@ import '../components/GrampsjsImg.js'
 import '../components/GrampsjsGetStarted.js'
 import '../components/GrampsjsGuestHome.js'
 import '../components/GrampsjsMemberHome.js'
+import '../components/GrampsjsPersonalHome.js'
+import '../components/GrampsjsRecordButton.js'
+import {PERSONAL_HOME} from '../personalHome.js'
 import {
   TREE_CONFIG_HOME_PAGE_NOTE,
   TREE_CONFIG_HOME_PAGE_IMAGE,
@@ -40,6 +43,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     this.homePersonDetails = {}
     this.homePersonMissing = false
     this.homePersonGrampsId = ''
+    this._visit = 0
     this._handlePluginsChanged = () => this.requestUpdate()
   }
 
@@ -176,6 +180,38 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           margin: 1em 16px 0 16px;
         }
 
+        /* the way to the stories, and the button that records one */
+        .tell {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 12px 8px;
+          margin-block: 20px;
+        }
+
+        .tell a {
+          box-sizing: border-box;
+          display: inline-flex;
+          align-items: center;
+          min-height: 56px;
+          padding: 10px 24px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 28px;
+          color: var(--md-sys-color-on-surface);
+          font-size: 1.125rem;
+          font-weight: var(--grampsjs-font-weight-medium);
+          line-height: 1.25;
+          text-decoration: none;
+        }
+
+        .tell a:hover {
+          background: var(--grampsjs-body-font-color-5);
+        }
+
+        .tell a:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: 3px;
+        }
+
         /* the welcome image the owner set, with the welcome note beside it */
         .welcome {
           display: grid;
@@ -299,6 +335,40 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     `
   }
 
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (changed.has('active') && this.active) this._visit += 1
+  }
+
+  // Under the greeting, or under the question of who the reader is
+  _renderPersonalHome(inside) {
+    const {linkedPerson} = this.appState
+    // while the link is unknown it holds the place of a linked reader
+    if (inside !== (linkedPerson !== null)) return ''
+    if (!PERSONAL_HOME || this._treeIsEmpty) {
+      return html`<div slot="${inside ? 'welcome' : ''}">
+        ${this._renderStoryButtons()}
+      </div>`
+    }
+    return html`<grampsjs-personal-home
+      slot="${inside ? 'welcome' : ''}"
+      .appState="${this.appState}"
+      >${this._renderStoryButtons()}</grampsjs-personal-home
+    >`
+  }
+
+  // The personal Home puts them below its first large picture.
+  _renderStoryButtons() {
+    return html`<div class="tell">
+      <a href="/stories">${this._('Stories')}</a>
+      <grampsjs-record-button
+        .appState="${this.appState}"
+        .visit=${this._visit}
+        label="Record a story"
+      ></grampsjs-record-button>
+    </div>`
+  }
+
   renderContent() {
     if (isGuestIdentity(this.appState)) {
       return html`<grampsjs-guest-home
@@ -311,8 +381,11 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           <grampsjs-member-home
             .appState="${this.appState}"
             .treeName="${getTreeName(this.appState)}"
-            >${this._renderWelcome()}</grampsjs-member-home
+            >${this._renderWelcome()}${this._renderPersonalHome(
+              true
+            )}</grampsjs-member-home
           >
+          ${this._renderPersonalHome(false)}
           ${this.appState.permissions?.canEdit
             ? this._renderEditorPanels()
             : this._renderMemberPanels()}

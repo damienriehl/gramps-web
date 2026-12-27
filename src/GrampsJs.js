@@ -37,6 +37,7 @@ import {
 } from './util.js'
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
+import {whenRecordingIsOver} from './recordings/busy.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
 import {isOpenCompanionState} from './companionDisplay.js'
 import {
@@ -642,6 +643,11 @@ export class GrampsJs extends LitElement {
         ></grampsjs-join>`
       case 'login':
         return this._renderLogin()
+      case 'privacy':
+        return html`<grampsjs-view-privacy
+          active
+          .appState=${this.appState}
+        ></grampsjs-view-privacy>`
       case 'firstrun':
         return this._renderFirstRun()
       case 'create-tree':
@@ -1695,13 +1701,15 @@ export class GrampsJs extends LitElement {
 
   _handleUpdateAvailable(e) {
     const updateAvailable = e.target
-    this._showMessage(this._('A new version of the app is available.'), {
-      action: {
-        label: this._('Refresh'),
-        handler: () => updateAvailable.applyUpdate(),
-      },
-      timeout: 0,
-    })
+    whenRecordingIsOver(() =>
+      this._showMessage(this._('A new version of the app is available.'), {
+        action: {
+          label: this._('Refresh'),
+          handler: () => updateAvailable.applyUpdate(),
+        },
+        timeout: 0,
+      })
+    )
   }
 
   _handleDbUpgradeComplete() {

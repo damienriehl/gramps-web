@@ -100,6 +100,11 @@ export class GrampsjsViewHelp extends GrampsjsView {
   }
 
   renderContent() {
+    return html`${this._renderHelp()}
+      <p><a href="/privacy">${this._('Privacy policy')}</a></p>`
+  }
+
+  _renderHelp() {
     if (!this.appState.permissions?.canEdit) return this._renderFamilyHelp()
     const {lang} = this.appState.i18n
     return html`

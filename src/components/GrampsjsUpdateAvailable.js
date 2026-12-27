@@ -1,5 +1,7 @@
 import {PwaUpdateAvailable} from 'pwa-helper-components/pwa-update-available/PwaUpdateAvailable.js'
 
+import {isRecordingBusy, whenRecordingIsOver} from '../recordings/busy.js'
+
 // Reports a waiting service worker with the pwa-update-available event and
 // activates it with applyUpdate(), which reloads the page
 export class GrampsjsUpdateAvailable extends PwaUpdateAvailable {
@@ -22,6 +24,12 @@ export class GrampsjsUpdateAvailable extends PwaUpdateAvailable {
         {once: true}
       )
     }
+    // Comes before the listener of the parent, which then leaves it alone
+    navigator.serviceWorker?.addEventListener('controllerchange', () => {
+      if (this._refreshing || !isRecordingBusy()) return
+      this._refreshing = true
+      whenRecordingIsOver(() => window.location.reload())
+    })
     return super.connectedCallback()
   }
 

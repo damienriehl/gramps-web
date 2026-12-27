@@ -40,6 +40,7 @@ describe('the menu', () => {
     expect(hrefs(menu)).toEqual([
       '/',
       '/tree',
+      '/stories',
       '/search',
       '/map',
       '/medialist',
@@ -63,7 +64,7 @@ describe('the menu', () => {
     await menu.updateComplete
     expect(menu.renderRoot.querySelector('h2').textContent).toBe('More')
     expect(hrefs(menu)).toContain('/review')
-    expect(hrefs(menu).slice(9)).toEqual([
+    expect(hrefs(menu).slice(10)).toEqual([
       '/people',
       '/timeline',
       '/reports',

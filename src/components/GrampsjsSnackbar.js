@@ -27,7 +27,8 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
       css`
         .surface {
           position: fixed;
-          inset: auto 16px 16px 16px;
+          /* above the bar with Stop, while somebody records */
+          inset: auto 16px calc(16px + var(--recording-bar-height, 0px)) 16px;
           margin: 0 auto;
           width: fit-content;
           max-width: min(600px, calc(100vw - 32px));
@@ -92,7 +93,7 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
 
         @media (min-width: 600px) {
           .surface {
-            inset: auto 24px 24px 24px;
+            inset: auto 24px calc(24px + var(--recording-bar-height, 0px)) 24px;
           }
         }
 
