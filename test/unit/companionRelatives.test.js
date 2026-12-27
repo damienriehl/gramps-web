@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest'
 
+import {GrampsJs} from '../../src/GrampsJs.js'
 import '../../src/components/GrampsjsCompanionSuggest.js'
 import '../../src/components/GrampsjsCompanionPhotoReport.js'
 import '../../src/components/GrampsjsCompanionOverlays.js'
@@ -17,6 +18,7 @@ import {
 
 afterEach(() => {
   document.body.replaceChildren()
+  sessionStorage.clear()
   vi.unstubAllGlobals()
 })
 
@@ -43,7 +45,15 @@ async function openForm(kind, target = person(), outcome = undefined) {
       return reply({source: 'ready', admin_review: false})
     return reply({item: item({mine: true}), applied: false}, 201)
   }, outcome)
-  const form = mount('grampsjs-companion-suggest', {person: target})
+  const auth = {
+    ...appState.auth,
+    claims: {sub: 'reed', tree: 'family'},
+    session: {},
+  }
+  const form = mount('grampsjs-companion-suggest', {
+    person: target,
+    appState: {...appState, auth},
+  })
   await form.updateComplete
   const root = form.renderRoot
   root.querySelector('#suggest').click()
@@ -69,6 +79,168 @@ async function openForm(kind, target = person(), outcome = undefined) {
     root.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim()
   return {form, root, posts, type, choose, send, text}
 }
+
+it('keeps a raw percent in an in-app ID and decodes the other parts', () => {
+  const app = {
+    _disableEditMode: vi.fn(),
+    _closeDrawer: vi.fn(),
+    _updateAppState: vi.fn(),
+  }
+  GrampsJs.prototype._loadPage.call(app, '/person/50%/I%2F20')
+  expect(app._updateAppState).toHaveBeenCalledWith({
+    path: {page: 'person', pageId: '50%', pageId2: 'I/20'},
+  })
+})
+
+describe('recovering a submission', () => {
+  it('shows recovery only after the first send fails', async () => {
+    const {form, root, type, send, text} = await openForm('birth')
+    const firstPost = Promise.withResolvers()
+    const replay = Promise.withResolvers()
+    const post = vi
+      .fn()
+      .mockReturnValueOnce(firstPost.promise)
+      .mockReturnValueOnce(replay.promise)
+    stubCompanion(post)
+
+    await type('given', 'Pia')
+    await type('source', 'Family register')
+    await send()
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(text('form')).not.toContain('Check if it was saved')
+    expect(root.querySelector('[type=submit]').disabled).toBe(true)
+
+    firstPost.reject(new TypeError('offline'))
+    await vi.waitFor(() =>
+      expect(text('form md-filled-button')).toBe('Check if it was saved')
+    )
+    root.querySelector('form md-filled-button').click()
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    await form.updateComplete
+    expect(text('form md-filled-button')).toBe('Check if it was saved')
+    expect(root.querySelector('form md-filled-button').disabled).toBe(true)
+
+    replay.resolve(await reply({item: item(), applied: true}, 201))
+    await vi.waitFor(() =>
+      expect(text('#suggestion-confirmation')).toBeTruthy()
+    )
+  })
+
+  async function submit(...statuses) {
+    const view = await openForm('birth')
+    const {auth} = view.form.appState
+    const posts = []
+    stubCompanion((url, {body, headers}) => {
+      posts.push({
+        body,
+        key: headers['Idempotency-Key'],
+        token: headers.Authorization,
+      })
+      const status = statuses.shift()
+      return status
+        ? reply({error: 'refused'}, status)
+        : reply({item: item(), applied: true}, 201)
+    })
+    const typeChild = async () => {
+      await view.type('given', 'Pia')
+      await view.type('source', 'Family register')
+      await view.send()
+    }
+    await typeChild()
+    await vi.waitFor(() => expect(view.text('#suggestion-error')).toBeTruthy())
+    return {...view, auth, posts, typeChild}
+  }
+
+  it.each([false, true])(
+    'checks with renewed credentials (new auth object: %s)',
+    async replace => {
+      const {form, auth, root, posts, text} = await submit(500)
+      const renewed = replace ? {...auth} : auth
+      renewed.session = {}
+      renewed.getValidAccessToken = async () => 'renewed'
+      form.appState = {...appState, auth: renewed}
+      await form.updateComplete
+      root.querySelector('form md-filled-button').click()
+      await vi.waitFor(() =>
+        expect(text('#suggestion-confirmation')).toBeTruthy()
+      )
+      expect(posts[1]).toEqual({...posts[0], token: 'Bearer renewed'})
+    }
+  )
+
+  it.each(['sub', 'tree'])(
+    'discards the draft when %s changes',
+    async claim => {
+      const {form, auth, root, posts} = await submit(500)
+      auth.session = {}
+      auth.claims = {...auth.claims, [claim]: 'different'}
+      root.querySelector('form md-filled-button').click()
+      await form.updateComplete
+      expect(posts).toHaveLength(1)
+      expect(form._outstanding).toBeNull()
+      expect(root.querySelector('form')).toBeNull()
+      root.querySelector('#suggest').click()
+      await form.updateComplete
+      expect(root.querySelector('[name=given]').value).toBe('')
+      expect(root.querySelector('[name=source]').value).toBe('')
+    }
+  )
+
+  it.each([401, 403, 408, 429])(
+    'keeps the request after a replay returns %i',
+    async status => {
+      const {root, posts, text, send} = await submit(
+        500,
+        status,
+        ...(status === 401 ? [401] : [])
+      )
+      await send()
+      await vi.waitFor(() => expect(text('#suggestion-error')).toBeTruthy())
+      expect(text('form md-filled-button')).toBe('Check if it was saved')
+      expect(root.querySelector('.draft').hasAttribute('inert')).toBe(true)
+      await send()
+      await vi.waitFor(() =>
+        expect(text('#suggestion-confirmation')).toBeTruthy()
+      )
+      expect(posts.at(-1)).toEqual(posts[0])
+    }
+  )
+
+  it.each([401, 403, 429])(
+    'frees the form after an initial %i',
+    async status => {
+      const {root, posts, send, text} = await submit(
+        status,
+        ...(status === 401 ? [401] : [])
+      )
+      expect(root.querySelector('[type=submit]')).toBeTruthy()
+      await send()
+      await vi.waitFor(() =>
+        expect(text('#suggestion-confirmation')).toBeTruthy()
+      )
+      expect(posts.at(-1).key).not.toBe(posts[0].key)
+    }
+  )
+
+  it('cancels after an initial 408 and reuses the key when typed again', async () => {
+    const {form, root, posts, typeChild, text} = await submit(408)
+    expect(text('form md-filled-button')).toBe('Check if it was saved')
+    expect(root.querySelectorAll('form md-filled-button')).toHaveLength(1)
+    expect(text('form md-text-button')).toBe('Cancel')
+    root.querySelector('form md-text-button').click()
+    await form.updateComplete
+    expect(root.querySelector('form')).toBeNull()
+    expect(form._outstanding).toBeNull()
+    root.querySelector('#suggest').click()
+    await form.updateComplete
+    expect(root.querySelector('[name=given]').value).toBe('')
+    await typeChild()
+    await vi.waitFor(() =>
+      expect(text('#suggestion-confirmation')).toBeTruthy()
+    )
+    expect(posts[1]).toEqual(posts[0])
+  })
+})
 
 describe('adding a child', () => {
   it('previews and submits adoption in the selected family', async () => {
@@ -320,15 +492,21 @@ describe('asking about namesakes', () => {
   it.each(['offline', 'server'])(
     'recovers an uncertain %s answer before allowing edits',
     async failure => {
+      const answer = Promise.withResolvers()
       const {root, posts, text, send} = await ask(n => {
         if (n === 1) return question([robin])
-        if (n === 2)
-          return failure === 'offline'
-            ? Promise.reject(new TypeError('offline'))
-            : reply({error: 'lost'}, 503)
+        if (n === 2) return answer.promise
         return reply({item: item(), applied: true}, 201)
       })
       root.querySelector('#different-person').click()
+      await vi.waitFor(() => expect(posts).toHaveLength(2))
+      expect(text('form')).not.toContain('Check if it was saved')
+      expect(text('#namesake-question')).toContain('Is this the same person?')
+      for (const id of ['same-person', 'different-person', 'edit-draft']) {
+        expect(root.querySelector(`#${id}`).disabled).toBe(true)
+      }
+      if (failure === 'offline') answer.reject(new TypeError('offline'))
+      else answer.resolve(await reply({error: 'lost'}, 503))
       await vi.waitFor(() => expect(text('#suggestion-error')).toBeTruthy())
       root.querySelector('#edit-draft').click()
       await send()
@@ -339,6 +517,20 @@ describe('asking about namesakes', () => {
       expect(posts[2]).toEqual(posts[1])
     }
   )
+
+  it('allows cancellation after an uncertain namesake answer', async () => {
+    const {root, form, text, posts} = await ask(n =>
+      n === 1 ? question([robin]) : reply({error: 'lost'}, 500)
+    )
+    root.querySelector('#different-person').click()
+    await vi.waitFor(() => expect(text('#suggestion-error')).toBeTruthy())
+    expect(text('form md-filled-button')).toBe('Check if it was saved')
+    expect(text('form md-text-button')).toBe('Cancel')
+    root.querySelector('form md-text-button').click()
+    await form.updateComplete
+    expect(root.querySelector('form')).toBeNull()
+    expect(posts).toHaveLength(2)
+  })
 
   it('releases the key after a clear refusal of the replay', async () => {
     const {root, posts, text, send} = await ask(n => {

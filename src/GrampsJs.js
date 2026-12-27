@@ -1294,7 +1294,13 @@ export class GrampsJs extends LitElement {
       const [page, pageId, pageId2] = path
         .slice(1)
         .split('/')
-        .map(decodeURIComponent)
+        .map(part => {
+          try {
+            return decodeURIComponent(part)
+          } catch {
+            return part
+          }
+        })
       if (this._isGuest && !isGuestPage(page, pageId)) {
         window.history.replaceState({}, '', '/')
         this._loadPage('/')

@@ -350,6 +350,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   // Ask what sending would do as soon as the choices settle it, because the
   // answer depends on who is asking and on everybody the change touches.
   async _loadOutcome() {
+    if (this._outstanding) return
     const draft =
       this._open && this.person?.handle && this._canSend
         ? this._outcomeDraft()
@@ -496,6 +497,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _renderForm() {
     const options = Object.entries(kindLabels)
+    const recovering = this._outstanding?.needsRecovery
     return html`
       <form id="suggestion-form" novalidate @submit=${this._submit}>
         <div
@@ -557,18 +559,19 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
                 : ''}
             </p>`
           : nothing}
-        ${this._question
+        ${this._question && !recovering
           ? keyed(this._question.people, this._renderQuestion())
-          : this._outstanding
-          ? html`<md-filled-button
-              type="button"
-              ?disabled=${this._busy}
-              @click=${() => this._send()}
-            >
-              ${this._('Check if it was saved')}
-            </md-filled-button>`
           : html`<div class="controls">
-              ${this._placement
+              ${recovering
+                ? html`<md-filled-button
+                    id="edit-draft"
+                    type="button"
+                    ?disabled=${this._busy}
+                    @click=${() => this._send()}
+                  >
+                    ${this._('Check if it was saved')}
+                  </md-filled-button>`
+                : this._placement
                 ? html`<md-filled-button
                     id="confirm-family"
                     type="button"
@@ -764,9 +767,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
             if (event.detail <= 1 && this._question?.people === people)
               this._editDraft()
           }}
-          >${translate(
-            this._outstanding ? 'Check if it was saved' : 'Change what I typed'
-          )}</md-text-button
+          >${translate('Change what I typed')}</md-text-button
         >
       </div>
     `
@@ -1242,9 +1243,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _close() {
-    if (this._busy || this._outstanding) return
-    if (this.introduction) return fireEvent(this, 'companion:add-cancelled')
+    if (this._busy) return
     this._clearDraft()
+    if (this.introduction) return fireEvent(this, 'companion:add-cancelled')
     await this.updateComplete
     this.renderRoot.querySelector('#suggest')?.focus()
   }
@@ -1260,6 +1261,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _clearDraft() {
+    this._outstanding = null
     this._question = null
     this._open = false
     this._error = ''
@@ -1453,8 +1455,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _submit(event) {
     event.preventDefault()
-    if (this._busy || this._placement || this._question) return
+    if (this._busy) return
     if (this._outstanding) return this._send()
+    if (this._placement || this._question) return
     const body = this._payload(event.currentTarget, true)
     if (body) this._send(body)
   }
@@ -1496,18 +1499,19 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _editDraft() {
     if (this._busy) return
-    if (this._outstanding) return this._send()
     this._draftChanged()
     focusCompanionMessage(this, '[name="given"]')
   }
 
   async _send(body, {placementToken, answers} = {}) {
-    if (this._busy || !this._canSend) return
+    if (this._busy) return
     const {auth} = this.appState
-    const session = auth.session
+    const {sub, tree} = auth?.claims ?? {}
     const pending = this._outstanding
-    if (pending && (pending.auth !== auth || pending.session !== session))
-      return
+    if (pending && (!sub || pending.sub !== sub || pending.tree !== tree))
+      return this._close()
+    if (!this._canSend) return
+    const session = auth.session
     if (pending) {
       body = pending.body
       placementToken = pending.placementToken
@@ -1539,12 +1543,12 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         if (validation?.admin_review) this._outcome = 'admin'
       }
       const submission =
-        pending?.submission ?? (await this._submissionKey(payload, auth.claims))
+        pending?.submission ?? (await this._submissionKey(payload, {sub, tree}))
       auth.assertSession?.(session)
       // Hold the exact POST in memory until the service confirms or refuses it.
       this._outstanding = pending ?? {
-        auth,
-        session,
+        sub,
+        tree,
         body,
         placementToken,
         answers,
@@ -1588,11 +1592,21 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       this._clearDraft()
       focusCompanionMessage(this, '#suggestion-confirmation')
     } catch (error) {
-      if (error.status >= 400 && error.status < 500 && this._outstanding) {
+      const uncertain =
+        error.status === 408 ||
+        (pending && [401, 403, 429].includes(error.status))
+      if (
+        error.status >= 400 &&
+        error.status < 500 &&
+        !uncertain &&
+        this._outstanding
+      ) {
         // An initial question leaves the key free for the answer.
         if (error.code !== 'namesake_question' || answers || pending)
           this._outstanding.submission.confirm()
         this._outstanding = null
+      } else if (this._outstanding) {
+        this._outstanding = {...this._outstanding, needsRecovery: true}
       }
       if (error.status === 409 && error.code === 'namesake_question') {
         if (error.namesakes?.length)
