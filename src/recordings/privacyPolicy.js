@@ -42,7 +42,7 @@ You can tap "Hide this story about me." The family stops seeing it at once, and 
 
 1. It disappears from the family's view at once.
 2. For 30 days, family admins can still hear it and restore it. We do this because people sometimes delete by accident.
-3. After 30 days, we erase the recording from the site, its storage, and our home copy. The names attached to it can stay in our home backup for up to 30 more days.
+3. After 30 days, we erase the recording from the site, its storage, and our home copy. The names attached to it, its title, and any interview questions can stay in our home backup for up to 30 more days.
 
 If you want a story erased sooner, ask an admin.
 
