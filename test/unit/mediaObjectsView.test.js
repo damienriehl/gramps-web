@@ -313,4 +313,24 @@ describe('sounds on the page of pictures', () => {
     const sounds = {name: 'HasMedia', values: ['', 'audio', '', '']}
     expect(rulesFor([sounds])).toEqual([sounds])
   })
+
+  it('finds them with a media type inside a group, or a saved filter', () => {
+    const type = mime => ({name: 'HasMedia', values: ['', mime, '', '']})
+    const either = {function: 'or', rules: [type('audio'), type('video')]}
+    const noPictures = {function: 'and', invert: true, rules: [type('image')]}
+    const deeper = {function: 'and', rules: [{function: 'or', rules: [either]}]}
+    const saved = {name: 'MatchesFilter', values: ['Voices']}
+    for (const rule of [either, noPictures, deeper, saved]) {
+      expect(rulesFor([rule])).toEqual([rule])
+    }
+    // A group that names no type changes nothing.
+    const titles = {
+      function: 'or',
+      rules: [
+        {name: 'HasMedia', values: ['Farm', '', '', '']},
+        {name: 'HasTag', values: ['Home page']},
+      ],
+    }
+    expect(rulesFor([titles])).toEqual([titles, noSounds])
+  })
 })

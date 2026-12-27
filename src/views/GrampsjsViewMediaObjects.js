@@ -43,6 +43,13 @@ const NO_SOUNDS = {
   regex: true,
 }
 
+// Whether a rule, or one in its groups, asks for a media type. A saved filter
+// hides its own rules, so it counts as one that does.
+const asksForType = ({name, values, rules}) =>
+  (name === 'HasMedia' && Boolean(values?.[1])) ||
+  name === 'MatchesFilter' ||
+  Boolean(rules?.some(asksForType))
+
 export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   static get styles() {
     return [
@@ -255,7 +262,7 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   // story. The filter for the media type still finds it.
   get _filterQuery() {
     const {filters} = this._filters
-    if (filters.some(({name, values}) => name === 'HasMedia' && values?.[1])) {
+    if (filters.some(asksForType)) {
       return super._filterQuery
     }
     const rules = [...filters, NO_SOUNDS]
