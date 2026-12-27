@@ -372,7 +372,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
   get _ownRecord() {
     return this.claim.accountWaiting
       ? "Select the person's own record."
-      : "Select the applicant's own record."
+      : 'Choose their own record.'
   }
 
   _selectPerson({detail}) {

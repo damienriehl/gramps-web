@@ -585,3 +585,323 @@ test('a slow answer guards the next card through a move but allows keyboard use'
     clock.mockRestore()
   }
 })
+
+test('a slow photo answer refreshes the list without finishing the next report', async () => {
+  const reports = ['Aster Reed', 'Briar Reed'].map((name, i) =>
+    item({
+      id: String(i),
+      person: {name},
+      kind: 'photo_report',
+      type: 'content_report',
+      content_report: {
+        kind: 'photo',
+        media: {title: 'Picnic', handle: 'M1', gramps_id: 'O1'},
+      },
+      actions: ['done'],
+    })
+  )
+  const response = Promise.withResolvers()
+  let items = reports
+  const fetch = vi.fn((url, options) =>
+    options.method === 'POST'
+      ? response.promise
+      : url.endsWith('/me')
+      ? reply({role: 3})
+      : reply({items, counts: {relatives: items.length}})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const root = mount('grampsjs-view-review', {
+    active: true,
+    appState: reviewer,
+  }).renderRoot
+  const form = () =>
+    root
+      .querySelector('grampsjs-companion-content-report')
+      ?.renderRoot.querySelector('form')
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('.queue-row')).toHaveLength(2)
+  )
+  root.querySelector('.queue-row').click()
+  await vi.waitFor(() => expect(form()).toBeTruthy())
+  form().requestSubmit()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  root.querySelector('[value="1"]').click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('h2').textContent).toContain('Briar')
+  )
+  const done = vi.fn()
+  root
+    .querySelector('grampsjs-companion-content-report')
+    .addEventListener('companion:content-report-done', done)
+  items = reports.slice(1)
+  response.resolve(
+    await reply({item: {...reports[0], state: 'done', actions: []}})
+  )
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('.queue-row')).toHaveLength(1)
+  )
+  expect(root.querySelector('#result')).toBeNull()
+  expect(form()).toBeTruthy()
+  expect(done.mock.calls[0][0].detail.message).toContain('Aster Reed')
+})
+
+function reviewQueue(read) {
+  vi.stubGlobal('fetch', (url, options) =>
+    url.endsWith('/me') ? reply({role: 3}) : read(url, options)
+  )
+  return mount('grampsjs-view-review', {active: true, appState: reviewer})
+    .renderRoot
+}
+
+test('a failed refresh and retry retain inline Undo and count only the other case', async () => {
+  const claim = item({
+    kind: 'identity',
+    id: 'claim',
+    user_id: 'perrin',
+    actions: ['confirm'],
+  })
+  const other = item({id: 'other'})
+  const reads = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      reply({items: [claim, other], counts: {relatives: 2}})
+    )
+    .mockImplementationOnce(() => reply({}, 503))
+    .mockImplementation(() => reply({items: [other], counts: {relatives: 1}}))
+  const root = reviewQueue((url, opts) =>
+    opts.method === 'POST'
+      ? reply({claim: {version: 'v2'}})
+      : url.includes('/queue?')
+      ? reads()
+      : reply({})
+  )
+  const undo = () =>
+    root
+      .querySelector('grampsjs-companion-claim')
+      ?.renderRoot.querySelector('#undo')
+  await vi.waitFor(() =>
+    expect(
+      root
+        .querySelector('grampsjs-companion-claim')
+        ?.renderRoot.querySelector('#confirm')
+    ).toBeTruthy()
+  )
+  root
+    .querySelector('grampsjs-companion-claim')
+    .renderRoot.querySelector('#confirm')
+    .click()
+  await vi.waitFor(() => expect(undo()).toBeTruthy())
+  root.host._loadQueue()
+  await vi.waitFor(() =>
+    expect(root.querySelector('#queue-error')).toBeTruthy()
+  )
+  expect(undo()).toBeTruthy()
+  root.querySelector('.inbox md-text-button').click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-view=relatives]').textContent).toContain(
+      'To decide (1)'
+    )
+  )
+  expect(undo()).toBeTruthy()
+})
+
+test('Next waits for fresh rows and a selected card offers retry', async () => {
+  const first = item({id: 'first', actions: ['accept']})
+  const second = item({id: 'second'})
+  const response = Promise.withResolvers()
+  const reads = vi
+    .fn()
+    .mockImplementationOnce(() =>
+      reply({items: [first, second], counts: {relatives: 2}})
+    )
+    .mockImplementationOnce(() => response.promise)
+    .mockImplementation(() => reply({items: [], counts: {relatives: 0}}))
+  const root = reviewQueue(url =>
+    url.includes('/queue?') ? reads() : reply({item: first})
+  )
+  await vi.waitFor(() => expect(root.querySelector('.queue-row')).toBeTruthy())
+  root.querySelector('.queue-row').click()
+  await root.host.updateComplete
+  root.querySelector('grampsjs-companion-item').dispatchEvent(
+    new CustomEvent('companion:item-updated', {
+      detail: {
+        item: {...first, state: 'applied', actions: []},
+        action: 'accept',
+        message: 'Accepted',
+      },
+    })
+  )
+  await root.host.updateComplete
+  expect(root.querySelector('.next')?.disabled ?? true).toBe(true)
+  response.resolve(await reply({}, 503))
+  await vi.waitFor(() =>
+    expect(root.querySelector('.selection [role=alert]')).toBeTruthy()
+  )
+  expect(root.querySelector('.next')?.disabled ?? true).toBe(true)
+  root.querySelector('.selection [role=alert] + md-text-button').click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-view=relatives]').textContent).toContain(
+      'To decide (0)'
+    )
+  )
+  expect(root.querySelector('.next')).toBeNull()
+})
+
+test.each([0, 1])(
+  'a rejection stays visible in the row and panel with %i open disagreements',
+  async openDisagreements => {
+    const rejected = item({
+      state: 'rejected',
+      open_disagreements: openDisagreements,
+      proposed: '1900',
+      person: {name: 'Rowan Reed'},
+    })
+    const root = reviewQueue(url =>
+      url.includes('/queue?')
+        ? reply({
+            items: [rejected],
+            counts: {relatives: openDisagreements, finished: 1},
+          })
+        : reply({item: rejected})
+    )
+    await vi.waitFor(() =>
+      expect(root.querySelector('.queue-row')).toBeTruthy()
+    )
+    if (!openDisagreements) {
+      root.querySelector('[data-view=finished]').click()
+      await root.host.updateComplete
+    }
+    await vi.waitFor(() =>
+      expect(root.querySelector('.queue-row')?.textContent).toContain(
+        'Rejected'
+      )
+    )
+    root.querySelector('.queue-row').click()
+    await vi.waitFor(() =>
+      expect(
+        root.querySelector('grampsjs-companion-item')?.renderRoot.textContent
+      ).toContain('Rejected')
+    )
+  }
+)
+
+test('the same name, sign-in address and tree years identify a claim', async () => {
+  const entry = item({
+    kind: 'identity',
+    author: {display_name: 'Olivia Finch'},
+    person: {name: 'Olivia Finch', years: '1990–'},
+    email: 'olivia@example.test',
+    actions: ['confirm'],
+  })
+  const root = reviewQueue(() =>
+    reply({items: [entry], counts: {relatives: 1}})
+  )
+  await vi.waitFor(() =>
+    expect(
+      root.querySelector('grampsjs-companion-claim')?.renderRoot.textContent
+    ).toContain('Is this really Olivia Finch?')
+  )
+  const text = root.querySelector('grampsjs-companion-claim').renderRoot
+    .textContent
+  expect(text).toContain('olivia@example.test')
+  expect(text).toContain('Olivia Finch, born 1990, in the tree')
+  const styles = root.host.constructor.styles.at(-1).cssText
+  expect(styles).toContain('repeat(3, minmax(0, 1fr))')
+  expect(styles).toContain('h2:focus-visible')
+})
+
+test('the waiting suggestion link selects its own card', async () => {
+  const addition = item({id: 'addition', actions: ['reject']})
+  vi.stubGlobal('fetch', url =>
+    url.endsWith('/me')
+      ? reply({role: 3})
+      : url.includes('/queue?')
+      ? reply({items: [item(), addition], counts: {relatives: 2}})
+      : reply({item: addition})
+  )
+  const root = mount('grampsjs-view-review', {
+    active: true,
+    appState: {...reviewer, path: {page: 'review', pageId: 'addition'}},
+  }).renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelector('grampsjs-companion-item')?.itemId).toBe(
+      'addition'
+    )
+  )
+})
+
+test('the answer puts Undo beside a filled Next and folds the details', async () => {
+  const first = item({id: 'first', actions: ['accept', 'reject']})
+  const saved = {...first, state: 'applied', actions: ['reverse']}
+  const second = item({id: 'second'})
+  let items = [first, second]
+  const root = reviewQueue((url, opts) => {
+    if (url.includes('/queue?'))
+      return reply({items, counts: {relatives: items.length}})
+    if (opts.method === 'POST') {
+      if (url.endsWith('/reverse')) {
+        items = [first, second]
+        return reply({
+          item: {...first, state: 'reversed', actions: []},
+          applied: false,
+          admin_review: false,
+          created: null,
+        })
+      }
+      items = [second]
+      return reply({
+        item: saved,
+        applied: true,
+        admin_review: false,
+        created: null,
+      })
+    }
+    return reply({item: items.includes(first) ? first : saved})
+  })
+  await vi.waitFor(() => expect(root.querySelector('.queue-row')).toBeTruthy())
+  root.querySelector('.queue-row').click()
+  const detail = () => root.querySelector('grampsjs-companion-item')?.renderRoot
+  const accept = () =>
+    detail()
+      ?.querySelector('grampsjs-companion-actions')
+      ?.renderRoot.querySelector('[data-action=accept]')
+  await vi.waitFor(() => expect(accept()).toBeTruthy())
+  accept().click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('.next')?.localName).toBe('md-filled-button')
+  )
+  expect(root.querySelector('#result').textContent).toContain('Aster Finch')
+  expect(
+    root
+      .querySelector('grampsjs-companion-actions')
+      .renderRoot.querySelector('[data-action=reverse]')
+      .textContent.trim()
+  ).toBe('Undo')
+  expect(root.querySelector('#details').hidden).toBe(true)
+  root.querySelector('#show-details').click()
+  await root.host.updateComplete
+  expect(root.querySelector('#details').hidden).toBe(false)
+  expect(detail().textContent).toContain('Birth register')
+  root.querySelector('#show-details').click()
+  await root.host.updateComplete
+  const controls = root.querySelector('grampsjs-companion-actions').renderRoot
+  controls.querySelector('[data-action=reverse]').click()
+  await vi.waitFor(() =>
+    expect(controls.querySelector('md-dialog')).toBeTruthy()
+  )
+  controls.querySelector('md-dialog md-text-button:not([autofocus])').click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('#result').textContent).toContain(
+      'You undid the change for Aster Finch.'
+    )
+  )
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-view=relatives]').textContent).toContain(
+      'To decide (2)'
+    )
+  )
+})

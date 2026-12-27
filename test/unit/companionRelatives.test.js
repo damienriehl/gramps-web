@@ -651,3 +651,21 @@ it('shows the author that an explicit close was already in the tree', async () =
     expect(view.renderRoot.textContent).toContain('Already in the tree')
   )
 })
+
+it('keeps the admin warning on the author’s list after reload', async () => {
+  const fetch = vi.fn(() =>
+    reply({
+      items: [
+        item({kind: 'birth', mine: true, admin_review: true, state: 'pending'}),
+      ],
+    })
+  )
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-my-suggestions', {active: true, appState})
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain(
+      'An admin will review this before the tree changes.'
+    )
+  )
+  expect(fetch.mock.calls[0][0]).toBe('/companion/api/me/items')
+})

@@ -112,3 +112,19 @@ test('unknown kinds retain the name and suggestion, and relatives keep their sta
   expect(companionStateLabel({state: 'open'})).toBe('Waiting for an admin')
   expect(companionStateLabel({state: 'validated'})).toBe('Validated')
 })
+
+test('questions separate names from dates and handle an undated death', () => {
+  expect(
+    card({
+      kind: 'birth',
+      proposed: 'Perrin Reed · 1900',
+      proposed_name: 'Perrin Reed',
+    }).question
+  ).toBe('Is Perrin Reed a child of Theodore Reed?')
+  expect(
+    card({kind: 'death', proposed: 'Nothing recorded', value: {}}).question
+  ).toBe('Did Theodore Reed die?')
+  expect(card({kind: 'death', proposed: 'about 1931'}).question).toBe(
+    'Did Theodore Reed die in about 1931?'
+  )
+})

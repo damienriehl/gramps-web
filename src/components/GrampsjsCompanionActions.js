@@ -5,7 +5,7 @@ import '@material/web/button/text-button.js'
 import '@material/web/dialog/dialog.js'
 import '@material/web/textfield/outlined-text-field.js'
 
-import {reviewCard} from '../reviewCard.js'
+import {closeMatches, reviewCard, reviewReceipt} from '../reviewCard.js'
 import {companionAction} from '../companionApi.js'
 import {
   acceptConflictMessage,
@@ -78,6 +78,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     return {
       item: {attribute: false},
       allowed: {attribute: false},
+      undoOnly: {type: Boolean},
       discussion: {type: Boolean},
       discussionCapabilities: {attribute: false},
       disagreements: {attribute: false},
@@ -121,9 +122,6 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         }
         #more-actions ul {
           padding-inline-start: 1.25em;
-        }
-        [role='alert'] {
-          color: var(--md-sys-color-error);
         }
       `,
     ]
@@ -174,9 +172,14 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     const review =
       this.appState.permissions?.canEdit && !this.allowed && this.item
     const card = review && reviewCard(this.item, this._.bind(this))
-    const actions = (card?.actions ?? this.item?.actions ?? []).filter(
+    const available =
+      card && !this.undoOnly
+        ? [...card.actions, ...card.secondary]
+        : this.item?.actions
+    const actions = (available ?? []).filter(
       action =>
         labels[action] &&
+        (!this.undoOnly || ['reverse', 'undo'].includes(action)) &&
         (this.item.state !== 'unapplicable' || action !== 'agree') &&
         (!this.allowed || this.allowed.includes(action))
     )
@@ -195,7 +198,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       !this._error &&
       !this._success &&
       !this.passedChecks &&
-      !this.item?.notes?.length
+      (this.undoOnly || !this.item?.notes?.length)
     )
       return ''
     const vote = actions.find(
@@ -205,17 +208,20 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       discussion && vote
         ? [...actions.filter(action => action !== vote), vote]
         : actions
-    const primary = card
-      ? ordered
-          .filter(action =>
-            ['accept', 'close', 'add_anyway', 'reject', 'reverse'].includes(
-              action
+    const primary =
+      card && !this.undoOnly
+        ? ordered
+            .filter(
+              action =>
+                !card.secondary.includes(action) &&
+                ['accept', 'close', 'add_anyway', 'reject', 'reverse'].includes(
+                  action
+                )
             )
-          )
-          .slice(0, 2)
-      : ordered
+            .slice(0, 2)
+        : ordered
     const extra = ordered.filter(action => !primary.includes(action))
-    const notes = this.item?.notes ?? []
+    const notes = this.undoOnly ? [] : this.item?.notes ?? []
     const more =
       review &&
       (extra.length ||
@@ -228,10 +234,12 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
           .item=${this.item}
           .capabilities=${this.discussionCapabilities}
           .disagreements=${this.disagreements}
+          .review=${Boolean(review)}
           ?hide-disagree=${review && !this._more}
         ></grampsjs-companion-disagreements>`
       : ''
     return html`
+      ${review ? thread : nothing}
       <div class="actions">
         ${primary.map((action, index) =>
           this._button(action, card, index === 0)
@@ -268,7 +276,6 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
             ${this.passedChecks}
           </div>`
         : nothing}
-      ${review ? thread : nothing}
       ${refusal ? html`<p class="vote-refusal">${this._(refusal)}</p>` : ''}
       ${actions.includes(this._prompt) ||
       (this._prompt === 'accept' && actions.includes('add_anyway'))
@@ -296,19 +303,21 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     const label = card
       ? {
           accept: card.death ? 'Confirm' : 'Accept',
-          close: card.namesake ? 'Same person' : 'Close',
+          close: card.namesake ? 'Same person' : 'Close the case',
           park: 'Later',
           unpark: 'Decide now',
           reverse: 'Undo',
         }[action] ?? labels[action]
       : labels[action]
     const main =
-      card && first && ['accept', 'close', 'add_anyway'].includes(action)
+      card &&
+      !this._prompt &&
+      first &&
+      ['accept', 'close', 'add_anyway'].includes(action)
     const disabled =
-      (card?.namesake &&
-        action === 'close' &&
-        !this.matchPerson &&
-        this.item.namesakes.length > 1) ||
+      (action === 'close' &&
+        this.item.already?.reason !== 'same_value' &&
+        !this._closePerson()) ||
       this._busy ||
       !!this._prompt ||
       !!this._confirmation ||
@@ -533,6 +542,17 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     this._act(action)
   }
 
+  _closePerson() {
+    const {already} = this.item
+    if (already?.reason === 'same_person')
+      return typeof already.person === 'string'
+        ? already.person
+        : already.person?.handle
+    const matches = closeMatches(this.item)
+    if (matches.length === 1) return matches[0].handle
+    return matches.find(person => person.handle === this.matchPerson)?.handle
+  }
+
   async _choose(action) {
     if (this._busy || this._prompt || this._confirmation || this._placement)
       return
@@ -543,13 +563,9 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         ? this.item.namesakes.map(person => person.handle)
         : null
     if (action === 'add_anyway') action = 'accept'
-    if (
-      action === 'close' &&
-      this.item.namesakes?.length &&
-      !this.item.already
-    ) {
-      const person = this.matchPerson ?? this.item.namesakes[0].handle
-      await this._act('close', {person})
+    if (action === 'close' && this.item.already?.reason !== 'same_value') {
+      const person = this._closePerson()
+      if (person) await this._act('close', {person})
     } else if (action === 'reverse' || action === 'undo') {
       this._confirmation = action
     } else if (action === 'accept' && this.item.name_split) {
@@ -631,21 +647,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       const decidingVote =
         changedState && action === 'agree' && item.state === 'validated'
       const review = this.appState.permissions?.canEdit && !this.allowed
-      const name = previous.person?.name ?? this._('Unknown')
-      const messages = {
-        accept: confirmed
-          ? 'You confirmed the death of %s.'
-          : 'You accepted the change for %s.',
-        reject: 'You rejected the change for %s.',
-        reverse: 'You undid the change for %s.',
-        park: 'You set this aside for %s.',
-        unpark: 'You brought back the case for %s.',
-        note: 'You added a note for %s.',
-        close:
-          'You closed the case for %s. The tree already has this information.',
-      }
       const message = review
-        ? this._(messages[action] ?? 'You saved the change for %s.', name)
+        ? reviewReceipt(previous, action, confirmed, this._.bind(this))
         : this._(
             decidingVote
               ? 'Thank you. The tree has been updated.'

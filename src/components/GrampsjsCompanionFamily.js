@@ -137,7 +137,9 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
             ? html`<small>${this._('Proposed person')}</small>`
             : ''}
           ${person.adopted ? html`<small>${this._('Adopted')}</small>` : ''}
-          ${person.old ? html`<del>${person.old}</del>` : ''}
+          ${person.old && person.old !== person.new
+            ? html`<del>${person.old}</del>`
+            : ''}
           ${person.new ? html`<ins>${person.new}</ins>` : ''}
         </div>
       </li>

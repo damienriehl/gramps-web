@@ -1,7 +1,7 @@
 import {css, html, LitElement, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 
-import {reviewCard} from '../reviewCard.js'
+import {closeMatches, omittedFacts, reviewCard} from '../reviewCard.js'
 import {fireEvent} from '../util.js'
 import {describeValue} from '../chatProposal.js'
 import {companionItemPath, companionRequest} from '../companionApi.js'
@@ -27,6 +27,7 @@ import './GrampsjsCompanionIntroduction.js'
 const checkMarks = {
   ok: ['✓', 'OK'],
   warning: ['!', 'Warning'],
+  failed: ['!', 'Failed'],
   information: ['i', 'Information'],
   unknown: ['?', 'Unknown'],
 }
@@ -42,6 +43,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
       _detail: {state: true},
       _matchConflict: {state: true},
       _matchPerson: {state: true},
+      _personLinks: {state: true},
       _error: {state: true},
       _stale: {state: true},
     }
@@ -117,6 +119,13 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           gap: 8px;
           min-height: 44px;
         }
+        .namesake a {
+          display: inline-flex;
+          align-items: center;
+          min-height: 44px;
+          min-width: 44px;
+          color: var(--companion-accent);
+        }
         .namesake input {
           margin: 0;
           min-width: 44px;
@@ -179,9 +188,14 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
       this._detail = null
       this._matchConflict = null
       this._matchPerson = null
+      this._personLinks = null
       this._stale = false
       this._load(true)
     }
+  }
+
+  refresh() {
+    this._load()
   }
 
   async _load(focusError = false) {
@@ -216,6 +230,8 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           return
         this._matchConflict = null
         this._detail = detail
+        if (detail.item.namesakes?.length && this.appState.permissions?.canEdit)
+          this._loadPersonLinks(detail.item.namesakes)
         if (this.hideHeading && !report)
           fireEvent(this, 'companion:review-detail', {item: detail.item})
       }
@@ -229,6 +245,29 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         if (focusError) focusCompanionMessage(this, '#detail-error')
       }
     }
+  }
+
+  async _loadPersonLinks(people) {
+    const {apiGet, auth} = this.appState
+    if (!apiGet) return
+    const links = new Map()
+    this._personLinks = links
+    await Promise.all(
+      people.map(async ({handle}) => {
+        try {
+          const {data} = await apiGet(
+            `/api/people/${encodeURIComponent(handle)}?keys=gramps_id`,
+            {background: true}
+          )
+          if (data?.gramps_id)
+            links.set(handle, '/person/' + encodeURIComponent(data.gramps_id))
+        } catch {
+          // A record that cannot be read still has its review label.
+        }
+      })
+    )
+    if (this._personLinks === links && this.appState.auth === auth)
+      this.requestUpdate()
   }
 
   _updatedItem(event) {
@@ -248,6 +287,12 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         ? {acceptConflict, votesRestarted, placementConflict, undoMessage}
         : null
     this._detail = this._stale ? {item} : {...this._detail, item}
+    if (
+      matchConflict &&
+      item.namesakes?.length &&
+      this.appState.permissions?.canEdit
+    )
+      this._loadPersonLinks(item.namesakes)
     if (this._stale && !placementConflict)
       focusCompanionMessage(this, '.conflict')
     if (this.hideHeading) fireEvent(this, 'companion:review-detail', {item})
@@ -313,15 +358,19 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     const proposal = companionParentProposal(item, translate)
     // The journal values are display-ready text. Use the same field-value
     // descriptors as the transaction change rows.
-    const value = side =>
-      describeValue(item.field, item[side])?.text ?? this._('Nothing recorded')
-    const {agreements} = item
     const review = this.appState.permissions?.canEdit
+    const value = side =>
+      (review && item[side] === 'Nothing recorded'
+        ? null
+        : describeValue(item.field, item[side])?.text) ??
+      this._(review ? 'Nothing yet' : 'Nothing recorded')
+    const {agreements} = item
     const card = review && reviewCard(item, translate)
-    const passed = review && checks?.filter(check => check.status === 'ok')
-    const visible = review
-      ? checks?.filter(check => check.status !== 'ok')
-      : checks
+    const quiet = check =>
+      ['ok', 'information', 'unknown'].includes(check.status)
+    const passed = review && checks?.filter(quiet)
+    const author = companionAuthorName(item.author, translate)
+    const visible = review ? checks?.filter(check => !quiet(check)) : checks
     return html`
       <div class="item-layout">
         <section class="change">
@@ -332,11 +381,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
             ? html`
                 ${card.explanation ? html`<p>${card.explanation}</p>` : nothing}
                 ${card.namesake ? this._renderNamesakes(item) : nothing}
+                ${card.outcome ? html`<p>${card.outcome}</p>` : nothing}
                 ${item.state === 'unapplicable'
                   ? renderCompanionState(item, translate)
-                  : nothing}
-                ${item.closed_reason === 'already_in_tree'
-                  ? html`<p>${this._('Already in the tree')}</p>`
                   : nothing}
               `
             : html`
@@ -346,13 +393,12 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 </p>
                 ${renderCompanionState(item, translate)}
               `}
-          <p>
-            ${this._(
-              'Suggested by %s',
-              companionAuthorName(item.author, translate)
-            )}
-            ${item.author?.relation ? html` · ${item.author.relation}` : ''}
-          </p>
+          ${card?.namesake
+            ? nothing
+            : html`<p>
+                ${this._('Suggested by %s', author)}
+                ${item.author?.relation ? html` · ${item.author.relation}` : ''}
+              </p>`}
           ${!this._matchConflict &&
           !card?.exact &&
           (this._stale || item.conflict)
@@ -381,15 +427,22 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 </p>
               `
             : ''}
-          ${card?.exact || card?.death
+          ${card?.exact ||
+          card?.death ||
+          card?.namesake ||
+          (review && !proposal && value('current') === value('proposed'))
             ? nothing
             : html`<dl class="comparison">
                 <div>
-                  <dt>${this._('Current value')}</dt>
+                  <dt>${this._(review ? 'The tree says' : 'Current value')}</dt>
                   <dd>${value('current')}</dd>
                 </div>
                 <div class="proposed">
-                  <dt>${this._('Proposed value')}</dt>
+                  <dt>
+                    ${review
+                      ? this._('%s suggests', author)
+                      : this._('Proposed value')}
+                  </dt>
                   <dd>${proposal || value('proposed')}</dd>
                 </div>
               </dl>`}
@@ -404,7 +457,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
               <dd>${this._(confidence[item.confidence] ?? 'Unknown')}</dd>
             </div>
           </dl>
-          ${!agreements || card?.death || card?.exact
+          ${!agreements || (review && !card.showAgreements)
             ? nothing
             : html`<p>
                 <span class="dots" aria-hidden="true"
@@ -458,7 +511,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 .matchPerson=${this._matchPerson}
                 .externalSuccess=${review && this.hideHeading}
                 .passedChecks=${passed?.length
-                  ? html`<h3>${this._('Checks')}</h3>
+                  ? html`${visible?.length
+                        ? nothing
+                        : html`<h3>${this._('Checks')}</h3>`}
                       <ul>
                         ${passed.map(check => this._renderCheck(check))}
                       </ul>`
@@ -493,48 +548,84 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderNamesakes(item) {
-    const facts = {
-      birth: 'Birth',
-      death: 'Death',
-      place: 'Place',
-      other_parent: 'Other parent',
-      gender: 'Gender',
+    const translate = this._.bind(this)
+    const matches = closeMatches(item)
+    const canClose = item.actions?.includes('close') && matches.length
+    const author = companionAuthorName(item.author, translate)
+    const descriptions = {
+      child: [
+        '%s already has a child named',
+        '%s suggests adding a child with this name.',
+      ],
+      parent: [
+        '%s already has a parent named',
+        '%s suggests adding a parent with this name.',
+      ],
+      spouse: [
+        '%s already has a spouse named',
+        '%s suggests adding a spouse with this name.',
+      ],
+      sibling: [
+        '%s already has a sibling named',
+        '%s suggests adding a sibling with this name.',
+      ],
+      other_parent: [
+        'The other parent has the same name as',
+        '%s suggests adding %s as a child.',
+      ],
+    }
+    const render = person => {
+      const [existing, suggested] = descriptions[person.role] ?? []
+      const href = this._personLinks?.get(person.handle)
+      const years = [person.birth_year, person.death_year]
+        .filter(year => year != null)
+        .join('–')
+      const life =
+        person.birth_year && !person.death_year
+          ? translate('born %s', person.birth_year)
+          : years
+      return html`<div class="namesake">
+        ${canClose && matches.length > 1 && matches.includes(person)
+          ? html`<input
+              type="radio"
+              name="namesake"
+              value=${person.handle}
+              aria-label=${[person.name, years].join(' ')}
+              .checked=${this._matchPerson === person.handle}
+              @change=${() => {
+                this._matchPerson = person.handle
+              }}
+            />`
+          : nothing}
+        <span
+          >${existing ? translate(existing, item.person?.name) : ''}
+          ${href
+            ? html`<a href=${href}>${person.name}</a>`
+            : html`<strong>${person.name}</strong>`}${life
+            ? ', ' + life
+            : ''}.${suggested
+            ? ' ' + translate(suggested, author, item.proposed_name)
+            : ''}</span
+        >
+      </div>`
     }
     return html`
-      <ul>
-        ${item.namesakes.map(
-          person => html`<li>
-            <label class="namesake">
-              ${item.namesakes.length > 1 && item.actions?.includes('close')
-                ? html`<input
-                    type="radio"
-                    name="namesake"
-                    value=${person.handle}
-                    .checked=${this._matchPerson === person.handle}
-                    @change=${() => {
-                      this._matchPerson = person.handle
-                    }}
-                  />`
-                : nothing}
-              <strong>${person.name}</strong>
-              ${[person.birth_year, person.death_year]
-                .filter(year => year != null)
-                .join('–')}
-            </label>
-          </li>`
-        )}
-      </ul>
-      ${item.unmatched?.length
+      ${item.namesakes.length === 1
+        ? render(item.namesakes[0])
+        : html`<ul>
+            ${item.namesakes.map(person => html`<li>${render(person)}</li>`)}
+          </ul>`}
+      ${canClose && item.unmatched?.length
         ? html`<p>
             ${this._('Same person leaves out these details.')}
-            ${item.unmatched.map(key => this._(facts[key])).join(', ')}
+            ${omittedFacts(item, translate)}
           </p>`
         : nothing}
     `
   }
 
   _renderCheck({status, text}) {
-    const [mark, label] = checkMarks[status] ?? checkMarks.unknown
+    const [mark, label] = checkMarks[status] ?? checkMarks.failed
     return html`<li>
       <span class="mark" data-status=${status} aria-hidden="true">${mark}</span>
       <span><strong>${this._(label)}</strong> · ${text}</span>

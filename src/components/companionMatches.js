@@ -92,7 +92,13 @@ export const matchStyles = css`
 `
 
 export function renderMatch(host, person, details, enabled, listed = false) {
-  const more = details.filter(Boolean).join(' · ')
+  const more = details
+    .filter(Boolean)
+    .reduce(
+      (text, reason) =>
+        text ? text + (text.endsWith('.') ? ' ' : ' · ') + reason : reason,
+      ''
+    )
   return html`<li>
     <label class="match">
       ${listed
@@ -134,7 +140,7 @@ export function renderMatch(host, person, details, enabled, listed = false) {
   </li>`
 }
 
-export function renderAddLink(host, person, relation, open) {
+export function renderAddLink(host, person, relation, open, filled) {
   const labels = {
     child: 'Add as a child of %s',
     spouse: 'Add as the spouse of %s',
@@ -143,6 +149,13 @@ export function renderAddLink(host, person, relation, open) {
   const name = [person.name || host._('Unknown'), person.years]
     .filter(Boolean)
     .join(' ')
+  if (filled)
+    return html`<md-filled-button
+      id="add-person"
+      ?disabled=${host._busy}
+      @click=${open}
+      >${host._(labels[relation], name)}</md-filled-button
+    >`
   return html`<a
     id=${open ? 'add-person' : nothing}
     href="/person/${encodeURIComponent(person.grampsId)}"

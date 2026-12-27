@@ -1192,7 +1192,7 @@ test.each([
       expect(root.textContent).toContain(words)
       const main = actions.querySelector('md-filled-button')
       expect(main.textContent.trim()).toBe(
-        action === 'close' ? 'Close' : 'Confirm'
+        action === 'close' ? 'Close the case' : 'Confirm'
       )
       if (action === 'accept')
         expect(
@@ -1379,4 +1379,296 @@ test('requires a choice between namesakes before closing and sends the chosen pe
       fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
     )
   ).toEqual({revision: 3, person: 'P2'})
+})
+
+const child = {
+  kind: 'birth',
+  field: 'children',
+  person: {name: 'Rowan Reed', handle: 'R'},
+  proposed: 'Pia Reed · 1900',
+  proposed_name: 'Pia Reed',
+  other_parent_name: null,
+  already: null,
+  namesakes: [],
+  unmatched: [],
+}
+const pia = {
+  handle: 'P-104',
+  name: 'Pia Reed',
+  birth_year: 1900,
+  death_year: null,
+}
+const ina = {
+  handle: 'P-105',
+  name: 'Ina Moss',
+  birth_year: null,
+  death_year: null,
+  role: 'other_parent',
+  can_close: false,
+}
+
+test.each([pia, pia.handle])(
+  'exact child closes with the handle from %j',
+  async person => {
+    const change = item({
+      ...child,
+      already: {reason: 'same_person', person},
+      actions: ['close', 'reject'],
+    })
+    const {root, actions, fetch} = await reviewPanel(change, () =>
+      reply({
+        item: {
+          ...change,
+          actions: [],
+          state: 'validated',
+          closed_reason: 'already_in_tree',
+        },
+      })
+    )
+    actions.querySelector('[data-action=close]').click()
+    await vi.waitFor(() =>
+      expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+        true
+      )
+    )
+    expect(
+      JSON.parse(
+        fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
+      )
+    ).toEqual({revision: 3, person: pia.handle})
+    expect(root.textContent).toContain('The tree already has Pia Reed.')
+    expect(
+      actions.querySelector('#more-actions [data-action=reject]')
+    ).toBeTruthy()
+  }
+)
+
+test.each([[['reject', 'add_anyway']], [['reject']]])(
+  'other parent alone keeps the child question and %j',
+  async buttons => {
+    const change = item({
+      ...child,
+      other_parent_name: ina.name,
+      namesakes: [ina],
+      actions: buttons,
+    })
+    const {root, actions} = await reviewPanel(change)
+    expect(actions.querySelector('.actions [data-action=reject]')).toBeTruthy()
+    expect(root.textContent).toContain('Is Pia Reed a child of Rowan Reed?')
+    expect(actions.querySelector('[data-action=close]')).toBeNull()
+    expect(Boolean(actions.querySelector('[data-action=add_anyway]'))).toBe(
+      buttons.includes('add_anyway')
+    )
+  }
+)
+
+test('mixed namesakes allow only the child to close', async () => {
+  const change = item({
+    ...child,
+    other_parent_name: ina.name,
+    namesakes: [ina, {...pia, role: 'child', can_close: true}],
+    actions: ['close', 'add_anyway', 'reject'],
+  })
+  const {root, actions, fetch} = await reviewPanel(change, () =>
+    reply({
+      item: {
+        ...change,
+        actions: [],
+        state: 'validated',
+        closed_reason: 'already_in_tree',
+      },
+    })
+  )
+  expect(root.querySelector('[value=P-105]')).toBeNull()
+  const close = actions.querySelector('[data-action=close]')
+  expect(close.disabled).toBe(false)
+  close.click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  expect(
+    JSON.parse(
+      fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
+    )
+  ).toEqual({revision: 3, person: pia.handle})
+})
+
+test('Same person receipt names the facts left out before closing', async () => {
+  const change = item({
+    ...child,
+    namesakes: [{...pia, role: 'child', can_close: true}],
+    unmatched: ['birth', 'place'],
+    actions: ['close', 'reject'],
+  })
+  const {root, actions} = await reviewPanel(change, () =>
+    reply({
+      item: {
+        ...change,
+        actions: [],
+        unmatched: [],
+        namesakes: [],
+        state: 'validated',
+        closed_reason: 'already_in_tree',
+      },
+    })
+  )
+  const updated = vi.fn()
+  root.host.addEventListener('companion:item-updated', updated)
+  actions.querySelector('[data-action=close]').click()
+  await vi.waitFor(() => expect(updated).toHaveBeenCalledOnce())
+  const {message} = updated.mock.calls[0][0].detail
+  expect(message).toContain('Birth, Place')
+  expect(message).not.toContain('already has this information')
+})
+
+test('review puts only warnings and failures outside More and uses the author’s name', async () => {
+  const change = item({
+    current: '',
+    author: {display_name: 'Beth Reed'},
+    actions: ['accept', 'reject'],
+    agreements: {count: 0, needed: 1},
+  })
+  const checks = ['warning', 'failed', 'unknown', 'information', 'ok'].map(
+    status => ({status, text: 'Check ' + status})
+  )
+  vi.stubGlobal('fetch', () =>
+    reply({item: change, checks, context: {rows: []}})
+  )
+  const root = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit: true}},
+  }).renderRoot
+  const actions = () =>
+    root.querySelector('grampsjs-companion-actions')?.renderRoot
+  await vi.waitFor(() => expect(actions()?.querySelector('#more')).toBeTruthy())
+  expect(root.textContent).toContain('The tree says')
+  expect(root.textContent).toContain('Beth Reed suggests')
+  expect(root.textContent).toContain('Nothing yet')
+  expect(root.textContent).not.toContain('0 of 1')
+  expect(root.textContent).toContain('Check warning')
+  expect(root.textContent).toContain('Check failed')
+  for (const status of ['ok', 'unknown', 'information']) {
+    expect(root.textContent).not.toContain('Check ' + status)
+    expect(actions().querySelector('#more-actions').textContent).toContain(
+      'Check ' + status
+    )
+  }
+  expect(actions().textContent).not.toContain('Checks')
+})
+
+test('an equal finished value appears once without a strike through in the picture', async () => {
+  const change = item({
+    state: 'applied',
+    current: '1900',
+    proposed: '1900',
+    actions: ['reverse'],
+  })
+  vi.stubGlobal('fetch', () =>
+    reply({
+      item: change,
+      checks: [],
+      context: {
+        rows: [{people: [{name: 'Rowan Reed', old: '1900', new: '1900'}]}],
+      },
+    })
+  )
+  const root = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit: true}},
+  }).renderRoot
+  const family = () =>
+    root.querySelector('grampsjs-companion-family')?.renderRoot
+  await vi.waitFor(() => expect(family()?.querySelector('ins')).toBeTruthy())
+  expect(root.querySelector('.comparison')).toBeNull()
+  expect(root.textContent).not.toContain('relatives agree')
+  expect(family().querySelector('del')).toBeNull()
+  expect(root.querySelector('.checks h3')).toBeNull()
+})
+
+test('namesake explains the relationship, links the person and leaves out boxes and votes', async () => {
+  const change = item({
+    ...child,
+    author: {display_name: 'Beth Reed'},
+    actions: ['close', 'add_anyway', 'reject'],
+    namesakes: [{...pia, role: 'child', can_close: true}],
+  })
+  const apiGet = vi.fn(async () => ({data: {gramps_id: 'I104'}}))
+  vi.stubGlobal('fetch', () =>
+    reply({item: change, checks: [], context: {rows: []}})
+  )
+  const root = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit: true}, apiGet},
+  }).renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelector('a[href="/person/I104"]')?.textContent).toContain(
+      'Pia Reed'
+    )
+  )
+  expect(apiGet.mock.calls[0][0]).toBe('/api/people/P-104?keys=gramps_id')
+  expect(root.textContent.replace(/\s+/g, ' ')).toContain(
+    'Rowan Reed already has a child named Pia Reed, born 1900. Beth Reed suggests adding a child with this name.'
+  )
+  expect(root.querySelector('.comparison, .change li')).toBeNull()
+  expect(root.textContent).not.toContain('relatives agree')
+})
+
+test('both sides of an open disagreement stand before the answers', async () => {
+  const {actions, discussion} = await discussionPanel(
+    item({
+      actions: ['accept', 'reject'],
+      proposed: 'June 14, 1969',
+      author: {display_name: 'Rowan Reed'},
+      open_disagreements: 1,
+    }),
+    [{...openComment, author: 'Beth Reed', reason: 'The stone says 1968.'}],
+    vi.fn(),
+    true
+  )
+  const root = actions.renderRoot
+  expect(
+    root
+      .querySelector('grampsjs-companion-disagreements')
+      .compareDocumentPosition(root.querySelector('[data-action=accept]')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  const text = discussion.renderRoot.textContent.replace(/\s+/g, ' ')
+  expect(text).toContain('Disagreement (1)')
+  expect(text).toContain('Rowan Reed: June 14, 1969')
+  expect(text).toContain('Beth Reed: The stone says 1968.')
+})
+
+test('Reject under More still requires a reason and sends the revision', async () => {
+  const change = item({
+    ...child,
+    already: {reason: 'same_person', person: pia},
+    actions: ['close', 'reject'],
+  })
+  const {actions, fetch} = await reviewPanel(change, () =>
+    reply({item: {...change, actions: [], state: 'rejected'}})
+  )
+  actions.querySelector('#more').click()
+  await actions.host.updateComplete
+  actions.querySelector('#more-actions [data-action=reject]').click()
+  await actions.host.updateComplete
+  const note = actions.querySelector('[name=note]')
+  expect(note?.required).toBe(true)
+  expect(actions.querySelectorAll('md-filled-button')).toHaveLength(1)
+  note.value = 'The dates differ.'
+  actions.querySelector('form').requestSubmit()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  const [url, opts] = fetch.mock.calls.find(
+    ([, opts]) => opts.method === 'POST'
+  )
+  expect(url).toBe('/companion/api/items/synthetic/reject')
+  expect(JSON.parse(opts.body)).toEqual({
+    revision: 3,
+    note: 'The dates differ.',
+  })
 })

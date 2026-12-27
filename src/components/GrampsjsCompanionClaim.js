@@ -58,7 +58,7 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
         }
 
         .actions {
-          min-height: 48px;
+          min-height: 44px;
         }
       `,
     ]
@@ -166,6 +166,9 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
     if (claim.past) return this._renderPast(claim, account, person)
     const {years} = claim.person ?? {}
     const confirmed = claim.state === 'confirmed'
+    const sameName =
+      this.queue && !confirmed && account === person && claim.person?.name
+    const year = claim.person?.birth_year ?? years?.match(/^([0-9]{4})/)?.[1]
     return html`
       <p id="says" tabindex="-1">
         <strong
@@ -178,8 +181,13 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
                 person
               )}</strong
         >
-        ${years ? html` ${this._('(%s)', years)}` : ''}
+        ${years && !sameName ? html` ${this._('(%s)', years)}` : ''}
         ${claim.email ? html`<br />${claim.email}` : ''}
+        ${sameName
+          ? html`<br />${year
+                ? this._('%s, born %s, in the tree', person, year)
+                : this._('%s in the tree', person)}`
+          : nothing}
       </p>
       ${this._renderHolder(claim, person)}
       ${claim.changes?.length
@@ -268,13 +276,16 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
     return html`<p id="says" role="status" tabindex="-1">
         <strong>${this._(...words)}</strong>
       </p>
-      ${this._answered.action === 'seen'
-        ? ''
-        : html`<div class="actions">
-            ${this._renderButton('undo', 'Undo', 'outlined', () =>
-              this._answer('undo', {})
-            )}
-          </div>`}`
+      <div class="actions">
+        ${this._answered.action === 'seen'
+          ? nothing
+          : html`
+              ${this._renderButton('undo', 'Undo', 'outlined', () =>
+                this._answer('undo', {})
+              )}
+            `}
+        <slot></slot>
+      </div>`
   }
 
   _renderButton(id, label, kind, act) {

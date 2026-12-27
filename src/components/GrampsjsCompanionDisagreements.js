@@ -6,6 +6,7 @@ import '@material/web/button/text-button.js'
 
 import {companionItemPath, companionRequest} from '../companionApi.js'
 import {
+  companionAuthorName,
   companionErrorMessage,
   companionStyles,
   focusCompanionMessage,
@@ -17,6 +18,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       item: {attribute: false},
+      review: {type: Boolean},
       hideDisagree: {type: Boolean, attribute: 'hide-disagree'},
       disagreements: {attribute: false},
       capabilities: {attribute: false},
@@ -91,8 +93,8 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           flex-wrap: wrap;
           gap: 8px;
         }
-        [role='alert'] {
-          color: var(--md-sys-color-error);
+        .side {
+          white-space: pre-wrap;
         }
       `,
     ]
@@ -168,6 +170,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const count = this._comments?.length ?? this.item.open_disagreements ?? 0
     const comments = this._show ? this._comments ?? [] : []
     const open = comments.filter(comment => comment.state === 'open')
+    const review = this.review && open.length > 0
     const resolved = comments.filter(comment => comment.state === 'resolved')
     const canToggle = count > 0 || !this.disagreements
     const empty =
@@ -201,7 +204,10 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
             ?disabled=${this._busy || !!this._form}
             @click=${this._toggleComments}
             >${count > 0
-              ? this._('Disagreements (%s)', count)
+              ? this._(
+                  this.review ? 'Disagreement (%s)' : 'Disagreements (%s)',
+                  this.review && open.length ? open.length : count
+                )
               : this._('View discussion')}</md-text-button
           >`
         : ''}
@@ -226,9 +232,19 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
             </p>`
           : ''}
         ${open.length
-          ? html`<ul>
-              ${this._renderComments(open)}
-            </ul>`
+          ? html`${review
+                ? html`<p class="side">
+                    <strong
+                      >${companionAuthorName(
+                        this.item.author,
+                        this._.bind(this)
+                      )}</strong
+                    >: ${this.item.proposed}
+                  </p>`
+                : nothing}
+              <ul>
+                ${this._renderComments(open)}
+              </ul>`
           : ''}
         ${resolved.length
           ? html`<details>
@@ -247,9 +263,13 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       comments,
       comment => comment.id,
       comment => html`<li>
-        <strong>${comment.author || this._('A relative')}</strong>
-        · ${this._renderDate(comment.created_at)}
-        <p id="reason-${comment.id}">${comment.reason}</p>
+        <strong>${comment.author || this._('A relative')}</strong>${this
+          .review && comment.state === 'open'
+          ? html`:<span class="side" id="reason-${comment.id}">
+                ${comment.reason}</span
+              >`
+          : html`· ${this._renderDate(comment.created_at)}
+              <p id="reason-${comment.id}">${comment.reason}</p>`}
         ${comment.state === 'open'
           ? this._renderControls(comment)
           : html`
@@ -340,9 +360,13 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           >`
         : ''}
       <div class="controls">
-        <md-filled-button type="submit" ?disabled=${this._busy}>
-          ${this._(resolving ? 'Mark resolved' : 'Send')}
-        </md-filled-button>
+        ${this.review
+          ? html`<md-text-button type="submit" ?disabled=${this._busy}>
+              ${this._(resolving ? 'Mark resolved' : 'Send')}
+            </md-text-button>`
+          : html`<md-filled-button type="submit" ?disabled=${this._busy}>
+              ${this._(resolving ? 'Mark resolved' : 'Send')}
+            </md-filled-button>`}
         <md-text-button
           data-comment-action="cancel"
           type="button"

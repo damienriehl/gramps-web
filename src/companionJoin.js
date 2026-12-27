@@ -197,14 +197,14 @@ function expectedPerson(value) {
 
 // Why the server suggests a record. Unknown codes are left out.
 export const suggestionReasons = {
-  name: 'Same given name',
+  name: 'Same first name.',
   nickname: 'Nickname fits',
   similar_name: 'Similar name',
   married_name: 'Married name fits',
   branch: 'In the chosen branch',
   ancestor: 'Descends from the chosen ancestor',
   married_in: 'Married into the family',
-  relatives: 'Named relatives fit',
+  relatives: 'Fits the family they named.',
 }
 
 export function reviewerSuggestions(data) {

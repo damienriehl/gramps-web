@@ -138,13 +138,16 @@ it.each([
           'grampsjs-companion-introduction'
         )?.renderRoot
         expect(card?.querySelector('#link-person')?.textContent.trim()).toBe(
-          'Link to a person'
+          id.startsWith('intro-') ? 'Search the tree' : 'Link to a person'
         )
         expect(card.querySelector('#mark-done').textContent.trim()).toBe(
-          'Mark done'
+          id.startsWith('intro-') ? 'Finish without linking' : 'Mark done'
         )
       })
       if (id.startsWith('intro-')) {
+        expect(root.querySelector('.queue-row').textContent).toContain(
+          'Says Aster Finch is their mother'
+        )
         expect(card.textContent).toContain(
           'Reed Finch says: Aster Finch is my mother.'
         )
@@ -333,8 +336,8 @@ it('asks for confirmation before an admin closes an introduction without a link'
   card.addEventListener('companion:introduction-done', done)
   await card.updateComplete
   const root = card.renderRoot
-  expect(root.querySelector('md-filled-button').textContent.trim()).toBe(
-    'Link to a person'
+  expect(root.querySelector('#link-person').textContent.trim()).toBe(
+    'Search the tree'
   )
   root.querySelector('#mark-done').click()
   await card.updateComplete
@@ -389,7 +392,7 @@ it('links the first likely person in two taps and leaves taken people visible', 
   const people = ['Perrin Reed', 'Perrin Moss'].map((name, i) => ({
     person: {handle: 'P' + i, name, years: '1980–', parents: ['Rowan Reed']},
     taken: i === 1,
-    reasons: ['relatives'],
+    reasons: ['name', 'relatives'],
   }))
   const fetch = vi.fn((url, options) =>
     reply(options.method === 'POST' ? {} : {people})
@@ -414,10 +417,19 @@ it('links the first likely person in two taps and leaves taken people visible', 
     '/companion/api/introductions/intro-1/likely'
   )
   expect(root.textContent).toContain('Rowan Reed')
+  expect(root.textContent).toContain(
+    'Same first name. Fits the family they named.'
+  )
+  expect(root.querySelector('md-filled-button')).toBeNull()
   expect(root.textContent).toContain('1980–')
   expect(root.querySelector('[value=P1]').disabled).toBe(true)
   root.querySelector('[value=P0]').click()
   await card.updateComplete
+  expect(root.querySelector('#confirm-link').textContent.trim()).toBe(
+    'Link to Perrin Reed'
+  )
+  expect(root.querySelector('grampsjs-form-select-object')).toBeNull()
+  expect(root.querySelector('#link-person').localName).toBe('md-text-button')
   root.querySelector('#confirm-link').click()
   await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
   expect(JSON.parse(fetch.mock.calls.at(-1)[1].body)).toEqual({person: 'P0'})
@@ -462,15 +474,22 @@ it.each([true, false])(
         return reply({outcome: 'votes', admin_review: !applied})
       if (options.method === 'POST')
         return reply({
-          item: item({kind: 'birth', state: applied ? 'applied' : 'pending'}),
+          item: item({
+            kind: 'birth',
+            person: entry.relative,
+            state: applied ? 'applied' : 'pending',
+            actions: applied ? [] : ['accept', 'reject'],
+          }),
           applied,
           admin_review: !applied,
-          person: {handle: 'marlow'},
+          created: applied ? 'marlow' : null,
         })
       return reply({
         people: url.includes('include=marlow')
           ? [
               {
+                taken: false,
+                reasons: ['relatives'],
                 person: {
                   handle: 'marlow',
                   name: 'Marlow',
@@ -494,6 +513,7 @@ it.each([true, false])(
     await vi.waitFor(() =>
       expect(root.textContent).toContain('Add as a child of Ina Moss')
     )
+    expect(root.querySelector('#add-person').localName).toBe('md-filled-button')
     root.querySelector('#add-person').click()
     const form = () =>
       root.querySelector('grampsjs-companion-suggest')?.renderRoot
@@ -512,5 +532,134 @@ it.each([true, false])(
       expect(root.textContent).toContain(
         'An admin will review this before the tree changes.'
       )
+  }
+)
+
+it.each(['accepted', 'review', 'namesake', 'failed', 'conflict'])(
+  'adds from an introduction once and handles %s',
+  async outcome => {
+    const entry = {
+      ...introduction,
+      name: 'Marlow Vale',
+      birth_year: 1971,
+      relative: {name: 'Ina Moss', handle: 'ina'},
+    }
+    const change = item({
+      id: 'addition',
+      revision: 7,
+      person: entry.relative,
+      kind: 'birth',
+      proposed: 'Marlow Vale · 1971',
+      proposed_name: 'Marlow Vale',
+      other_parent_name: null,
+      already: null,
+      namesakes:
+        outcome === 'namesake'
+          ? [
+              {
+                handle: 'P3',
+                name: 'Marlow Vale',
+                birth_year: null,
+                death_year: null,
+                role: 'child',
+                can_close: true,
+              },
+            ]
+          : [],
+      unmatched: [],
+      actions:
+        outcome === 'namesake'
+          ? ['close', 'add_anyway', 'reject']
+          : ['accept', 'reject'],
+    })
+    const fetch = vi.fn((url, opts) => {
+      if (url.endsWith('/items/outcome'))
+        return reply({outcome: 'votes', admin_review: false})
+      if (url.endsWith('/items'))
+        return reply({
+          item: change,
+          applied: false,
+          admin_review: outcome === 'review',
+          created: null,
+        })
+      if (url.endsWith('/accept')) {
+        if (outcome === 'failed') return reply({}, 503)
+        if (outcome === 'conflict')
+          return reply(
+            {
+              code: 'namesake',
+              namesakes: [
+                {
+                  handle: 'P3',
+                  name: 'Marlow Vale',
+                  birth_year: null,
+                  death_year: null,
+                  role: 'child',
+                  can_close: true,
+                },
+              ],
+            },
+            409
+          )
+        return reply({
+          item: {...change, state: 'applied', actions: []},
+          applied: true,
+          admin_review: false,
+          created: 'marlow',
+        })
+      }
+      return reply({people: []})
+    })
+    vi.stubGlobal('fetch', fetch)
+    const card = mount('grampsjs-companion-introduction', {
+      entry,
+      appState: {
+        ...member,
+        permissions: {canEdit: true},
+        apiGet: vi.fn(async () => ({
+          data: {handle: 'ina', gramps_id: 'I1', profile: {families: []}},
+        })),
+      },
+    })
+    const root = card.renderRoot
+    await vi.waitFor(() =>
+      expect(root.querySelector('#add-person')).toBeTruthy()
+    )
+    root.querySelector('#add-person').click()
+    const form = () =>
+      root.querySelector('grampsjs-companion-suggest')?.renderRoot
+    await vi.waitFor(() =>
+      expect(form()?.querySelector('[name=given]')?.value).toBe('Marlow')
+    )
+    expect(form().querySelector('[name=surname]').value).toBe('Vale')
+    expect(form().querySelector('[name=date]').label).toBe('Birth date')
+    expect(form().querySelector('[name=date]').value).toBe('1971')
+    expect(form().querySelector('[name=source]').value).toBe(
+      'Marlow Vale said so when signing in.'
+    )
+    expect(form().querySelector('md-filled-button').textContent.trim()).toBe(
+      'Add Marlow Vale'
+    )
+    expect(form().textContent).not.toContain(
+      'One other relative needs to agree'
+    )
+    form().querySelector('form').requestSubmit()
+    await vi.waitFor(() =>
+      expect(root.querySelector('#add-result')).toBeTruthy()
+    )
+    const posts = fetch.mock.calls.filter(
+      ([url, opts]) => opts.method === 'POST' && !url.endsWith('/outcome')
+    )
+    expect(posts.map(([url]) => url)).toEqual([
+      '/companion/api/items',
+      ...(['review', 'namesake'].includes(outcome)
+        ? []
+        : ['/companion/api/items/addition/accept']),
+    ])
+    if (posts.length === 2)
+      expect(JSON.parse(posts[1][1].body)).toEqual({revision: 7})
+    if (outcome === 'accepted')
+      expect(fetch.mock.calls.at(-1)[0]).toContain('include=marlow')
+    else expect(root.querySelector('a[href="/review/addition"]')).toBeTruthy()
   }
 )

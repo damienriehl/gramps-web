@@ -204,8 +204,8 @@ class GrampsjsCompanionContentReport extends GrampsjsAppStateMixin(LitElement) {
         item,
         message: this._(
           'You finished the review for %s.',
-          this.item.person?.name ??
-            this.item.content_report?.media?.title ??
+          item.person?.name ??
+            item.content_report?.media?.title ??
             this._('Photo')
         ),
       })

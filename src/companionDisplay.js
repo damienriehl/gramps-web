@@ -305,7 +305,7 @@ export const companionStyles = css`
   .placement-guidance {
     margin-block: 8px 0;
   }
-  [tabindex='-1']:is([role='alert'], [role='status']):focus {
+  [tabindex='-1']:is([role='alert'], [role='status']):focus-visible {
     outline: 2px solid var(--companion-accent);
     outline-offset: 2px;
   }
@@ -331,6 +331,8 @@ export const companionStyles = css`
     );
   }
   md-text-button {
+    --md-text-button-leading-space: 0px;
+    --md-text-button-trailing-space: 12px;
     --md-text-button-label-text-color: var(--md-sys-color-on-surface);
     --md-text-button-focus-label-text-color: var(--md-sys-color-on-surface);
     --md-text-button-hover-label-text-color: var(--md-sys-color-on-surface);

@@ -9,7 +9,11 @@ import '@material/web/select/select-option.js'
 import '@material/web/checkbox/checkbox.js'
 import '@material/web/textfield/outlined-text-field.js'
 
-import {CompanionError, companionRequest} from '../companionApi.js'
+import {
+  CompanionError,
+  companionAction,
+  companionRequest,
+} from '../companionApi.js'
 import {
   adminReviewMessage,
   canSuggestCompanionChange,
@@ -287,8 +291,13 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       this._kind = kinds[this.introduction.relation]
       this._spouseMode = 'new'
       this._open = true
-      this._keep('given', this.introduction.name)
-      this._keep('surname', '')
+      const {name, birth_year: year} = this.introduction
+      const parts = name.trim().split(/\s+/)
+      this._keep('surname', parts.length > 1 ? parts.pop() : '')
+      this._keep('given', parts.join(' '))
+      this._keep('source', this._('%s said so when signing in.', name))
+      if (this._kind === 'birth' && year != null)
+        this._keep('date', String(year))
     }
   }
 
@@ -491,14 +500,16 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
               )}
             </div>`
           : ''}
-        <p class="outcome" id="outcome" role="status">
-          ${this._outcome === 'votes' && this._votesNeeded > 1
-            ? this._(outcomes.manyVotes, this._votesNeeded)
-            : this._(outcomes[this._outcome])}
-          ${this._place?.text && this._outcome === 'applied'
-            ? this._('An admin will check the place.')
-            : ''}
-        </p>
+        ${!this.introduction || this._outcome === 'admin'
+          ? html`<p class="outcome" id="outcome" role="status">
+              ${this._outcome === 'votes' && this._votesNeeded > 1
+                ? this._(outcomes.manyVotes, this._votesNeeded)
+                : this._(outcomes[this._outcome])}
+              ${this._place?.text && this._outcome === 'applied'
+                ? this._('An admin will check the place.')
+                : ''}
+            </p>`
+          : nothing}
         <div class="controls">
           ${this._placement
             ? html`<md-filled-button
@@ -510,11 +521,18 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
                 >${this._('Yes, send suggestion')}</md-filled-button
               >`
             : html`<md-filled-button type="submit" ?disabled=${this._busy}
-                >${this._(
-                  this._outcome === 'applied'
-                    ? 'Save to the tree'
-                    : 'Send suggestion'
-                )}</md-filled-button
+                >${this.introduction
+                  ? this._(
+                      'Add %s',
+                      [this._kept('given'), this._kept('surname')]
+                        .filter(Boolean)
+                        .join(' ')
+                    )
+                  : this._(
+                      this._outcome === 'applied'
+                        ? 'Save to the tree'
+                        : 'Send suggestion'
+                    )}</md-filled-button
               >`}
           <md-text-button
             type="button"
@@ -816,7 +834,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return html`
       ${this._textField(
         'date',
-        'Date',
+        this.introduction && this._kind === 'birth' ? 'Birth date' : 'Date',
         required,
         'For example: June 14, 2019, 6/14/2019, 2019, or about 1932.'
       )}
@@ -1220,7 +1238,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       }
       const submission = await this._submissionKey(payload, auth.claims)
       auth.assertSession?.(session)
-      const result = await companionRequest(auth, '/items', {
+      let result = await companionRequest(auth, '/items', {
         method: 'POST',
         body: payload,
         idempotencyKey: submission.key,
@@ -1228,19 +1246,31 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       auth.assertSession?.(session)
       if (!result.item) throw new CompanionError(0)
       submission.confirm()
+      if (this.introduction) {
+        result = await this._finishAddition(auth, result)
+        auth.assertSession?.(session)
+      }
       this._result = result
-      this._confirmation = suggestionConfirmation(
-        result.applied || result.item.state === 'applied',
-        this._.bind(this),
-        result.admin_review ?? (this._outcome === 'admin' && !result.applied)
-      )
+      this._confirmation =
+        result.waiting && !result.admin_review
+          ? this._('This suggestion is waiting for review.')
+          : suggestionConfirmation(
+              result.applied || result.item.state === 'applied',
+              this._.bind(this),
+              result.admin_review ??
+                (this._outcome === 'admin' && !result.applied)
+            )
       if (this.introduction)
         fireEvent(this, 'companion:add-finished', {
           result,
           message: this._confirmation,
         })
       else fireEvent(this, 'companion:item-updated', {item: result.item})
-      if (this._result.applied) fireEvent(window, 'db:changed')
+      if (
+        this._result.applied ||
+        (this.introduction && result.item.state === 'applied')
+      )
+        fireEvent(window, 'db:changed')
       this._clearDraft()
       focusCompanionMessage(this, '#suggestion-confirmation')
     } catch (error) {
@@ -1258,6 +1288,30 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       }
     } finally {
       this._busy = false
+    }
+  }
+
+  async _finishAddition(auth, result) {
+    const {item, applied, admin_review: adminReview} = result
+    if (applied || item.state === 'applied') return result
+    if (
+      adminReview ||
+      item.already ||
+      item.namesakes?.length ||
+      !item.actions?.includes('accept')
+    )
+      return {...result, waiting: true}
+    try {
+      const accepted = await companionAction(auth, item, 'accept')
+      if (
+        accepted.item &&
+        (accepted.applied || accepted.item.state === 'applied')
+      )
+        return accepted
+      return {...result, waiting: true}
+    } catch {
+      // The suggestion was saved. Only its review can be retried.
+      return {...result, waiting: true}
     }
   }
 
