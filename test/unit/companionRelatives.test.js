@@ -230,13 +230,19 @@ describe('asking about namesakes', () => {
   const question = namesakes =>
     reply({code: 'namesake_question', namesakes}, 409)
 
-  async function ask(respond, withParent = false, validate = false) {
+  async function ask(
+    respond,
+    withParent = false,
+    validate = false,
+    overrides = {}
+  ) {
     const target = person({
       profile: {
         name_given: 'Rowan',
         name_surname: 'Reed',
         families: validate ? [couple] : [],
       },
+      ...overrides,
     })
     const form = await openForm('birth', target)
     const posts = []
@@ -267,7 +273,7 @@ describe('asking about namesakes', () => {
 
   it('asks on validation before posting and opens the record without sending', async () => {
     const {root, text, posts, send} = await ask(
-      () => reply({namesakes: [robin]}),
+      () => reply({admin_review: true, would_apply: false, namesakes: [robin]}),
       false,
       true
     )
@@ -283,6 +289,156 @@ describe('asking about namesakes', () => {
     expect(link.textContent.trim()).toBe('Yes, open their page')
     await send()
     expect(posts).toHaveLength(1)
+  })
+
+  it('needs a fresh activation for the parent question', async () => {
+    const {root, form, posts} = await ask(
+      () => question([robin, {...other, can_use: false}]),
+      true
+    )
+    const first = root.querySelector('#different-person')
+    first.click()
+    first.click()
+    await form.updateComplete
+    const second = root.querySelector('#different-person')
+    second.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 2}))
+    const repeated = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    second.dispatchEvent(repeated)
+    expect(repeated.defaultPrevented).toBe(true)
+    expect(second).not.toBe(first)
+    expect(posts).toHaveLength(1)
+    second.click()
+    second.click()
+    await vi.waitFor(() => expect(posts).toHaveLength(2))
+  })
+
+  it.each(['offline', 'server'])(
+    'recovers an uncertain %s answer before allowing edits',
+    async failure => {
+      const {root, posts, text, send} = await ask(n => {
+        if (n === 1) return question([robin])
+        if (n === 2)
+          return failure === 'offline'
+            ? Promise.reject(new TypeError('offline'))
+            : reply({error: 'lost'}, 503)
+        return reply({item: item(), applied: true}, 201)
+      })
+      root.querySelector('#different-person').click()
+      await vi.waitFor(() => expect(text('#suggestion-error')).toBeTruthy())
+      root.querySelector('#edit-draft').click()
+      await send()
+      await vi.waitFor(() =>
+        expect(text('#suggestion-confirmation')).toContain('updated')
+      )
+      expect(posts).toHaveLength(3)
+      expect(posts[2]).toEqual(posts[1])
+    }
+  )
+
+  it('releases the key after a clear refusal of the replay', async () => {
+    const {root, posts, text, send} = await ask(n => {
+      if (n === 1) return question([robin])
+      if (n === 2) return reply({error: 'lost'}, 500)
+      if (n === 3) return reply({error: 'invalid_input'}, 422)
+      return reply({item: item(), applied: true}, 201)
+    })
+    root.querySelector('#different-person').click()
+    await vi.waitFor(() => expect(text('#suggestion-error')).toBeTruthy())
+    root.querySelector('#edit-draft').click()
+    await vi.waitFor(() =>
+      expect(root.querySelector('[type=submit]')).toBeTruthy()
+    )
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(4))
+    expect(posts[2]).toEqual(posts[1])
+    expect(posts[3][2]).not.toBe(posts[1][2])
+  })
+
+  it.each([robin, {...other, can_use: false}])(
+    'searches by name without a Gramps ID for $role',
+    async person => {
+      const {root, posts} = await ask(
+        () => question([{...person, gramps_id: null}]),
+        person.role === 'other_parent'
+      )
+      const nav = vi.fn()
+      const search = vi.fn()
+      window.addEventListener('nav', nav, {once: true})
+      window.addEventListener('search:query', search, {once: true})
+      root.querySelector('#same-person').click()
+      expect(nav.mock.calls[0][0].detail.path).toBe('search')
+      expect(search.mock.calls[0][0].detail.query).toBe(person.name)
+      expect(posts).toHaveLength(1)
+    }
+  )
+
+  it('distinguishes matching names and years by ID and preserves literal text', async () => {
+    const name = '<b>$&</b> %s'
+    const {root, text} = await ask(
+      () =>
+        question([
+          {...robin, name},
+          {...second, name, birth_year: 1990},
+        ]),
+      false,
+      false,
+      {name: ' ', profile: {families: []}}
+    )
+    expect(text('#namesake-question')).toContain(
+      'Unknown already has 2 children named ' + name
+    )
+    expect(root.querySelector('b')).toBeNull()
+    const labels = [...root.querySelectorAll('input[type=radio]')].map(
+      input => input.labels[0].textContent
+    )
+    expect(labels[0]).toContain('ID I20')
+    expect(labels[1]).toContain('ID I21')
+  })
+
+  it('shows known parents in the choice and an ID for the other child', async () => {
+    const {root} = await ask(
+      () => question([robin, {...second, birth_year: robin.birth_year}]),
+      false,
+      false,
+      {profile: {families: [{...couple, children: [{handle: robin.handle}]}]}}
+    )
+    const labels = [...root.querySelectorAll('input[type=radio]')].map(
+      input => input.labels[0].textContent
+    )
+    expect(labels[0]).toContain('Child of Marcus Testerman and Aster Finch')
+    expect(labels[1]).toContain('ID I21')
+  })
+
+  it('encodes a slash in the link to the selected person', async () => {
+    const {root} = await ask(() => question([{...robin, gramps_id: 'I/20'}]))
+    expect(root.querySelector('#same-person').getAttribute('href')).toBe(
+      '/person/I%2F20'
+    )
+  })
+
+  it('uses a known spouse to distinguish two parents', async () => {
+    const {root} = await ask(
+      () => question([other, {...other, handle: 'p2', gramps_id: 'I31'}]),
+      true,
+      false,
+      {
+        profile: {
+          families: [
+            {...couple, mother: {...couple.mother, handle: other.handle}},
+          ],
+        },
+      }
+    )
+    const labels = [...root.querySelectorAll('input[type=radio]')].map(
+      input => input.labels[0].textContent
+    )
+    expect(labels[0]).toContain('Marcus Testerman')
+    expect(labels[1]).toContain('ID I31')
   })
 
   it('requires a choice to open a page and lets the relative return to the unchanged draft', async () => {

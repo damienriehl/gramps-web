@@ -1723,6 +1723,91 @@ test('the dashed person replaces the repeated proposal in the subject box', asyn
   )
 })
 
+test('a reviewer’s own answered addition shows the mark and plain Accept', async () => {
+  const change = item({
+    ...child,
+    mine: true,
+    actions: ['accept', 'reject'],
+    said_different: {by: 'Beth Reed', people: [pia]},
+  })
+  const {root, actions} = await reviewPanel(change, () => reply({item: change}))
+  expect(root.textContent).toContain(
+    'Beth Reed said this is somebody else than Pia Reed, born 1900.'
+  )
+  expect(actions.querySelector('md-filled-button').textContent.trim()).toBe(
+    'Accept'
+  )
+  expect(
+    actions.querySelector('[data-action=close], [data-action=add_anyway]')
+  ).toBeNull()
+})
+
+test('unknown names, death only and literal placeholders survive review', async () => {
+  const name = '<b>$&</b> %s'
+  const change = item({
+    ...child,
+    person: {...child.person, name: ' '},
+    namesakes: [
+      {...pia, name, role: 'child', birth_year: null, death_year: 1950},
+    ],
+    namesakes_total: 1,
+    actions: ['close', 'add_anyway'],
+    said_different: {people: [{name: ''}, {name, death_year: 1950}]},
+  })
+  const {root} = await reviewPanel(change, () => reply({item: change}))
+  expect(root.textContent.replace(/\s+/g, ' ')).toContain(
+    'Unknown already has a child named ' + name + ', died 1950.'
+  )
+  expect(root.textContent).toContain(
+    'Unknown said this is somebody else than Unknown.'
+  )
+  expect(root.textContent).toContain(
+    'Unknown said this is somebody else than ' + name + ', died 1950.'
+  )
+  expect(root.querySelector('b')).toBeNull()
+})
+
+test.each(['offline', 'server', 'cancel', 'changed'])(
+  'other parent selection after %s',
+  async mode => {
+    const change = item({
+      ...withIna,
+      name_split: {first_name: 'Pia', surname: 'Reed'},
+    })
+    const posts = []
+    const {actions} = await reviewPanel(change, (url, options) => {
+      posts.push(JSON.parse(options.body))
+      if (posts.length === 1)
+        return mode === 'offline'
+          ? Promise.reject(new TypeError('offline'))
+          : reply({error: 'lost'}, 503)
+      return reply({item: {...change, state: 'validated'}})
+    })
+    actions.querySelector('md-filled-button').click()
+    await actions.host.updateComplete
+    if (mode === 'cancel') {
+      actions.querySelector('form md-text-button').click()
+      expect(actions.host._otherParent).toBeNull()
+    } else if (mode === 'changed') {
+      actions.host.item = {
+        ...change,
+        namesakes: [...change.namesakes, {...ina, handle: 'new'}],
+      }
+      await actions.host.updateComplete
+      expect(actions.querySelector('form')).toBeNull()
+    } else {
+      actions.querySelector('form').requestSubmit()
+      await vi.waitFor(() =>
+        expect(actions.querySelector('#action-error')).toBeTruthy()
+      )
+      actions.querySelector('form').requestSubmit()
+      await vi.waitFor(() => expect(posts).toHaveLength(2))
+      expect(posts[1]).toEqual(posts[0])
+      expect(posts[1].other_parent).toBe(ina.handle)
+    }
+  }
+)
+
 test('a filled choice adds just the child to the existing family', async () => {
   const change = item(withIna)
   const {actions, fetch} = await reviewPanel(change, () =>
@@ -1802,7 +1887,7 @@ test('each usable parent has a separate choice and the name check keeps the chos
     ...withIna,
     namesakes: [
       {...ina, can_use: true},
-      {...ina, handle: 'P-106', birth_year: 1872, can_use: true},
+      {...ina, handle: 'P-106', gramps_id: 'I0042', can_use: true},
     ],
     namesakes_total: 2,
     name_split: {first_name: 'Pia', surname: 'Reed'},
@@ -1820,9 +1905,13 @@ test('each usable parent has a separate choice and the name check keeps the chos
     })
   )
   const buttons = actions.querySelectorAll('md-filled-button')
-  expect(buttons).toHaveLength(2)
-  expect(buttons[1].textContent).toContain('1872')
-  buttons[1].click()
+  expect(buttons).toHaveLength(1)
+  expect(buttons[0].disabled).toBe(true)
+  const choices = actions.querySelectorAll('input[type=radio]')
+  expect(choices[1].labels[0].textContent).toContain('ID I0042')
+  choices[1].click()
+  await actions.host.updateComplete
+  buttons[0].click()
   await actions.host.updateComplete
   expect(
     fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')

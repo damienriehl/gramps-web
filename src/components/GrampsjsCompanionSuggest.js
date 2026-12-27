@@ -32,13 +32,13 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {readFamilyDate} from '../familyDates.js'
 import {personProfileName} from '../personName.js'
 import {
+  knownName,
   namedRelative,
   namedRelatives,
   namesakeName,
-  namesakeYears,
 } from '../reviewCard.js'
 import {fireEvent, makeHandle, objectDescription} from '../util.js'
-import {matchStyles, renderChoice} from './companionMatches.js'
+import {matchStyles, namesakeChoices, renderChoice} from './companionMatches.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsFormSelectObject.js'
 
@@ -96,6 +96,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       _parentRole: {state: true},
       _placement: {state: true},
       _question: {state: true},
+      _outstanding: {state: true},
       _target: {state: true},
       _family: {state: true},
       _invalid: {state: true},
@@ -154,6 +155,11 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         }
         #namesake-question p {
           margin: 0;
+        }
+        .answers.parent-step {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          justify-items: start;
         }
         .answers md-outlined-button,
         .answers md-text-button {
@@ -494,7 +500,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       <form id="suggestion-form" novalidate @submit=${this._submit}>
         <div
           class="draft"
-          ?inert=${Boolean(this._question)}
+          ?inert=${Boolean(this._question || this._outstanding)}
           @input=${this._onInput}
           @change=${this._onChange}
         >
@@ -552,7 +558,15 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
             </p>`
           : nothing}
         ${this._question
-          ? this._renderQuestion()
+          ? keyed(this._question.people, this._renderQuestion())
+          : this._outstanding
+          ? html`<md-filled-button
+              type="button"
+              ?disabled=${this._busy}
+              @click=${() => this._send()}
+            >
+              ${this._('Check if it was saved')}
+            </md-filled-button>`
           : html`<div class="controls">
               ${this._placement
                 ? html`<md-filled-button
@@ -592,6 +606,31 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  _familyDetails(people) {
+    const links = new Map()
+    for (const family of this._families) {
+      const parents = [family.father, family.mother]
+        .map(parent => personProfileName(parent, {unnamed: ''}).trim())
+        .filter(Boolean)
+      for (const child of family.children ?? [])
+        if (people.some(match => match.handle === child.handle))
+          links.set(child.handle, {parents})
+      for (const [person, spouse] of [
+        [family.father, family.mother],
+        [family.mother, family.father],
+      ]) {
+        if (
+          person?.handle &&
+          people.some(match => match.handle === person.handle)
+        )
+          links.set(person.handle, {
+            spouse: personProfileName(spouse, {unnamed: ''}).trim(),
+          })
+      }
+    }
+    return links
+  }
+
   _renderQuestion() {
     const {people, changed, selected} = this._question
     const translate = this._.bind(this)
@@ -599,8 +638,14 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     const other = first.role === 'other_parent'
     const multiple = people.length > 1
     const match = multiple ? selected : first
-    const relative = this.person.name || personProfileName(this.person.profile)
+    const relative = knownName(
+      this.person.name?.trim() ||
+        personProfileName(this.person.profile, {unnamed: ''}),
+      translate
+    )
+    const name = knownName(first.name, translate)
     const use = other && match?.can_use
+    const search = match && !use && !match.gramps_id
     const href =
       !use && match?.gramps_id
         ? '/person/' + encodeURIComponent(match.gramps_id)
@@ -623,7 +668,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           ${other
             ? translate(
                 'Is this the same %s?',
-                multiple ? first.name : namesakeName(first, translate)
+                multiple ? name : namesakeName(first, translate)
               )
             : translate('Is this the same person?')}
         </p>
@@ -635,7 +680,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
                     namedRelatives[first.role],
                     relative,
                     people.length,
-                    first.name
+                    name
                   )
                 : html`${translate(namedRelative[first.role], relative)}
                   ${namesakeName(first, translate)}.`}
@@ -643,50 +688,85 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       </div>
       ${multiple
         ? html`<ul class="matches" aria-labelledby="namesake-question">
-            ${people.map(person =>
-              renderChoice(
-                this,
-                {...person, parents: []},
-                {
-                  life: namesakeYears(person, translate),
-                  enabled: !this._busy,
-                  checked: person === selected,
-                  choose: () => {
-                    this._question = {...this._question, selected: person}
-                  },
-                }
-              )
+            ${namesakeChoices(
+              people,
+              translate,
+              this._familyDetails(people)
+            ).map((person, index) =>
+              renderChoice(this, person, {
+                life: person.life,
+                more: person.detail,
+                enabled: !this._busy && !this._outstanding,
+                checked: people[index] === selected,
+                choose: () => {
+                  if (this._question?.people === people && !this._outstanding)
+                    this._question = {
+                      ...this._question,
+                      selected: people[index],
+                    }
+                },
+              })
             )}
           </ul>`
         : nothing}
-      <div class="controls answers">
+      <div
+        class="controls answers ${other ? 'parent-step' : ''}"
+        @keydown=${event => {
+          if (event.repeat && ['Enter', ' '].includes(event.key))
+            event.preventDefault()
+        }}
+      >
         <md-outlined-button
           id="same-person"
           type="button"
           href=${href}
-          ?disabled=${this._busy || (!use && href === nothing)}
-          @click=${() => {
-            if (use) this._answerQuestion(match)
+          ?disabled=${this._busy || !match || Boolean(this._outstanding)}
+          @click=${event => {
+            if (
+              event.detail > 1 ||
+              this._question?.people !== people ||
+              this._busy ||
+              this._outstanding
+            ) {
+              event.preventDefault()
+              return
+            }
+            if (use) this._answerQuestion(people, match)
+            if (search) {
+              fireEvent(this, 'nav', {path: 'search'})
+              fireEvent(window, 'search:query', {
+                query: knownName(match.name, translate),
+              })
+            }
           }}
           >${translate(
             use || (other && !match)
               ? 'Yes, use this record'
+              : search
+              ? 'Yes, search by name'
               : 'Yes, open their page'
           )}</md-outlined-button
         >
         <md-outlined-button
           id="different-person"
           type="button"
-          ?disabled=${this._busy}
-          @click=${() => this._answerQuestion()}
+          ?disabled=${this._busy || Boolean(this._outstanding)}
+          @click=${event => {
+            if (event.detail <= 1) this._answerQuestion(people)
+          }}
           >${translate('No, somebody else')}</md-outlined-button
         >
         <md-text-button
           id="edit-draft"
           type="button"
           ?disabled=${this._busy}
-          @click=${this._editDraft}
-          >${translate('Change what I typed')}</md-text-button
+          @click=${event => {
+            if (event.detail <= 1 && this._question?.people === people)
+              this._editDraft()
+          }}
+          >${translate(
+            this._outstanding ? 'Check if it was saved' : 'Change what I typed'
+          )}</md-text-button
         >
       </div>
     `
@@ -1162,6 +1242,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _close() {
+    if (this._busy || this._outstanding) return
     if (this.introduction) return fireEvent(this, 'companion:add-cancelled')
     this._clearDraft()
     await this.updateComplete
@@ -1212,6 +1293,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _draftChanged() {
+    if (this._outstanding) return
     this._question = null
     this._error = ''
     this._placement = null
@@ -1372,6 +1454,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   _submit(event) {
     event.preventDefault()
     if (this._busy || this._placement || this._question) return
+    if (this._outstanding) return this._send()
     const body = this._payload(event.currentTarget, true)
     if (body) this._send(body)
   }
@@ -1390,8 +1473,9 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     focusCompanionMessage(this, '#namesake-question')
   }
 
-  _answerQuestion(useParent) {
-    if (this._busy || !this._question) return
+  _answerQuestion(people, useParent) {
+    if (this._busy || this._question?.people !== people) return
+    if (this._outstanding) return
     const {draft, namesakes, next} = this._question
     if (next.length) {
       this._question = {draft, namesakes, people: next, next: []}
@@ -1411,17 +1495,27 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _editDraft() {
+    if (this._busy) return
+    if (this._outstanding) return this._send()
     this._draftChanged()
     focusCompanionMessage(this, '[name="given"]')
   }
 
   async _send(body, {placementToken, answers} = {}) {
     if (this._busy || !this._canSend) return
+    const {auth} = this.appState
+    const session = auth.session
+    const pending = this._outstanding
+    if (pending && (pending.auth !== auth || pending.session !== session))
+      return
+    if (pending) {
+      body = pending.body
+      placementToken = pending.placementToken
+      answers = pending.answers
+    }
     this._busy = true
     this._error = ''
     this._invalid = null
-    const {auth} = this.appState
-    const session = auth.session
     const payload = {
       ...body,
       ask_namesakes: true,
@@ -1429,6 +1523,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     }
     try {
       if (
+        !pending &&
         !answers &&
         (body.kind === 'parent' ||
           (body.family && ['birth', 'adoption'].includes(body.kind)))
@@ -1437,22 +1532,34 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           method: 'POST',
           body: payload,
         })
-        if (validation?.admin_review) this._outcome = 'admin'
-        else if (validation?.namesakes?.length) {
+        if (validation?.namesakes?.length) {
           this._askNamesakes({body, placementToken}, validation.namesakes)
           return
         }
+        if (validation?.admin_review) this._outcome = 'admin'
       }
-      const submission = await this._submissionKey(payload, auth.claims)
+      const submission =
+        pending?.submission ?? (await this._submissionKey(payload, auth.claims))
       auth.assertSession?.(session)
+      // Hold the exact POST in memory until the service confirms or refuses it.
+      this._outstanding = pending ?? {
+        auth,
+        session,
+        body,
+        placementToken,
+        answers,
+        submission,
+        request: {...payload, ...answers},
+      }
       let result = await companionRequest(auth, '/items', {
         method: 'POST',
-        body: {...payload, ...answers},
+        body: this._outstanding.request,
         idempotencyKey: submission.key,
       })
       auth.assertSession?.(session)
       if (!result.item) throw new CompanionError(0)
       submission.confirm()
+      this._outstanding = null
       if (this.introduction) {
         result = await this._finishAddition(auth, result)
         auth.assertSession?.(session)
@@ -1481,6 +1588,12 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       this._clearDraft()
       focusCompanionMessage(this, '#suggestion-confirmation')
     } catch (error) {
+      if (error.status >= 400 && error.status < 500 && this._outstanding) {
+        // An initial question leaves the key free for the answer.
+        if (error.code !== 'namesake_question' || answers || pending)
+          this._outstanding.submission.confirm()
+        this._outstanding = null
+      }
       if (error.status === 409 && error.code === 'namesake_question') {
         if (error.namesakes?.length)
           this._askNamesakes(

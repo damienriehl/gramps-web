@@ -585,6 +585,8 @@ it.each(['accepted', 'answered', 'review', 'namesake', 'failed', 'conflict'])(
       already: null,
       namesakes: outcome === 'namesake' ? namesakes : [],
       namesakes_total: outcome === 'namesake' ? 1 : 0,
+      said_different:
+        outcome === 'answered' ? {by: 'Beth Reed', people: namesakes} : null,
       unmatched: outcome === 'namesake' ? ['birth'] : [],
       admin_review: ['review', 'namesake'].includes(outcome),
       mine: true,

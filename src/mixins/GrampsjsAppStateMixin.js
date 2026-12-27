@@ -47,11 +47,8 @@ export const GrampsjsAppStateMixin = superClass =>
       if (s in strings) {
         t = strings[s]
       }
-      t = t.replace('_', '')
-      for (let i = 0; i <= args.length; i += 1) {
-        t = t.replace('%s', args[i])
-      }
-      return t
+      let index = 0
+      return t.replace('_', '').replace(/%s/g, () => args[index++] ?? '')
     }
 
     // Translate a Gramps string that has a message context, like gettext's

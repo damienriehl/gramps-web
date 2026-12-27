@@ -1,4 +1,5 @@
 import {html, css, nothing} from 'lit'
+import {knownName, namesakeYears} from '../reviewCard.js'
 import {mdiCheck} from '@mdi/js'
 import './GrampsjsIcon.js'
 
@@ -108,10 +109,43 @@ export function renderMatch(host, person, details, enabled, listed = false) {
   })
 }
 
+// Show a family detail when possible. If it still leaves a tie, show the ID.
+export function namesakeChoices(people, translate, links) {
+  const choices = people.map(person => {
+    const {
+      parents = [],
+      spouse,
+      gramps_id: id,
+    } = links?.get(person.handle) ?? {}
+    return {
+      ...person,
+      name: knownName(person.name, translate),
+      life: namesakeYears(person, translate),
+      parents,
+      spouse,
+      gramps_id: person.gramps_id || id,
+    }
+  })
+  return choices.map(person => {
+    const tied = choices.some(
+      other =>
+        other !== person &&
+        other.name === person.name &&
+        other.life === person.life &&
+        ((!person.parents.length && !person.spouse) ||
+          (other.parents.join(' · ') === person.parents.join(' · ') &&
+            other.spouse === person.spouse))
+    )
+    const detail = person.spouse && translate('Spouse: %s', person.spouse)
+    const id = tied && translate('ID %s', person.gramps_id || person.handle)
+    return {...person, detail: [detail, id].filter(Boolean).join(' · ')}
+  })
+}
+
 export function renderChoice(
   host,
   person,
-  {enabled, checked, choose, listed, more, life}
+  {enabled, checked, choose, listed, more, life, group = 'match'}
 ) {
   return html`<li>
     <label class="match">
@@ -138,7 +172,7 @@ export function renderChoice(
       ${more ? html`<span class="detail reasons">${more}</span>` : nothing}
       <input
         type="radio"
-        name="match"
+        name=${group}
         value=${person.handle}
         .checked=${checked}
         ?disabled=${!enabled}

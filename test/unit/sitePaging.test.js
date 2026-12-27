@@ -7,6 +7,7 @@ import {GrampsjsViewSearch} from '../../src/views/GrampsjsViewSearch.js'
 import {GrampsjsViewPlaces} from '../../src/views/GrampsjsViewPlaces.js'
 import {GrampsjsViewMap} from '../../src/views/GrampsjsViewMap.js'
 import {GrampsjsViewTimeline} from '../../src/views/GrampsjsViewTimeline.js'
+import {GrampsJs} from '../../src/GrampsJs.js'
 import {GrampsjsViewPerson} from '../../src/views/GrampsjsViewPerson.js'
 import {GrampsjsViewDnaMatches} from '../../src/views/GrampsjsViewDnaMatches.js'
 import {GrampsjsViewYDna} from '../../src/views/GrampsjsViewYDna.js'
@@ -104,6 +105,22 @@ it.each(['click', 'zoom'])('Timeline %s loads every detail', async action => {
   if (action === 'click') await view._handleDotClick(handles.at(-1))
   else await view._handleZoomEnd({detail: {handles, innerWidth: 100000}})
   checkRows(Object.values(view._details))
+})
+
+it('keeps a slash inside the person ID through routing and lookup', () => {
+  const app = {
+    _disableEditMode: vi.fn(),
+    _closeDrawer: vi.fn(),
+    _updateAppState: vi.fn(),
+  }
+  GrampsJs.prototype._loadPage.call(app, '/person/I%2F20')
+  const {path} = app._updateAppState.mock.calls[0][0]
+  expect(path).toEqual({page: 'person', pageId: 'I/20', pageId2: ''})
+  const url = GrampsjsViewPerson.prototype.getUrl.call({
+    grampsId: path.pageId,
+    appState: {i18n: {lang: 'en'}},
+  })
+  expect(url).toContain('gramps_id=I%2F20&')
 })
 
 it('Person timeline includes later events', async () => {

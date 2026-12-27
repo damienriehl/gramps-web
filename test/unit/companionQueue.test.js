@@ -73,6 +73,9 @@ test.each(['applied', 'reversed'])(
     const change = item({
       kind: 'birth',
       state,
+      mine: true,
+      namesakes: [],
+      namesakes_total: 0,
       said_different: {
         by: 'Beth Reed',
         people: [

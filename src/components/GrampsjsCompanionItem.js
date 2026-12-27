@@ -3,6 +3,7 @@ import {keyed} from 'lit/directives/keyed.js'
 
 import {
   closeMatches,
+  knownName,
   namedRelative,
   namedRelatives,
   namesakeYears,
@@ -11,7 +12,7 @@ import {
   reviewPlace,
 } from '../reviewCard.js'
 import {personProfileName} from '../personName.js'
-import {matchStyles, renderChoice} from './companionMatches.js'
+import {matchStyles, namesakeChoices, renderChoice} from './companionMatches.js'
 import {fireEvent} from '../util.js'
 import {describeValue} from '../chatProposal.js'
 import {companionItemPath, companionRequest} from '../companionApi.js'
@@ -272,10 +273,10 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     const links = new Map()
     this._personLinks = links
     await Promise.all(
-      people.map(async ({handle, can_close: canClose}) => {
+      people.map(async ({handle, can_close: canClose, can_use: canUse}) => {
         try {
           const fields =
-            choices && canClose
+            (choices && canClose) || (canUse && people.length > 1)
               ? 'profile=all&keys=gramps_id,profile'
               : 'keys=gramps_id'
           const {data} = await apiGet(
@@ -288,7 +289,15 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
             .filter(Boolean)
           const href =
             data?.gramps_id && '/person/' + encodeURIComponent(data.gramps_id)
-          links.set(handle, {href, parents})
+          const spouse = data?.profile?.families
+            ?.flatMap(family => [family.father, family.mother])
+            .find(partner => partner?.handle && partner.handle !== handle)
+          links.set(handle, {
+            href,
+            parents,
+            gramps_id: data?.gramps_id,
+            spouse: personProfileName(spouse, {unnamed: ''}).trim(),
+          })
         } catch {
           // A record that cannot be read still has its review label.
         }
@@ -539,6 +548,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 .discussionCapabilities=${discussion}
                 .disagreements=${disagreements}
                 .parentPlacement=${placement}
+                .personLinks=${this._personLinks}
                 .matchPerson=${this._matchPerson}
                 .externalSuccess=${review && this.hideHeading}
                 .passedChecks=${passed?.length
@@ -607,19 +617,26 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
       ],
     }
     const life = person => namesakeYears(person, translate)
+    const subject = knownName(item.person?.name, translate)
     const link = person => {
+      const name = knownName(person.name, translate)
       const href = this._personLinks?.get(person.handle)?.href
       return href
-        ? html`<a href=${href}>${person.name}</a>`
-        : html`<strong>${person.name}</strong>`
+        ? html`<a href=${href}>${name}</a>`
+        : html`<strong>${name}</strong>`
     }
     const render = person => {
       const [existing, suggested] = descriptions[person.role] ?? []
       const years = life(person)
       return html`<p class="namesake">
-        ${existing ? translate(existing, item.person?.name) : ''}
+        ${existing ? translate(existing, subject) : ''}
         ${link(person)}${years ? ', ' + years : ''}.${suggested
-          ? ' ' + translate(suggested, author, item.proposed_name)
+          ? ' ' +
+            translate(
+              suggested,
+              author,
+              knownName(item.proposed_name, translate)
+            )
           : ''}
       </p>`
     }
@@ -650,30 +667,27 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
             <p class="namesake">
               ${translate(
                 namedRelatives[matches[0].role],
-                item.person?.name,
+                subject,
                 count,
-                item.proposed_name || matches[0].name
+                knownName(
+                  item.proposed_name?.trim() || matches[0].name,
+                  translate
+                )
               )}
               ${translate('%s suggests adding another.', author)}
             </p>
             <ul class="matches">
-              ${matches.map(person =>
-                renderChoice(
-                  this,
-                  {
-                    ...person,
-                    parents:
-                      this._personLinks?.get(person.handle)?.parents ?? [],
-                  },
-                  {
-                    life: life(person),
+              ${namesakeChoices(matches, translate, this._personLinks).map(
+                person =>
+                  renderChoice(this, person, {
+                    life: person.life,
+                    more: person.detail,
                     enabled: true,
                     checked: this._matchPerson === person.handle,
                     choose: () => {
                       this._matchPerson = person.handle
                     },
-                  }
-                )
+                  })
               )}
             </ul>
             ${linked.length
@@ -683,7 +697,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                     person => html`<a
                       href=${this._personLinks.get(person.handle).href}
                     >
-                      ${person.name}${life(person) ? ', ' + life(person) : ''}
+                      ${knownName(person.name, translate)}${life(person)
+                        ? ', ' + life(person)
+                        : ''}
                     </a>`
                   )}
                 </details>`

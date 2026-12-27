@@ -923,7 +923,7 @@ export class GrampsJs extends LitElement {
     })
     installRouter((location, event) => {
       if (event?.type === 'popstate') this._returnToScroll()
-      this._loadPage(decodeURIComponent(location.pathname))
+      this._loadPage(location.pathname)
       // a link opens its page at the top; back and forward keep the
       // position the browser restores
       if (event?.type === 'click') {
@@ -1132,7 +1132,9 @@ export class GrampsJs extends LitElement {
     this._homePersonMissing = false
     this.appState
       .apiGet(
-        `/api/people/?gramps_id=${grampsId}&profile=self&extend=media_list`
+        `/api/people/?gramps_id=${encodeURIComponent(
+          grampsId
+        )}&profile=self&extend=media_list`
       )
       .then(data => {
         if (grampsId !== this._homePersonFetchingId) {
@@ -1289,7 +1291,10 @@ export class GrampsJs extends LitElement {
     if (path === '/') {
       this._updateAppState({path: {page: 'home', pageId: '', pageId2: ''}})
     } else {
-      const [page, pageId, pageId2] = path.slice(1).split('/')
+      const [page, pageId, pageId2] = path
+        .slice(1)
+        .split('/')
+        .map(decodeURIComponent)
       if (this._isGuest && !isGuestPage(page, pageId)) {
         window.history.replaceState({}, '', '/')
         this._loadPage('/')

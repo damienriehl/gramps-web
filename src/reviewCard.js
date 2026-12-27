@@ -40,10 +40,10 @@ export function reviewPlace(item) {
 
 function question(item, translate) {
   const name =
-    item.person?.name ||
+    item.person?.name?.trim() ||
     item.content_report?.media?.title ||
     translate('Unknown')
-  const value = item.proposed_name || item.proposed
+  const value = item.proposed_name?.trim() || item.proposed?.trim()
   const author = companionAuthorName(item.author ?? item, translate)
   if (item.guestClaim || item.kind === 'guest_claim')
     return translate('Who is %s in the tree?', item.guestClaim?.name ?? name)
@@ -117,13 +117,13 @@ export function omittedFacts(item, translate) {
     death: date ? translate('death in %s', date) : translate('death'),
     date: date ? translate('date %s', date) : translate('date'),
     place: place ? translate('place %s', place) : translate('place'),
-    other_parent: item.other_parent_name
+    other_parent: item.other_parent_name?.trim()
       ? translate('other parent %s', item.other_parent_name)
       : translate('other parent'),
     gender: translate('gender'),
     family: translate(
       'the link to %s',
-      item.person?.name ?? translate('Unknown')
+      knownName(item.person?.name, translate)
     ),
   }
   return (item.unmatched ?? []).map(key => facts[key]).join(', ')
@@ -137,13 +137,19 @@ export function closeMatches(item) {
 
 export function namesakeYears(person, translate) {
   const {birth_year: birth, death_year: death} = person
+  if (birth == null && death != null) return translate('died %s', death)
   if (birth != null && death == null) return translate('born %s', birth)
   return [birth, death].filter(year => year != null).join('–')
 }
 
+export function knownName(name, translate) {
+  return name?.trim() || translate('Unknown')
+}
+
 export function namesakeName(person, translate) {
+  const name = knownName(person.name, translate)
   const years = namesakeYears(person, translate)
-  return years ? translate('%s, %s', person.name, years) : person.name
+  return years ? translate('%s, %s', name, years) : name
 }
 
 export const namedRelative = {
@@ -224,8 +230,8 @@ export function reviewCard(item, translate) {
       item.already.reason === 'same_person'
         ? 'The tree already has %s.'
         : 'The tree already says %s.',
-      item.proposed_name ||
-        item.already.person?.name ||
+      item.proposed_name?.trim() ||
+        item.already.person?.name?.trim() ||
         item.proposed ||
         translate('Unknown')
     )
@@ -235,7 +241,7 @@ export function reviewCard(item, translate) {
     if (match && actions.includes('close')) {
       heading = translate(
         'Is this the same %s?',
-        item.proposed_name || match.name
+        knownName(item.proposed_name?.trim() || match.name, translate)
       )
       first = ['close', 'add_anyway']
     } else {
@@ -268,7 +274,7 @@ export function reviewCard(item, translate) {
     )
       explanation = translate(
         'This event is no longer linked to %s.',
-        item.person?.name ?? translate('Unknown')
+        knownName(item.person?.name, translate)
       )
     else
       explanation = translate(
@@ -281,7 +287,7 @@ export function reviewCard(item, translate) {
     saidDifferent: (item.said_different?.people ?? []).map(person =>
       translate(
         '%s said this is somebody else than %s.',
-        item.said_different.by,
+        knownName(item.said_different.by, translate),
         namesakeName(person, translate)
       )
     ),
@@ -303,7 +309,7 @@ export function reviewCard(item, translate) {
 }
 
 export function reviewReceipt(previous, action, confirmed, translate) {
-  const name = previous.person?.name ?? translate('Unknown')
+  const name = knownName(previous.person?.name, translate)
   const messages = {
     accept: confirmed
       ? 'You confirmed the death of %s.'
