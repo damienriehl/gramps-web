@@ -4,7 +4,13 @@ import '@material/web/list/list-item'
 
 import '../components/GrampsjsTimedelta.js'
 import {GrampsjsConnectedComponent} from '../components/GrampsjsConnectedComponent.js'
-import {eventTitleFromProfile} from '../util.js'
+import {eventTitleFromProfile, fireEvent} from '../util.js'
+import {
+  anniversaryPages,
+  birthdaysThisMonth,
+  hasNoDay,
+  monthBirthDates,
+} from '../birthDates.js'
 import {displayDate} from '../displayDate.js'
 import {eventTypeKey} from '../mapFilters.js'
 
@@ -72,8 +78,57 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
       </md-list>`
   }
 
+  updated(changed) {
+    super.updated(changed)
+    if (
+      changed.has('appState') &&
+      this._monthEnabled !== monthBirthDates(this.appState)
+    ) {
+      this._updateData()
+    }
+  }
+
+  async _updateGetData(url) {
+    this._monthEnabled = monthBirthDates(this.appState)
+    this._birthdays = null
+    if (!this._monthEnabled) return super._updateGetData(url)
+    const request = {}
+    this._monthRequest = request
+    const isCurrent = () =>
+      this._monthRequest === request && this._monthEnabled && this.isConnected
+    const [day, result] = await Promise.all([
+      anniversaryPages(
+        this.appState,
+        url.replace(/&page=1$/, ''),
+        isCurrent,
+        event => !isAlternate(event) && !hasNoDay(event.date) && event,
+        MOST
+      ),
+      birthdaysThisMonth(this.appState, new Date().getMonth() + 1, isCurrent),
+    ])
+    if (isCurrent()) {
+      if (day.error) {
+        this.error = true
+        this._errorMessage = day.error
+        this._errorDetail = day.errorDetail ?? {}
+        return
+      }
+      this.error = false
+      this._data = day
+      this._fireUpdateEvent()
+      if (result.error) {
+        fireEvent(this, 'grampsjs:error', {
+          message: result.error,
+          detail: result.errorDetail,
+        })
+      } else {
+        this._birthdays = result
+      }
+    }
+  }
+
   renderContent() {
-    const events = this._data.data
+    const events = (this._data.data ?? [])
       .filter(event => !isAlternate(event))
       .slice(0, MOST)
     return html`<h3>${this._('Anniversaries')}</h3>
@@ -83,12 +138,37 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
             <md-list class="large">
               ${events.map(event => this._renderEvent(event))}
             </md-list>
-          `} `
+          `}
+      ${this._birthdays ? this._renderBirthdays() : ''}`
+  }
+
+  _renderBirthdays() {
+    return html`<h3>${this._('Birthdays this month')}</h3>
+      ${this._birthdays.length
+        ? html`<md-list class="large">
+            ${this._birthdays.map(
+              ({event, name}) => html`
+                <md-list-item
+                  type="link"
+                  href="/event/${event.gramps_id}"
+                  @keydown=${this._handleKeyDown}
+                >
+                  <span slot="headline">${name}</span>
+                  <span slot="supporting-text"
+                    >${displayDate(event.profile?.date)}</span
+                  >
+                </md-list-item>
+              `
+            )}
+          </md-list>`
+        : html`<p>${this._('None')}.</p>`}`
   }
 
   _renderEvent(event) {
     let date = new Date()
-    date = new Date(event.date.year, date.getMonth(), date.getDate())
+    const year = event.date.year ?? event.date.dateval?.[2]
+    if (!year) return ''
+    date = new Date(year, date.getMonth(), date.getDate())
     const timestamp = date.getTime() / 1000
     const years = new Date().getFullYear() - date.getFullYear()
     if (years < 1) {

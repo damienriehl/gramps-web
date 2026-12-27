@@ -20,6 +20,7 @@ import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
 import {familyProfileName} from '../personName.js'
 import {splitTechnical} from '../technicalRecords.js'
+import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
 
 const editTitle = {
   person: 'Edit Person',
@@ -62,6 +63,7 @@ export class GrampsjsViewObject extends GrampsjsView {
       _data: {type: Object},
       _className: {type: String},
       _saveButton: {type: Boolean},
+      _lessExact: {state: true},
     }
   }
 
@@ -132,6 +134,7 @@ export class GrampsjsViewObject extends GrampsjsView {
       ${this.renderElement()}
       ${this.canEdit && !this.edit ? this.renderFab() : ''}
       ${this.editDialogContent}
+      ${renderSaveQuestion(this._.bind(this), this._lessExact)}
     `
   }
 
@@ -242,6 +245,7 @@ export class GrampsjsViewObject extends GrampsjsView {
   }
 
   disconnectedCallback() {
+    this._lessExact?.(false)
     this.removeEventListener('edit:action', this._boundHandleEditAction)
     window.removeEventListener('edit-mode:off', this._boundDisableEditMode)
     window.removeEventListener('edit-mode:delete', this._boundDeleteSelf)
@@ -251,6 +255,13 @@ export class GrampsjsViewObject extends GrampsjsView {
   }
 
   update(changed) {
+    if (
+      changed.has('grampsId') ||
+      (changed.has('appState') &&
+        changed.get('appState')?.auth !== this.appState.auth)
+    ) {
+      this._lessExact?.(false)
+    }
     super.update(changed)
     if (this.active && changed.has('grampsId')) {
       this._updateData()
@@ -971,7 +982,8 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
     const url = `/api/${objectTypeToEndpoint[objType]}/${obj.handle}`
 
-    return this.appState.apiPut(url, updateFunc(objNew)).then(data => {
+    return saveObject(this, url, updateFunc(objNew)).then(data => {
+      if (!data) return false
       if ('error' in data) {
         fireEvent(this, 'grampsjs:error', {message: data.error})
         return false

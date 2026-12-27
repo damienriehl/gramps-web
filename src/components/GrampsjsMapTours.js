@@ -14,6 +14,8 @@ import '@material/web/iconbutton/icon-button.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {HOW_SURE} from '../tours.js'
+import {displayDate} from '../displayDate.js'
+import {monthBirthDates} from '../birthDates.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsMapStory.js'
@@ -507,13 +509,19 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
               <span class="number">${index + 1}</span>
               <span
                 >${name}
-                ${years ? html`<span class="muted">${years}</span>` : ''}</span
+                ${years
+                  ? html`<span class="muted">${this._years(years)}</span>`
+                  : ''}</span
               >
             </button>
           </li>`
         )}
       </ol>
     `
+  }
+
+  _years(years) {
+    return monthBirthDates(this.appState) ? displayDate(years) : years
   }
 
   _renderStop(stop) {
@@ -523,7 +531,7 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
         <span class="number" aria-hidden="true">${this.place.index + 1}</span>
         <h2 tabindex="-1">${stop.name}</h2>
       </div>
-      ${stop.years ? html`<p class="muted">${stop.years}</p>` : ''}
+      ${stop.years ? html`<p class="muted">${this._years(stop.years)}</p>` : ''}
       <p class="line">${stop.line}</p>
       <div class="sure">
         <grampsjs-icon

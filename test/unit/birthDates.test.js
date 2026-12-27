@@ -1,0 +1,512 @@
+import {afterEach, beforeEach, expect, it, vi} from 'vitest'
+import {render} from 'lit'
+import {create} from 'd3-selection'
+import {appendPersonCard} from '../../src/charts/personCard.js'
+import {fanColorModes} from '../../src/charts/FanChart.js'
+import {displayDate} from '../../src/displayDate.js'
+import {findPerson} from '../../src/recordings/format.js'
+import '../../src/views/GrampsjsViewAnniversaries.js'
+import '../../src/views/GrampsjsViewPerson.js'
+import '../../src/views/GrampsjsViewEvent.js'
+import '../../src/components/GrampsjsMapStory.js'
+import '../../src/components/GrampsjsPersonBox.js'
+import '../../src/components/GrampsjsSearchResultList.js'
+import '../../src/components/GrampsjsPersonPicker.js'
+import '../../src/components/GrampsjsMapTours.js'
+import '../../src/components/GrampsjsStoryCredits.js'
+import {
+  appState,
+  item,
+  mount,
+  reply,
+  stubCompanion,
+} from './companionFixtures.js'
+
+const flag = {living_birth_dates_month: true}
+const state = {...appState, dbInfo: flag}
+const date = {dateval: [0, 5, 1990, false], year: 1990, sortval: 2448013}
+const birth = (id, name, day = 0) => ({
+  handle: id,
+  gramps_id: id,
+  type: {value: 12},
+  backlinks: {},
+  extended: {},
+  date: {...date, dateval: [day, 5, 1990, false]},
+  profile: {
+    date: day ? '1990-05-17' : 'May 1990',
+    summary: 'Birth of ' + name,
+    participants: {families: [], people: [{role: 'Primary', person: {name}}]},
+  },
+})
+const person = {
+  handle: 'P1',
+  gramps_id: 'I1',
+  birth_ref_index: 0,
+  profile: {
+    name_given: 'Mira',
+    name_surname: 'Vale',
+    birth: {date: 'May 1990'},
+    events: [{date: 'May 1990'}],
+  },
+  extended: {events: [birth('E1', 'Mira')]},
+  primary_name: {first_name: 'Mira', surname_list: []},
+  alternate_names: [],
+  backlinks: {},
+}
+const question =
+  'This replaces a full birth date with a less exact one. Save anyway?'
+const refusal =
+  'We already have this month and year. Add the day if you know it.'
+const proposal = item({
+  actions: ['accept'],
+  current: '1990-05-17',
+  proposed: 'May 1990',
+})
+const shown = template => {
+  const root = document.createElement('div')
+  render(template, root)
+  return root.textContent
+}
+function checkMonth(text) {
+  expect(text).toContain('May 1990')
+  expect(text).not.toMatch(/\b[01] May|May [01],|NaN/)
+}
+
+beforeEach(() => {
+  document.documentElement.lang = 'en'
+  stubCompanion(() => reply({items: []}))
+})
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+it('reads every capped page, shows only month births by name and keeps the full day list', async () => {
+  vi.useFakeTimers({toFake: ['Date'], now: new Date(2026, 4, 17)})
+  const full = birth('E2', 'Tess', 17)
+  const pages = [
+    [birth('E1', 'Mira'), full],
+    [
+      {...birth('E3', 'Ada'), type: 'Alternate Birth'},
+      {...birth('E4', 'Gus'), type: 'Death'},
+    ],
+    [
+      birth('E5', 'Bela'),
+      {
+        ...birth('E6', 'Dee'),
+        profile: {
+          ...birth('E6', 'Dee').profile,
+          participants: {
+            people: [
+              {role: 'Primary', person: {name: 'Dee', death: {date: '2012'}}},
+            ],
+          },
+        },
+      },
+    ],
+  ]
+  const apiGet = vi.fn(async url =>
+    url.includes('dates=*/5/*')
+      ? {
+          data: pages[
+            Number(new URLSearchParams(url.split('?')[1]).get('page')) - 1
+          ],
+          total_count: '6',
+        }
+      : {data: [full, pages[0][0]]}
+  )
+  const view = mount('grampsjs-view-anniversaries', {
+    appState: {...state, apiGet},
+  })
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain('Birthdays this month')
+  )
+  const lists = view.renderRoot.querySelectorAll('md-list')
+  const ids = list =>
+    [...list.querySelectorAll('md-list-item')].map(row =>
+      row.getAttribute('href')
+    )
+  expect(ids(lists[0])).toEqual(['/event/E2'])
+  expect(ids(lists[1])).toEqual(['/event/E5', '/event/E1'])
+  checkMonth(lists[1].textContent)
+  expect(lists[1].querySelector('grampsjs-timedelta, .years')).toBeNull()
+  expect(apiGet).toHaveBeenCalledTimes(4)
+  expect(apiGet.mock.calls[1][0]).toContain('pagesize=100')
+})
+
+it.each([false, undefined])(
+  'uses only the day request when the flag is %s',
+  async enabled => {
+    const apiGet = vi.fn(async () => ({data: []}))
+    const view = mount('grampsjs-view-anniversaries', {
+      appState: {...state, dbInfo: {living_birth_dates_month: enabled}, apiGet},
+    })
+    await vi.waitFor(() => expect(view.loading).toBe(false))
+    expect(apiGet).toHaveBeenCalledTimes(1)
+    expect(view.renderRoot.textContent).not.toContain('Birthdays this month')
+  }
+)
+
+it.each(['event', 'person'])(
+  'asks once for a less exact %s save and repeats the same data',
+  async type => {
+    const apiPut = vi
+      .fn()
+      .mockResolvedValueOnce({
+        error: 'Conflict',
+        errorDetail: {
+          status: 409,
+          response: {error: {code: 409, reason: 'less_exact'}},
+        },
+      })
+      .mockResolvedValueOnce({data: {}})
+    const view = document.createElement('grampsjs-view-' + type)
+    view.appState = {...state, apiPut}
+    view._updateData = vi.fn(async () => {})
+    const obj = type === 'event' ? birth('E1', 'Mira') : person
+    view._data = obj
+    view.grampsId = obj.gramps_id
+    view.active = true
+    document.body.append(view)
+    await view.updateComplete
+    const save = view.updateProp(
+      obj,
+      type,
+      type === 'event' ? {date} : {primary_name: {date}}
+    )
+    await vi.waitFor(() =>
+      expect(view.renderRoot.querySelector('md-dialog')?.textContent).toContain(
+        question
+      )
+    )
+    expect(apiPut).toHaveBeenCalledTimes(1)
+    view.renderRoot.querySelector('md-dialog [value="ok"]').click()
+    expect(await save).toBe(true)
+    const [url, payload] = apiPut.mock.calls[0]
+    expect(apiPut.mock.calls[1]).toEqual([url + '?less_exact=1', payload])
+  }
+)
+
+it.each(['cancel', 'again', 'other'])(
+  'handles %s without another prompt',
+  async mode => {
+    const apiPut = vi.fn(async () => ({
+      error: 'Conflict',
+      errorDetail: {
+        status: 409,
+        response: {error: {reason: mode === 'other' ? 'stale' : 'less_exact'}},
+      },
+    }))
+    const view = document.createElement('grampsjs-view-event')
+    view.appState = {...state, apiPut}
+    view._data = birth('E1', 'Mira')
+    view.grampsId = 'E1'
+    view.active = true
+    view._updateData = vi.fn(async () => {})
+    document.body.append(view)
+    await view.updateComplete
+    const save = view.updateLinkedEvent(birth('E1', 'Mira'), {date})
+    if (mode !== 'other') {
+      await vi.waitFor(() =>
+        expect(view.renderRoot.querySelector('md-dialog')).toBeTruthy()
+      )
+      view.renderRoot
+        .querySelector(
+          'md-dialog [value="' + (mode === 'cancel' ? 'cancel' : 'ok') + '"]'
+        )
+        .click()
+    }
+    expect(await save).toBe(false)
+    expect(apiPut).toHaveBeenCalledTimes(mode === 'again' ? 2 : 1)
+    expect(view.renderRoot.querySelector('md-dialog')).toBeNull()
+  }
+)
+
+it('shows the date refusal at the field and the note under the evidence', async () => {
+  stubCompanion(() => reply({error: {message: refusal}}, 422))
+  const form = mount('grampsjs-companion-suggest', {person, appState: state})
+  await form.updateComplete
+  form.renderRoot.querySelector('#suggest').click()
+  form._target = 'birth.date'
+  await form.updateComplete
+  const root = form.renderRoot
+  expect(
+    root.querySelector('[name="source"]').getAttribute('supporting-text')
+  ).toContain('Relatives can read this.')
+  root.querySelector('[name="date"]').value = 'May 1990'
+  root.querySelector('[name="source"]').value = 'A note'
+  root
+    .querySelector('form')
+    .dispatchEvent(new Event('submit', {cancelable: true}))
+  await vi.waitFor(() =>
+    expect(root.querySelector('[name="date"]').hasAttribute('error')).toBe(true)
+  )
+  expect(root.querySelector('[name="date"]').hasAttribute('error')).toBe(true)
+  expect(root.querySelector('[name="date"]').getAttribute('error-text')).toBe(
+    refusal
+  )
+  expect(root.querySelector('#suggestion-error')).toBeNull()
+})
+
+it('explains who decides when a vote is refused', async () => {
+  const actions = mount('grampsjs-companion-actions', {
+    item: item({vote_refusal: 'birth_date'}),
+  })
+  await actions.updateComplete
+  expect(actions.renderRoot.textContent).toContain(
+    "A family admin decides about a living relative's birth date."
+  )
+})
+
+it.each([null, {code: 'less_exact'}, {error: {code: 'less_exact'}}])(
+  'confirms the dates before acceptance for %j',
+  async conflict => {
+    const post = vi.fn(() => reply({item: item({state: 'applied'})}))
+    if (conflict) post.mockImplementationOnce(() => reply(conflict, 409))
+    stubCompanion(post)
+    const actions = mount('grampsjs-companion-actions', {
+      item: {...proposal, less_exact: !conflict},
+      appState: state,
+    })
+    await actions.updateComplete
+    const root = actions.renderRoot
+    if (!conflict) expect(root.textContent).toContain('May 1990')
+    root.querySelector('[data-action="accept"]').click()
+    await vi.waitFor(() => expect(root.querySelector('md-dialog')).toBeTruthy())
+    const dialog = root.querySelector('md-dialog')
+    expect(dialog.textContent).toContain('May 17, 1990')
+    checkMonth(dialog.textContent)
+    expect(post).toHaveBeenCalledTimes(conflict ? 1 : 0)
+    dialog.querySelector('md-text-button:last-child').click()
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(conflict ? 2 : 1))
+    expect(JSON.parse(post.mock.calls.at(-1)[1].body)).toEqual({
+      revision: 3,
+      less_exact: true,
+    })
+  }
+)
+
+it.each([
+  [0, 'P2', 'Relatives see month and year'],
+  [17, 'P1', 'Only you, your parents and the family admins see the day.'],
+  [17, 'P2', 'Only parents, your child and the family admins see the day.'],
+  [17, 'P3', ''],
+])(
+  'uses the returned date and relationship for the note (%s, %s)',
+  (day, handle, note) => {
+    const card = document.createElement('grampsjs-person')
+    card.appState = {
+      ...state,
+      linkedPerson: {handle},
+      identity: {verified_link: true},
+    }
+    const event = birth('E1', 'Mira', day)
+    card.data = {
+      ...person,
+      profile: {...person.profile, birth: {date: event.profile.date}},
+      extended: {events: [event], parent_families: [{father_handle: 'P2'}]},
+    }
+    const text = shown(card._renderBirth())
+    if (!day) checkMonth(text)
+    if (note) expect(text).toContain(note)
+    else expect(text).not.toContain('see the day')
+    card.appState = appState
+    expect(shown(card._renderBirth())).not.toContain('see the day')
+  }
+)
+
+it('keeps the day blank when editing a month and writing a new year', async () => {
+  const form = mount('grampsjs-form-select-date', {data: date})
+  await form.updateComplete
+  expect(form.renderRoot.querySelector('.day').value).toBe('')
+  expect(form.renderRoot.querySelector('input[type=date]').value).toBe('')
+  const year = form.renderRoot.querySelector('.year')
+  year.value = '1991'
+  year.dispatchEvent(new Event('input'))
+  expect(form.data.dateval).toEqual([0, 5, 1991, false])
+})
+
+it('shows the month on the event page, timeline, search hit and map', () => {
+  const event = birth('E1', 'Mira')
+  const view = document.createElement('grampsjs-event')
+  view.appState = state
+  view.data = event
+  checkMonth(shown(view.renderProfile()))
+  const card = document.createElement('grampsjs-person')
+  card.appState = state
+  card.data = person
+  card.timelineData = [{handle: 'E1', age: '0 days'}]
+  const timeline = card._getCombinedTimelineEvents()
+  checkMonth(timeline.profile[0].date)
+  expect(timeline.profile[0].age).toBe('0 days')
+  const search = document.createElement('grampsjs-search-result-list')
+  search.appState = state
+  checkMonth(
+    shown(search._renderSecondary({object_type: 'person', object: person}))
+  )
+  const story = document.createElement('grampsjs-map-story')
+  story.appState = state
+  story._data = {data: event}
+  checkMonth(shown(story.renderContent()))
+})
+
+it('shows the month on a chart card and a person card', () => {
+  const svg = create('svg')
+  const nodes = svg.selectAll('g').data([person]).join('g')
+  appendPersonCard(nodes, {profile: p => p.profile})
+  checkMonth(svg.node().textContent)
+  const card = document.createElement('grampsjs-person-box')
+  card.appState = state
+  card.personData = person
+  checkMonth(shown(card.renderContent()))
+})
+
+it('keeps the month on matching cards and tours, and the name on story credits', async () => {
+  const picker = document.createElement('grampsjs-person-picker')
+  picker.appState = state
+  checkMonth(
+    shown(
+      picker._renderCard(
+        {name: 'Mira', born: '1990-05-00', also: [], parents: [], partners: []},
+        'found'
+      )
+    )
+  )
+  const tour = document.createElement('grampsjs-map-tours')
+  tour.appState = state
+  tour.place = {index: 0}
+  checkMonth(shown(tour._renderStop({name: 'Mira', years: '1990-05-00'})))
+  const credit = await findPerson(
+    {...state, apiGet: async () => ({data: person})},
+    'P1'
+  )
+  const credits = mount('grampsjs-story-credits', {
+    appState: {...state, apiGet: async () => ({data: person})},
+    suggested: {people: [credit], only: true},
+  })
+  await credits.updateComplete
+  const faces = credits.renderRoot.querySelector('.about')
+  await faces.updateComplete
+  expect(faces.renderRoot.textContent).toContain('Mira Vale')
+  expect(faces.renderRoot.textContent).not.toMatch(/\b[01] May|NaN/)
+})
+
+it('reads a zero day in a numeric date as a month', () => {
+  checkMonth(displayDate('1990-05-00'))
+})
+
+it('uses whole years on the fan chart when the birth day is missing', () => {
+  const born = {...date, modifier: 0, quality: 0}
+  const died = {
+    ...born,
+    year: 2020,
+    dateval: [18, 8, 2020, false],
+    sortval: 2459079,
+  }
+  const tree = {
+    birth_ref_index: 0,
+    death_ref_index: 1,
+    extended: {events: [{date: born}, {date: died}]},
+  }
+  expect(fanColorModes.age.fct(tree)).toBe(30)
+})
+
+it('drops a pending question when the page changes', async () => {
+  const apiPut = vi.fn(async () => ({
+    error: 'Conflict',
+    errorDetail: {status: 409, response: {error: {reason: 'less_exact'}}},
+  }))
+  const view = mount('grampsjs-view-event', {
+    appState: {...state, apiPut},
+    active: true,
+    grampsId: 'E1',
+    _data: birth('E1', 'Mira'),
+    _updateData: vi.fn(async () => {}),
+  })
+  await view.updateComplete
+  const saved = view.updateLinkedEvent(view._data, {date})
+  await vi.waitFor(() =>
+    expect(view.renderRoot.querySelector('md-dialog')).toBeTruthy()
+  )
+  view.grampsId = 'E2'
+  expect(await saved).toBe(false)
+  expect(apiPut).toHaveBeenCalledTimes(1)
+})
+
+it('cancels an acceptance and clears the question on a new revision', async () => {
+  const post = vi.fn()
+  stubCompanion(post)
+  const actions = mount('grampsjs-companion-actions', {
+    item: {...proposal, less_exact: true},
+  })
+  await actions.updateComplete
+  const root = actions.renderRoot
+  root.querySelector('[data-action="accept"]').click()
+  await actions.updateComplete
+  root.querySelector('md-dialog md-text-button').click()
+  await actions.updateComplete
+  expect(root.querySelector('md-dialog')).toBeNull()
+  root.querySelector('[data-action="accept"]').click()
+  await actions.updateComplete
+  actions.item = {...actions.item, revision: 4}
+  await actions.updateComplete
+  expect(root.querySelector('md-dialog')).toBeNull()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('stops paging when the setting changes during a request', async () => {
+  let finish
+  const apiGet = vi.fn(async url =>
+    url.includes('dates=*/5/*')
+      ? new Promise(resolve => {
+          finish = resolve
+        })
+      : {data: []}
+  )
+  vi.useFakeTimers({toFake: ['Date'], now: new Date(2026, 4, 17)})
+  const view = mount('grampsjs-view-anniversaries', {
+    appState: {...state, apiGet},
+  })
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  view.appState = {...appState, apiGet}
+  await view.updateComplete
+  finish({data: [birth('E1', 'Mira')], total_count: 2})
+  await vi.waitFor(() => expect(view.loading).toBe(false))
+  expect(apiGet).toHaveBeenCalledTimes(3)
+  expect(view.renderRoot.textContent).not.toContain('Birthdays this month')
+})
+
+it('fills the day list even when the first page has only an alternate birth', async () => {
+  vi.useFakeTimers({toFake: ['Date'], now: new Date(2026, 4, 17)})
+  const apiGet = vi.fn(async url => {
+    if (url.includes('dates=*/5/*')) return {data: []}
+    const event = url.endsWith('page=1')
+      ? {...birth('E1', 'Mira', 17), type: 'Alternate Birth'}
+      : birth('E2', 'Luz', 17)
+    return {data: [event], total_count: '2'}
+  })
+  const view = mount('grampsjs-view-anniversaries', {
+    appState: {...state, apiGet},
+  })
+  await vi.waitFor(() => expect(view.loading).toBe(false))
+  expect(
+    view.renderRoot.querySelector('md-list-item')?.getAttribute('href')
+  ).toBe('/event/E2')
+})
+
+it('uses the two dates returned with a refusal to accept', async () => {
+  const updated = {...proposal, current: '1990-05-19', less_exact: true}
+  const post = vi.fn(() => reply({code: 'less_exact', item: updated}, 409))
+  stubCompanion(post)
+  const actions = mount('grampsjs-companion-actions', {item: proposal})
+  await actions.updateComplete
+  actions.renderRoot.querySelector('[data-action="accept"]').click()
+  await vi.waitFor(() =>
+    expect(
+      actions.renderRoot.querySelector('md-dialog')?.textContent
+    ).toContain('May 19, 1990')
+  )
+  expect(post).toHaveBeenCalledTimes(1)
+})

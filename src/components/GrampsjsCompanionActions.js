@@ -7,6 +7,10 @@ import '@material/web/textfield/outlined-text-field.js'
 
 import {companionAction} from '../companionApi.js'
 import {
+  birthDateVoteRefusal,
+  renderBirthDateWarning,
+} from '../birthDateReview.js'
+import {
   acceptConflictMessage,
   companionErrorMessage,
   companionPlacement,
@@ -24,6 +28,7 @@ import './GrampsjsCompanionDisagreements.js'
 // Two people stand behind each change. This says why this account cannot be the
 // second one.
 const voteRefusals = {
+  birth_date: birthDateVoteRefusal,
   unlinked:
     'Your Agree will count once you have told us who you are in the tree. Until then, you can still disagree or suggest a change.',
   own_person:
@@ -81,6 +86,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       externalSuccess: {type: Boolean},
       _prompt: {state: true},
       _confirmation: {state: true},
+      _birthDateReview: {state: true},
       _placement: {state: true},
       _busy: {state: true},
       _error: {state: true},
@@ -136,8 +142,16 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       this._prompt = ''
       this._confirmation = ''
       this._placement = null
+      this._birthDateReview = null
       this._error = ''
       this._success = null
+    }
+    if (
+      changed.has('item') &&
+      changed.get('item')?.revision !== this.item?.revision
+    ) {
+      this._birthDateReview = null
+      if (this._confirmation === 'accept') this._confirmation = ''
     }
     if (
       changed.has('item') &&
@@ -160,7 +174,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     // An admin can decide without a vote.
     const reason = this.item?.vote_refusal
     const refusal =
-      reason && !actions.includes('accept')
+      reason && (reason === 'birth_date' || !actions.includes('accept'))
         ? voteRefusals[reason] ?? otherRefusal
         : undefined
     if (
@@ -179,6 +193,13 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         ? [...actions.filter(action => action !== vote), vote]
         : actions
     return html`
+      ${(this._birthDateReview || this.item?.less_exact === true) &&
+      actions.includes('accept')
+        ? renderBirthDateWarning(
+            this._birthDateReview ?? this.item,
+            this._.bind(this)
+          )
+        : ''}
       <div class="actions">
         ${ordered.map(
           action => html`
@@ -323,7 +344,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         @opened=${placement ? this._focusPlacement : null}
       >
         <div slot="headline">
-          ${placement
+          ${placement || action === 'accept'
             ? this._(labels[action])
             : this._('Undo this change to %s?', this.item.person.name)}
         </div>
@@ -346,6 +367,11 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
                   this._.bind(this)
                 )}
               `
+            : action === 'accept'
+            ? renderBirthDateWarning(
+                this._birthDateReview ?? this.item,
+                this._.bind(this)
+              )
             : this._('This restores the previous value.')}
         </div>
         <div class="dialog-actions" slot="actions">
@@ -404,7 +430,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
     const action = this._confirmation
     if (!action) return
     this._confirmation = ''
-    this._act(action)
+    this._act(action, action === 'accept' ? {less_exact: true} : undefined)
   }
 
   async _choose(action) {
@@ -412,7 +438,12 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       return
     this._error = ''
     this._success = null
-    if (action === 'reverse' || action === 'undo') {
+    if (
+      action === 'reverse' ||
+      action === 'undo' ||
+      (action === 'accept' &&
+        (this._birthDateReview || this.item.less_exact === true))
+    ) {
       this._confirmation = action
     } else if (action === 'accept' && this.item.name_split) {
       this._prompt = action
@@ -497,6 +528,18 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       fireEvent(this, 'companion:item-updated', {item, message})
     } catch (error) {
       if (!isCurrent()) return
+      if (
+        action === 'accept' &&
+        error.status === 409 &&
+        error.code === 'less_exact' &&
+        !fields?.less_exact &&
+        this.item.revision === previous.revision &&
+        (!error.item || error.item.revision === previous.revision)
+      ) {
+        this._birthDateReview = error.item ?? previous
+        this._confirmation = 'accept'
+        return
+      }
       const placement = action === 'accept' && companionPlacement(error)
       const stale =
         action === 'accept' &&

@@ -34,6 +34,7 @@ import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
 import {personProfileName} from '../personName.js'
 import {canOpenPage} from '../routing.js'
 import {displayDate} from '../displayDate.js'
+import {birthDateNote} from '../birthDates.js'
 import {mainPictureIndex} from '../pictures.js'
 
 export class GrampsjsPerson extends GrampsjsObject {
@@ -452,12 +453,14 @@ export class GrampsjsPerson extends GrampsjsObject {
       return ''
     }
     const {birthSymbol} = getEventWords(this.appState.settings, s => this._(s))
+    const note = this.preview ? '' : birthDateNote(this.data, this.appState)
     return html`
       <span class="event">
         <span class="sym">${birthSymbol}</span>
         ${displayDate(obj.date) || ''} ${obj.place ? this._('in') : ''}
         ${obj.place_name || obj.place || ''}
       </span>
+      ${note ? html`<small style="display:block">${this._(note)}</small>` : ''}
     `
   }
 

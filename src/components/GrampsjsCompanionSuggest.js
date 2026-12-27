@@ -10,6 +10,8 @@ import '@material/web/checkbox/checkbox.js'
 import '@material/web/textfield/outlined-text-field.js'
 
 import {CompanionError, companionRequest} from '../companionApi.js'
+import {monthAlreadyKnown} from '../birthDateReview.js'
+import {monthBirthDates} from '../birthDates.js'
 import {
   canSuggestCompanionChange,
   choiceChipStyles,
@@ -80,6 +82,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       _spouse: {state: true},
       _busy: {state: true},
       _error: {state: true},
+      _dateError: {state: true},
       _result: {state: true},
       _confirmation: {state: true},
       _actionSuccess: {state: true},
@@ -791,11 +794,19 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _textField(name, label, required = false, hint = '', value = undefined) {
+    const evidence = name === 'source' && monthBirthDates(this.appState)
+    const supporting = [hint, evidence && 'Relatives can read this.']
+      .filter(Boolean)
+      .map(text => this._(text))
+      .join(' ')
     return html`<md-outlined-text-field
       name=${name}
       label=${this._(label)}
       .value=${this._kept(name) ?? value ?? ''}
-      supporting-text=${hint ? this._(hint) : ''}
+      supporting-text=${supporting}
+      error-text=${name === 'date' && this._dateError
+        ? this._(this._dateError)
+        : nothing}
       ?required=${required}
       ?error=${this._invalid === `[name="${name}"]`}
       ?disabled=${this._busy}
@@ -938,6 +949,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _clearDraft() {
+    this._dateError = ''
     this._open = false
     this._error = ''
     this._parentRole = undefined
@@ -966,6 +978,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _draftChanged() {
+    this._dateError = ''
     this._error = ''
     this._placement = null
     this._invalid = null
@@ -1132,6 +1145,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   async _send(body, placementToken) {
     if (this._busy || !canSuggestCompanionChange(this.appState)) return
     this._busy = true
+    this._dateError = ''
     this._error = ''
     this._invalid = null
     const {auth} = this.appState
@@ -1172,6 +1186,12 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         focusCompanionMessage(this, '#shared-family')
       } else {
         if ([409, 422].includes(error.status)) this._draftChanged()
+        if (error.message === monthAlreadyKnown) {
+          this._invalid = '[name="date"]'
+          this._dateError = monthAlreadyKnown
+          focusCompanionMessage(this, this._invalid)
+          return
+        }
         this._error =
           body.kind === 'parent' && error.status === 422 && error.message
             ? error.message

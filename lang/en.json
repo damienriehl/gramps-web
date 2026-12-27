@@ -1605,5 +1605,14 @@
   "Continue the interview": "Continue the interview",
   "Your last interview is waiting on this device.": "Your last interview is waiting on this device.",
   "Your last interview stopped partway.": "Your last interview stopped partway.",
-  "Your last interview stopped right at its start.": "Your last interview stopped right at its start."
+  "Your last interview stopped right at its start.": "Your last interview stopped right at its start.",
+  "Birthdays this month": "Birthdays this month",
+  "This replaces a full birth date with a less exact one. Save anyway?": "This replaces a full birth date with a less exact one. Save anyway?",
+  "This replaces a full birth date with a less exact one.": "This replaces a full birth date with a less exact one.",
+  "We already have this month and year. Add the day if you know it.": "We already have this month and year. Add the day if you know it.",
+  "A family admin decides about a living relative's birth date.": "A family admin decides about a living relative's birth date.",
+  "Relatives see month and year": "Relatives see month and year",
+  "Only you, your parents and the family admins see the day.": "Only you, your parents and the family admins see the day.",
+  "Only parents, your child and the family admins see the day.": "Only parents, your child and the family admins see the day.",
+  "Relatives can read this.": "Relatives can read this."
 }

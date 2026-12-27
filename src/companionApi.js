@@ -12,11 +12,21 @@ import {combineAbortSignals} from './abortSignals.js'
 export class CompanionError extends Error {
   constructor(
     status,
-    {error, message, item, disagreement, placement, field, retryRequired} = {}
+    {
+      error,
+      code,
+      message,
+      item,
+      disagreement,
+      placement,
+      field,
+      retryRequired,
+    } = {}
   ) {
     super(message ?? error?.message)
     this.status = status
-    this.code = typeof error === 'string' ? error : error?.type
+    this.code =
+      code ?? error?.code ?? (typeof error === 'string' ? error : error?.type)
     this.item = item
     this.disagreement = disagreement
     this.placement = placement
