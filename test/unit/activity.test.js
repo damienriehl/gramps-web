@@ -231,7 +231,7 @@ it('loads the follow-up list first, with all six filters and links to review', a
 })
 
 it.each([
-  [undefined, 'The invitation was declined.'],
+  [undefined, 'Closed December 21, 2026'],
   [true, 'An admin removed the account.'],
 ])('says why an invitation is closed (%s)', async (closed, text) => {
   routes['/activity/invitations'] = {

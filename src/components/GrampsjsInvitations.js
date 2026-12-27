@@ -297,14 +297,8 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
       <div class="status">
         <p>${this._(statuses[status])}</p>
         <p class="muted">${activityDate(this.appState, at)}</p>
-        ${status === 'declined'
-          ? html`<p>
-              ${this._(
-                row.closed
-                  ? 'An admin removed the account.'
-                  : 'The invitation was declined.'
-              )}
-            </p>`
+        ${row.closed
+          ? html`<p>${this._('An admin removed the account.')}</p>`
           : nothing}
         ${row.expired ? html`<p>${this._('The link expired.')}</p>` : nothing}
         ${row.held_replacement

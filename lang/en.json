@@ -1640,7 +1640,6 @@
   "%s more invitations have no record of a mail. They aren't in these numbers.": "%s more invitations have no record of a mail. They aren't in these numbers.",
   "Closed": "Closed",
   "An admin removed the account.": "An admin removed the account.",
-  "The invitation was declined.": "The invitation was declined.",
   "Waiting for the first update from home": "Waiting for the first update from home",
   "Last update from home on %s": "Last update from home on %s",
   "Nobody needs follow-up.": "Nobody needs follow-up.",
