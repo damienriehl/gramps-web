@@ -21,6 +21,7 @@ import '../components/GrampsjsCompanionClaim.js'
 import '../components/GrampsjsCompanionGuestClaim.js'
 import '../components/GrampsjsCompanionIntroduction.js'
 import '../components/GrampsjsCompanionContentReport.js'
+import '../components/GrampsjsPhotoActions.js'
 import '../components/GrampsjsFamilyLink.js'
 import '../components/GrampsjsWhoJoined.js'
 import {GrampsjsView} from './GrampsjsView.js'
@@ -560,6 +561,14 @@ class GrampsjsViewReview extends GrampsjsView {
   }
 
   _renderSelected(item) {
+    if (item.type === 'photo' || item.type === 'photo_down') {
+      return html`<grampsjs-photo-actions
+        .appState=${this.appState}
+        .item=${item}
+        @photo:answered=${this._answeredItem}
+        @photo:changed=${() => this._loadQueue()}
+      ></grampsjs-photo-actions>`
+    }
     if (isContentReport(item)) {
       return html`<grampsjs-companion-content-report
         .appState=${this.appState}
@@ -806,7 +815,7 @@ class GrampsjsViewReview extends GrampsjsView {
             >${introduction
               ? ''
               : html`${companionAuthorName(
-                  item.author ?? item,
+                  item.photo?.author ?? item.author ?? item,
                   this._.bind(this)
                 )}
                 · `} <time datetime=${item.created_at}>${age}</time></span

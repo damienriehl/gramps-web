@@ -18,6 +18,7 @@ import {
   prefixSearchQuery,
 } from '../util.js'
 import {getRecentObjects, getTreeBookmarks} from '../api.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 import './GrampsjsSearchResultList.js'
 import './GrampsjsButtonToggle.js'
 import './GrampsjsIcon.js'
@@ -572,6 +573,14 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
   // `filter` if one is set
   _isOffered(obj) {
     return (
+      !(
+        obj.object_type === 'media' &&
+        hiddenPhoto(
+          this.appState.hiddenPhotos,
+          obj.object?.handle ?? obj.handle,
+          obj.object?.checksum
+        )
+      ) &&
       !this.excludeHandles.includes(obj.handle ?? obj.object?.handle) &&
       (!this.filter || this.filter(obj))
     )

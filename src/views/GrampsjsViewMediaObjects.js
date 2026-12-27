@@ -35,6 +35,7 @@ import '@material/web/select/select-option'
 import '@material/web/iconbutton/icon-button.js'
 import '@material/web/checkbox/checkbox.js'
 import {displayDate} from '../displayDate.js'
+import {visibleResults} from '../photoVisibility.js'
 
 export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   static get styles() {
@@ -546,6 +547,13 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   // lightbox never receives the handle at the previous index
   willUpdate(changed) {
     super.willUpdate(changed)
+    if (
+      changed.has('appState') &&
+      changed.get('appState')?.hiddenPhotos !== this.appState?.hiddenPhotos &&
+      this._rawData.length
+    ) {
+      this._fetchData()
+    }
     // the adjacent page has loaded, or failed to load
     if (this._lightboxPending && changed.has('loading') && !this.loading) {
       this._lightboxIndex =
@@ -556,6 +564,10 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
 
   _handleRectClick(e) {
     fireEvent(this, 'nav', {path: e.detail.target})
+  }
+
+  _visibleRows(result) {
+    return visibleResults(result, this.appState.hiddenPhotos)
   }
 
   // the view mode is a setting of the browser, shared by all trees

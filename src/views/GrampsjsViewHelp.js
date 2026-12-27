@@ -9,6 +9,9 @@ import {docUrl} from '../docs.js'
 import {lockMeaning} from '../objectRender.js'
 import {canOpenPage} from '../routing.js'
 
+const photoHelp =
+  'Open the person’s page and tap “Add a photo.” On your own page, tap “Add my picture.” Photos of you and your close family appear right away. For relatives who have died, one other relative confirms the photo first. You can take back your own photos at any time.'
+
 export class GrampsjsViewHelp extends GrampsjsView {
   static get styles() {
     return [
@@ -71,6 +74,7 @@ export class GrampsjsViewHelp extends GrampsjsView {
               'Add or correct something',
               "Open the person's page and press the button to suggest a change. Relatives and admins check it before the tree changes.",
             ],
+            ['Add a photo', photoHelp],
             ['Why some records have a lock', lockMeaning],
           ]),
       ['Ask for help', 'Contact the relative who invited you.'],
@@ -108,6 +112,8 @@ export class GrampsjsViewHelp extends GrampsjsView {
     if (!this.appState.permissions?.canEdit) return this._renderFamilyHelp()
     const {lang} = this.appState.i18n
     return html`
+      <h3>${this._('Add a photo')}</h3>
+      <p>${this._(photoHelp)}</p>
       <div>
         <h3>${this._('Documentation')}</h3>
         <div class="button-container">

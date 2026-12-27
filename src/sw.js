@@ -5,6 +5,8 @@ import {CacheableResponsePlugin} from 'workbox-cacheable-response'
 import {ExpirationPlugin} from 'workbox-expiration'
 import {
   isFreshResponse,
+  hiddenMediaRequest,
+  purgeHiddenMedia,
   MEDIA_CACHE_SECONDS,
   mediaCacheKey,
   mediaReader,
@@ -34,6 +36,7 @@ const READER_CACHE = 'gramps-media-reader-v1'
 // clear them at sign-in, sign-out and a change of role. The worker also clears
 // them when a request shows another reader, in case that message got lost.
 let currentReader
+let hidden
 // Counts the clearings. A picture requested before one is not stored after it.
 let clearings = 0
 let readerTurn = Promise.resolve()
@@ -41,6 +44,7 @@ let readerTurn = Promise.resolve()
 function clearMedia() {
   clearings += 1
   currentReader = undefined
+  hidden = undefined
   return Promise.all(
     [THUMBNAIL_CACHE, TILE_CACHE, READER_CACHE].map(name => caches.delete(name))
   )
@@ -65,6 +69,20 @@ function takeTurn(step) {
 }
 
 self.addEventListener('message', event => {
+  if (event.data?.type === 'HIDE_MEDIA') {
+    clearings += 1
+    hidden = event.data
+    event.waitUntil(
+      takeTurn(async () => {
+        const stores = await Promise.all(
+          [THUMBNAIL_CACHE, TILE_CACHE].map(name => caches.open(name))
+        )
+        await Promise.all(
+          stores.map(cache => purgeHiddenMedia(cache, event.data))
+        )
+      })
+    )
+  }
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting()
   }
@@ -129,10 +147,13 @@ const readerPlugin = {
     state.clearings = clearings
   },
   cacheKeyWillBeUsed: async ({request}) => mediaCacheKey(request),
-  cachedResponseWillBeUsed: async ({cachedResponse}) =>
-    isFreshResponse(cachedResponse) ? cachedResponse : null,
+  cachedResponseWillBeUsed: async ({request, cachedResponse}) =>
+    !hiddenMediaRequest(request, hidden) && isFreshResponse(cachedResponse)
+      ? cachedResponse
+      : null,
   cacheWillUpdate: async ({request, response, state}) =>
     response.status === 200 &&
+    !hiddenMediaRequest(request, hidden) &&
     state.clearings === clearings &&
     mediaReader(request) === currentReader
       ? stampResponse(response)
@@ -161,7 +182,8 @@ function mediaHandler(cacheName, maxEntries, plugins = []) {
       () => true,
       () => false
     )
-    const strategy = ready && reader ? stored : direct
+    const strategy =
+      ready && reader && !hiddenMediaRequest(request, hidden) ? stored : direct
     return strategy.handle({event, request, url, params})
   }
 }

@@ -17,6 +17,8 @@ import {listAvatarStyles, sharedStyles} from '../SharedStyles.js'
 import {renderIcon} from '../objectRender.js'
 import {personName} from '../personName.js'
 import {mainPictureIndex} from '../pictures.js'
+import {companionRequest} from '../companionApi.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 import {firstName} from '../firstName.js'
 import {
   TREE_CONFIG_NEWS_ACCOUNTS,
@@ -260,7 +262,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     super.disconnectedCallback()
   }
 
-  willUpdate() {
+  willUpdate(changed) {
     const session = this.appState.auth?.session ?? this.appState.auth
     if (session !== this._session) {
       this._session = session
@@ -268,6 +270,11 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       this._branchOf = undefined
       if (session) this._load()
     }
+    if (
+      changed.get('appState') &&
+      changed.get('appState').hiddenPhotos !== this.appState.hiddenPhotos
+    )
+      this._loadNews()
     const handle = this.appState.linkedPerson?.handle
     if (handle !== this._branchOf) {
       this._branchOf = handle
@@ -360,6 +367,8 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS]
     )
     const transactions = []
+    const photos = new Map()
+    const {auth, hiddenPhotos: hidden} = this.appState
     let news = []
     const session = this._session
     let size = HISTORY_PAGE
@@ -387,7 +396,40 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       const complete = transactions.length >= total || more.length < size
       if (complete && transactions.length < total && total !== Infinity)
         return {error: incompleteListMessage}
-      news = treeNews(transactions, {accounts, complete})
+      // Members have no recent endpoint. Resolve service-created Media through
+      // the same per-picture lookup that supplies the page actions.
+      if (hidden) {
+        const handles = more
+          .filter(
+            row => accounts.has(row.user?.name?.toLowerCase()) || row.applied
+          )
+          .flatMap(row =>
+            row.changes
+              .filter(
+                change =>
+                  change.obj_class === 'Media' && change.trans_type === 0
+              )
+              .map(change => change.obj_handle)
+          )
+          .filter(
+            handle =>
+              handle && !photos.has(handle) && !hiddenPhoto(hidden, handle)
+          )
+        for (const handle of new Set(handles)) {
+          // eslint-disable-next-line no-await-in-loop
+          const media = await companionRequest(
+            auth,
+            `/photos/media/${encodeURIComponent(handle)}`
+          ).catch(() => null)
+          photos.set(handle, media?.photo)
+        }
+      }
+      news = treeNews(transactions, {
+        accounts,
+        complete,
+        hidden,
+        photos: [...photos.values()].filter(Boolean),
+      })
       if (complete) break
       if (news.filter(({partial}) => !partial).length > NEWS_SHOWN) break
     }
@@ -402,11 +444,12 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   _renderPerson(person) {
     const refs = person.media_list ?? []
     const ref = refs[mainPictureIndex(refs, person.extended?.media)]
+    const visible = ref && !hiddenPhoto(this.appState.hiddenPhotos, ref.ref)
     return html`<a class="row" href="/person/${person.gramps_id}">
       ${renderIcon(
         {
           object_type: 'person',
-          object: {...person, media_list: ref ? [ref] : []},
+          object: {...person, media_list: visible ? [ref] : []},
         },
         'start'
       )}
@@ -454,16 +497,37 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     if (!this._news) return nothing
     const translate = this._.bind(this)
     const lang = this.appState.i18n.lang || 'en'
-    const shown = this._allNews ? this._news : this._news.slice(0, NEWS_SHOWN)
+    const visible = this._news.filter(
+      item =>
+        !hiddenPhoto(
+          this.appState.hiddenPhotos,
+          item.photo?.handle,
+          item.photo?.checksum
+        )
+    )
+    const shown = this._allNews ? visible : visible.slice(0, NEWS_SHOWN)
     return html`<section class="card" id="news" aria-labelledby="news-title">
       <h3 id="news-title">${this._('New in the tree')}</h3>
-      ${this._news.length
+      ${visible.length
         ? html`<ul>
               ${shown.map(item => {
                 const person = this._newsPeople[item.handle]
-                const content = html`${newsSentence(
+                const content = html`${item.photo
+                    ? html`<grampsjs-img
+                        handle=${item.photo.handle}
+                        mime="image/jpeg"
+                        size="100"
+                        checksum=${item.photo.checksum}
+                        displayHeight="72"
+                        square
+                      ></grampsjs-img>`
+                    : nothing}${newsSentence(
                     item,
-                    person && personName(person, {unnamed: ''}),
+                    item.photo?.people
+                      .filter(link => link.state === 'shown')
+                      .map(link => link.name)
+                      .join(', ') ||
+                      (person && personName(person, {unnamed: ''})),
                     translate,
                     lang
                   )}
@@ -482,7 +546,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
                 </li>`
               })}
             </ul>
-            ${shown.length < this._news.length
+            ${shown.length < visible.length
               ? html`<md-text-button id="more-news" @click=${this._showAllNews}
                   >${this._('See more')}</md-text-button
                 >`

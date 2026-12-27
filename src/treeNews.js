@@ -120,10 +120,68 @@ const MANY = {
 // The reader's day of a transaction
 const dayOf = ({timestamp}) => new Date(timestamp * 1000).toDateString()
 
+// A managed photo has its own author and is never grouped into an album.
+export function photoNews(photos = [], hidden) {
+  const seen = new Set()
+  const news = []
+  for (const photo of photos) {
+    if (
+      photo.state !== 'shown' ||
+      !photo.handle ||
+      seen.has(photo.handle) ||
+      hidden?.handles.includes(photo.handle) ||
+      hidden?.checksums.includes(photo.checksum)
+    )
+      continue
+    seen.add(photo.handle)
+    const people = photo.people.filter(person => person.state === 'shown')
+    news.push({
+      kind: 'photo',
+      photo,
+      timestamp: Date.parse(photo.added_at) / 1000,
+      author: {name: photo.author.display_name},
+      handle: people.length === 1 ? people[0].handle : undefined,
+    })
+  }
+  return news
+}
+
+export function visibleHistory(transactions, photos, hidden) {
+  if (!hidden && !photos?.length) return transactions
+  const managed = new Set([
+    ...(hidden?.handles ?? []),
+    ...(photos ?? []).map(photo => photo.handle),
+  ])
+  return transactions.filter(
+    ({changes, photo}) =>
+      !hidden?.handles.includes(photo?.handle) &&
+      !changes?.some(change => {
+        if (change.obj_class === 'Media')
+          return managed.has(change.obj_handle ?? change.new_data?.handle)
+        if (
+          change.obj_class !== 'Person' ||
+          !change.new_data ||
+          !change.old_data
+        )
+          return false
+        const before = change.old_data.media_list ?? []
+        const after = change.new_data.media_list ?? []
+        return (
+          [...before, ...after].some(ref => managed.has(ref.ref)) &&
+          JSON.stringify(before) !== JSON.stringify(after)
+        )
+      })
+  )
+}
+
 // The news in the order of the history, newest first: what one author did of one
 // kind on one day is one piece of news. The history is read in pages; without
 // `complete`, there may be more of its oldest day than the counts say.
-export function treeNews(transactions = [], {accounts, complete = true} = {}) {
+export function treeNews(
+  transactions = [],
+  {accounts, complete = true, photos, hidden} = {}
+) {
+  transactions = visibleHistory(transactions, photos, hidden)
   const groups = new Map()
   // people who are gone again, and those that an author added on a day
   const removed = new Set()
@@ -175,6 +233,8 @@ export function treeNews(transactions = [], {accounts, complete = true} = {}) {
     handle: people.size === 1 ? [...people][0] : undefined,
     partial: !complete && day === oldest,
   }))
+  news.push(...photoNews(photos, hidden))
+  news.sort((a, b) => b.timestamp - a.timestamp)
   const telling = news.filter(({kind}) => !QUIET.has(kind))
   return telling.length ? telling : news
 }

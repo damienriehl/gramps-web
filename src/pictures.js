@@ -11,6 +11,8 @@ const isDocument = media =>
 // a document and a photo follows. A link that marks a part of the picture was
 // made to show the person, whatever the picture is.
 export function mainPictureIndex(mediaRefs = [], media = []) {
+  const main = mediaRefs.findIndex(ref => ref.main === true)
+  if (main >= 0) return main
   const suits = i => mediaRefs[i]?.rect?.length > 0 || !isDocument(media[i])
   const index = mediaRefs.findIndex((_, i) => media[i] && suits(i))
   return index === -1 ? 0 : index

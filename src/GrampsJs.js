@@ -6,6 +6,7 @@ import {mdiLogout} from '@mdi/js'
 import {LitElement, css, html} from 'lit'
 import {installMediaQueryWatcher} from 'pwa-helpers/media-query.js'
 import {installRouter} from 'pwa-helpers/router.js'
+import {loadHiddenPhotos, purgePhotoCaches} from './photoVisibility.js'
 import {
   getSettings,
   getTreeConfig,
@@ -836,7 +837,10 @@ export class GrampsJs extends LitElement {
       'requests:changed',
       this._handleRequestsChanged.bind(this)
     )
-    window.addEventListener('db:changed', () => this._loadDbInfo(false))
+    window.addEventListener('db:changed', () => {
+      this._loadDbInfo(false)
+      this._refreshHiddenPhotos()
+    })
     window.addEventListener('history:changed', e =>
       this._handleHistoryChanged(e)
     )
@@ -849,6 +853,7 @@ export class GrampsJs extends LitElement {
     )
     document.addEventListener('visibilitychange', () => {
       this._handleVisibilityChange()
+      if (!document.hidden) this._refreshHiddenPhotos()
       this._refreshIdentity()
     })
     window.addEventListener('online', () => this._handleOnline())
@@ -948,6 +953,9 @@ export class GrampsJs extends LitElement {
       if (matches) this._setScreenSize('large')
     })
     this.addEventListener('nav', this._handleNav.bind(this))
+    this.addEventListener('photos:read-visibility', event => {
+      event.detail(this.appState.hiddenPhotos)
+    })
     this.addEventListener('page-title:changed', event => {
       this._pageTitle = event.detail
       this._updateTitle()
@@ -2007,7 +2015,7 @@ export class GrampsJs extends LitElement {
   }
 
   _handlePageShow(event) {
-    if (event.persisted) this._checkTabSession()
+    if (event.persisted && this._checkTabSession()) this._refreshHiddenPhotos()
   }
 
   _checkTabSession() {
@@ -2163,7 +2171,30 @@ export class GrampsJs extends LitElement {
 
   setPermissions() {
     this.appState = appStateUpdatePermissions(this.appState)
+    const session =
+      this.appState.permissions.canViewPrivate && this.appState.auth.session
+    if (session !== this._photoSession) {
+      this._photoSession = session
+      this._updateAppState({hiddenPhotos: null})
+      fireEvent(window, 'photos:visibility', {hidden: null})
+      this._refreshHiddenPhotos()
+    }
     this._noteRole()
+  }
+
+  async _refreshHiddenPhotos() {
+    if (!this._photoSession) return
+    const request = {}
+    this._photoRequest = request
+    const {auth, hiddenPhotos} = this.appState
+    const hidden = await loadHiddenPhotos(auth, hiddenPhotos)
+    if (this._photoRequest !== request || this._photoSession !== auth.session)
+      return
+    purgePhotoCaches(hidden)
+    if (JSON.stringify(hidden) !== JSON.stringify(hiddenPhotos)) {
+      this._updateAppState({hiddenPhotos: hidden})
+      fireEvent(window, 'photos:visibility', {hidden})
+    }
   }
 
   // Remember on this device that an account is a Guest, to welcome its owner

@@ -178,6 +178,30 @@ export function renderCompanionPlacementGuidance(placement, translate) {
 export const canSuggestCompanionChange = ({auth, permissions}) =>
   !!auth && !!permissions?.canViewPrivate && !permissions.canEdit
 
+const photoErrors = {
+  not_close_family: 'Only close family can add photos of living relatives.',
+  no_room: "There's no more room for photos right now. The family admins know.",
+  daily_limit: "You've added all the photos you can today.",
+  too_large: 'Choose a photo up to 25 MB.',
+  not_a_picture: 'We could not read this picture.',
+  taken_down: 'This photo was taken down. Please talk to a family admin.',
+  cleaner_unavailable: 'We could not prepare this photo right now.',
+  upload_conflict: 'Choose this photo again.',
+  invalid_input: 'Check the details and try again.',
+  case_changed: 'Someone else has objected. Please review the photo again.',
+}
+
+export function photoError(code, translate) {
+  return translate(photoErrors[code] ?? 'We could not save this photo.')
+}
+
+export function photoResult(state, translate) {
+  if (state === 'shown') return translate('On the page now')
+  if (state === 'suggested')
+    return translate('Waiting for one relative to agree')
+  return translate('This photo has been taken down.')
+}
+
 export function companionAuthorName(author, translate) {
   const name = author?.display_name
   return (typeof name === 'string' && name.trim()) || translate('A relative')

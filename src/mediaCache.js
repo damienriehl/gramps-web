@@ -46,3 +46,23 @@ export function isFreshResponse(response, now = Date.now()) {
   const age = now - Number(response?.headers.get(storedAt) ?? NaN)
   return age >= 0 && age < MEDIA_CACHE_SECONDS * 1000
 }
+
+export function hiddenMediaRequest(request, hidden) {
+  const url = new URL(request.url)
+  const handle = url.pathname.match(/\/api\/media\/([^/]+)\//)?.[1]
+  const checksum = url.searchParams.get('checksum')
+  return Boolean(
+    hidden &&
+      (hidden.handles.includes(handle) ||
+        (checksum && hidden.checksums.includes(checksum)))
+  )
+}
+
+export async function purgeHiddenMedia(cache, hidden) {
+  const keys = await cache.keys()
+  await Promise.all(
+    keys
+      .filter(key => hiddenMediaRequest(key, hidden))
+      .map(key => cache.delete(key))
+  )
+}

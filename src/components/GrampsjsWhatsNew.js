@@ -11,6 +11,8 @@ import {loadStories} from '../recordings/api.js'
 import {isStory} from '../stories.js'
 import {fireEvent, intlLocale} from '../util.js'
 import {groupByDay} from '../views/GrampsjsViewRevisions.js'
+import {photoNews, visibleHistory} from '../treeNews.js'
+import './GrampsjsPhotoActions.js'
 
 const pageSize = 20
 
@@ -49,6 +51,7 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
       _errors: {state: true},
       _limit: {state: true},
       _loading: {state: true},
+      _room: {state: true},
     }
   }
 
@@ -108,6 +111,22 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
           grid-column: 2;
           grid-row: 2;
         }
+        .photo {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+        .photo grampsjs-img {
+          width: 88px;
+          height: 88px;
+        }
+        .photo span {
+          flex: 1 1 9rem;
+          min-width: 0;
+        }
+        .room {
+          margin-block: 12px;
+        }
         @container (min-width: 42rem) {
           li {
             grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
@@ -141,11 +160,31 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
     if (this.appState.permissions?.canEdit) this._load()
   }
 
+  updated(changed) {
+    if (
+      changed.get('appState') &&
+      changed.get('appState').hiddenPhotos !== this.appState.hiddenPhotos &&
+      this.appState.permissions?.canEdit
+    )
+      this._load()
+  }
+
   async _load() {
+    const request = {}
+    this._request = request
     const {auth} = this.appState
     this._loading = true
     const items = []
     const errors = []
+    const hidden = this.appState.hiddenPhotos
+    const recent =
+      hidden !== undefined
+        ? await companionRequest(auth, '/photos/recent').catch(() => null)
+        : null
+    if (this._request !== request || !this.isConnected) return
+    this._room = recent?.room
+    const photos = recent?.photos ?? []
+    items.push(...photoNews(photos, hidden))
     try {
       const {joins} = await companionRequest(auth, '/activity/joins')
       items.push(
@@ -166,7 +205,7 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
         '/api/transactions/history/?sort=-id&page=1&pagesize=50&new=1',
         {background: true}
       )
-      items.push(...data.map(historyItem))
+      items.push(...visibleHistory(data, photos, hidden).map(historyItem))
     } catch {
       errors.push(
         "We couldn't load edits and photos. Reload the page to try again."
@@ -188,18 +227,47 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
       errors.push("We couldn't load recordings. Reload the page to try again.")
     }
     if (!this.isConnected) return
+    if (this._request !== request) return
     this._items = items.sort((a, b) => b.timestamp - a.timestamp)
     this._errors = errors
     this._loading = false
-    this._people = await activityPeople(this.appState, items)
-    if (this.isConnected) fireEvent(this, 'news:loaded')
+    const people = await activityPeople(this.appState, items)
+    if (this.isConnected && this._request === request) {
+      this._people = people
+      fireEvent(this, 'news:loaded')
+    }
   }
 
   render() {
     if (!this.appState.permissions?.canEdit) return nothing
-    const groups = groupByDay(this._items.slice(0, this._limit))
+    const groups = groupByDay(
+      visibleHistory(this._items, [], this.appState.hiddenPhotos).slice(
+        0,
+        this._limit
+      )
+    )
     return html`<section aria-labelledby="news">
       <h2 id="news">${this._("What's new")}</h2>
+      ${this._room
+        ? html`<div class="room">
+            <h3>${this._('Photos')}</h3>
+            <p>
+              ${this._(
+                '%s of %s MB used',
+                this._mb(this._room.used_bytes),
+                this._mb(this._room.total_bytes)
+              )}
+            </p>
+            ${this._room.notice
+              ? html`<p>
+                  ${this._('At least 80% of the room for photos is in use.')}
+                </p>`
+              : nothing}
+            ${!this._room.accepting
+              ? html`<p>${this._('Photo uploads are paused.')}</p>`
+              : nothing}
+          </div>`
+        : nothing}
       ${this._errors.map(error => html`<p role="alert">${this._(error)}</p>`)}
       ${this._loading
         ? html`<p role="status">${this._('Loading…')}</p>`
@@ -230,7 +298,42 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
     </section>`
   }
 
-  _renderItem({label, href, name, person, timestamp, description}) {
+  _mb(bytes) {
+    return (bytes / 1000000).toLocaleString(
+      intlLocale(this.appState.i18n.lang),
+      {maximumFractionDigits: 1}
+    )
+  }
+
+  _renderItem({label, href, name, person, timestamp, description, photo}) {
+    if (photo)
+      return html`<li class="photo">
+        <grampsjs-img
+          handle=${photo.handle}
+          size="100"
+          mime="image/jpeg"
+          checksum=${photo.checksum}
+          square
+        ></grampsjs-img>
+        <span
+          >${this._(
+            photo.people.some(link => link.state === 'shown')
+              ? '%s added a photo of %s.'
+              : '%s added a photo.',
+            photo.author.display_name,
+            photo.people
+              .filter(link => link.state === 'shown')
+              .map(link => link.name)
+              .join(', ')
+          )}</span
+        >
+        <grampsjs-photo-actions
+          news
+          .appState=${this.appState}
+          .handle=${photo.handle}
+          @photo:answered=${this._load}
+        ></grampsjs-photo-actions>
+      </li>`
     const date = new Date(timestamp * 1000)
     const detail =
       label === 'Recording' ? description : this._(description || '')
