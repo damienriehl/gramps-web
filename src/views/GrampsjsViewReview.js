@@ -789,6 +789,7 @@ class GrampsjsViewReview extends GrampsjsView {
           <md-focus-ring inward></md-focus-ring>
           <strong>${card.question}</strong>
           ${card.outcome ? html`<span>${card.outcome}</span>` : nothing}
+          ${card.saidDifferent.map(line => html`<span>${line}</span>`)}
           ${card.explanation ? html`<span>${card.explanation}</span>` : nothing}
           ${item.open_disagreements > 0
             ? html`<span class="disagreement-badge"

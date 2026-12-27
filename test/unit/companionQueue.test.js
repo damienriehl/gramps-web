@@ -67,6 +67,49 @@ test('loads each queue tab, shows counts, and opens the selected item', async ()
   )
 })
 
+test.each(['applied', 'reversed'])(
+  'shows the relative’s answer in Done and on the %s card',
+  async state => {
+    const change = item({
+      kind: 'birth',
+      state,
+      said_different: {
+        by: 'Beth Reed',
+        people: [
+          {name: 'Robin Reed', birth_year: 1990, role: 'child', handle: 'r1'},
+        ],
+      },
+    })
+    const mark =
+      'Beth Reed said this is somebody else than Robin Reed, born 1990.'
+    vi.stubGlobal('fetch', url => {
+      if (url.endsWith('/me')) return reply({role: 3})
+      if (url.includes('/queue?'))
+        return reply({items: [change], counts: {finished: 1}})
+      return reply({item: change, context: {rows: []}, checks: []})
+    })
+    const view = mount('grampsjs-view-review', {
+      active: true,
+      appState: reviewer,
+    })
+    const root = view.renderRoot
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-view=finished]')).toBeTruthy()
+    )
+    root.querySelector('[data-view=finished]').click()
+    await view.updateComplete
+    await vi.waitFor(() =>
+      expect(root.querySelector('.queue-row')?.textContent).toContain(mark)
+    )
+    root.querySelector('.queue-row').click()
+    await vi.waitFor(() =>
+      expect(
+        root.querySelector('grampsjs-companion-item')?.renderRoot.textContent
+      ).toContain(mark)
+    )
+  }
+)
+
 test('focuses queue errors and empty results after changing tabs or retrying', async () => {
   let attempts = 0
   vi.stubGlobal(

@@ -142,6 +142,7 @@ describe('adding a child', () => {
     await send()
     await vi.waitFor(() => expect(posts).toHaveLength(1))
     expect(posts[0][1]).toEqual({
+      ask_namesakes: true,
       kind: 'birth',
       person: 'P1',
       field: 'children',
@@ -203,6 +204,203 @@ describe('adding a child', () => {
       family: 'F1',
       new_person: {name: {first_name: 'Wren', surname: 'Testerman'}},
     })
+  })
+})
+
+describe('asking about namesakes', () => {
+  const robin = {
+    handle: 'r1',
+    gramps_id: 'I20',
+    name: 'Robin Reed',
+    birth_year: 1990,
+    death_year: null,
+    role: 'child',
+    can_use: false,
+  }
+  const other = {
+    ...robin,
+    handle: 'p1',
+    gramps_id: 'I30',
+    name: 'Ina Moss',
+    birth_year: 1940,
+    role: 'other_parent',
+    can_use: true,
+  }
+  const second = {...robin, handle: 'r2', gramps_id: 'I21', birth_year: 1992}
+  const question = namesakes =>
+    reply({code: 'namesake_question', namesakes}, 409)
+
+  async function ask(respond, withParent = false, validate = false) {
+    const target = person({
+      profile: {
+        name_given: 'Rowan',
+        name_surname: 'Reed',
+        families: validate ? [couple] : [],
+      },
+    })
+    const form = await openForm('birth', target)
+    const posts = []
+    stubCompanion((url, options) => {
+      posts.push([
+        url,
+        JSON.parse(options.body),
+        options.headers['Idempotency-Key'],
+      ])
+      return respond(posts.length)
+    })
+    if (withParent) {
+      await form.choose('family', 'new-parent')
+      await form.type('otherGiven', 'Ina')
+      await form.type('otherSurname', 'Moss')
+    }
+    await form.type('given', 'Robin')
+    await form.type('surname', 'Reed')
+    await form.type('date', '1990')
+    await form.type('source', 'Family register')
+    await form.send()
+    await vi.waitFor(() =>
+      expect(form.root.activeElement?.id).toBe('namesake-question')
+    )
+    expect(posts[0][1].ask_namesakes).toBe(true)
+    return {...form, posts}
+  }
+
+  it('asks on validation before posting and opens the record without sending', async () => {
+    const {root, text, posts, send} = await ask(
+      () => reply({namesakes: [robin]}),
+      false,
+      true
+    )
+    expect(posts[0][0]).toBe('/companion/api/items/validate')
+    expect(text('#namesake-question')).toContain('Is this the same person?')
+    expect(text('#namesake-question')).toContain(
+      'Rowan Reed already has a child named Robin Reed, born 1990.'
+    )
+    expect(root.activeElement.getAttribute('role')).toBe('status')
+    expect(root.querySelector('[type=submit]')).toBeNull()
+    const link = root.querySelector('#same-person')
+    expect(link.getAttribute('href')).toBe('/person/I20')
+    expect(link.textContent.trim()).toBe('Yes, open their page')
+    await send()
+    expect(posts).toHaveLength(1)
+  })
+
+  it('requires a choice to open a page and lets the relative return to the unchanged draft', async () => {
+    const {root, text, posts, form} = await ask(() => question([robin, second]))
+    expect(text('#namesake-question')).toContain(
+      'Rowan Reed already has 2 children named Robin Reed.'
+    )
+    const choices = root.querySelectorAll('input[type=radio]')
+    expect(choices).toHaveLength(2)
+    expect(root.querySelector('input:checked')).toBeNull()
+    expect(root.querySelector('#same-person').disabled).toBe(true)
+    choices[1].click()
+    await form.updateComplete
+    expect(root.querySelector('#same-person').getAttribute('href')).toBe(
+      '/person/I21'
+    )
+    root.querySelector('#edit-draft').click()
+    await form.updateComplete
+    expect(root.querySelector('[name=given]').value).toBe('Robin')
+    expect(root.querySelector('[name=date]').value).toBe('1990')
+    expect(root.querySelector('[name=source]').value).toBe('Family register')
+    expect(root.querySelector('[type=submit]')).toBeTruthy()
+    expect(posts).toHaveLength(1)
+  })
+
+  it.each([true, false])(
+    'answers both questions in one submission, using the other parent %s',
+    async use => {
+      const {root, text, posts, form} = await ask(
+        n =>
+          n === 1
+            ? question([other, robin, second])
+            : reply({item: item(), applied: false}, 201),
+        true
+      )
+      expect(text('#different-person')).toBe('No, somebody else')
+      root.querySelector('#different-person').click()
+      await form.updateComplete
+      expect(posts).toHaveLength(1)
+      expect(text('#namesake-question')).toContain(
+        'Is this the same Ina Moss, born 1940?'
+      )
+      expect(text('#same-person')).toBe('Yes, use this record')
+      root.querySelector(use ? '#same-person' : '#different-person').click()
+      await vi.waitFor(() =>
+        expect(text('#suggestion-confirmation')).toContain('Thank you')
+      )
+      expect(posts).toHaveLength(2)
+      expect(posts[1][1]).toEqual({
+        ...posts[0][1],
+        different_person: [
+          ...(!use ? [{handle: 'p1', role: 'other_parent'}] : []),
+          {handle: 'r1', role: 'child'},
+          {handle: 'r2', role: 'child'},
+        ],
+        ...(use && {use_other_parent: 'p1'}),
+      })
+      expect(posts[1][2]).toBe(posts[0][2])
+    }
+  )
+
+  it('discards stale answers and asks again with the fresh list', async () => {
+    const {root, text, posts} = await ask(n =>
+      n === 1 ? question([robin]) : question([second])
+    )
+    root.querySelector('#different-person').click()
+    await vi.waitFor(() =>
+      expect(text('#namesake-question')).toContain(
+        'Somebody changed this family just now. Please look again.'
+      )
+    )
+    expect(text('#namesake-question')).toContain('born 1992')
+    expect(root.querySelector('#same-person').getAttribute('href')).toBe(
+      '/person/I21'
+    )
+    expect(posts).toHaveLength(2)
+  })
+
+  it('uses a single eligible other parent without marking that person as different', async () => {
+    const {root, text, posts} = await ask(
+      n =>
+        n === 1 ? question([other]) : reply({item: item(), applied: true}, 201),
+      true
+    )
+    root.querySelector('#same-person').click()
+    await vi.waitFor(() =>
+      expect(text('#suggestion-confirmation')).toContain('updated')
+    )
+    expect(posts[1][1]).toEqual({...posts[0][1], use_other_parent: 'p1'})
+  })
+
+  it('opens an ineligible other parent without sending a request to use that record', async () => {
+    const {root, posts} = await ask(
+      () => question([{...other, can_use: false}]),
+      true
+    )
+    const link = root.querySelector('#same-person')
+    expect(link.getAttribute('href')).toBe('/person/I30')
+    expect(link.textContent.trim()).toBe('Yes, open their page')
+    expect(posts).toHaveLength(1)
+  })
+
+  it('asks for a fresh send when the last match disappears', async () => {
+    const {root, text, posts, send} = await ask(n => {
+      if (n === 1) return question([robin])
+      if (n === 2) return question([])
+      return reply({item: item(), applied: false}, 201)
+    })
+    root.querySelector('#different-person').click()
+    await vi.waitFor(() =>
+      expect(text('#suggestion-error')).toBe(
+        'Somebody changed this family just now. Please look again.'
+      )
+    )
+    expect(posts).toHaveLength(2)
+    await send()
+    await vi.waitFor(() => expect(posts).toHaveLength(3))
+    expect(posts[2][1]).toEqual(posts[0][1])
   })
 })
 

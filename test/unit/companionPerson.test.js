@@ -225,6 +225,7 @@ test.each([false, true])(
       kind: 'death',
       person: 'P1',
       field: 'died',
+      ask_namesakes: true,
       value: {date: 'about 1992'},
       source: 'Family register',
     })
@@ -537,6 +538,7 @@ test.each([
       )
       expect(post && JSON.parse(post[1].body)).toEqual({
         ...body,
+        ask_namesakes: true,
         person: 'P1',
         source: 'Family register',
       })
@@ -769,6 +771,7 @@ test.each([
       )
     )
     const payload = {
+      ask_namesakes: true,
       kind: 'parent',
       person: 'P1',
       field: 'parent',

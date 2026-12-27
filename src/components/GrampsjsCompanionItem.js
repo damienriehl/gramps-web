@@ -3,6 +3,9 @@ import {keyed} from 'lit/directives/keyed.js'
 
 import {
   closeMatches,
+  namedRelative,
+  namedRelatives,
+  namesakeYears,
   omittedFacts,
   reviewCard,
   reviewPlace,
@@ -408,6 +411,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 ${card.explanation ? html`<p>${card.explanation}</p>` : nothing}
                 ${card.namesake ? this._renderNamesakes(item) : nothing}
                 ${card.outcome ? html`<p>${card.outcome}</p>` : nothing}
+                ${card.saidDifferent.map(line => html`<p>${line}</p>`)}
                 ${item.state === 'unapplicable'
                   ? renderCompanionState(item, translate)
                   : nothing}
@@ -582,19 +586,19 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     const author = companionAuthorName(item.author, translate)
     const descriptions = {
       child: [
-        '%s already has a child named',
+        namedRelative.child,
         '%s suggests adding a child with this name.',
       ],
       parent: [
-        '%s already has a parent named',
+        namedRelative.parent,
         '%s suggests adding a parent with this name.',
       ],
       spouse: [
-        '%s already has a spouse named',
+        namedRelative.spouse,
         '%s suggests adding a spouse with this name.',
       ],
       sibling: [
-        '%s already has a sibling named',
+        namedRelative.sibling,
         '%s suggests adding a sibling with this name.',
       ],
       other_parent: [
@@ -602,11 +606,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         '%s suggests adding %s as a child.',
       ],
     }
-    const life = person => {
-      const {birth_year: birth, death_year: death} = person
-      if (birth != null && death == null) return translate('born %s', birth)
-      return [birth, death].filter(year => year != null).join('–')
-    }
+    const life = person => namesakeYears(person, translate)
     const link = person => {
       const href = this._personLinks?.get(person.handle)?.href
       return href
@@ -627,12 +627,6 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     const others = choices
       ? item.namesakes.filter(person => !matches.includes(person))
       : item.namesakes
-    const plural = {
-      child: '%s already has %s children named %s.',
-      parent: '%s already has %s parents named %s.',
-      spouse: '%s already has %s spouses named %s.',
-      sibling: '%s already has %s siblings named %s.',
-    }
     const count = others.length ? matches.length : item.namesakes_total
     const linked =
       choices &&
@@ -655,7 +649,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         ? html`
             <p class="namesake">
               ${translate(
-                plural[matches[0].role],
+                namedRelatives[matches[0].role],
                 item.person?.name,
                 count,
                 item.proposed_name || matches[0].name

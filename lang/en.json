@@ -1833,5 +1833,13 @@
   "Added to the tree": "Added to the tree",
   "Accepted": "Accepted",
   "Undone": "Undone",
-  "You closed the case for %s. These details were left out: %s.": "You closed the case for %s. These details were left out: %s."
+  "You closed the case for %s. These details were left out: %s.": "You closed the case for %s. These details were left out: %s.",
+  "Is this the same person?": "Is this the same person?",
+  "Yes, open their page": "Yes, open their page",
+  "Yes, use this record": "Yes, use this record",
+  "No, somebody else": "No, somebody else",
+  "Change what I typed": "Change what I typed",
+  "Somebody changed this family just now. Please look again.": "Somebody changed this family just now. Please look again.",
+  "%s said this is somebody else than %s.": "%s said this is somebody else than %s.",
+  "%s, %s": "%s, %s"
 }

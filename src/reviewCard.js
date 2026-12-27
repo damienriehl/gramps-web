@@ -135,6 +135,31 @@ export function closeMatches(item) {
   )
 }
 
+export function namesakeYears(person, translate) {
+  const {birth_year: birth, death_year: death} = person
+  if (birth != null && death == null) return translate('born %s', birth)
+  return [birth, death].filter(year => year != null).join('–')
+}
+
+export function namesakeName(person, translate) {
+  const years = namesakeYears(person, translate)
+  return years ? translate('%s, %s', person.name, years) : person.name
+}
+
+export const namedRelative = {
+  child: '%s already has a child named',
+  parent: '%s already has a parent named',
+  spouse: '%s already has a spouse named',
+  sibling: '%s already has a sibling named',
+}
+
+export const namedRelatives = {
+  child: '%s already has %s children named %s.',
+  parent: '%s already has %s parents named %s.',
+  spouse: '%s already has %s spouses named %s.',
+  sibling: '%s already has %s siblings named %s.',
+}
+
 export function reviewResult(selected, detail, index, translate) {
   const {action, item, message} = detail ?? {}
   const compact =
@@ -253,6 +278,13 @@ export function reviewCard(item, translate) {
   return {
     question: heading,
     outcome,
+    saidDifferent: (item.said_different?.people ?? []).map(person =>
+      translate(
+        '%s said this is somebody else than %s.',
+        item.said_different.by,
+        namesakeName(person, translate)
+      )
+    ),
     showAgreements:
       !finished &&
       !death &&

@@ -552,7 +552,7 @@ it.each([true, false])(
   }
 )
 
-it.each(['accepted', 'review', 'namesake', 'failed', 'conflict'])(
+it.each(['accepted', 'answered', 'review', 'namesake', 'failed', 'conflict'])(
   'adds from an introduction once and handles %s',
   async outcome => {
     const entry = {
@@ -564,6 +564,7 @@ it.each(['accepted', 'review', 'namesake', 'failed', 'conflict'])(
     const namesakes = [
       {
         handle: 'P3',
+        gramps_id: 'I3',
         name: 'Marlow Vale',
         birth_year: null,
         death_year: null,
@@ -599,7 +600,9 @@ it.each(['accepted', 'review', 'namesake', 'failed', 'conflict'])(
           needed: 1,
           admin_review: change.admin_review,
         })
-      if (url.endsWith('/items'))
+      if (url.endsWith('/items')) {
+        if (outcome === 'answered' && !JSON.parse(opts.body).different_person)
+          return reply({code: 'namesake_question', namesakes}, 409)
         return reply(
           {
             item: change,
@@ -609,6 +612,7 @@ it.each(['accepted', 'review', 'namesake', 'failed', 'conflict'])(
           },
           201
         )
+      }
       if (url.endsWith('/accept')) {
         if (outcome === 'failed') return reply({}, 503)
         if (outcome === 'conflict')
@@ -670,6 +674,14 @@ it.each(['accepted', 'review', 'namesake', 'failed', 'conflict'])(
       'One other relative needs to agree'
     )
     form().querySelector('form').requestSubmit()
+    if (outcome === 'answered') {
+      await vi.waitFor(() =>
+        expect(
+          form().querySelector('#namesake-question')?.textContent
+        ).toContain('Is this the same person?')
+      )
+      form().querySelector('#different-person').click()
+    }
     await vi.waitFor(() =>
       expect(root.querySelector('#add-result')).toBeTruthy()
     )
@@ -677,14 +689,19 @@ it.each(['accepted', 'review', 'namesake', 'failed', 'conflict'])(
       ([url, opts]) => opts.method === 'POST' && !url.endsWith('/outcome')
     )
     expect(posts.map(([url]) => url)).toEqual([
+      ...(outcome === 'answered' ? ['/companion/api/items'] : []),
       '/companion/api/items',
       ...(['review', 'namesake'].includes(outcome)
         ? []
         : ['/companion/api/items/addition/accept']),
     ])
-    if (posts.length === 2)
-      expect(JSON.parse(posts[1][1].body)).toEqual({revision: 7})
-    if (outcome === 'accepted')
+    if (outcome === 'answered')
+      expect(JSON.parse(posts[1][1].body).different_person).toEqual([
+        {handle: 'P3', role: 'child'},
+      ])
+    if (posts.length >= 2)
+      expect(JSON.parse(posts.at(-1)[1].body)).toEqual({revision: 7})
+    if (['accepted', 'answered'].includes(outcome))
       expect(fetch.mock.calls.at(-1)[0]).toContain('include=marlow')
     else expect(root.querySelector('a[href="/review/addition"]')).toBeTruthy()
   }

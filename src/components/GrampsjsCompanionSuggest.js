@@ -31,7 +31,14 @@ import {
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {readFamilyDate} from '../familyDates.js'
 import {personProfileName} from '../personName.js'
+import {
+  namedRelative,
+  namedRelatives,
+  namesakeName,
+  namesakeYears,
+} from '../reviewCard.js'
 import {fireEvent, makeHandle, objectDescription} from '../util.js'
+import {matchStyles, renderChoice} from './companionMatches.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsFormSelectObject.js'
 
@@ -88,6 +95,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       _kind: {state: true},
       _parentRole: {state: true},
       _placement: {state: true},
+      _question: {state: true},
       _target: {state: true},
       _family: {state: true},
       _invalid: {state: true},
@@ -108,10 +116,14 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return [
       companionStyles,
       choiceChipStyles,
+      matchStyles,
       css`
         :host {
           display: block;
           margin-block: 8px;
+        }
+        #suggest[hidden] {
+          display: none;
         }
         form {
           display: grid;
@@ -130,6 +142,23 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
           flex-wrap: wrap;
           gap: 6px;
           align-items: center;
+        }
+        .draft {
+          display: contents;
+        }
+        #namesake-question {
+          display: grid;
+          gap: 8px;
+          border-inline-start: 3px solid var(--companion-accent);
+          padding-inline-start: 10px;
+        }
+        #namesake-question p {
+          margin: 0;
+        }
+        .answers md-outlined-button,
+        .answers md-text-button {
+          text-wrap: wrap;
+          text-align: center;
         }
         .choice-field {
           display: grid;
@@ -279,7 +308,13 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
+    if (
+      changed.has('person') &&
+      changed.get('person')?.handle !== this.person?.handle
+    )
+      this._question = null
     if (changed.has('introduction') && this.introduction) {
+      this._question = null
       const kinds = {
         mother: 'birth',
         father: 'birth',
@@ -399,7 +434,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         id="suggest"
         aria-expanded=${this._open}
         aria-controls="suggestion-form"
-        ?disabled=${this._open}
+        ?hidden=${this._open}
         @click=${this._start}
       >
         ${this._('Suggest a change')}
@@ -456,42 +491,43 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   _renderForm() {
     const options = Object.entries(kindLabels)
     return html`
-      <form
-        id="suggestion-form"
-        novalidate
-        @submit=${this._submit}
-        @input=${this._onInput}
-        @change=${this._onChange}
-      >
-        ${this.introduction
-          ? ''
-          : html`<div
-              class="controls"
-              role="group"
-              aria-label=${this._('Change type')}
-            >
-              ${options.map(
-                ([kind, label]) => html`<md-filter-chip
-                  data-kind=${kind}
-                  label=${this._(label)}
-                  .selected=${this._kind === kind}
-                  ?disabled=${this._busy}
-                  @click=${event => {
-                    event.preventDefault()
-                    if (kind !== this._kind) this._changeKind(kind)
-                  }}
-                ></md-filter-chip>`
-              )}
-            </div>`}
-        ${keyed(this._kind, this._renderKind())}
-        ${this._textField(
-          'source',
-          'How do you know?',
-          true,
-          this._kind === 'parent'
-            ? 'For example: family Bible, birth certificate, Aunt Ruth told me.'
-            : ''
-        )}
+      <form id="suggestion-form" novalidate @submit=${this._submit}>
+        <div
+          class="draft"
+          ?inert=${Boolean(this._question)}
+          @input=${this._onInput}
+          @change=${this._onChange}
+        >
+          ${this.introduction
+            ? ''
+            : html`<div
+                class="controls"
+                role="group"
+                aria-label=${this._('Change type')}
+              >
+                ${options.map(
+                  ([kind, label]) => html`<md-filter-chip
+                    data-kind=${kind}
+                    label=${this._(label)}
+                    .selected=${this._kind === kind}
+                    ?disabled=${this._busy}
+                    @click=${event => {
+                      event.preventDefault()
+                      if (kind !== this._kind) this._changeKind(kind)
+                    }}
+                  ></md-filter-chip>`
+                )}
+              </div>`}
+          ${keyed(this._kind, this._renderKind())}
+          ${this._textField(
+            'source',
+            'How do you know?',
+            true,
+            this._kind === 'parent'
+              ? 'For example: family Bible, birth certificate, Aunt Ruth told me.'
+              : ''
+          )}
+        </div>
         ${this._error
           ? html`<p id="suggestion-error" role="alert" tabindex="-1">
               ${this._error}
@@ -505,7 +541,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
               )}
             </div>`
           : ''}
-        ${!this.introduction || this._outcome === 'admin'
+        ${!this._question && (!this.introduction || this._outcome === 'admin')
           ? html`<p class="outcome" id="outcome" role="status">
               ${this._outcome === 'votes' && this._votesNeeded > 1
                 ? this._(outcomes.manyVotes, this._votesNeeded)
@@ -515,42 +551,144 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
                 : ''}
             </p>`
           : nothing}
-        <div class="controls">
-          ${this._placement
-            ? html`<md-filled-button
-                id="confirm-family"
+        ${this._question
+          ? this._renderQuestion()
+          : html`<div class="controls">
+              ${this._placement
+                ? html`<md-filled-button
+                    id="confirm-family"
+                    type="button"
+                    aria-describedby="shared-family"
+                    ?disabled=${this._busy}
+                    @click=${this._confirmFamily}
+                    >${this._('Yes, send suggestion')}</md-filled-button
+                  >`
+                : html`<md-filled-button type="submit" ?disabled=${this._busy}
+                    >${this.introduction
+                      ? this._(
+                          'Add %s',
+                          [this._kept('given'), this._kept('surname')]
+                            .filter(Boolean)
+                            .join(' ')
+                        )
+                      : this._(
+                          this._outcome === 'applied'
+                            ? 'Save to the tree'
+                            : 'Send suggestion'
+                        )}</md-filled-button
+                  >`}
+              <md-text-button
                 type="button"
-                aria-describedby="shared-family"
                 ?disabled=${this._busy}
-                @click=${this._confirmFamily}
-                >${this._('Yes, send suggestion')}</md-filled-button
-              >`
-            : html`<md-filled-button type="submit" ?disabled=${this._busy}
-                >${this.introduction
-                  ? this._(
-                      'Add %s',
-                      [this._kept('given'), this._kept('surname')]
-                        .filter(Boolean)
-                        .join(' ')
-                    )
-                  : this._(
-                      this._outcome === 'applied'
-                        ? 'Save to the tree'
-                        : 'Send suggestion'
-                    )}</md-filled-button
-              >`}
-          <md-text-button
-            type="button"
-            ?disabled=${this._busy}
-            @click=${this._close}
-            >${this._('Cancel')}</md-text-button
-          >
-        </div>
+                @click=${this._close}
+                >${this._('Cancel')}</md-text-button
+              >
+            </div>`}
         ${renderCompanionPlacementGuidance(
           this._placement?.placement,
           this._.bind(this)
         )}
       </form>
+    `
+  }
+
+  _renderQuestion() {
+    const {people, changed, selected} = this._question
+    const translate = this._.bind(this)
+    const [first] = people
+    const other = first.role === 'other_parent'
+    const multiple = people.length > 1
+    const match = multiple ? selected : first
+    const relative = this.person.name || personProfileName(this.person.profile)
+    const use = other && match?.can_use
+    const href =
+      !use && match?.gramps_id
+        ? '/person/' + encodeURIComponent(match.gramps_id)
+        : nothing
+    return html`
+      <div
+        id="namesake-question"
+        role="status"
+        aria-atomic="true"
+        tabindex="-1"
+      >
+        ${changed
+          ? html`<p>
+              ${translate(
+                'Somebody changed this family just now. Please look again.'
+              )}
+            </p>`
+          : nothing}
+        <p class="lead">
+          ${other
+            ? translate(
+                'Is this the same %s?',
+                multiple ? first.name : namesakeName(first, translate)
+              )
+            : translate('Is this the same person?')}
+        </p>
+        ${other
+          ? nothing
+          : html`<p>
+              ${multiple
+                ? translate(
+                    namedRelatives[first.role],
+                    relative,
+                    people.length,
+                    first.name
+                  )
+                : html`${translate(namedRelative[first.role], relative)}
+                  ${namesakeName(first, translate)}.`}
+            </p>`}
+      </div>
+      ${multiple
+        ? html`<ul class="matches" aria-labelledby="namesake-question">
+            ${people.map(person =>
+              renderChoice(
+                this,
+                {...person, parents: []},
+                {
+                  life: namesakeYears(person, translate),
+                  enabled: !this._busy,
+                  checked: person === selected,
+                  choose: () => {
+                    this._question = {...this._question, selected: person}
+                  },
+                }
+              )
+            )}
+          </ul>`
+        : nothing}
+      <div class="controls answers">
+        <md-outlined-button
+          id="same-person"
+          type="button"
+          href=${href}
+          ?disabled=${this._busy || (!use && href === nothing)}
+          @click=${() => {
+            if (use) this._answerQuestion(match)
+          }}
+          >${translate(
+            use || (other && !match)
+              ? 'Yes, use this record'
+              : 'Yes, open their page'
+          )}</md-outlined-button
+        >
+        <md-outlined-button
+          id="different-person"
+          type="button"
+          ?disabled=${this._busy}
+          @click=${() => this._answerQuestion()}
+          >${translate('No, somebody else')}</md-outlined-button
+        >
+        <md-text-button
+          id="edit-draft"
+          type="button"
+          ?disabled=${this._busy}
+          @click=${this._editDraft}
+          >${translate('Change what I typed')}</md-text-button
+        >
+      </div>
     `
   }
 
@@ -1041,6 +1179,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _clearDraft() {
+    this._question = null
     this._open = false
     this._error = ''
     this._parentRole = undefined
@@ -1073,6 +1212,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _draftChanged() {
+    this._question = null
     this._error = ''
     this._placement = null
     this._invalid = null
@@ -1091,7 +1231,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       this._draftChanged()
       return
     }
-    this._send(body, placement.token)
+    this._send(body, {placementToken: placement.token})
   }
 
   _payload(form, showMissing = false) {
@@ -1231,37 +1371,83 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
 
   _submit(event) {
     event.preventDefault()
-    if (this._busy || this._placement) return
+    if (this._busy || this._placement || this._question) return
     const body = this._payload(event.currentTarget, true)
     if (body) this._send(body)
   }
 
-  async _send(body, placementToken) {
+  _askNamesakes(draft, namesakes, changed = false) {
+    this._placement = null
+    const people = namesakes.filter(person => person.role !== 'other_parent')
+    const parents = namesakes.filter(person => person.role === 'other_parent')
+    this._question = {
+      draft,
+      namesakes,
+      changed,
+      people: people.length ? people : parents,
+      next: people.length ? parents : [],
+    }
+    focusCompanionMessage(this, '#namesake-question')
+  }
+
+  _answerQuestion(useParent) {
+    if (this._busy || !this._question) return
+    const {draft, namesakes, next} = this._question
+    if (next.length) {
+      this._question = {draft, namesakes, people: next, next: []}
+      focusCompanionMessage(this, '#namesake-question')
+      return
+    }
+    const different = namesakes
+      .filter(person => person !== useParent)
+      .map(({handle, role}) => ({handle, role}))
+    this._send(draft.body, {
+      placementToken: draft.placementToken,
+      answers: {
+        ...(different.length && {different_person: different}),
+        ...(useParent && {use_other_parent: useParent.handle}),
+      },
+    })
+  }
+
+  _editDraft() {
+    this._draftChanged()
+    focusCompanionMessage(this, '[name="given"]')
+  }
+
+  async _send(body, {placementToken, answers} = {}) {
     if (this._busy || !this._canSend) return
     this._busy = true
     this._error = ''
     this._invalid = null
     const {auth} = this.appState
     const session = auth.session
-    const payload = placementToken
-      ? {...body, placement_token: placementToken}
-      : body
+    const payload = {
+      ...body,
+      ask_namesakes: true,
+      ...(placementToken && {placement_token: placementToken}),
+    }
     try {
       if (
-        body.kind === 'parent' ||
-        (body.family && ['birth', 'adoption'].includes(body.kind))
+        !answers &&
+        (body.kind === 'parent' ||
+          (body.family && ['birth', 'adoption'].includes(body.kind)))
       ) {
         const validation = await companionRequest(auth, '/items/validate', {
           method: 'POST',
           body: payload,
         })
         if (validation?.admin_review) this._outcome = 'admin'
+        else if (validation?.namesakes?.length) {
+          this._askNamesakes({body, placementToken}, validation.namesakes)
+          return
+        }
       }
       const submission = await this._submissionKey(payload, auth.claims)
       auth.assertSession?.(session)
       let result = await companionRequest(auth, '/items', {
         method: 'POST',
-        body: payload,
+        body: {...payload, ...answers},
         idempotencyKey: submission.key,
       })
       auth.assertSession?.(session)
@@ -1295,8 +1481,25 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       this._clearDraft()
       focusCompanionMessage(this, '#suggestion-confirmation')
     } catch (error) {
+      if (error.status === 409 && error.code === 'namesake_question') {
+        if (error.namesakes?.length)
+          this._askNamesakes(
+            {body, placementToken},
+            error.namesakes,
+            Boolean(answers)
+          )
+        else {
+          this._draftChanged()
+          this._error = this._(
+            'Somebody changed this family just now. Please look again.'
+          )
+          focusCompanionMessage(this, '#suggestion-error')
+        }
+        return
+      }
       const placement = body.kind === 'parent' && companionPlacement(error)
       if (placement) {
+        this._question = null
         this._placement = {draft: JSON.stringify(body), placement}
         focusCompanionMessage(this, '#shared-family')
       } else {
