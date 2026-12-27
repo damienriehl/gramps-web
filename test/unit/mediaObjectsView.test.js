@@ -282,3 +282,35 @@ describe('the privacy of media in the list', () => {
     expect(renderItem({...row, private: true}, false)).not.toContain(mdiLock)
   })
 })
+
+describe('sounds on the page of pictures', () => {
+  const rulesFor = filters => {
+    const view = makeView()
+    Object.defineProperty(view, '_filters', {value: {filters}})
+    const params = new URLSearchParams(view._filterQuery)
+    return JSON.parse(params.get('rules')).rules
+  }
+  const noSounds = {
+    name: 'HasMedia',
+    values: ['', '^(?!audio/)', '', ''],
+    regex: true,
+  }
+
+  it('leaves them out, also beside other filters', () => {
+    expect(rulesFor([])).toEqual([noSounds])
+    const title = {name: 'HasMedia', values: ['Farm', '', '', '']}
+    const tag = {name: 'HasTag', values: ['Home page']}
+    expect(rulesFor([title, tag])).toEqual([title, tag, noSounds])
+    const pattern = new RegExp(noSounds.values[1])
+    expect(
+      ['audio/mp4', 'image/jpeg', 'application/pdf', ''].map(mime =>
+        pattern.test(mime)
+      )
+    ).toEqual([false, true, true, true])
+  })
+
+  it('finds them with the filter for the media type', () => {
+    const sounds = {name: 'HasMedia', values: ['', 'audio', '', '']}
+    expect(rulesFor([sounds])).toEqual([sounds])
+  })
+})

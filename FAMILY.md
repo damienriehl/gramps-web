@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.32` and can be
+repository root. The image version defaults to `26.12.0-family.33` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -52,6 +52,8 @@ and “Who joined” for admins; it needs companion rc3.15.1 and also works with
 `family.32` also carries tours and voices on the map, contact details for admins on a person page,
 an account for each relative who shares an email address, and
 the question whether a relative knows somebody who waits; it needs companion rc3.16.
+
+`family.33` also leaves sounds out of Photos until somebody filters for them.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,

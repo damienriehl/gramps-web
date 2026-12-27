@@ -36,6 +36,13 @@ import '@material/web/iconbutton/icon-button.js'
 import '@material/web/checkbox/checkbox.js'
 import {displayDate} from '../displayDate.js'
 
+// Everything but sounds: title, media type, path, and date
+const NO_SOUNDS = {
+  name: 'HasMedia',
+  values: ['', '^(?!audio/)', '', ''],
+  regex: true,
+}
+
 export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
   static get styles() {
     return [
@@ -242,6 +249,17 @@ export class GrampsjsViewMediaObjects extends GrampsjsViewObjectsBase {
     return `/api/media/?locale=${
       this.appState.i18n.lang || 'en'
     }&profile=self&keys=gramps_id,mime,desc,change,handle,private,checksum,profile,extended&extend=tag_list`
+  }
+
+  // A page of pictures. A sound has nothing to show, and it is heard in its
+  // story. The filter for the media type still finds it.
+  get _filterQuery() {
+    const {filters} = this._filters
+    if (filters.some(({name, values}) => name === 'HasMedia' && values?.[1])) {
+      return super._filterQuery
+    }
+    const rules = [...filters, NO_SOUNDS]
+    return `&rules=${encodeURIComponent(JSON.stringify({rules}))}`
   }
 
   // eslint-disable-next-line class-methods-use-this
