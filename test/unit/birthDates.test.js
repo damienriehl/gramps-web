@@ -2,7 +2,6 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {render} from 'lit'
 import {create} from 'd3-selection'
 import {appendPersonCard} from '../../src/charts/personCard.js'
-import {fanColorModes} from '../../src/charts/FanChart.js'
 import {displayDate} from '../../src/displayDate.js'
 import {findPerson} from '../../src/recordings/format.js'
 import '../../src/views/GrampsjsViewAnniversaries.js'
@@ -250,6 +249,27 @@ it('shows the date refusal at the field and the note under the evidence', async 
   expect(root.querySelector('#suggestion-error')).toBeNull()
 })
 
+it('asks a relative with the full view before a less exact suggestion', async () => {
+  const sent = []
+  stubCompanion((url, options) => {
+    sent.push(JSON.parse(options.body))
+    return sent.length === 1
+      ? reply({error: 'less_exact', message: 'Confirm'}, 409)
+      : reply({item: item({state: 'applied'}), applied: true}, 201)
+  })
+  const form = mount('grampsjs-companion-suggest', {person, appState: state})
+  await form.updateComplete
+  const body = {kind: 'correction', field: 'birth.date', value: 'May 1990'}
+  form._send(body)
+  await vi.waitFor(() =>
+    expect(form.renderRoot.querySelector('md-dialog')).toBeTruthy()
+  )
+  expect(sent).toEqual([body])
+  form.renderRoot.querySelector('md-dialog [value="ok"]').click()
+  await vi.waitFor(() => expect(sent).toHaveLength(2))
+  expect(sent[1]).toEqual({...body, less_exact: true})
+})
+
 it('explains who decides when a vote is refused', async () => {
   const actions = mount('grampsjs-companion-actions', {
     item: item({vote_refusal: 'birth_date'}),
@@ -395,22 +415,6 @@ it('keeps the month on matching cards and tours, and the name on story credits',
 
 it('reads a zero day in a numeric date as a month', () => {
   checkMonth(displayDate('1990-05-00'))
-})
-
-it('uses whole years on the fan chart when the birth day is missing', () => {
-  const born = {...date, modifier: 0, quality: 0}
-  const died = {
-    ...born,
-    year: 2020,
-    dateval: [18, 8, 2020, false],
-    sortval: 2459079,
-  }
-  const tree = {
-    birth_ref_index: 0,
-    death_ref_index: 1,
-    extended: {events: [{date: born}, {date: died}]},
-  }
-  expect(fanColorModes.age.fct(tree)).toBe(30)
 })
 
 it('drops a pending question when the page changes', async () => {

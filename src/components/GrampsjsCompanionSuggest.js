@@ -12,6 +12,7 @@ import '@material/web/textfield/outlined-text-field.js'
 import {CompanionError, companionRequest} from '../companionApi.js'
 import {monthAlreadyKnown} from '../birthDateReview.js'
 import {monthBirthDates} from '../birthDates.js'
+import {renderSaveQuestion} from '../lessExactSave.js'
 import {
   canSuggestCompanionChange,
   choiceChipStyles,
@@ -83,6 +84,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       _busy: {state: true},
       _error: {state: true},
       _dateError: {state: true},
+      _lessExact: {state: true},
       _result: {state: true},
       _confirmation: {state: true},
       _actionSuccess: {state: true},
@@ -320,6 +322,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     if (!this.person?.handle || !canSuggestCompanionChange(this.appState))
       return ''
     return html`
+      ${renderSaveQuestion(this._.bind(this), this._lessExact)}
       <md-filled-button
         id="suggest"
         aria-expanded=${this._open}
@@ -949,6 +952,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _clearDraft() {
+    this._lessExact = null
     this._dateError = ''
     this._open = false
     this._error = ''
@@ -1185,6 +1189,13 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         this._placement = {draft: JSON.stringify(body), placement}
         focusCompanionMessage(this, '#shared-family')
       } else {
+        if (error.code === 'less_exact' && !body.less_exact) {
+          this._lessExact = confirmed => {
+            this._lessExact = null
+            if (confirmed) this._send({...body, less_exact: true})
+          }
+          return
+        }
         if ([409, 422].includes(error.status)) this._draftChanged()
         if (error.message === monthAlreadyKnown) {
           this._invalid = '[name="date"]'

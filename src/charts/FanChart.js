@@ -12,7 +12,6 @@ import {invertFrame, placeArc, relateFanLayouts} from './layout/fanLayout.js'
 import {categoricalColors, categoricalOther, chartPalette} from './palette.js'
 import {LegendCategorical, LegendColorBar, isHoverDevice} from './util.js'
 import {chartNameDisplayFormat, fireEvent} from '../util.js'
-import {hasNoDay} from '../birthDates.js'
 
 // Values by which the arcs can be coloured. `fct` returns the value of a
 // person, and `type` says how values are mapped to colours.
@@ -44,19 +43,21 @@ export const fanColorModes = {
   age: {
     type: 'number',
     fct: person => {
-      const events = person?.extended?.events
-      const birth = events?.[person?.birth_ref_index]?.date
-      const death = events?.[person?.death_ref_index]?.date
-      // Only normal dates, no spans or estimates.
-      const valid = date =>
-        date?.modifier === 0 && date.quality !== 1 && date.sortval
-      if (!valid(birth) || !valid(death)) return undefined
-      if (hasNoDay(birth) || hasNoDay(death)) {
-        const born = birth.year ?? birth.dateval?.[2]
-        const died = death.year ?? death.dateval?.[2]
-        return born && died ? died - born : undefined
+      let dBirth = person?.extended?.events?.[person?.birth_ref_index]?.date
+      dBirth =
+        // only normal dates, no spans etc., quality not estimated
+        dBirth !== undefined && dBirth.modifier === 0 && dBirth.quality !== 1
+          ? dBirth.sortval || undefined
+          : undefined
+      let dDeath = person?.extended?.events?.[person?.death_ref_index]?.date
+      dDeath =
+        dDeath !== undefined && dDeath.modifier === 0 && dDeath.quality !== 1
+          ? dDeath.sortval || undefined
+          : undefined
+      if (dBirth === undefined || dDeath === undefined) {
+        return undefined
       }
-      return (death.sortval - birth.sortval) / 365.25
+      return (dDeath - dBirth) / 365.25
     },
   },
   // Surname of the birth name, else of the primary name

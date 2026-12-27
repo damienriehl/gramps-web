@@ -43,3 +43,6 @@ api/llm/tools.py
 api/resources/facts.py
 api/resources/user_merge.py
 api/resources/verify.py
+api/resources/merge.py
+api/resources/objects.py
+api/search/text.py
