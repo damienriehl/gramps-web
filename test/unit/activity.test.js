@@ -230,6 +230,39 @@ it('loads the follow-up list first, with all six filters and links to review', a
   expect(list.querySelectorAll('article')).toHaveLength(5)
 })
 
+it.each([
+  [1, "1 more invitation has no record of a mail. It isn't in these numbers."],
+  [
+    3,
+    "3 more invitations have no record of a mail. They aren't in these numbers.",
+  ],
+])(
+  'shows a quiet hint for %i unrecorded invitations',
+  async (unrecorded, text) => {
+    routes['/activity/invitations'] = {...snapshot, unrecorded}
+    const list = invitations(await mount())
+    const hint = list.querySelector('.filters + p.muted')
+    expect(words(hint)).toBe(text)
+    expect(hint.children).toHaveLength(0)
+    expect(words(list)).toContain('Everybody invited 5')
+  }
+)
+
+it.each([
+  {},
+  {unrecorded: 0},
+  {unrecorded: -1},
+  {unrecorded: 1.5},
+  {unrecorded: '2'},
+])('omits the hint for missing or invalid counts %j', async fields => {
+  routes['/activity/invitations'] = {...snapshot, ...fields}
+  const list = invitations(await mount())
+  expect(words(list.querySelector('.filters + p.muted'))).toContain(
+    'Last update from home'
+  )
+  expect(words(list)).not.toContain('no record of a mail')
+})
+
 it('hides disabled invitations and distinguishes a missing sync from an empty list', async () => {
   routes['/activity/invitations'] = {enabled: false}
   expect((await mount()).querySelector('grampsjs-invitations')).toBeNull()

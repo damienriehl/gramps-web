@@ -191,7 +191,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
   render() {
     if (!this.appState.permissions?.canEdit || !this.data?.enabled)
       return nothing
-    const {counts, synced_at: syncedAt} = this.data
+    const {counts, unrecorded, synced_at: syncedAt} = this.data
     if (!syncedAt)
       return html`<p>${this._('Waiting for the first update from home')}</p>`
     const followUp = this._rows.filter(row => row.follow_up)
@@ -236,6 +236,18 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
           </button>`
         )}
       </div>
+      ${Number.isInteger(unrecorded) && unrecorded > 0
+        ? html`<p class="muted">
+            ${unrecorded === 1
+              ? this._(
+                  "1 more invitation has no record of a mail. It isn't in these numbers."
+                )
+              : this._(
+                  "%s more invitations have no record of a mail. They aren't in these numbers.",
+                  unrecorded
+                )}
+          </p>`
+        : nothing}
       <p class="muted">
         ${this._(
           'Last update from home on %s',

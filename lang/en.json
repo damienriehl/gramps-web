@@ -1636,6 +1636,8 @@
   "1 of %s invited relatives still needs follow-up": "1 of %s invited relatives still needs follow-up",
   "1 of 1 invited relative still needs follow-up": "1 of 1 invited relative still needs follow-up",
   "0 of 1 invited relative still needs follow-up": "0 of 1 invited relative still needs follow-up",
+  "1 more invitation has no record of a mail. It isn't in these numbers.": "1 more invitation has no record of a mail. It isn't in these numbers.",
+  "%s more invitations have no record of a mail. They aren't in these numbers.": "%s more invitations have no record of a mail. They aren't in these numbers.",
   "Waiting for the first update from home": "Waiting for the first update from home",
   "Last update from home on %s": "Last update from home on %s",
   "Nobody needs follow-up.": "Nobody needs follow-up.",
