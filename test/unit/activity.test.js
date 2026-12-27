@@ -212,7 +212,7 @@ it('loads the follow-up list first, with all six filters and links to review', a
     'Joined 1',
     'Not joined yet 2',
     'Bounced 1',
-    "That's not me 1",
+    'Closed 1',
   ])
   expect([...list.querySelectorAll('article h3')].map(words)).toEqual([
     'Birch',
@@ -228,6 +228,22 @@ it('loads the follow-up list first, with all six filters and links to review', a
   expect(words(news(root))).toContain("What's new")
   await click(list, 'Everybody invited')
   expect(list.querySelectorAll('article')).toHaveLength(5)
+})
+
+it.each([
+  [undefined, 'The invitation was declined.'],
+  [true, 'An admin removed the account.'],
+])('says why an invitation is closed (%s)', async (closed, text) => {
+  routes['/activity/invitations'] = {
+    ...snapshot,
+    rows: [row('Ash', 'declined', 21, {closed})],
+  }
+  const list = invitations(await mount())
+  ;[...list.querySelectorAll('.filters button')]
+    .find(button => words(button).startsWith('Closed'))
+    .click()
+  await settle()
+  expect(words(list.querySelector('.status'))).toContain(text)
 })
 
 it.each([
