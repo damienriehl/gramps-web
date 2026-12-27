@@ -9,7 +9,6 @@ import {
   companionStyles,
   focusCompanionMessage,
   photoProblems,
-  renderCompanionState,
 } from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
@@ -97,7 +96,6 @@ class GrampsjsCompanionContentReport extends GrampsjsAppStateMixin(LitElement) {
     const {media, note, problem} = report
     const translate = this._.bind(this)
     return html`<article>
-      ${renderCompanionState(this.item, translate)}
       <p>${this._('Reported by %s', companionAuthorName(author, translate))}</p>
       ${media
         ? html`<grampsjs-img
@@ -202,7 +200,15 @@ class GrampsjsCompanionContentReport extends GrampsjsAppStateMixin(LitElement) {
         `/content-reports/${encodeURIComponent(id)}/done`,
         {method: 'POST', body: answer ? {answer} : {}}
       )
-      fireEvent(this, 'companion:content-report-done', {item})
+      fireEvent(this, 'companion:content-report-done', {
+        item,
+        message: this._(
+          'You finished the review for %s.',
+          this.item.person?.name ??
+            this.item.content_report?.media?.title ??
+            this._('Photo')
+        ),
+      })
     } catch (error) {
       if (this.item?.id === id) {
         this._error = companionErrorMessage(error, this._.bind(this))

@@ -12,6 +12,7 @@ import {
   companionStyles,
   focusCompanionMessage,
   renderCompanionParentImpact,
+  adminReviewMessage,
   renderCompanionState,
   renderParkNotice,
 } from '../companionDisplay.js'
@@ -272,6 +273,7 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
           ${proposal || translate(companionKind(item.kind))}
         </h2>
         ${renderCompanionState(item, translate)}
+        ${item.admin_review ? html`<p>${this._(adminReviewMessage)}</p>` : ''}
         ${proposal ? '' : html`<p>${item.proposed}</p>`}
         ${renderCompanionParentImpact(item, translate)}
         ${renderParkNotice(item.parked, translate)}

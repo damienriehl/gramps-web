@@ -1,8 +1,10 @@
 import {css, html, LitElement, nothing} from 'lit'
 import '@material/web/button/filled-button.js'
-import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
+import {matchStyles, renderMatch, renderAddLink} from './companionMatches.js'
+import {reviewerSuggestions, suggestionReasons} from '../companionJoin.js'
+import {renderPersonSuggestion} from './GrampsjsCompanionSuggest.js'
 import {companionRequest} from '../companionApi.js'
 import {
   companionErrorMessage,
@@ -23,6 +25,9 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
     return {
       entry: {attribute: false},
       _relativeHref: {state: true},
+      _likely: {state: true},
+      _adding: {state: true},
+      _receipt: {state: true},
       _linking: {state: true},
       _confirmingDone: {state: true},
       _person: {state: true},
@@ -35,6 +40,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
     return [
       companionStyles,
       companionOnboardingStyles,
+      matchStyles,
       css`
         article {
           max-width: 40rem;
@@ -54,7 +60,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
           align-items: center;
           min-height: 44px;
           min-width: 44px;
-          color: var(--md-sys-color-on-surface);
+          color: var(--companion-accent);
         }
       `,
     ]
@@ -71,8 +77,167 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
       this._person = null
       this._error = ''
       this._relativeHref = ''
-      if (this.entry && isIntroduction(this.entry)) this._loadRelative()
+      this._likely = undefined
+      this._request = (this._request ?? 0) + 1
+      this._adding = null
+      this._receipt = ''
+      this._include = null
+      if (this.entry && isIntroduction(this.entry)) {
+        this._loadRelative()
+        if (this.entry.state !== 'done' && this.appState.permissions?.canEdit)
+          this._loadLikely()
+      }
     }
+  }
+
+  async _loadLikely() {
+    const {entry} = this
+    const {auth} = this.appState
+    const request = ++this._request
+    this._likely = undefined
+    const include = this._include
+      ? '?include=' + encodeURIComponent(this._include)
+      : ''
+    try {
+      const {people} = await companionRequest(
+        auth,
+        `/introductions/${encodeURIComponent(entry.id)}/likely${include}`
+      )
+      if (
+        request !== this._request ||
+        entry !== this.entry ||
+        auth !== this.appState.auth
+      )
+        return
+      this._likely = reviewerSuggestions({
+        suggestions: people.map(row =>
+          row.person
+            ? row
+            : {person: row, taken: row.taken, reasons: row.reasons}
+        ),
+      }).people.slice(0, 5)
+    } catch (error) {
+      if (
+        request === this._request &&
+        entry === this.entry &&
+        auth === this.appState.auth
+      )
+        this._likely = error.status === 404 ? undefined : null
+    }
+  }
+
+  _choose(person) {
+    this._person = person
+    this._error = ''
+    this._linking = true
+    focusCompanionMessage(this, '#confirm-link')
+  }
+
+  get _taken() {
+    return this._likely?.some(
+      ({person, taken}) => taken && person.handle === this._person?.handle
+    )
+  }
+
+  _renderLikely() {
+    if (!isIntroduction(this.entry)) return nothing
+    const {relative, relation} = this.entry
+    const add = {
+      mother: 'child',
+      father: 'child',
+      husband: 'spouse',
+      wife: 'spouse',
+      son: 'parent',
+      daughter: 'parent',
+    }[relation]
+    return html`
+      ${this._receipt
+        ? html`<p role="status" tabindex="-1" id="add-result">
+            ${this._receipt}
+          </p>`
+        : nothing}
+      ${this._likely?.length
+        ? html`<ul class="matches">
+            ${this._likely.map(({person, reasons, taken}) =>
+              renderMatch(
+                this,
+                person,
+                [
+                  ...reasons.map(reason => this._(suggestionReasons[reason])),
+                  taken && this._('This person already has an account.'),
+                ],
+                !taken && !this._busy
+              )
+            )}
+          </ul>`
+        : nothing}
+      ${this._likely === null
+        ? html`<p role="status">
+              ${this._('Suggestions could not be loaded.')}
+            </p>
+            <md-text-button id="retry-likely" @click=${this._loadLikely}
+              >${this._('Try again')}</md-text-button
+            >`
+        : nothing}
+      ${this._likely?.length === 0
+        ? html`<p role="status">${this._('No likely match in the tree.')}</p>`
+        : nothing}
+      ${add && this._relativeHref && this._likely && !this._receipt
+        ? renderAddLink(
+            this,
+            {
+              name: relative.name,
+              grampsId: decodeURIComponent(this._relativeHref.split('/').pop()),
+            },
+            add,
+            this._prepare
+          )
+        : nothing}
+    `
+  }
+
+  async _prepare(event) {
+    event.preventDefault()
+    const {entry} = this
+    const {auth, apiGet} = this.appState
+    if (this._busy) return
+    this._error = ''
+    this._busy = true
+    try {
+      const {data} = await apiGet(
+        `/api/people/${encodeURIComponent(entry.relative.handle)}?profile=all`,
+        {background: true}
+      )
+      if (entry !== this.entry || auth !== this.appState.auth) return
+      if (data?.handle !== entry.relative.handle) throw new Error()
+      this._adding = data
+      focusCompanionMessage(this, '#add-heading')
+    } catch {
+      if (entry === this.entry && auth === this.appState.auth) {
+        this._error = this._('Could not load this person. Try again.')
+        focusCompanionMessage(this, '#introduction-error')
+      }
+    } finally {
+      this._busy = false
+    }
+  }
+
+  _returnFromAdd({detail}) {
+    this._adding = null
+    if (!detail) {
+      focusCompanionMessage(this, '#add-person')
+      return
+    }
+    const {result, message} = detail
+    this._receipt = message
+    if (result.applied || result.item.state === 'applied') {
+      this._include =
+        result.person?.handle ??
+        result.item.new_person?.handle ??
+        result.item.already?.person?.handle
+      this._loadLikely()
+    }
+    focusCompanionMessage(this, '#add-result')
   }
 
   async _loadRelative() {
@@ -128,6 +293,16 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderActions() {
+    if (this._adding)
+      return html` <h3 id="add-heading" tabindex="-1">
+          ${this._('Add %s', this.entry.name)}
+        </h3>
+        <div
+          @companion:add-finished=${this._returnFromAdd}
+          @companion:add-cancelled=${this._returnFromAdd}
+        >
+          ${renderPersonSuggestion(this.appState, this._adding, this.entry)}
+        </div>`
     if (this._confirmingDone) {
       const name =
         this.entry.name || this.entry.display_name || this._('Unknown')
@@ -139,12 +314,12 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
           )}
         </p>
         <div class="actions">
-          <md-outlined-button
+          <md-filled-button
             id="confirm-done"
             aria-describedby="finish-without-link"
             ?disabled=${this._busy}
             @click=${() => this._done(null)}
-            >${this._('Mark done')}</md-outlined-button
+            >${this._('Mark done')}</md-filled-button
           >
           <md-text-button
             id="cancel-done"
@@ -161,6 +336,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
     }
     if (this._linking) {
       return html`
+        ${this._renderLikely()}
         <div class="pick-person">
           <h3 id="link-heading" tabindex="-1">${this._('Link to a person')}</h3>
           <grampsjs-form-select-object
@@ -173,15 +349,20 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
               this._error = ''
             }}
           ></grampsjs-form-select-object>
-          ${this._person
+          ${this._taken
+            ? html`<p role="status">
+                ${this._('This person already has an account.')}
+              </p>`
+            : this._person
             ? html`<p id="link-person-name">
                 ${this._(
                   'Link this account to %s?',
-                  objectDescription(
-                    'person',
-                    this._person,
-                    this.appState.i18n.strings
-                  )
+                  this._person.name ||
+                    objectDescription(
+                      'person',
+                      this._person,
+                      this.appState.i18n.strings
+                    )
                 )}
               </p>`
             : nothing}
@@ -189,7 +370,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
             <md-filled-button
               id="confirm-link"
               aria-describedby=${this._person ? 'link-person-name' : nothing}
-              ?disabled=${this._busy || !this._person?.handle}
+              ?disabled=${this._busy || !this._person?.handle || this._taken}
               @click=${() => this._done(this._person?.handle)}
               >${this._('Confirm')}</md-filled-button
             >
@@ -208,6 +389,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
       `
     }
     return html`
+      ${this._renderLikely()}
       <div class="actions">
         <md-filled-button
           id="link-person"
@@ -219,7 +401,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
           }}
           >${this._('Link to a person')}</md-filled-button
         >
-        <md-outlined-button
+        <md-text-button
           id="mark-done"
           ?disabled=${this._busy}
           @click=${() => {
@@ -231,7 +413,7 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
             this._error = ''
             focusCompanionMessage(this, '#finish-without-link')
           }}
-          >${this._('Mark done')}</md-outlined-button
+          >${this._('Mark done')}</md-text-button
         >
       </div>
     `
@@ -245,7 +427,8 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
       this._busy ||
       !entry ||
       entry.state === 'done' ||
-      person === undefined
+      person === undefined ||
+      (person && this._taken)
     )
       return
     const session = auth?.session
@@ -265,7 +448,25 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
           body: {person},
         }
       )
-      if (isCurrent()) fireEvent(this, 'companion:introduction-done')
+      if (isCurrent()) {
+        const name =
+          entry.name ||
+          entry.display_name ||
+          entry.person?.name ||
+          this._('A relative')
+        const linked =
+          this._person?.name ||
+          (this._person &&
+            objectDescription(
+              'person',
+              this._person,
+              this.appState.i18n.strings
+            ))
+        const message = person
+          ? this._("You linked %s's sign-in to %s.", name, linked)
+          : this._('You finished the review for %s.', name)
+        fireEvent(this, 'companion:introduction-done', {message})
+      }
     } catch (error) {
       if (!isCurrent()) return
       this._error =

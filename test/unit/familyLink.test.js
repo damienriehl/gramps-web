@@ -198,7 +198,7 @@ it('stays hidden from others and with an older companion', async () => {
   expect(old.root.querySelector('section')).toBeNull()
 })
 
-it('sits above the review queue', async () => {
+it('puts the family link and Who joined after the review queue', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(url =>
@@ -217,7 +217,7 @@ it('sits above the review queue', async () => {
   )
   const joined = link.nextElementSibling
   expect(joined.localName).toBe('grampsjs-who-joined')
-  expect(joined.nextElementSibling.classList.contains('review')).toBe(true)
+  expect(link.previousElementSibling.classList.contains('review')).toBe(true)
 })
 
 it('has every sentence in the language file', async () => {

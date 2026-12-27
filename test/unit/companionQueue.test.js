@@ -39,7 +39,7 @@ test('loads each queue tab, shows counts, and opens the selected item', async ()
       [...root.querySelectorAll('[data-view]')].map(button =>
         button.textContent.trim()
       )
-    ).toEqual(['Relatives (1)', 'Candidates (2)', 'Parked (3)', 'Finished (4)'])
+    ).toEqual(['To decide (1)', 'Later (3)', 'Done (4)', 'From research (2)'])
   })
   for (const name of Object.keys(counts)) {
     root.querySelector(`[data-view="${name}"]`).click()
@@ -47,7 +47,9 @@ test('loads each queue tab, shows counts, and opens the selected item', async ()
       expect(root.querySelector('.queue-row').textContent).toContain(name)
     )
   }
-  expect(root.querySelector('.queue-row').textContent).toContain('1 of 2')
+  expect(root.querySelector('.queue-row').textContent).toContain(
+    '1 of 2 relatives agree'
+  )
   expect(root.querySelector('md-text-button[href="/revisions"]')).toBeTruthy()
   root.querySelector('.queue-row').click()
   await vi.waitFor(() =>
@@ -73,12 +75,15 @@ test('focuses queue errors and empty results after changing tabs or retrying', a
       if (url.endsWith('/me')) return reply({role: 3})
       if (url.endsWith('candidates') && attempts++ === 0)
         return reply({error: 'unavailable'}, 503)
-      return reply({items: [item()], counts: null})
+      return reply({items: [item()], counts: {candidates: 1}})
     })
   )
   const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
   await view.updateComplete
   const root = view.renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-view=candidates]')).toBeTruthy()
+  )
   root.querySelector('[data-view=candidates]').click()
   await vi.waitFor(() => {
     const error = root.querySelector('[role=alert]')
@@ -121,7 +126,7 @@ test('focuses the heading for a change selected near the end of the queue', asyn
   await vi.waitFor(() => {
     const heading = root.activeElement
     expect(heading?.tagName).toBe('H2')
-    expect(heading.textContent.trim()).toBe(last.person.name)
+    expect(heading.textContent.trim()).toBe('Was Finch 19 born in 1911?')
   })
 })
 
@@ -158,7 +163,9 @@ test('labels partner and parent suggestions in the queue', async () => {
       url.endsWith('/me')
         ? reply({role: 3})
         : reply({
-            items: ['partner', 'parent'].map(kind => item({id: kind, kind})),
+            items: ['partner', 'parent'].map(kind =>
+              item({id: kind, kind, proposed: 'Perrin Reed'})
+            ),
           })
     )
   )
@@ -168,7 +175,10 @@ test('labels partner and parent suggestions in the queue', async () => {
       [...view.renderRoot.querySelectorAll('.queue-row strong')].map(node =>
         node.textContent.replace(/\s+/g, ' ').trim()
       )
-    ).toEqual(['Aster Finch · Partner', 'Aster Finch · Parent'])
+    ).toEqual([
+      'Is Perrin Reed the partner of Aster Finch?',
+      'Is Perrin Reed a parent of Aster Finch?',
+    ])
   )
 })
 
@@ -235,7 +245,9 @@ test.each([{handle: 'P1', name: 'Aster Finch', years: '1975–'}, null])(
     })
     const row = () => view.renderRoot.querySelector('.queue-row')
     await vi.waitFor(() =>
-      expect(row()?.textContent).toContain('Relationship report')
+      expect(row()?.textContent).toContain(
+        'How is Queue name related to the family?'
+      )
     )
     row().click()
     await vi.waitFor(() => {
@@ -444,10 +456,132 @@ test('refreshes the inbox after resolving its last open disagreement without ref
       expect(row()).toBeNull()
       expect(
         view.renderRoot.querySelector('[data-view=relatives]').textContent
-      ).toContain('Relatives (0)')
+      ).toContain('To decide (0)')
     })
     expect(dbChanged).not.toHaveBeenCalled()
   } finally {
     window.removeEventListener('db:changed', dbChanged)
+  }
+})
+
+test('keeps the named result across refresh and advances directly to the next question and then an inline claim', async () => {
+  const first = item({id: 'first', actions: ['accept']})
+  const second = item({
+    id: 'second',
+    person: {name: 'Cora Reed'},
+    actions: ['accept'],
+  })
+  const claim = item({
+    id: 'last',
+    kind: 'identity',
+    user_id: 'perrin',
+    person: {handle: 'P2', name: 'Perrin Reed'},
+    actions: ['confirm'],
+  })
+  let items = [first, second, claim]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(url =>
+      url.endsWith('/me')
+        ? reply({role: 3})
+        : url.includes('/queue?')
+        ? reply({items, counts: {relatives: items.length, candidates: 0}})
+        : reply({item: items[0]})
+    )
+  )
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  const root = view.renderRoot
+  await vi.waitFor(() => expect(root.querySelector('.queue-row')).toBeTruthy())
+  expect(root.querySelector('[data-view=candidates]')).toBeNull()
+  expect(root.querySelector('.review').nextElementSibling.localName).toBe(
+    'grampsjs-family-link'
+  )
+  root.querySelector('.queue-row').click()
+  await view.updateComplete
+  for (const current of [first, second]) {
+    items = items.slice(1)
+    root.querySelector('grampsjs-companion-item').dispatchEvent(
+      new CustomEvent('companion:item-updated', {
+        detail: {
+          item: {...current, state: 'applied'},
+          message: 'You accepted the change for ' + current.person.name + '.',
+        },
+      })
+    )
+    // eslint-disable-next-line no-await-in-loop
+    await vi.waitFor(() => {
+      expect(root.querySelector('[data-view=relatives]').textContent).toContain(
+        'To decide (' + items.length + ')'
+      )
+      expect(root.activeElement.textContent).toContain(current.person.name)
+      expect(root.activeElement.getAttribute('role')).toBe('status')
+    })
+    root.querySelector('.next').click()
+    // eslint-disable-next-line no-await-in-loop
+    await vi.waitFor(() =>
+      expect(
+        root.activeElement?.textContent ||
+          root.activeElement?.renderRoot?.activeElement?.textContent
+      ).toContain(items[0].person.name)
+    )
+  }
+  expect(root.querySelector('.selection .next')).toBeNull()
+  expect(root.activeElement.renderRoot.activeElement.id).toBe('says')
+})
+
+test('a slow answer guards the next card through a move but allows keyboard use', async () => {
+  const entries = ['Perrin Reed', 'Cora Reed'].map((name, index) =>
+    item({
+      id: String(index),
+      kind: 'identity',
+      user_id: String(index),
+      person: {name, handle: String(index)},
+      actions: ['confirm'],
+    })
+  )
+  let respond
+  const posted = vi.fn(
+    () =>
+      new Promise(resolve => {
+        respond = resolve
+      })
+  )
+  vi.stubGlobal('fetch', (url, options) =>
+    options.method === 'POST'
+      ? posted()
+      : url.endsWith('/me')
+      ? reply({role: 3})
+      : reply({items: entries, counts: {relatives: 2}})
+  )
+  const view = mount('grampsjs-view-review', {active: true, appState: reviewer})
+  const root = view.renderRoot
+  const cards = () => root.querySelectorAll('grampsjs-companion-claim')
+  await vi.waitFor(() => expect(cards().length).toBe(2))
+  const button = card => card.renderRoot.querySelector('#confirm')
+  let now = Date.now()
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+  try {
+    button(cards()[0]).click()
+    await vi.waitFor(() => expect(posted).toHaveBeenCalledOnce())
+    now += 3000
+    const neighbor = button(cards()[1])
+    const pointer = type =>
+      neighbor.dispatchEvent(
+        new MouseEvent(type, {bubbles: true, composed: true, detail: 1})
+      )
+    pointer('pointerdown')
+    respond(await reply({claim: {version: 'v2'}}))
+    await vi.waitFor(() => expect(root.querySelector('.next')).toBeTruthy())
+    expect(cards()[0].renderRoot.querySelector('article').style.minHeight).toBe(
+      ''
+    )
+    pointer('click')
+    pointer('pointerdown')
+    pointer('click')
+    expect(posted).toHaveBeenCalledOnce()
+    neighbor.click()
+    await vi.waitFor(() => expect(posted).toHaveBeenCalledTimes(2))
+  } finally {
+    clock.mockRestore()
   }
 })

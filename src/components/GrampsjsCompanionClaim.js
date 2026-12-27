@@ -1,12 +1,12 @@
 /*
 A relative said who they are. An admin answers on the card, and the card keeps its
-place and its size, so that a second tap never reaches the next relative.
+place. The queue guards the next card while this one shrinks.
 */
 
 import {LitElement, css, html, nothing} from 'lit'
 import '@material/web/button/filled-button.js'
-import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
+import {reviewCard} from '../reviewCard.js'
 import {companionAction, companionRequest} from '../companionApi.js'
 import {
   companionAuthorName,
@@ -31,8 +31,9 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
           box-sizing: border-box;
         }
 
-        #says:focus-visible {
-          outline: none;
+        #says {
+          overflow-wrap: anywhere;
+          font-size: 1.2em;
         }
 
         ul {
@@ -66,6 +67,7 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       claim: {attribute: false},
+      queue: {type: Boolean},
       // Only an owner can take a person from one account and give them to another
       owner: {type: Boolean},
       _news: {state: true},
@@ -101,14 +103,16 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  // The card never shrinks, so nothing below it moves up under a finger.
+  // Standalone cards keep their height. The queue guards neighboring cards.
   async _show(change) {
+    if (this.queue) fireEvent(this, 'companion:claim-moving')
     const {height} = this.renderRoot
       .querySelector('article')
       .getBoundingClientRect()
-    this._height = Math.max(this._height || 0, height)
+    if (!this.queue) this._height = Math.max(this._height || 0, height)
     Object.assign(this, change)
     await focusCompanionMessage(this, '#says')
+    if (this.queue) fireEvent(this, 'companion:claim-moving')
   }
 
   // Taps count one second after the last one on this card.
@@ -165,11 +169,14 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
     return html`
       <p id="says" tabindex="-1">
         <strong
-          >${this._(
-            confirmed ? '%s is signed in as %s.' : '%s says they are %s.',
-            account,
-            person
-          )}</strong
+          >${this.queue && !confirmed
+            ? reviewCard({...claim, kind: 'identity'}, this._.bind(this))
+                .question
+            : this._(
+                confirmed ? '%s is signed in as %s.' : '%s says they are %s.',
+                account,
+                person
+              )}</strong
         >
         ${years ? html` ${this._('(%s)', years)}` : ''}
         ${claim.email ? html`<br />${claim.email}` : ''}
@@ -251,9 +258,13 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
 
   _renderAnswered(person) {
     const words = {
-      reject: ['Done: not %s.', person],
-      seen: ['Done.'],
-    }[this._answered.action] ?? ['Confirmed.']
+      reject: ['You ruled out %s.', person],
+      seen: ['You reviewed the changes for %s.', person],
+    }[this._answered.action] ?? [
+      "You linked %s's sign-in to %s.",
+      this._names.account,
+      person,
+    ]
     return html`<p id="says" role="status" tabindex="-1">
         <strong>${this._(...words)}</strong>
       </p>
@@ -267,21 +278,33 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderButton(id, label, kind, act) {
-    const tap = () => this._tap(act)
+    const tap = event => {
+      if (this.queue && !event.detail && this._keyboard && !this._busy) {
+        this._keyboard = false
+        this._tappedAt = Date.now()
+        act()
+      } else this._tap(act)
+    }
     return kind === 'filled'
       ? html`<md-filled-button
           id=${id}
           aria-describedby="says"
           ?disabled=${this._busy}
+          @keydown=${event => {
+            this._keyboard = ['Enter', ' '].includes(event.key)
+          }}
           @click=${tap}
           >${this._(label)}</md-filled-button
         >`
-      : html`<md-outlined-button
+      : html`<md-text-button
           id=${id}
           aria-describedby="says"
           ?disabled=${this._busy}
+          @keydown=${event => {
+            this._keyboard = ['Enter', ' '].includes(event.key)
+          }}
           @click=${tap}
-          >${this._(label)}</md-outlined-button
+          >${this._(label)}</md-text-button
         >`
   }
 
@@ -366,7 +389,7 @@ class GrampsjsCompanionClaim extends GrampsjsAppStateMixin(LitElement) {
       this._news = {...this._news, changes}
     } catch {
       this._error = this._(
-        'This could not be taken back. Open it under Finished to see why.'
+        'This could not be taken back. Open it under Done to see why.'
       )
       focusCompanionMessage(this, '#claim-error')
     } finally {

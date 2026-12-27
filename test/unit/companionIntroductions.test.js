@@ -341,21 +341,29 @@ it('asks for confirmation before an admin closes an introduction without a link'
   expect(root.textContent).toContain(
     'Finish without linking Reed Finch? They will be asked to search again.'
   )
-  expect(fetch).not.toHaveBeenCalled()
+  expect(
+    fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')
+  ).toHaveLength(0)
   root.querySelector('#cancel-done').click()
   await card.updateComplete
   expect(root.querySelector('#mark-done')).toBeTruthy()
-  expect(fetch).not.toHaveBeenCalled()
+  expect(
+    fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')
+  ).toHaveLength(0)
   root.querySelector('#mark-done').click()
   await card.updateComplete
   root.querySelector('#confirm-done').click()
   await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
-  expect(fetch).toHaveBeenCalledExactlyOnceWith(
-    '/companion/api/introductions/intro-1/done',
-    expect.objectContaining({
-      method: 'POST',
-      body: JSON.stringify({person: null}),
-    })
+  expect(fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')).toEqual(
+    [
+      [
+        '/companion/api/introductions/intro-1/done',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({person: null}),
+        }),
+      ],
+    ]
   )
 })
 
@@ -376,3 +384,133 @@ it('loads a linked relative’s startup profile with one companion read', async 
   expect(app.appState.identity.verified_link).toBe(true)
   expect(app._handleNav).not.toHaveBeenCalled()
 })
+
+it('links the first likely person in two taps and leaves taken people visible', async () => {
+  const people = ['Perrin Reed', 'Perrin Moss'].map((name, i) => ({
+    person: {handle: 'P' + i, name, years: '1980–', parents: ['Rowan Reed']},
+    taken: i === 1,
+    reasons: ['relatives'],
+  }))
+  const fetch = vi.fn((url, options) =>
+    reply(options.method === 'POST' ? {} : {people})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const card = mount('grampsjs-companion-introduction', {
+    entry: {
+      ...introduction,
+      name: 'Perrin',
+      relation: 'other',
+      note: 'Grandparent Theodore Reed',
+    },
+    appState: {...member, permissions: {canEdit: true}},
+  })
+  const done = vi.fn()
+  card.addEventListener('companion:introduction-done', done)
+  const root = card.renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('input[type=radio]')).toHaveLength(2)
+  )
+  expect(fetch.mock.calls[0][0]).toBe(
+    '/companion/api/introductions/intro-1/likely'
+  )
+  expect(root.textContent).toContain('Rowan Reed')
+  expect(root.textContent).toContain('1980–')
+  expect(root.querySelector('[value=P1]').disabled).toBe(true)
+  root.querySelector('[value=P0]').click()
+  await card.updateComplete
+  root.querySelector('#confirm-link').click()
+  await vi.waitFor(() => expect(done).toHaveBeenCalledOnce())
+  expect(JSON.parse(fetch.mock.calls.at(-1)[1].body)).toEqual({person: 'P0'})
+  expect(done.mock.calls[0][0].detail.message).toBe(
+    "You linked Perrin's sign-in to Perrin Reed."
+  )
+})
+
+it('keeps search and offers retry when the likely request fails', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({}, 503))
+    .mockImplementation(() => reply({people: []}))
+  vi.stubGlobal('fetch', fetch)
+  const card = mount('grampsjs-companion-introduction', {
+    entry: introduction,
+    appState: {...member, permissions: {canEdit: true}},
+  })
+  const root = card.renderRoot
+  await vi.waitFor(() => expect(root.textContent).toContain('Try again'))
+  root.querySelector('#link-person').click()
+  await card.updateComplete
+  expect(root.querySelector('grampsjs-form-select-object')).toBeTruthy()
+  root.querySelector('#retry-likely').click()
+  await vi.waitFor(() =>
+    expect(root.textContent).toContain('No likely match in the tree.')
+  )
+})
+
+it.each([true, false])(
+  'prepares a child beside Ina Moss and returns to the same introduction (added %s)',
+  async applied => {
+    const person = {...selected, handle: 'ina', profile: {families: []}}
+    const entry = {
+      ...introduction,
+      relative: {handle: 'ina', name: 'Ina Moss'},
+      name: 'Marlow',
+      relation: 'mother',
+    }
+    const fetch = vi.fn((url, options) => {
+      if (url.endsWith('/items/outcome'))
+        return reply({outcome: 'votes', admin_review: !applied})
+      if (options.method === 'POST')
+        return reply({
+          item: item({kind: 'birth', state: applied ? 'applied' : 'pending'}),
+          applied,
+          admin_review: !applied,
+          person: {handle: 'marlow'},
+        })
+      return reply({
+        people: url.includes('include=marlow')
+          ? [
+              {
+                person: {
+                  handle: 'marlow',
+                  name: 'Marlow',
+                  parents: ['Ina Moss'],
+                },
+              },
+            ]
+          : [],
+      })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const card = mount('grampsjs-companion-introduction', {
+      entry,
+      appState: {
+        ...member,
+        permissions: {canEdit: true},
+        apiGet: vi.fn(() => reply({data: person}).then(res => res.json())),
+      },
+    })
+    const root = card.renderRoot
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('Add as a child of Ina Moss')
+    )
+    root.querySelector('#add-person').click()
+    const form = () =>
+      root.querySelector('grampsjs-companion-suggest')?.renderRoot
+    await vi.waitFor(() =>
+      expect(form()?.querySelector('[name=given]')?.value).toBe('Marlow')
+    )
+    form().querySelector('[name=source]').value = 'Family record'
+    form().querySelector('form').requestSubmit()
+    await vi.waitFor(() => expect(form()).toBeUndefined())
+    expect(card.entry).toBe(entry)
+    if (applied)
+      await vi.waitFor(() =>
+        expect(root.querySelector('[value=marlow]')).toBeTruthy()
+      )
+    else
+      expect(root.textContent).toContain(
+        'An admin will review this before the tree changes.'
+      )
+  }
+)

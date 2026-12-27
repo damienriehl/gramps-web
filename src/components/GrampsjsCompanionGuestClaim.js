@@ -2,7 +2,7 @@ import {LitElement, css, html, nothing} from 'lit'
 import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
-import {mdiCheck} from '@mdi/js'
+import {matchStyles, renderMatch, renderAddLink} from './companionMatches.js'
 import {CompanionError, companionRequest} from '../companionApi.js'
 import {
   guestClaimStatus,
@@ -23,6 +23,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
     return [
       companionStyles,
       companionOnboardingStyles,
+      matchStyles,
       css`
         article {
           max-width: 40rem;
@@ -41,93 +42,6 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
 
         h3 {
           margin-block: 24px 8px;
-        }
-
-        .matches {
-          display: grid;
-          gap: 8px;
-          margin: 0 0 16px;
-          padding: 0;
-          list-style: none;
-        }
-
-        .match {
-          position: relative;
-          box-sizing: border-box;
-          display: grid;
-          grid-template-columns: 1fr auto;
-          align-items: center;
-          gap: 2px 12px;
-          min-height: 56px;
-          border: 1px solid var(--md-sys-color-outline);
-          border-radius: 8px;
-          padding: 10px 14px;
-          cursor: pointer;
-        }
-
-        /* The whole card is the control. */
-        .match input {
-          appearance: none;
-          position: absolute;
-          inset: 0;
-          margin: 0;
-          opacity: 0;
-          cursor: inherit;
-        }
-
-        .match > span {
-          grid-column: 1;
-        }
-
-        .match grampsjs-icon {
-          grid-column: 2;
-          grid-row: 1 / span 3;
-        }
-
-        .match:not(:has(input:checked)) grampsjs-icon {
-          visibility: hidden;
-        }
-
-        .match:has(input:checked) {
-          border-color: var(--md-sys-color-primary);
-          background: var(--md-sys-color-primary-container);
-          color: var(--md-sys-color-on-primary-container);
-        }
-
-        .match:has(input:focus-visible) {
-          outline: 2px solid var(--md-sys-color-primary);
-          outline-offset: 2px;
-        }
-
-        .match:has(input:disabled) {
-          cursor: default;
-        }
-
-        .detail {
-          font-size: 0.875rem;
-        }
-
-        .badge {
-          justify-self: start;
-          border-radius: 4px;
-          padding: 2px 8px;
-          background: var(--md-sys-color-primary);
-          color: var(--md-sys-color-on-primary);
-          font-size: 0.8125rem;
-          font-weight: 500;
-        }
-
-        .add a {
-          display: inline-flex;
-          align-items: center;
-          min-height: 44px;
-          color: var(--md-sys-color-primary);
-        }
-
-        .add ul {
-          margin: 0;
-          padding: 0;
-          list-style: none;
         }
 
         grampsjs-form-select-object {
@@ -395,11 +309,11 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
                   true
                 )
               : nothing}
-            ${people.map(({person, reasons}) =>
+            ${people.map(({person, reasons, taken}) =>
               this._renderMatch(
                 person,
                 reasons.map(reason => this._(suggestionReasons[reason])),
-                canDecide
+                canDecide && !taken
               )
             )}
           </ul>`
@@ -422,41 +336,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderMatch(person, details, enabled, listed = false) {
-    const more = details.filter(Boolean).join(' · ')
-    return html`<li>
-      <label class="match">
-        ${listed
-          ? html`<span class="badge"
-              >${this._('Expected: matches your list')}</span
-            >`
-          : nothing}
-        <span
-          ><strong>${person.name || this._('Unknown')}</strong>
-          ${person.years}</span
-        >
-        ${person.parents.length
-          ? html`<span class="detail"
-              >${this._('Child of %s', this._both(person.parents))}</span
-            >`
-          : nothing}
-        ${more ? html`<span class="detail reasons">${more}</span>` : nothing}
-        <input
-          type="radio"
-          name="match"
-          value=${person.handle}
-          .checked=${this._person?.handle === person.handle}
-          ?disabled=${!enabled}
-          @change=${() => this._choose(person)}
-        />
-        <grampsjs-icon
-          aria-hidden="true"
-          path=${mdiCheck}
-          color="currentColor"
-          width="20"
-          height="20"
-        ></grampsjs-icon>
-      </label>
-    </li>`
+    return renderMatch(this, person, details, enabled, listed)
   }
 
   // Somebody without a record joins the tree on a relative's page, as with an
@@ -464,10 +344,6 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
   _renderNewPerson(canDecide) {
     const matches = this._matches
     if (!matches) return nothing
-    const labels = {
-      child: 'Add as a child of %s',
-      spouse: 'Add as the spouse of %s',
-    }
     return html`<div class="add">
       <h3>${this._('Not in the tree yet?')}</h3>
       <p>
@@ -479,14 +355,7 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
         ? html`<ul>
             ${matches.relatives.map(
               ({person, relation}) => html`<li>
-                <a href="/person/${encodeURIComponent(person.grampsId)}"
-                  >${this._(
-                    labels[relation] ?? 'View %s',
-                    [person.name || this._('Unknown'), person.years]
-                      .filter(Boolean)
-                      .join(' ')
-                  )}</a
-                >
+                ${renderAddLink(this, person, relation)}
               </li>`
             )}
           </ul>`
@@ -580,7 +449,15 @@ class GrampsjsCompanionGuestClaim extends GrampsjsAppStateMixin(LitElement) {
         throw new CompanionError(503)
       }
       this._decided = true
-      fireEvent(this, 'companion:guest-claim-refresh')
+      const name =
+        this._person?.name ||
+        (this._person &&
+          objectDescription('person', this._person, this.appState.i18n.strings))
+      const message =
+        action === 'confirm'
+          ? this._("You linked %s's sign-in to %s.", this.claim.name, name)
+          : this._('You declined the sign-up for %s.', this.claim.name)
+      fireEvent(this, 'companion:guest-claim-refresh', {message})
     } catch (error) {
       if (!current()) return
       if (error.status === 409 && error.code === 'person_invited') {

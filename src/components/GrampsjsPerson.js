@@ -28,7 +28,7 @@ import './GrampsjsFormEditName.js'
 import './GrampsjsFormExternalSearch.js'
 import {companionFact} from './GrampsjsCompanionOverlays.js'
 import './GrampsjsCompanionClaims.js'
-import './GrampsjsCompanionSuggest.js'
+import {renderPersonSuggestion} from './GrampsjsCompanionSuggest.js'
 import './GrampsjsContacts.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
 import {personProfileName} from '../personName.js'
@@ -305,10 +305,7 @@ export class GrampsjsPerson extends GrampsjsObject {
       canSuggestCompanionChange(this.appState)
         ? keyed(
             this.data.handle,
-            html`<grampsjs-companion-suggest
-              .appState=${this.appState}
-              .person=${this.data}
-            ></grampsjs-companion-suggest>`
+            renderPersonSuggestion(this.appState, this.data)
           )
         : ''}
       ${this.preview ? '' : this._renderButtons()}

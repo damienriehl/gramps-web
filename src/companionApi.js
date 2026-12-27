@@ -15,6 +15,8 @@ export class CompanionError extends Error {
     status,
     {
       error,
+      code,
+      namesakes,
       message,
       item,
       disagreement,
@@ -26,7 +28,8 @@ export class CompanionError extends Error {
   ) {
     super(message ?? error?.message)
     this.status = status
-    this.code = typeof error === 'string' ? error : error?.type
+    this.code = code ?? (typeof error === 'string' ? error : error?.type)
+    this.namesakes = namesakes
     this.item = item
     this.account = account
     this.disagreement = disagreement
@@ -230,7 +233,13 @@ const actionRoutes = {
   add_detail: 'detail',
   undo: 'reverse',
 }
-const revisionActions = new Set(['agree', 'take_back', 'accept', 'reject'])
+const revisionActions = new Set([
+  'agree',
+  'take_back',
+  'accept',
+  'reject',
+  'close',
+])
 
 export function companionAction(auth, item, action, fields) {
   const route = actionRoutes[action] ?? action

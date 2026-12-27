@@ -383,7 +383,9 @@ describe('photo reports', () => {
       expect(view.renderRoot.querySelector('.queue-row')).toBeTruthy()
     )
     const row = view.renderRoot.querySelector('.queue-row')
-    expect(row.textContent).toContain('Photo report')
+    expect(row.textContent).toContain(
+      'What should change in the photo of Aster Finch?'
+    )
     expect(row.textContent).not.toContain('agreements')
     row.click()
     const panel = () =>
@@ -592,4 +594,60 @@ describe('a name correction', () => {
     expect(root.querySelector('[name=date]').value).toBe('June 14, 2019')
     expect(reading()).toContain('We read this as: June 14, 2019.')
   })
+})
+
+it('uses both proposed names for a preview and tells the relative when an admin will look', async () => {
+  const drafts = []
+  const {type, choose, text, send} = await openForm(
+    'birth',
+    person(),
+    draft => {
+      drafts.push(draft)
+      return {outcome: 'votes', admin_review: true}
+    }
+  )
+  await choose('family', 'new-parent')
+  await type('given', 'Perrin')
+  await type('surname', 'Reed')
+  await type('otherGiven', 'Rowan')
+  await type('otherSurname', 'Reed')
+  await vi.waitFor(() =>
+    expect(drafts.at(-1)).toMatchObject({
+      name: {first_name: 'Perrin', surname: 'Reed'},
+      other_parent_name: {first_name: 'Rowan', surname: 'Reed'},
+    })
+  )
+  await vi.waitFor(() =>
+    expect(text('#outcome')).toBe(
+      'An admin will review this before the tree changes.'
+    )
+  )
+  stubCompanion(() =>
+    reply({item: item({mine: true}), admin_review: true, applied: false})
+  )
+  await type('source', 'Family record')
+  await send()
+  await vi.waitFor(() =>
+    expect(text('#suggestion-confirmation')).toContain(
+      'An admin will review this before the tree changes.'
+    )
+  )
+})
+
+it('shows the author that an explicit close was already in the tree', async () => {
+  vi.stubGlobal('fetch', () =>
+    reply({
+      items: [
+        item({
+          state: 'validated',
+          closed_reason: 'already_in_tree',
+          mine: true,
+        }),
+      ],
+    })
+  )
+  const view = mount('grampsjs-view-my-suggestions', {active: true, appState})
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain('Already in the tree')
+  )
 })

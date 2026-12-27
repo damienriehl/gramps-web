@@ -17,6 +17,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       item: {attribute: false},
+      hideDisagree: {type: Boolean, attribute: 'hide-disagree'},
       disagreements: {attribute: false},
       capabilities: {attribute: false},
       _capabilities: {state: true},
@@ -183,7 +184,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       empty ||
       loading
     return html`
-      ${this._capabilities?.can_post
+      ${!this.hideDisagree && this._capabilities?.can_post
         ? html`<md-outlined-button
             id="disagree"
             aria-expanded=${this._form?.mode === 'post'}

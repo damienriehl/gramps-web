@@ -79,9 +79,7 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
         overflow-wrap: anywhere;
       }
       .subject {
-        border: 2px solid var(--companion-accent);
-        background: var(--md-sys-color-primary-container);
-        color: var(--md-sys-color-on-primary-container);
+        border: 2px solid currentColor;
       }
       .proposed {
         border-style: dashed;
@@ -94,7 +92,6 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
       ins {
         text-decoration: none;
         font-weight: 600;
-        background: var(--grampsjs-color-revision-added-background-green);
       }
     `
   }

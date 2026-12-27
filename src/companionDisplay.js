@@ -90,12 +90,17 @@ export const acceptConflictMessage =
 export const votesRestartMessage =
   'Earlier votes were for the old version, so they start again.'
 
-export const suggestionConfirmation = (applied, translate) =>
-  translate(
-    applied
-      ? 'Thank you. The tree has been updated.'
-      : 'Thank you. Your suggestion was sent. The tree changes when one other relative agrees, or when an admin accepts it.'
-  )
+export const adminReviewMessage =
+  'An admin will review this before the tree changes.'
+
+export const suggestionConfirmation = (applied, translate, adminReview) =>
+  adminReview
+    ? translate(adminReviewMessage)
+    : translate(
+        applied
+          ? 'Thank you. The tree has been updated.'
+          : 'Thank you. Your suggestion was sent. The tree changes when one other relative agrees, or when an admin accepts it.'
+      )
 
 function childName({name, birth_year: year}, translate) {
   if (!name?.trim()) return translate('Unknown')
@@ -198,7 +203,9 @@ const hasEnoughAgreements = ({state, agreements}) =>
   state === 'tentative' && agreements?.count >= agreements?.needed
 
 export const companionStateLabel = item =>
-  hasEnoughAgreements(item)
+  item.closed_reason === 'already_in_tree'
+    ? 'Already in the tree'
+    : hasEnoughAgreements(item)
     ? 'A relative agreed earlier. One more Agree puts it in the tree.'
     : states[item.state] ?? 'Unknown'
 
@@ -263,6 +270,8 @@ export const companionStyles = css`
     --companion-muted: var(--md-sys-color-on-surface-variant);
     --companion-surface: var(--md-sys-color-surface-container-low);
     --companion-accent: var(--md-sys-color-primary);
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
   .companion-state {
     display: inline-block;
@@ -308,6 +317,9 @@ export const companionStyles = css`
     --md-text-button-container-height: 44px;
     min-inline-size: 44px;
     min-block-size: 44px;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   md-outlined-button,
   grampsjs-form-select-object {
@@ -336,6 +348,15 @@ export const companionStyles = css`
     --md-filled-button-pressed-label-text-color: var(--companion-filled-text);
     --md-filled-button-hover-state-layer-color: var(--companion-filled-text);
     --md-filled-button-pressed-state-layer-color: var(--companion-filled-text);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none;
+      transition: none;
+      scroll-behavior: auto;
+    }
   }
   :focus-visible {
     outline: 2px solid var(--companion-accent);

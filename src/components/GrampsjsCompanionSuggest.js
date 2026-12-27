@@ -11,6 +11,7 @@ import '@material/web/textfield/outlined-text-field.js'
 
 import {CompanionError, companionRequest} from '../companionApi.js'
 import {
+  adminReviewMessage,
   canSuggestCompanionChange,
   choiceChipStyles,
   companionErrorMessage,
@@ -29,6 +30,14 @@ import {personProfileName} from '../personName.js'
 import {fireEvent, makeHandle, objectDescription} from '../util.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsFormSelectObject.js'
+
+export function renderPersonSuggestion(appState, person, introduction) {
+  return html`<grampsjs-companion-suggest
+    .appState=${appState}
+    .person=${person}
+    .introduction=${introduction}
+  ></grampsjs-companion-suggest>`
+}
 
 const kindLabels = {
   birth: 'Add a child',
@@ -50,6 +59,7 @@ const dateRefusals = {
 }
 
 const outcomes = {
+  admin: adminReviewMessage,
   applied: 'This is added right away.',
   votes: 'One other relative needs to agree, or an admin accepts it.',
   manyVotes: '%s other relatives need to agree, or an admin accepts it.',
@@ -69,6 +79,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       person: {attribute: false},
+      introduction: {attribute: false},
       _open: {state: true},
       _kind: {state: true},
       _parentRole: {state: true},
@@ -251,6 +262,36 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     return this._kept('date') ?? ''
   }
 
+  get _canSend() {
+    return (
+      canSuggestCompanionChange(this.appState) ||
+      Boolean(
+        this.introduction &&
+          this.appState.auth &&
+          this.appState.permissions?.canEdit &&
+          this.person?.handle === this.introduction.relative?.handle
+      )
+    )
+  }
+
+  willUpdate(changed) {
+    if (changed.has('introduction') && this.introduction) {
+      const kinds = {
+        mother: 'birth',
+        father: 'birth',
+        son: 'parent',
+        daughter: 'parent',
+        husband: 'marriage',
+        wife: 'marriage',
+      }
+      this._kind = kinds[this.introduction.relation]
+      this._spouseMode = 'new'
+      this._open = true
+      this._keep('given', this.introduction.name)
+      this._keep('surname', '')
+    }
+  }
+
   updated(changed) {
     super.updated?.(changed)
     this._loadOutcome()
@@ -260,9 +301,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   // answer depends on who is asking and on everybody the change touches.
   async _loadOutcome() {
     const draft =
-      this._open &&
-      this.person?.handle &&
-      canSuggestCompanionChange(this.appState)
+      this._open && this.person?.handle && this._canSend
         ? this._outcomeDraft()
         : null
     const key = draft && JSON.stringify(draft)
@@ -271,14 +310,25 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
     this._outcome = 'unknown'
     if (!draft) return
     try {
-      const {outcome, needed} = await companionRequest(
-        this.appState.auth,
-        '/items/outcome',
-        {method: 'POST', body: draft}
-      )
+      const {
+        outcome,
+        needed,
+        admin_review: adminReview,
+      } = await companionRequest(this.appState.auth, '/items/outcome', {
+        method: 'POST',
+        body: draft,
+      })
       if (key !== this._outcomeKey) return
       this._votesNeeded = needed ?? 1
-      if (['applied', 'votes'].includes(outcome)) this._outcome = outcome
+      if (adminReview) this._outcome = 'admin'
+      else if (
+        ['applied', 'votes'].includes(outcome) &&
+        (outcome !== 'applied' ||
+          !subjects[this._kind] ||
+          draft.name ||
+          draft.spouse)
+      )
+        this._outcome = outcome
     } catch {
       // The general sentence stays. Sending does not depend on this answer.
     }
@@ -289,7 +339,21 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       this._kind === 'correction' && this._target.startsWith('marriage.')
     const spouse = this._kind === 'marriage' && this._spouse?.handle
     const family = marriage && this._selectedFamily(this._marriages)
+    const proposed = (given, surname) => {
+      const name = {
+        first_name: this._kept(given)?.trim() ?? '',
+        surname: this._kept(surname)?.trim() ?? '',
+      }
+      return name.first_name || name.surname ? name : undefined
+    }
+    const name = subjects[this._kind] && !spouse && proposed('given', 'surname')
+    const other =
+      this._kind === 'birth' &&
+      this._childFamily === NEW_PARENT &&
+      proposed('otherGiven', 'otherSurname')
     return {
+      ...(name && {name}),
+      ...(other && {other_parent_name: other}),
       kind: this._kind,
       person: this.person.handle,
       ...(this._kind === 'correction' && {field: this._target}),
@@ -314,8 +378,8 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
-    if (!this.person?.handle || !canSuggestCompanionChange(this.appState))
-      return ''
+    if (!this.person?.handle || !this._canSend) return ''
+    if (this.introduction) return this._renderForm()
     return html`
       <md-filled-button
         id="suggest"
@@ -385,20 +449,26 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
         @input=${this._onInput}
         @change=${this._onChange}
       >
-        <div class="controls" role="group" aria-label=${this._('Change type')}>
-          ${options.map(
-            ([kind, label]) => html`<md-filter-chip
-              data-kind=${kind}
-              label=${this._(label)}
-              .selected=${this._kind === kind}
-              ?disabled=${this._busy}
-              @click=${event => {
-                event.preventDefault()
-                if (kind !== this._kind) this._changeKind(kind)
-              }}
-            ></md-filter-chip>`
-          )}
-        </div>
+        ${this.introduction
+          ? ''
+          : html`<div
+              class="controls"
+              role="group"
+              aria-label=${this._('Change type')}
+            >
+              ${options.map(
+                ([kind, label]) => html`<md-filter-chip
+                  data-kind=${kind}
+                  label=${this._(label)}
+                  .selected=${this._kind === kind}
+                  ?disabled=${this._busy}
+                  @click=${event => {
+                    event.preventDefault()
+                    if (kind !== this._kind) this._changeKind(kind)
+                  }}
+                ></md-filter-chip>`
+              )}
+            </div>`}
         ${keyed(this._kind, this._renderKind())}
         ${this._textField(
           'source',
@@ -922,6 +992,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _close() {
+    if (this.introduction) return fireEvent(this, 'companion:add-cancelled')
     this._clearDraft()
     await this.updateComplete
     this.renderRoot.querySelector('#suggest')?.focus()
@@ -1130,7 +1201,7 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _send(body, placementToken) {
-    if (this._busy || !canSuggestCompanionChange(this.appState)) return
+    if (this._busy || !this._canSend) return
     this._busy = true
     this._error = ''
     this._invalid = null
@@ -1141,10 +1212,11 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       : body
     try {
       if (body.kind === 'parent') {
-        await companionRequest(auth, '/items/validate', {
+        const validation = await companionRequest(auth, '/items/validate', {
           method: 'POST',
           body: payload,
         })
+        if (validation?.admin_review) this._outcome = 'admin'
       }
       const submission = await this._submissionKey(payload, auth.claims)
       auth.assertSession?.(session)
@@ -1159,9 +1231,15 @@ class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(LitElement) {
       this._result = result
       this._confirmation = suggestionConfirmation(
         result.applied || result.item.state === 'applied',
-        this._.bind(this)
+        this._.bind(this),
+        result.admin_review ?? (this._outcome === 'admin' && !result.applied)
       )
-      fireEvent(this, 'companion:item-updated', {item: result.item})
+      if (this.introduction)
+        fireEvent(this, 'companion:add-finished', {
+          result,
+          message: this._confirmation,
+        })
+      else fireEvent(this, 'companion:item-updated', {item: result.item})
       if (this._result.applied) fireEvent(window, 'db:changed')
       this._clearDraft()
       focusCompanionMessage(this, '#suggestion-confirmation')

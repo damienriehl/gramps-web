@@ -496,7 +496,7 @@ it('shows reviewer-only roster flags without forwarding them to a general item r
     active: true,
     appState: reviewer,
   })
-  await shown(queue, 'Roster match needs review')
+  await shown(queue, 'Who uses this account?')
   expect(queue.renderRoot.querySelectorAll('.queue-row')).toHaveLength(1)
   queue.renderRoot.querySelector('.queue-row').click()
   await shown(queue, 'Guest account ID')

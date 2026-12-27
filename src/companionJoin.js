@@ -216,6 +216,7 @@ export function reviewerSuggestions(data) {
         ? [
             {
               person,
+              taken: value.taken === true,
               reasons: texts(value.reasons).filter(reason =>
                 Object.hasOwn(suggestionReasons, reason)
               ),

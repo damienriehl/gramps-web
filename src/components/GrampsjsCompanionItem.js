@@ -1,6 +1,8 @@
 import {css, html, LitElement, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 
+import {reviewCard} from '../reviewCard.js'
+import {fireEvent} from '../util.js'
 import {describeValue} from '../chatProposal.js'
 import {companionItemPath, companionRequest} from '../companionApi.js'
 import {
@@ -38,6 +40,8 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
       report: {type: Boolean},
       hideHeading: {type: Boolean},
       _detail: {state: true},
+      _matchConflict: {state: true},
+      _matchPerson: {state: true},
       _error: {state: true},
       _stale: {state: true},
     }
@@ -88,9 +92,6 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           padding: 10px 12px;
           border-radius: 6px;
         }
-        .comparison .proposed {
-          background: var(--grampsjs-color-revision-added-background-green);
-        }
         dt {
           color: var(--companion-muted);
           font-size: 0.875em;
@@ -102,13 +103,28 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         }
         .conflict {
           padding: 10px 12px;
-          border-inline-start: 4px solid var(--md-sys-color-error);
-          background: var(--md-sys-color-error-container);
-          color: var(--md-sys-color-on-error-container);
+          border-inline-start: 4px solid currentColor;
+          background: var(--companion-surface);
         }
         .dots {
-          color: var(--companion-accent);
+          color: inherit;
           letter-spacing: 4px;
+        }
+        .namesake {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
+          min-height: 44px;
+        }
+        .namesake input {
+          margin: 0;
+          min-width: 44px;
+          min-height: 44px;
+          accent-color: var(--companion-accent);
+        }
+        ul {
+          padding-inline-start: 1.25em;
         }
         .checks ul,
         .notes ul {
@@ -130,11 +146,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         }
         .mark {
           font-weight: bold;
-          color: var(--companion-accent);
+          color: inherit;
         }
-        .mark[data-status='warning'] {
-          color: var(--md-sys-color-error);
-        }
+
         @media (max-width: 900px) {
           .item-layout {
             grid-template-columns: minmax(0, 1fr);
@@ -163,6 +177,8 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         changed.get('appState')?.auth !== this.appState.auth)
     ) {
       this._detail = null
+      this._matchConflict = null
+      this._matchPerson = null
       this._stale = false
       this._load(true)
     }
@@ -190,7 +206,18 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         report ||
         detail.item.revision >= (this._detail?.item.revision ?? 0)
       ) {
+        if (
+          this._matchConflict &&
+          detail.item.revision === this._detail?.item.revision &&
+          ((this._matchConflict === 'namesake' &&
+            !detail.item.namesakes?.length) ||
+            (this._matchConflict === 'match_changed' && detail.item.already))
+        )
+          return
+        this._matchConflict = null
         this._detail = detail
+        if (this.hideHeading && !report)
+          fireEvent(this, 'companion:review-detail', {item: detail.item})
       }
     } catch (error) {
       if (
@@ -207,19 +234,23 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   _updatedItem(event) {
     const {
       item,
+      matchConflict,
       acceptConflict,
       votesRestarted,
       placementConflict,
       undoMessage,
     } = event.detail
     if (item.id !== this.itemId) return
+    this._matchConflict = matchConflict
+    this._matchPerson = null
     this._stale =
-      event.type === 'companion:item-conflict'
+      !matchConflict && event.type === 'companion:item-conflict'
         ? {acceptConflict, votesRestarted, placementConflict, undoMessage}
         : null
     this._detail = this._stale ? {item} : {...this._detail, item}
     if (this._stale && !placementConflict)
       focusCompanionMessage(this, '.conflict')
+    if (this.hideHeading) fireEvent(this, 'companion:review-detail', {item})
     this._load()
   }
 
@@ -285,15 +316,36 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     const value = side =>
       describeValue(item.field, item[side])?.text ?? this._('Nothing recorded')
     const {agreements} = item
+    const review = this.appState.permissions?.canEdit
+    const card = review && reviewCard(item, translate)
+    const passed = review && checks?.filter(check => check.status === 'ok')
+    const visible = review
+      ? checks?.filter(check => check.status !== 'ok')
+      : checks
     return html`
       <div class="item-layout">
         <section class="change">
-          <p class="meta">
-            ${proposal ? '' : html`${this._(companionKind(item.kind))} ·`}
-            ${this._('Revision %s', item.revision)}
-          </p>
-          ${this.hideHeading ? '' : html`<h2>${item.person.name}</h2>`}
-          ${renderCompanionState(item, translate)}
+          ${!this.hideHeading
+            ? html`<h2>${card?.question ?? item.person?.name}</h2>`
+            : nothing}
+          ${review
+            ? html`
+                ${card.explanation ? html`<p>${card.explanation}</p>` : nothing}
+                ${card.namesake ? this._renderNamesakes(item) : nothing}
+                ${item.state === 'unapplicable'
+                  ? renderCompanionState(item, translate)
+                  : nothing}
+                ${item.closed_reason === 'already_in_tree'
+                  ? html`<p>${this._('Already in the tree')}</p>`
+                  : nothing}
+              `
+            : html`
+                <p class="meta">
+                  ${proposal ? '' : html`${this._(companionKind(item.kind))} ·`}
+                  ${this._('Revision %s', item.revision)}
+                </p>
+                ${renderCompanionState(item, translate)}
+              `}
           <p>
             ${this._(
               'Suggested by %s',
@@ -301,7 +353,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
             )}
             ${item.author?.relation ? html` · ${item.author.relation}` : ''}
           </p>
-          ${this._stale || item.conflict
+          ${!this._matchConflict &&
+          !card?.exact &&
+          (this._stale || item.conflict)
             ? html`
                 <p
                   class="conflict"
@@ -316,7 +370,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                         ? ` ${this._(votesRestartMessage)}`
                         : '')
                     : html`
-                        ${this._('Revision %s', item.revision)} ·
+                        ${review
+                          ? nothing
+                          : html`${this._('Revision %s', item.revision)} ·`}
                         ${this._('The current value has changed.')}
                         ${this._stale
                           ? this._('Review the current value and decide again.')
@@ -325,16 +381,18 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 </p>
               `
             : ''}
-          <dl class="comparison">
-            <div>
-              <dt>${this._('Current value')}</dt>
-              <dd>${value('current')}</dd>
-            </div>
-            <div class="proposed">
-              <dt>${this._('Proposed value')}</dt>
-              <dd>${proposal || value('proposed')}</dd>
-            </div>
-          </dl>
+          ${card?.exact || card?.death
+            ? nothing
+            : html`<dl class="comparison">
+                <div>
+                  <dt>${this._('Current value')}</dt>
+                  <dd>${value('current')}</dd>
+                </div>
+                <div class="proposed">
+                  <dt>${this._('Proposed value')}</dt>
+                  <dd>${proposal || value('proposed')}</dd>
+                </div>
+              </dl>`}
           ${renderCompanionParentImpact(item, translate)}
           <dl class="evidence">
             <div>
@@ -346,26 +404,33 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
               <dd>${this._(confidence[item.confidence] ?? 'Unknown')}</dd>
             </div>
           </dl>
-          <p>
-            <span class="dots" aria-hidden="true"
-              >${Array.from({length: agreements.needed}, (_, i) =>
-                i < agreements.count ? '●' : '○'
-              ).join('')}</span
-            >
-            ${this._(
-              '%s of %s agreements',
-              agreements.count,
-              agreements.needed
-            )}
-            ${agreements.names?.length
-              ? html`<span class="meta">
-                  · ${agreements.names.join(', ')}</span
-                >`
-              : ''}
-          </p>
-          ${renderParkNotice(item.parked, translate)}
-          ${renderAwaitingNotice(item, translate)}
-          ${item.notes?.length
+          ${!agreements || card?.death || card?.exact
+            ? nothing
+            : html`<p>
+                <span class="dots" aria-hidden="true"
+                  >${Array.from({length: agreements.needed}, (_, i) =>
+                    i < agreements.count ? '●' : '○'
+                  ).join('')}</span
+                >
+                ${this._(
+                  review ? '%s of %s relatives agree' : '%s of %s agreements',
+                  agreements.count,
+                  agreements.needed
+                )}
+                ${agreements.names?.length
+                  ? html`<span class="meta">
+                      · ${agreements.names.join(', ')}</span
+                    >`
+                  : ''}
+              </p>`}
+          ${review && item.parked
+            ? html`<p>
+                ${this._('Come back on %s.', item.parked.until)}
+                ${item.parked.reason}
+              </p>`
+            : renderParkNotice(item.parked, translate)}
+          ${review ? nothing : renderAwaitingNotice(item, translate)}
+          ${!review && item.notes?.length
             ? html`
                 <section class="notes">
                   <h3>${this._('Notes')}</h3>
@@ -390,6 +455,14 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 .discussionCapabilities=${discussion}
                 .disagreements=${disagreements}
                 .parentPlacement=${placement}
+                .matchPerson=${this._matchPerson}
+                .externalSuccess=${review && this.hideHeading}
+                .passedChecks=${passed?.length
+                  ? html`<h3>${this._('Checks')}</h3>
+                      <ul>
+                        ${passed.map(check => this._renderCheck(check))}
+                      </ul>`
+                  : nothing}
                 @companion:item-updated=${this._updatedItem}
                 @companion:item-conflict=${this._updatedItem}
                 @companion:discussion-changed=${() => this._load()}
@@ -398,11 +471,17 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           )}
         </section>
         <section class="checks">
-          <h3>${this._('Plausibility checks')}</h3>
-          ${checks?.length
+          ${!review || visible?.length
+            ? html`<h3>
+                ${this._(review ? 'Checks' : 'Plausibility checks')}
+              </h3>`
+            : nothing}
+          ${visible?.length
             ? html`<ul>
-                ${checks.map(check => this._renderCheck(check))}
+                ${visible.map(check => this._renderCheck(check))}
               </ul>`
+            : review
+            ? nothing
             : html`<p>${this._('No checks available.')}</p>`}
         </section>
         <grampsjs-companion-family
@@ -410,6 +489,47 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           .context=${context}
         ></grampsjs-companion-family>
       </div>
+    `
+  }
+
+  _renderNamesakes(item) {
+    const facts = {
+      birth: 'Birth',
+      death: 'Death',
+      place: 'Place',
+      other_parent: 'Other parent',
+      gender: 'Gender',
+    }
+    return html`
+      <ul>
+        ${item.namesakes.map(
+          person => html`<li>
+            <label class="namesake">
+              ${item.namesakes.length > 1 && item.actions?.includes('close')
+                ? html`<input
+                    type="radio"
+                    name="namesake"
+                    value=${person.handle}
+                    .checked=${this._matchPerson === person.handle}
+                    @change=${() => {
+                      this._matchPerson = person.handle
+                    }}
+                  />`
+                : nothing}
+              <strong>${person.name}</strong>
+              ${[person.birth_year, person.death_year]
+                .filter(year => year != null)
+                .join('–')}
+            </label>
+          </li>`
+        )}
+      </ul>
+      ${item.unmatched?.length
+        ? html`<p>
+            ${this._('Same person leaves out these details.')}
+            ${item.unmatched.map(key => this._(facts[key])).join(', ')}
+          </p>`
+        : nothing}
     `
   }
 
