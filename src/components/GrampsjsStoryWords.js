@@ -43,6 +43,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           line-height: 1.6;
         }
         #words {
+          container-type: inline-size;
           max-height: 60vh;
           overflow: auto;
           overflow-anchor: none;
@@ -56,12 +57,23 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         h4 {
           margin: 12px 0;
         }
-        .time {
+        .paragraph {
+          display: grid;
+          grid-template-columns: 4.75em minmax(0, 1fr);
+          align-items: baseline;
+        }
+        @container (max-width: 16em) {
+          .paragraph {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
+        button.time {
+          justify-self: start;
+          margin-inline-start: 0;
           min-height: 44px;
           min-width: 44px;
           padding: 4px 8px;
           font-variant-numeric: tabular-nums;
-          vertical-align: baseline;
         }
         textarea {
           display: block;
@@ -296,12 +308,14 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     if (!take.groups.length)
       return html`<p>${this._('No words were heard here.')}</p>`
     return take.groups.map(
-      group => html`<p>
+      group => html`<p class="paragraph">
         ${this._time(take, group[0].start_ms)}
-        ${group.map(
-          (segment, index) =>
-            html`${index ? ' ' : ''}<span>${segment.text}</span>`
-        )}
+        <span class="text"
+          >${group.map(
+            (segment, index) =>
+              html`${index ? ' ' : ''}<span>${segment.text}</span>`
+          )}</span
+        >
       </p>`
     )
   }
@@ -527,7 +541,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         .forEach(field => this._grow(field))
     }
     this._spans = [...this.renderRoot.querySelectorAll('#words section')].map(
-      section => section.querySelectorAll('span')
+      section => section.querySelectorAll('.text > span')
     )
     this._mark()
   }
