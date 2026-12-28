@@ -15,6 +15,7 @@ import {GrampsJs} from '../../src/GrampsJs.js'
 import '../../src/views/GrampsjsViewHelp.js'
 import '../../src/views/GrampsjsViewReview.js'
 import {render} from 'lit'
+import english from '../../lang/en.json'
 import '../../src/components/GrampsjsRelationshipChart.js'
 import {GrampsjsViewMap} from '../../src/views/GrampsjsViewMap.js'
 
@@ -112,6 +113,36 @@ test.each(['accept', 'close', 'take_back_agreement'])(
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({link_id: 9})
   }
 )
+
+test.each([
+  ['Ada Finch', 'At the lake', ['Ajoutée par Ada Finch', 'At the lake']],
+  ['Ada Finch', '', ['Ajoutée par Ada Finch']],
+  ['', 'At the lake', ['At the lake']],
+  [undefined, undefined, []],
+])(
+  'review renders the author %s and description %s separately',
+  async (displayName, description, paragraphs) => {
+    const panel = mount('grampsjs-photo-actions', {
+      appState: {
+        ...appState,
+        i18n: {lang: 'fr', strings: {'Added by %s': 'Ajoutée par %s'}},
+      },
+      item: {
+        id: 'photo-9',
+        type: 'photo',
+        photo: {...photo, author: {display_name: displayName}, description},
+      },
+    })
+    await panel.updateComplete
+    expect(
+      [...panel.renderRoot.querySelectorAll('p')].map(p => p.textContent.trim())
+    ).toEqual(paragraphs)
+  }
+)
+
+test('has a translatable photo byline', () => {
+  expect(english['Added by %s']).toBe('Added by %s')
+})
 
 test('review restores with the saved preview and the current objection version', async () => {
   const item = {

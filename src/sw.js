@@ -68,9 +68,20 @@ function takeTurn(step) {
   return turn
 }
 
+function sameEntries(before, after) {
+  const previous = new Set(before)
+  const next = new Set(after)
+  return previous.size === next.size && [...next].every(id => previous.has(id))
+}
+
 self.addEventListener('message', event => {
   if (event.data?.type === 'HIDE_MEDIA') {
-    clearings += 1
+    if (
+      !sameEntries(hidden?.handles, event.data.handles) ||
+      !sameEntries(hidden?.checksums, event.data.checksums)
+    ) {
+      clearings += 1
+    }
     hidden = event.data
     event.waitUntil(
       takeTurn(async () => {
@@ -158,6 +169,13 @@ const readerPlugin = {
     mediaReader(request) === currentReader
       ? stampResponse(response)
       : null,
+  // A hide message can arrive while Workbox is still writing an approved entry.
+  cacheDidUpdate: async ({cacheName, request, state}) => {
+    if (state.clearings !== clearings || hiddenMediaRequest(request, hidden)) {
+      const cache = await caches.open(cacheName)
+      await cache.delete(request)
+    }
+  },
 }
 
 // Keep pictures out of the browser's HTTP cache, which outlives a sign-out.

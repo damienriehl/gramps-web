@@ -706,6 +706,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
             this._(
               row.slow
                 ? 'Large photos can take a few minutes.'
+                : row.sending
+                ? 'Sending'
                 : 'Waiting to send'
             )}
           </p>

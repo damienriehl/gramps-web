@@ -194,6 +194,8 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
 
   _review() {
     const photo = this._photo
+    const author = photo?.author?.display_name?.trim()
+    const description = photo?.description?.trim()
     const link = this._link
     const down = this._down
     const actions = down
@@ -233,7 +235,8 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
             ${this.suggestion && link
               ? html`<p>${this._('Is this a photo of %s?', link.name)}</p>`
               : nothing}
-            <p>${photo?.author?.display_name} ${photo?.description}</p>
+            ${author ? html`<p>${this._('Added by %s', author)}</p>` : nothing}
+            ${description ? html`<p>${description}</p>` : nothing}
           `}
       <div class="controls">
         ${choices.map(action =>

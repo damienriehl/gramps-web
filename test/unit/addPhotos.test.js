@@ -1,6 +1,7 @@
 import {afterEach, expect, test, vi} from 'vitest'
 import '../../src/components/GrampsjsAddPhotos.js'
 import {render} from 'lit'
+import english from '../../lang/en.json'
 import {GrampsJs} from '../../src/GrampsJs.js'
 import {getThumbnailUrl} from '../../src/api.js'
 import {uploadPhoto} from '../../src/companionApi.js'
@@ -896,15 +897,26 @@ test('each upload request gets ten minutes and long waits show a message', async
   const {sheet, root} = await open(send)
   const timeouts = vi.spyOn(AbortSignal, 'timeout')
   const timers = vi.spyOn(globalThis, 'setTimeout')
-  await sheet._choose([files[0]])
+  await sheet._choose(files.slice(0, 2))
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3), {timeout: 2500})
+  const [sending, queued] = root.querySelectorAll('article')
+  expect(sending.querySelector('progress')).toBeTruthy()
+  expect(sending.querySelector('p').textContent.trim()).toBe('Sending')
+  expect(queued.querySelector('progress')).toBeNull()
+  expect(queued.querySelector('p').textContent.trim()).toBe('Waiting to send')
   expect(timeouts.mock.calls.filter(([ms]) => ms === 600000)).toHaveLength(3)
   expect(new Set(send.mock.calls.map(([, init]) => init.signal)).size).toBe(3)
   const slow = timers.mock.calls.find(([, ms]) => ms === 20000)
   expect(slow).toBeTruthy()
   slow[0]()
   await sheet.updateComplete
-  expect(root.textContent).toContain('Large photos can take a few minutes.')
+  expect(sending.querySelector('p').textContent.trim()).toBe(
+    'Large photos can take a few minutes.'
+  )
+})
+
+test('has a translatable sending label', () => {
+  expect(english.Sending).toBe('Sending')
 })
 
 test('the receipt links using only the name from the time of sending', async () => {
