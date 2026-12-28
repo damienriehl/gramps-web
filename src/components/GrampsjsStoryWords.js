@@ -753,16 +753,17 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   _scrolled({currentTarget}) {
     const top = currentTarget.scrollTop
     if (top !== this._scrolledTo) this._following = false
-    const space = currentTarget.querySelector('#words-space')
-    if (space.offsetHeight && top < this._wordsTop) {
-      const end =
-        currentTarget.scrollHeight -
-        space.offsetHeight -
-        currentTarget.clientHeight
-      if (top <= Math.max(0, end)) space.style.removeProperty('height')
-    }
+    this._releaseWordsSpace(currentTarget, top)
     this._wordsTop = top
     this._edge()
+  }
+
+  _releaseWordsSpace(area, top) {
+    const space = area.querySelector('#words-space')
+    if (space.offsetHeight && top < this._wordsTop) {
+      const end = area.scrollHeight - space.offsetHeight - area.clientHeight
+      if (top <= Math.max(0, end)) space.style.removeProperty('height')
+    }
   }
 
   _edge() {
@@ -862,7 +863,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     if (top < 0 || top + bounds.height > area.clientHeight) {
       const space = Math.max(0, area.clientHeight - bounds.height)
       area.scrollTop += top - Math.min(area.clientHeight / 3, space)
-      this._scrolledTo = this._wordsTop = area.scrollTop
+      const newTop = area.scrollTop
+      this._releaseWordsSpace(area, newTop)
+      this._scrolledTo = this._wordsTop = newTop
     }
   }
 }
