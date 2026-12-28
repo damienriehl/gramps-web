@@ -133,13 +133,98 @@ const MANY = {
 // The reader's day of a transaction
 const dayOf = ({timestamp}) => new Date(timestamp * 1000).toDateString()
 
+// A managed photo has its own author and is never grouped into an album.
+export function photoNews(photos = [], hidden) {
+  const seen = new Set()
+  const news = []
+  for (const photo of photos) {
+    if (
+      photo?.state !== 'shown' ||
+      !Array.isArray(photo.people) ||
+      !photo.author ||
+      !photo.handle ||
+      seen.has(photo.handle) ||
+      hidden?.handles.includes(photo.handle) ||
+      hidden?.checksums.includes(photo.checksum)
+    )
+      continue
+    seen.add(photo.handle)
+    const people = photo.people.filter(person => person.state === 'shown')
+    news.push({
+      kind: 'photo',
+      photo,
+      timestamp: Date.parse(photo.added_at) / 1000,
+      author: {name: photo.author.display_name},
+      handle: people.length === 1 ? people[0].handle : undefined,
+    })
+  }
+  return news
+}
+
+export const mediaChangeHandle = change =>
+  change.obj_handle ?? change.new_data?.handle ?? change.old_data?.handle
+
+export function visibleHistory(transactions, photos, hidden, photoStatus) {
+  const uncertain = photoStatus === 'pending' || photoStatus === 'failed'
+  if (!hidden && !photos?.length && !uncertain) return transactions
+  const managed = new Set([
+    ...(hidden?.managed ?? []),
+    ...(hidden?.handles ?? []),
+    ...(photos ?? []).map(photo => photo?.handle).filter(Boolean),
+  ])
+  return transactions.flatMap(transaction => {
+    const {changes, description, photo} = transaction
+    if (
+      hidden?.handles.includes(photo?.handle) ||
+      (photo?.checksum && hidden?.checksums.includes(photo.checksum)) ||
+      (managed.size &&
+        description?.match(/\w+/g)?.some(word => managed.has(word)))
+    )
+      return []
+    if (!changes?.length) return [transaction]
+    const user = transaction.user ?? transaction.connection?.user
+    const service =
+      uncertain && user?.name?.toLowerCase() === DEFAULT_NEWS_ACCOUNTS
+    const visible = changes.flatMap(change => {
+      if (change.obj_class === 'Media') {
+        return service ||
+          managed.has(mediaChangeHandle(change)) ||
+          hidden?.checksums.includes(
+            change.new_data?.checksum ?? change.old_data?.checksum
+          )
+          ? []
+          : [change]
+      }
+      if (change.obj_class !== 'Person' || !change.new_data || !change.old_data)
+        return [change]
+      const {media_list: before = [], ...oldData} = change.old_data
+      const {media_list: after = [], ...newData} = change.new_data
+      if (
+        JSON.stringify(before) === JSON.stringify(after) ||
+        (!service && ![...before, ...after].some(ref => managed.has(ref.ref)))
+      )
+        return [change]
+      return JSON.stringify(oldData) === JSON.stringify(newData)
+        ? []
+        : [{...change, old_data: oldData, new_data: newData}]
+    })
+    if (
+      visible.length === changes.length &&
+      visible.every((change, i) => change === changes[i])
+    )
+      return [transaction]
+    return visible.length ? [{...transaction, changes: visible}] : []
+  })
+}
+
 // The news in the order of the history, newest first: what one author did of one
 // kind on one day is one piece of news. The history is read in pages; without
 // `complete`, there may be more of its oldest day than the counts say.
 export function treeNews(
   transactions = [],
-  {accounts, complete = true, mediaTypes} = {}
+  {accounts, complete = true, mediaTypes, photos, hidden, photoStatus} = {}
 ) {
+  transactions = visibleHistory(transactions, photos, hidden, photoStatus)
   const groups = new Map()
   // people who are gone again, and those that an author added on a day
   const removed = new Set()
@@ -192,6 +277,8 @@ export function treeNews(
     handle: people.size === 1 ? [...people][0] : undefined,
     partial: !complete && day === oldest,
   }))
+  news.push(...photoNews(photos, hidden))
+  news.sort((a, b) => b.timestamp - a.timestamp)
   const telling = news.filter(({kind}) => !QUIET.has(kind))
   return telling.length ? telling : news
 }

@@ -1,0 +1,1016 @@
+import {afterEach, expect, test, vi} from 'vitest'
+import '../../src/components/GrampsjsAddPhotos.js'
+import {render} from 'lit'
+import english from '../../lang/en.json'
+import {GrampsJs} from '../../src/GrampsJs.js'
+import {getThumbnailUrl} from '../../src/api.js'
+import {uploadPhoto} from '../../src/companionApi.js'
+import {mainPictureIndex} from '../../src/pictures.js'
+import {appState, mount, reply} from './companionFixtures.js'
+import {
+  photoRecoveryPages,
+  clearPhotoReceipts,
+} from '../../src/photoReceipts.js'
+
+const options = {
+  enabled: true,
+  can_add: true,
+  own_page: true,
+  can_choose_main: true,
+  has_main_picture: true,
+}
+const photo = {
+  id: 7,
+  handle: 'M1',
+  checksum: 'synthetic-checksum',
+  state: 'shown',
+  actions: ['edit', 'add_person'],
+  camera_date: '1982-06-02',
+  people: [
+    {
+      link_id: 13,
+      handle: 'P1',
+      name: 'Ada Finch',
+      state: 'shown',
+      actions: ['make_main'],
+    },
+  ],
+}
+const files = ['one.jpg', 'two.heic', 'three.png'].map(
+  name => new File(['image'], name)
+)
+const open = async (handler, rights = options, state = appState) => {
+  const fetch = vi.fn((url, init) =>
+    url.includes('/options?')
+      ? reply(rights)
+      : url.includes('state=suggested')
+      ? reply({photos: []})
+      : handler(url, init)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const sheet = mount('grampsjs-add-photos', {
+    person: 'P1',
+    grampsId: 'I1',
+    appState: state,
+  })
+  const root = sheet.renderRoot
+  await vi.waitFor(() => expect(root.querySelector('#add')).toBeTruthy())
+  root.querySelector('#add').click()
+  await sheet.updateComplete
+  return {root, sheet, fetch}
+}
+afterEach(() => {
+  document.body.replaceChildren()
+  sessionStorage.clear()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function filePicker(root) {
+  const input = root.querySelector('input[multiple]')
+  const liveFiles = []
+  let value = ''
+  Object.defineProperties(input, {
+    files: {get: () => liveFiles},
+    value: {
+      get: () => value,
+      set: next => {
+        value = next
+        if (!next) liveFiles.length = 0
+      },
+    },
+  })
+  return selection => {
+    const next = selection.map(file => file.name).join(',')
+    if (value === next) return
+    value = next
+    liveFiles.splice(0, liveFiles.length, ...selection)
+    input.dispatchEvent(new Event('change'))
+    expect(input.value).toBe('')
+    expect(liveFiles).toHaveLength(0)
+  }
+}
+
+const rowNames = root =>
+  Array.from(root.querySelectorAll('article strong'), name => name.textContent)
+
+test('lists and uploads every file in picker order after the live list is reset', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {root} = await open(send)
+  filePicker(root)(files)
+  await vi.waitFor(() =>
+    expect(rowNames(root)).toEqual(files.map(file => file.name))
+  )
+  await vi.waitFor(() =>
+    expect(send.mock.calls.map(([, init]) => init.body)).toEqual(files)
+  )
+})
+
+test('the reset lets the same file be chosen again without adding a duplicate', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {root, sheet} = await open(send)
+  const choose = vi.spyOn(sheet, '_choose')
+  const pick = filePicker(root)
+  pick([files[0]])
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  pick([files[0]])
+  expect(choose).toHaveBeenCalledTimes(2)
+  await choose.mock.results[1].value
+  expect(rowNames(root)).toEqual(['one.jpg'])
+  expect(send).toHaveBeenCalledOnce()
+})
+
+test('a slow first file shows waiting and prompts before leaving the sheet', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {root, sheet} = await open(send)
+  const read = Promise.withResolvers()
+  const bytes = await files[0].arrayBuffer()
+  vi.spyOn(files[0], 'arrayBuffer').mockReturnValueOnce(read.promise)
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  const choosing = sheet._choose([files[0]])
+  const leave = new Event('beforeunload', {cancelable: true})
+  window.dispatchEvent(leave)
+  expect(leave.defaultPrevented).toBe(true)
+  await sheet.updateComplete
+  expect(root.querySelector('main').textContent).toContain('Waiting to send')
+  root.querySelector('#done').click()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(root.querySelector('dialog').open).toBe(true)
+  read.resolve(bytes)
+  await choosing
+  await vi.waitFor(() => expect(sheet._unfinished).toBe(false))
+  expect(send).toHaveBeenCalledOnce()
+  expect(root.querySelector('main').textContent).not.toContain(
+    'Waiting to send'
+  )
+})
+
+test('a hashed row appears while the next file is still being hashed', async () => {
+  const {root, sheet} = await open(() => reply(photo))
+  const pending = Promise.withResolvers()
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle)
+  let secondDigest
+  const digest = vi
+    .spyOn(crypto.subtle, 'digest')
+    .mockImplementationOnce(realDigest)
+    .mockImplementationOnce((algorithm, bytes) => {
+      secondDigest = realDigest(algorithm, bytes)
+      return pending.promise
+    })
+  const choosing = sheet._choose(files.slice(0, 2))
+  await vi.waitFor(() => expect(digest).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(rowNames(root)).toEqual(['one.jpg']))
+  pending.resolve(await secondDigest)
+  await choosing
+  await sheet.updateComplete
+  expect(rowNames(root)).toEqual(['one.jpg', 'two.heic'])
+})
+
+test('overlapping picker selections upload each distinct file once', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {root, sheet} = await open(send)
+  const choose = vi.spyOn(sheet, '_choose')
+  const read = Promise.withResolvers()
+  const bytes = await files[0].arrayBuffer()
+  vi.spyOn(files[0], 'arrayBuffer').mockReturnValueOnce(read.promise)
+  const pick = filePicker(root)
+  pick(files.slice(0, 2))
+  pick([files[0], files[2]])
+  await choose.mock.results[1].value
+  read.resolve(bytes)
+  await choose.mock.results[0].value
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  expect(rowNames(root)).toEqual(['one.jpg', 'three.png', 'two.heic'])
+  expect(send.mock.calls.map(([, init]) => init.body)).toEqual([
+    files[0],
+    files[2],
+    files[1],
+  ])
+})
+
+test('sign-in offers a return to the interrupted page for this account alone and sign-out clears it', async () => {
+  const auth = {...appState.auth, claims: {sub: 'iris', tree: 'tree'}}
+  const {sheet} = await open(() => new Promise(() => {}), options, {
+    ...appState,
+    auth,
+  })
+  await sheet._choose(files)
+  sheet.remove()
+  expect(photoRecoveryPages(auth)).toEqual([{id: 'I1'}])
+  const host = document.createElement('div')
+  const state = {...appState, auth, path: {page: 'home'}}
+  render(
+    GrampsJs.prototype._renderPhotoRecovery.call({appState: state, _: s => s}),
+    host
+  )
+  expect(host.querySelector('a').textContent).toBe("Open the person's page")
+  expect(host.querySelector('a').getAttribute('href')).toBe('/person/I1')
+  expect(
+    photoRecoveryPages({...auth, claims: {sub: 'ash', tree: 'tree'}})
+  ).toEqual([])
+  expect(
+    photoRecoveryPages({...auth, claims: {sub: 'iris', tree: 'other'}})
+  ).toEqual([])
+  clearPhotoReceipts()
+  expect(photoRecoveryPages(auth)).toEqual([])
+})
+
+test('a lost reply checks the original upload before retrying and never posts it twice', async () => {
+  const send = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementation(() => reply(photo))
+  const {sheet, root} = await open(send)
+  sheet._choose([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-retry]')).toBeTruthy()
+  )
+  expect(root.textContent).toContain('Check whether your photo arrived')
+  root.querySelector('[data-retry]').click()
+  await vi.waitFor(() => expect(root.textContent).toContain('On the page now'))
+  const id = new URL(send.mock.calls[0][0], location.href).searchParams.get(
+    'upload_id'
+  )
+  expect(send.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
+    [send.mock.calls[0][0], 'POST'],
+    ['/companion/api/photos/uploads/' + id, 'GET'],
+  ])
+})
+
+test('reopening the sheet and choosing a finished file again shows its result without sending twice', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {sheet, root} = await open(send)
+  await sheet._choose([files[0]])
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  root.querySelector('#done').click()
+  await sheet.updateComplete
+  root.querySelector('#add').click()
+  await sheet._choose([files[0]])
+  await sheet.updateComplete
+  expect(send).toHaveBeenCalledOnce()
+  expect(root.querySelector('article').textContent).toContain('On the page now')
+})
+
+test('the interruption notice stays visible outside the sheet and has a way to dismiss an unsent file', async () => {
+  const {sheet, root} = await open(() => reply({code: 'too_large'}, 413))
+  sheet._choose([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-retry]')).toBeTruthy()
+  )
+  vi.stubGlobal('confirm', () => true)
+  root.querySelector('#done').click()
+  await sheet.updateComplete
+  expect(root.querySelector('#interrupted').textContent).toContain(
+    'Check your photos'
+  )
+  root.querySelector('#add').click()
+  await sheet.updateComplete
+  root.querySelector('[data-discard]').click()
+  await sheet.updateComplete
+  expect(root.querySelector('article')).toBeNull()
+  expect(root.querySelector('[role=status]').textContent).toContain(
+    'You skipped this photo'
+  )
+})
+
+test('a double tap on retry cannot requeue the same in-flight row', async () => {
+  let finish
+  const send = vi
+    .fn()
+    .mockImplementationOnce(() => reply({code: 'cleaner_unavailable'}, 503))
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
+    .mockImplementation(() => reply(photo))
+  const {sheet, root} = await open(send)
+  sheet._choose([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-retry]')).toBeTruthy()
+  )
+  const retry = root.querySelector('[data-retry]')
+  retry.click()
+  retry.click()
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  finish(await reply(photo))
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(
+    root.querySelector('[role=status]').textContent.match(/On the page now/g)
+  ).toHaveLength(1)
+})
+
+const thumbnail = () =>
+  getThumbnailUrl(photo.handle, 100, false, photo.checksum)
+
+test.each([true, false])(
+  'replaces an unreadable HEIC preview with the server thumbnail (upload finished first: %s)',
+  async finishedFirst => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    const upload = Promise.withResolvers()
+    const {sheet, root} = await open(() => upload.promise)
+    await sheet._choose([files[1]])
+    await sheet.updateComplete
+    const preview = () => root.querySelector('article img')
+    const image = preview()
+    expect(image.src).toMatch(/^blob:/)
+    const finish = async () => {
+      upload.resolve(await reply(photo))
+      await vi.waitFor(() => expect(sheet._busy).toBe(false))
+    }
+    if (finishedFirst) {
+      await finish()
+      expect(preview()).toBe(image)
+      expect(preview().src).toMatch(/^blob:/)
+    }
+    image.dispatchEvent(new Event('error'))
+    await sheet.updateComplete
+    expect(revoke).toHaveBeenCalledWith(image.src)
+    if (!finishedFirst) {
+      expect(root.querySelector('article .tile')).toBeTruthy()
+      await finish()
+    }
+    expect(preview().getAttribute('src')).toBe(thumbnail())
+    expect(preview().alt).toBe('')
+    sheet.remove()
+    expect(revoke).toHaveBeenCalledOnce()
+  }
+)
+
+test('a failed server thumbnail stays gray on subsequent renders', async () => {
+  const {sheet, root} = await open(() => reply(photo))
+  await sheet._choose([files[1]])
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  root.querySelector('article img').dispatchEvent(new Event('error'))
+  await sheet.updateComplete
+  const image = root.querySelector('article img')
+  expect(image.getAttribute('src')).toBe(thumbnail())
+  image.dispatchEvent(new Event('error'))
+  await sheet.updateComplete
+  expect(root.querySelector('article .tile')).toBeTruthy()
+  sheet.requestUpdate()
+  await sheet.updateComplete
+  expect(root.querySelector('article img')).toBeNull()
+})
+
+test('a failed status check never resends the file and keeps the original upload ID', async () => {
+  const send = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementationOnce(() => reply({code: 'cleaner_unavailable'}, 503))
+    .mockImplementation(() => reply(photo))
+  const {sheet, root} = await open(send)
+  sheet._choose([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-retry]')).toBeTruthy()
+  )
+  root.querySelector('[data-retry]').click()
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-retry]')).toBeTruthy()
+  )
+  root.querySelector('[data-retry]').click()
+  await vi.waitFor(() => expect(root.textContent).toContain('On the page now'))
+  expect(send.mock.calls.map(([, init]) => init.method)).toEqual([
+    'POST',
+    'GET',
+    'GET',
+  ])
+  expect(send.mock.calls[1][0]).toEqual(send.mock.calls[2][0])
+})
+
+test('phone lock pauses new sends and the page announces their results on return', async () => {
+  let finish
+  const send = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
+    .mockImplementation(() => reply(photo))
+  const {sheet, root} = await open(send)
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  sheet._choose(files.slice(0, 2))
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  finish(await reply(photo))
+  await vi.waitFor(() => expect(root.textContent).toContain('On the page now'))
+  expect(send).toHaveBeenCalledOnce()
+  expect(root.querySelector('[role=status]').textContent).not.toContain(
+    'one.jpg'
+  )
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() =>
+    expect(root.querySelector('[role=status]').textContent).toContain(
+      'two.heic'
+    )
+  )
+  expect(
+    root.querySelector('[role=status]').textContent.match(/one.jpg/g)
+  ).toHaveLength(1)
+})
+
+test('the same account can check an interrupted batch after signing in again', async () => {
+  const account = sub => ({
+    ...appState,
+    auth: {...appState.auth, claims: {sub, tree: 'tree'}},
+  })
+  const send = vi.fn(() => new Promise(() => {}))
+  const {sheet} = await open(send, options, account('iris'))
+  sheet._choose(files.slice(0, 2))
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  const id = new URL(send.mock.calls[0][0], location.href).searchParams.get(
+    'upload_id'
+  )
+  sheet.remove()
+  expect(send.mock.calls[0][1].signal.aborted).toBe(true)
+  const other = await open(send, options, account('ash'))
+  expect(other.root.textContent).not.toContain('one.jpg')
+  other.sheet.remove()
+  const restored = await open(() => reply(photo), options, account('iris'))
+  expect(restored.root.textContent).toContain('one.jpg')
+  expect(restored.root.textContent).toContain('two.heic')
+  expect(restored.root.textContent).toContain('Choose this photo again.')
+  expect(restored.root.querySelector('article img')).toBeNull()
+  restored.root.querySelector('[data-retry]').click()
+  await vi.waitFor(() =>
+    expect(restored.root.textContent).toContain('On the page now')
+  )
+  expect(restored.root.querySelector('article img').getAttribute('src')).toBe(
+    thumbnail()
+  )
+  expect(
+    restored.fetch.mock.calls
+      .filter(([url]) => url.includes('/uploads/'))
+      .map(([url]) => url)
+  ).toEqual(['/companion/api/photos/uploads/' + id])
+  expect(
+    restored.fetch.mock.calls.some(([, init]) => init.method === 'POST')
+  ).toBe(false)
+})
+
+test('a failed tile warns before leaving, and closing releases every preview and restores focus', async () => {
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+  vi.stubGlobal('confirm', confirm)
+  const {sheet, root} = await open(() =>
+    reply({code: 'cleaner_unavailable'}, 503)
+  )
+  sheet._choose([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-retry]')).toBeTruthy()
+  )
+  const url = root.querySelector('article img').src
+  root.querySelector('#done').click()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(root.querySelector('dialog').open).toBe(true)
+  root.querySelector('#done').click()
+  await sheet.updateComplete
+  expect(root.querySelector('dialog').open).toBe(false)
+  expect(revoke).toHaveBeenCalledWith(url)
+  expect(root.activeElement).toBe(root.querySelector('#add'))
+})
+
+test('a native close interrupts the transfer, frees previews and leaves a recovery notice', async () => {
+  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+  const send = vi.fn(() => new Promise(() => {}))
+  const {sheet, root} = await open(send)
+  sheet._choose([files[0]])
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  const dialog = root.querySelector('dialog')
+  dialog.close()
+  dialog.dispatchEvent(new Event('close'))
+  await sheet.updateComplete
+  expect(send.mock.calls[0][1].signal.aborted).toBe(true)
+  expect(revoke).toHaveBeenCalledOnce()
+  expect(root.textContent).toContain('Check your photos')
+})
+
+test('Back can keep the sheet open and a repeat selection cannot start a second transfer', async () => {
+  const send = vi.fn(() => new Promise(() => {}))
+  const {sheet, root} = await open(send)
+  sheet._choose([files[0]])
+  sheet._choose([files[0]])
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(root.querySelectorAll('article')).toHaveLength(1)
+  expect(root.querySelectorAll('md-filled-button')).toHaveLength(1)
+  vi.stubGlobal(
+    'confirm',
+    vi.fn(() => false)
+  )
+  window.dispatchEvent(new PopStateEvent('popstate', {state: null}))
+  expect(root.querySelector('dialog').open).toBe(true)
+  expect(send.mock.calls[0][1].signal.aborted).toBe(false)
+})
+
+test('a stalled phone transfer has a deadline and a late reply cannot restart a closed batch', async () => {
+  const send = vi.fn(() => new Promise(() => {}))
+  const {sheet, root} = await open(send)
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  const deadline = new AbortController()
+  timeout.mockReturnValueOnce(deadline.signal)
+  sheet._choose([files[0]])
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(timeout).toHaveBeenCalledWith(600000)
+  expect(root.querySelector('progress')).toBeTruthy()
+  deadline.abort()
+  expect(send.mock.calls[0][1].signal.aborted).toBe(true)
+})
+
+test('a guest never reads photo options and a role change cancels outstanding reads', async () => {
+  const fetch = vi.fn(() => new Promise(() => {}))
+  vi.stubGlobal('fetch', fetch)
+  const guest = {...appState, permissions: {canViewPrivate: false}}
+  const sheet = mount('grampsjs-add-photos', {person: 'P1', appState: guest})
+  await sheet.updateComplete
+  expect(fetch).not.toHaveBeenCalled()
+  sheet.appState = appState
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  sheet.appState = guest
+  await sheet.updateComplete
+  expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+})
+
+test('a late reply after closing cannot send the next file or announce the previous one', async () => {
+  let finish
+  const send = vi.fn(
+    () =>
+      new Promise(resolve => {
+        finish = resolve
+      })
+  )
+  const {sheet, root} = await open(send)
+  sheet._choose(files.slice(0, 2))
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  vi.stubGlobal('confirm', () => true)
+  root.querySelector('#done').click()
+  finish(await reply(photo))
+  await sheet.updateComplete
+  expect(send).toHaveBeenCalledOnce()
+  expect(root.textContent).not.toContain('On the page now')
+  expect(root.textContent).toContain('Check your photos')
+})
+
+test('an unsaved description warns on Back and a saved detail gives one result', async () => {
+  const {sheet, root} = await open(() => reply(photo))
+  sheet._choose([files[0]])
+  await vi.waitFor(() => expect(root.querySelector('form')).toBeTruthy())
+  const field = root.querySelector('md-outlined-text-field[label=Description]')
+  field.value = 'Garden'
+  field.dispatchEvent(new Event('input'))
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  window.dispatchEvent(new PopStateEvent('popstate', {state: null}))
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(root.querySelector('dialog').open).toBe(true)
+  root
+    .querySelector('form')
+    .dispatchEvent(new Event('submit', {cancelable: true}))
+  await vi.waitFor(() =>
+    expect(root.querySelector('[role=status]').textContent).toContain(
+      'Details saved'
+    )
+  )
+  expect(
+    root.querySelector('[role=status]').textContent.match(/Details saved/g)
+  ).toHaveLength(1)
+})
+
+test('closing after options change returns focus to the remaining photo message', async () => {
+  const {sheet, root} = await open(() => reply(photo))
+  sheet._options = {enabled: true, can_add: false, reason: 'daily_limit'}
+  await sheet.updateComplete
+  root.querySelector('#done').click()
+  await sheet.updateComplete
+  expect(root.activeElement?.textContent).toContain('today')
+})
+
+test('a failed options refresh keeps the open sheet usable and a failed suggestion read keeps the page', async () => {
+  const {sheet, root} = await open(() => reply(photo))
+  vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')))
+  await sheet._load()
+  await sheet.updateComplete
+  expect(root.querySelector('#add')).toBeTruthy()
+  expect(root.querySelector('dialog').open).toBe(true)
+  expect(root.querySelector('#choose')).toBeTruthy()
+})
+
+test('sends the raw file with the same UUID after a token refresh and a resend request', async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({}, 401))
+    .mockImplementationOnce(() => reply({state: 'processing'}, 202))
+    .mockImplementationOnce(() => reply({code: 'send_again'}, 410))
+    .mockImplementationOnce(() => reply(photo, 200))
+  vi.stubGlobal('fetch', fetch)
+  const auth = {
+    getValidAccessToken: vi
+      .fn()
+      .mockResolvedValueOnce('first')
+      .mockResolvedValue('next'),
+  }
+  const uploadId = crypto.randomUUID()
+  expect(await uploadPhoto(auth, 'P1', files[0], uploadId)).toEqual(photo)
+  const path =
+    '/companion/api/photos?person=P1&upload_id=' + uploadId + '&main=0'
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    path,
+    path,
+    '/companion/api/photos/uploads/' + uploadId,
+    path,
+  ])
+  for (const [, init] of fetch.mock.calls.filter(
+    ([, init]) => init.method === 'POST'
+  )) {
+    expect(init.body).toBe(files[0])
+    expect(init.headers['Content-Type']).toBe('application/octet-stream')
+    expect(init.headers['Idempotency-Key']).toBeUndefined()
+  }
+  expect(fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer next')
+})
+
+test('sends in order, announces each result once, retries only the failure and accepts the camera date', async () => {
+  let finish
+  const first = new Promise(resolve => {
+    finish = resolve
+  })
+  const send = vi
+    .fn()
+    .mockReturnValueOnce(first)
+    .mockImplementationOnce(() => reply({code: 'cleaner_unavailable'}, 503))
+    .mockImplementationOnce(() =>
+      reply(
+        {
+          ...photo,
+          id: 8,
+          state: 'suggested',
+          people: [{handle: 'P1', state: 'suggested'}],
+        },
+        201
+      )
+    )
+    .mockImplementation(() => reply(photo))
+  const {root, sheet} = await open(send)
+  expect(root.querySelector('#add').textContent).toContain('Add my picture')
+  expect(root.querySelector('input[multiple]').accept).toContain('.heic,.heif')
+  expect(root.querySelector('input[capture]').multiple).toBe(false)
+  const input = root.querySelector('input[multiple]')
+  Object.defineProperty(input, 'files', {value: files})
+  input.dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(root.querySelector('progress')).toBeTruthy()
+  const leaving = new Event('beforeunload', {cancelable: true})
+  window.dispatchEvent(leaving)
+  expect(leaving.defaultPrevented).toBe(true)
+  finish(await reply(photo, 201))
+  await vi.waitFor(() =>
+    expect(root.textContent).toContain('Waiting for one relative to agree')
+  )
+  expect(root.textContent).toContain('On the page now')
+  expect(root.querySelectorAll('[data-retry]')).toHaveLength(1)
+  expect(root.querySelectorAll('[role=status]')).toHaveLength(1)
+  expect(
+    root.querySelector('[role=status]').textContent.match(/one.jpg/g)
+  ).toHaveLength(1)
+  root
+    .querySelector('article:nth-of-type(2) img')
+    .dispatchEvent(new Event('error'))
+  await sheet.updateComplete
+  expect(root.querySelector('article:nth-of-type(2) img')).toBeNull()
+  root.querySelector('[data-retry]').click()
+  await vi.waitFor(() => expect(root.querySelector('[data-retry]')).toBeNull())
+  expect(send.mock.calls.map(([, init]) => init.body)).toEqual([
+    ...files,
+    files[1],
+  ])
+  expect(send.mock.calls[1][0]).toBe(send.mock.calls[3][0])
+  root.querySelector('[data-camera]').click()
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(5))
+  expect(JSON.parse(send.mock.calls[4][1].body)).toEqual({date: '1982-06-02'})
+  expect(send.mock.calls[4][1].headers['Idempotency-Key']).toBeTruthy()
+  root.querySelector('#done').click()
+  await sheet.updateComplete
+  expect(root.querySelector('dialog').open).toBe(false)
+})
+
+test.each([
+  ['not_close_family', 'Only close family can add photos of living relatives.'],
+  [
+    'no_room',
+    "There's no more room for photos right now. The family admins know.",
+  ],
+  ['too_large', '25 MB'],
+  ['not_a_picture', 'picture'],
+  ['daily_limit', 'today'],
+  ['taken_down', 'admin'],
+])('explains %s on the failed tile', async (code, message) => {
+  const {root, sheet} = await open(() => reply({code}, 403), {
+    ...options,
+    own_page: false,
+  })
+  expect(root.querySelector('#add').textContent).toContain('Add a photo')
+  sheet._choose([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('article')?.textContent).toContain(message)
+  )
+  expect(root.querySelector('[data-retry]')).toBeTruthy()
+})
+
+test.each([
+  null,
+  {enabled: false},
+  {enabled: true, can_add: false, reason: 'not_close_family'},
+])('hides the button for unavailable options %j', async rights => {
+  vi.stubGlobal('fetch', () => reply(rights, rights ? 200 : 404))
+  const sheet = mount('grampsjs-add-photos', {
+    person: 'P1',
+    appState: {...appState, auth: {...appState.auth, session: {}}},
+  })
+  await vi.waitFor(() => expect(sheet._options).not.toBeUndefined())
+  expect(sheet.renderRoot.querySelector('#add')).toBeNull()
+  if (rights?.enabled)
+    expect(sheet.renderRoot.textContent).toContain('Only close family')
+})
+
+test('an unknown person hides the button while another person can add photos in the same session', async () => {
+  const fetch = vi.fn(url => {
+    if (url.endsWith('/photos/options?person=unknown')) return reply({}, 404)
+    if (url.endsWith('/photos/options?person=P1')) return reply(options)
+    return reply({photos: []})
+  })
+  vi.stubGlobal('fetch', fetch)
+  const sheet = mount('grampsjs-add-photos', {
+    person: 'unknown',
+    appState: {...appState, auth: {...appState.auth, session: {}}},
+  })
+  await vi.waitFor(() => expect(sheet._options).toBeNull())
+  expect(sheet.renderRoot.querySelector('#add')).toBeNull()
+
+  sheet.person = 'P1'
+  await vi.waitFor(() =>
+    expect(sheet.renderRoot.querySelector('#add')).toBeTruthy()
+  )
+})
+
+test('an explicit main picture beats the document heuristic', () => {
+  expect(
+    mainPictureIndex(
+      [
+        {attribute_list: [{private: true, type: 'Main picture', value: '1'}]},
+        {},
+      ],
+      [
+        {mime: 'image/jpeg', desc: 'Census'},
+        {mime: 'image/jpeg', desc: 'Ada'},
+      ]
+    )
+  ).toBe(0)
+})
+
+test('only the private link attribute overrides the portrait guess', () => {
+  const media = [{mime: 'image/jpeg', desc: 'Census'}, {mime: 'image/jpeg'}]
+  const attribute = {type: {string: 'Main picture'}, value: '1', private: true}
+  expect(mainPictureIndex([{attribute_list: [attribute]}, {}], media)).toBe(0)
+  expect(mainPictureIndex([{main: true}, {}], media)).toBe(1)
+  expect(
+    mainPictureIndex(
+      [{attribute_list: [{...attribute, value: '0'}]}, {}],
+      media
+    )
+  ).toBe(1)
+  expect(
+    mainPictureIndex(
+      [{attribute_list: [{...attribute, private: false}]}, {}],
+      media
+    )
+  ).toBe(1)
+})
+
+test('refreshes open suggestions on a visibility change and drops only withdrawn cards', async () => {
+  const offered = [photo, {...photo, id: 8, handle: 'M2'}]
+  const fetch = vi.fn(url =>
+    url.includes('/options?') ? reply(options) : reply({photos: offered})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const hiddenPhotos = {handles: ['M1', 'M2'], checksums: []}
+  const sheet = mount('grampsjs-add-photos', {
+    person: 'P1',
+    appState: {...appState, hiddenPhotos},
+  })
+  const cards = () => [
+    ...sheet.renderRoot.querySelectorAll('grampsjs-photo-actions'),
+  ]
+  await vi.waitFor(() => expect(cards()).toHaveLength(2))
+  expect(cards()[0].renderRoot.querySelector('img')).toBeTruthy()
+  offered.shift()
+  sheet.appState = {
+    ...appState,
+    hiddenPhotos: {...hiddenPhotos, checksums: ['down']},
+  }
+  await vi.waitFor(() => expect(cards()).toHaveLength(1))
+  expect(cards()[0].suggestion.handle).toBe('M2')
+  expect(cards()[0].renderRoot.querySelector('img')).toBeTruthy()
+  expect(
+    fetch.mock.calls.filter(([url]) => url.includes('state=suggested'))
+  ).toHaveLength(2)
+})
+
+test('a suggestion lets a relative agree or leave it open without a vote', async () => {
+  const suggestion = {
+    ...photo,
+    state: 'suggested',
+    people: [{...photo.people[0], state: 'suggested', actions: ['agree']}],
+  }
+  const fetch = vi.fn(url =>
+    url.includes('/options?')
+      ? reply(options)
+      : url.includes('state=suggested')
+      ? reply({photos: [suggestion]})
+      : reply(photo)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const sheet = mount('grampsjs-add-photos', {person: 'P1'})
+  await vi.waitFor(() =>
+    expect(
+      sheet.renderRoot.querySelector('grampsjs-photo-actions')
+    ).toBeTruthy()
+  )
+  const panel = sheet.renderRoot.querySelector('grampsjs-photo-actions')
+  await panel.updateComplete
+  expect(panel.renderRoot.textContent).toContain(
+    'Is this a photo of Ada Finch?'
+  )
+  panel.renderRoot.querySelector('[data-action=unsure]').click()
+  expect(fetch).toHaveBeenCalledTimes(2)
+  panel.suggestion = {...suggestion}
+  await panel.updateComplete
+  panel.renderRoot.querySelector('[data-action=agree]').click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls[2][0]).toBe(
+      '/companion/api/photos/7/people/P1/agree'
+    )
+  )
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({link_id: 13})
+  expect(fetch.mock.calls[2][1].headers['Idempotency-Key']).toBeTruthy()
+})
+
+test('saves optional people and promotes a picture with separate keyed writes', async () => {
+  const {sheet, root, fetch} = await open(() => reply(photo))
+  sheet._choose([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('grampsjs-form-select-object')).toBeTruthy()
+  )
+  root.querySelector('grampsjs-form-select-object').dispatchEvent(
+    new CustomEvent('select-object:changed', {
+      detail: {objects: [{handle: 'P2'}]},
+    })
+  )
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/people'))).toBe(true)
+  )
+  await vi.waitFor(() =>
+    expect(
+      root.querySelector('form md-outlined-button[type=button]').disabled
+    ).toBe(false)
+  )
+  root.querySelector('form md-outlined-button[type=button]').click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => url.endsWith('/main'))).toBe(true)
+  )
+  const writes = fetch.mock.calls.filter(
+    ([url]) => url.endsWith('/people') || url.endsWith('/main')
+  )
+  expect(writes.map(([, init]) => JSON.parse(init.body))).toEqual([
+    {person: 'P2'},
+    {person: 'P1', link_id: 13},
+  ])
+  expect(writes[0][1].headers['Idempotency-Key']).not.toBe(
+    writes[1][1].headers['Idempotency-Key']
+  )
+})
+
+test('unlinks the selected row when two links point to the same person', async () => {
+  const person = {...photo.people[0], handle: 'P2', actions: ['unlink']}
+  const linkedPhoto = {
+    ...photo,
+    people: [
+      ...photo.people,
+      {...person, link_id: 20},
+      {...person, link_id: 21},
+    ],
+  }
+  const {sheet, root, fetch} = await open((url, init) =>
+    reply(init.method === 'DELETE' ? photo : linkedPhoto)
+  )
+  sheet._choose([files[0]])
+  const removeButtons = () =>
+    [...root.querySelectorAll('form md-text-button')].filter(
+      button => button.textContent.trim() === 'Remove'
+    )
+  await vi.waitFor(() => expect(removeButtons()).toHaveLength(2))
+  removeButtons()[1].click()
+  await vi.waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      '/companion/api/photos/7/people/P2?link_id=21',
+      expect.objectContaining({method: 'DELETE', body: undefined})
+    )
+  )
+})
+
+test('same file metadata with different bytes sends both, including after reopening', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {sheet, root} = await open(send)
+  const file = bytes => new File([bytes], 'IMG.jpg', {lastModified: 1})
+  const first = file('a')
+  const second = file('b')
+  await sheet._choose([first, second, file('a')])
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  expect(send.mock.calls.map(([, init]) => init.body)).toEqual([first, second])
+  root.querySelector('#done').click()
+  await sheet.updateComplete
+  root.querySelector('#add').click()
+  await sheet._choose([file('a'), file('b'), file('c')])
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  expect(send).toHaveBeenCalledTimes(3)
+  expect(send.mock.calls[2][1].body.size).toBe(1)
+})
+
+test('each upload request gets ten minutes and long waits show a message', async () => {
+  const send = vi
+    .fn()
+    .mockImplementationOnce(() => reply({state: 'processing'}, 202))
+    .mockImplementationOnce(() => reply({code: 'send_again'}, 410))
+    .mockImplementationOnce(() => new Promise(() => {}))
+  const {sheet, root} = await open(send)
+  const timeouts = vi.spyOn(AbortSignal, 'timeout')
+  const timers = vi.spyOn(globalThis, 'setTimeout')
+  await sheet._choose(files.slice(0, 2))
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3), {timeout: 2500})
+  const [sending, queued] = root.querySelectorAll('article')
+  expect(sending.querySelector('progress')).toBeTruthy()
+  expect(sending.querySelector('p').textContent.trim()).toBe('Sending')
+  expect(queued.querySelector('progress')).toBeNull()
+  expect(queued.querySelector('p').textContent.trim()).toBe('Waiting to send')
+  expect(timeouts.mock.calls.filter(([ms]) => ms === 600000)).toHaveLength(3)
+  expect(new Set(send.mock.calls.map(([, init]) => init.signal)).size).toBe(3)
+  const slow = timers.mock.calls.find(([, ms]) => ms === 20000)
+  expect(slow).toBeTruthy()
+  slow[0]()
+  await sheet.updateComplete
+  expect(sending.querySelector('p').textContent.trim()).toBe(
+    'Large photos can take a few minutes.'
+  )
+})
+
+test('has a translatable sending label', () => {
+  expect(english.Sending).toBe('Sending')
+})
+
+test('the receipt links using only the name from the time of sending', async () => {
+  const auth = {...appState.auth, claims: {sub: 'iris', tree: 'tree'}}
+  const {sheet} = await open(() => new Promise(() => {}), options, {
+    ...appState,
+    auth,
+  })
+  sheet.personName = 'Iris Finch'
+  await sheet._choose([files[0]])
+  sheet.personName = 'Other'
+  sheet.remove()
+  const host = document.createElement('div')
+  render(
+    GrampsJs.prototype._renderPhotoRecovery.call({
+      appState: {...appState, auth, path: {page: 'home'}},
+      _: s => s,
+    }),
+    host
+  )
+  const link = host.querySelector('a')
+  expect(link.textContent).toBe('Iris Finch')
+  expect(link.getAttribute('href')).toBe('/person/I1')
+})
+
+test('token acquisition does not use up the upload deadline', async () => {
+  let authorize
+  const auth = {
+    getValidAccessToken: () =>
+      new Promise(resolve => {
+        authorize = resolve
+      }),
+  }
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  vi.stubGlobal('fetch', () => reply(photo))
+  const sending = uploadPhoto(auth, 'P1', files[0], crypto.randomUUID())
+  await vi.waitFor(() => expect(authorize).toBeTruthy())
+  expect(timeout).not.toHaveBeenCalledWith(600000)
+  authorize('synthetic')
+  expect(await sending).toEqual(photo)
+  expect(timeout).toHaveBeenCalledWith(600000)
+})

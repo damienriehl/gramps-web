@@ -28,6 +28,7 @@ import {
 import {GrampsjsView} from './GrampsjsView.js'
 
 import {recordChange, revisionItem} from '../chatProposal.js'
+import {visibleHistory} from '../treeNews.js'
 
 import {renderIconSvg} from '../icons.js'
 import {fireEvent, objectTypeSingular, taskErrorMessage} from '../util.js'
@@ -225,7 +226,9 @@ export class GrampsjsViewRevision extends GrampsjsView {
 
   _getDescription() {
     if (this._data.description) return this._(this._data.description)
-    const changes = (this._data.changes ?? []).filter(c => c.obj_class !== '7')
+    const changes = (this._visibleData?.changes ?? []).filter(
+      c => c.obj_class !== '7'
+    )
     for (const transType of [0, 1, 2]) {
       const change = changes.find(c => c.trans_type === transType)
       if (change) {
@@ -240,13 +243,28 @@ export class GrampsjsViewRevision extends GrampsjsView {
   // The records the revision changes, which describe references to records
   // no longer in the database, and the readable change of the record shown
   willUpdate(changed) {
-    if (changed.has('_data')) {
-      this._records = (this._data.changes ?? [])
+    const {hiddenPhotos, photoStatus} = this.appState
+    const previous = changed.get('appState')
+    const visibilityChanged =
+      changed.has('appState') &&
+      (previous?.hiddenPhotos !== hiddenPhotos ||
+        previous?.photoStatus !== photoStatus)
+    if (changed.has('_data') || visibilityChanged) {
+      const [visible] = visibleHistory(
+        [this._data],
+        [],
+        hiddenPhotos,
+        photoStatus
+      )
+      this._visibleData = visible
+      if (visibilityChanged) this._detailId = -1
+      if (visible !== this._data) this._undoDialogOpen = false
+      this._records = (visible?.changes ?? [])
         .filter(change => change.obj_class !== '7')
         .map(change => change.new_data ?? change.old_data)
     }
-    if (changed.has('_data') || changed.has('_detailId')) {
-      const change = this._data.changes?.[this._detailId]
+    if (changed.has('_data') || changed.has('_detailId') || visibilityChanged) {
+      const change = this._visibleData?.changes?.[this._detailId]
       this._detailChanges = change
         ? [recordChange(revisionItem(change), {deletedFields: true})]
         : []
@@ -255,14 +273,14 @@ export class GrampsjsViewRevision extends GrampsjsView {
 
   _getChanges(transType) {
     return (
-      this._data.changes?.filter(
+      this._visibleData?.changes?.filter(
         change => change.trans_type === transType && change.obj_class !== '7'
       ) ?? []
     )
   }
 
   render() {
-    if (!this._data.id) {
+    if (!this._visibleData?.id) {
       return ''
     }
     return html`
@@ -288,7 +306,7 @@ export class GrampsjsViewRevision extends GrampsjsView {
             ></grampsjs-timedelta>
           </span>
         </p>
-        ${this.appState.permissions.canEdit
+        ${this.appState.permissions.canEdit && this._visibleData === this._data
           ? html`
               <md-filled-button
                 class="undo-button"
@@ -355,7 +373,8 @@ export class GrampsjsViewRevision extends GrampsjsView {
     if (this._detailId < 0) {
       return ''
     }
-    const change = this._data.changes?.[this._detailId]
+    const change = this._visibleData.changes?.[this._detailId]
+    if (!change) return ''
     const objectType = change.obj_class?.toLowerCase()
     const grampsId = change.new_data?.gramps_id
     return html`
@@ -507,7 +526,10 @@ export class GrampsjsViewRevision extends GrampsjsView {
     this._undoInProgress = false
     // Previous or Next went to another revision meanwhile, which the
     // dialog would undo with this one's check
-    if (id !== this.transactionId) {
+    if (
+      id !== this.transactionId ||
+      (this._data.id && this._visibleData !== this._data)
+    ) {
       return
     }
     if ('error' in result) {
@@ -519,6 +541,7 @@ export class GrampsjsViewRevision extends GrampsjsView {
   }
 
   async _handleUndoConfirm(force = false) {
+    if (this._data.id && this._visibleData !== this._data) return
     this._undoTaskRunning = true
     const endpoint = `/api/transactions/history/${this.transactionId}/undo${
       force ? '?force=1' : ''
@@ -619,7 +642,7 @@ export class GrampsjsViewRevision extends GrampsjsView {
 
   _handleEditedClicked(e) {
     const obj = e.detail
-    const index = this._data.changes.findIndex(
+    const index = this._visibleData.changes.findIndex(
       change =>
         change.obj_class.toLowerCase() === obj.object_type &&
         change.obj_handle === obj.object.handle

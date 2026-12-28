@@ -13,6 +13,7 @@ import './GrampsjsCitation.js'
 import './GrampsjsRepository.js'
 import './GrampsjsNote.js'
 import './GrampsjsMediaObject.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 import {splitTechnical} from '../technicalRecords.js'
 
 const SHOW_DELAY = 200
@@ -187,6 +188,15 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
       this._pinned = false
       this._visible = false
     }
+    if (
+      this._objectType === 'media' &&
+      hiddenPhoto(
+        this.appState.hiddenPhotos,
+        this._data?.handle,
+        this._data?.checksum
+      )
+    )
+      this._hideNow()
   }
 
   _cacheKey(objectType, grampsId) {
@@ -435,6 +445,14 @@ export class GrampsjsObjectPreview extends GrampsjsAppStateMixin(LitElement) {
           ?preview=${true}
         ></grampsjs-note>`
       case 'media':
+        if (
+          hiddenPhoto(
+            this.appState.hiddenPhotos,
+            this._data.handle,
+            this._data.checksum
+          )
+        )
+          return ''
         return html`<grampsjs-media-object
           .data=${this._data}
           .appState=${this.appState}

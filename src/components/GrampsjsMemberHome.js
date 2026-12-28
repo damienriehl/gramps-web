@@ -17,13 +17,19 @@ import {listAvatarStyles, sharedStyles} from '../SharedStyles.js'
 import {renderIcon} from '../objectRender.js'
 import {personName} from '../personName.js'
 import {mainPictureIndex} from '../pictures.js'
+import {companionRequest} from '../companionApi.js'
+import {joinAccountKey} from '../companionJoin.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 import {firstName} from '../firstName.js'
 import {
   TREE_CONFIG_NEWS_ACCOUNTS,
+  mediaChangeHandle,
   newsKind,
   newsSentence,
   parseNewsAccounts,
+  photoNews,
   treeNews,
+  visibleHistory,
 } from '../treeNews.js'
 import '@material/web/button/text-button.js'
 import './GrampsjsIcon.js'
@@ -237,6 +243,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     this._resumeReading = ({detail}) => {
       if (detail.auth !== this.appState.auth) return
       if (!this._skipNewsResume) this._loadNews()
+      else if (this._allNews && this._deferredPhotos.length) this._showAllNews()
       if (this._branchOf) this._loadBranch(this._branchOf)
     }
   }
@@ -249,6 +256,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     this._news = null
     this._newsPeople = {}
     this._skipNewsResume = false
+    this._deferredPhotos = []
     this._allNews = false
   }
 
@@ -264,13 +272,25 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     super.disconnectedCallback()
   }
 
-  willUpdate() {
-    const session = this.appState.auth?.session ?? this.appState.auth
-    if (session !== this._session) {
+  willUpdate(changed) {
+    const {auth} = this.appState
+    const session = auth?.session ?? auth
+    const account = joinAccountKey(auth)
+    const accountChanged =
+      this._account !== undefined && account !== this._account
+    this._account = account
+    if (session !== this._session || accountChanged) {
       this._session = session
       this._reset()
       this._branchOf = undefined
       if (session) this._load()
+    } else if (
+      changed.get('appState') &&
+      (changed.get('appState').hiddenPhotos !== this.appState.hiddenPhotos ||
+        changed.get('appState').photoStatus !== this.appState.photoStatus)
+    ) {
+      this._deferredPhotos = []
+      this._loadNews()
     }
     const handle = this.appState.linkedPerson?.handle
     if (handle !== this._branchOf) {
@@ -339,17 +359,17 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   // A day of research fills many pages of the history but is a few lines of news
   async _loadNews() {
     const {auth, apiGet} = this.appState
-    const session = this._session
-    const request = {}
-    this._newsRequest = request
+    this._newsRequest = {}
+    const current = this._newsCurrent()
     const result = await readBatches(listReader(apiGet, auth), 'news', get =>
-      this._readNews(get)
+      this._readNews(get, current)
     )
-    if (session !== this._session || request !== this._newsRequest) return
+    if (!current()) return
     this._skipNewsResume =
       result.stalled || (!result.error && result.mediaRefused)
     if (!result.data || (result.error && this._news)) return
-    const {news, people} = result.data
+    const {news, people, deferred} = result.data
+    this._deferredPhotos = deferred
     this._newsPeople = Object.fromEntries(
       people.map(person => [person.handle, person])
     )
@@ -363,8 +383,21 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     )
   }
 
-  async _readNewsMedia(handles, get) {
-    const session = this._session
+  _newsCurrent() {
+    const {auth, hiddenPhotos, photoStatus} = this.appState
+    const session = auth?.session
+    const account = joinAccountKey(auth)
+    const request = this._newsRequest
+    return () =>
+      request === this._newsRequest &&
+      auth === this.appState.auth &&
+      session === auth?.session &&
+      account === joinAccountKey(auth) &&
+      hiddenPhotos === this.appState.hiddenPhotos &&
+      photoStatus === this.appState.photoStatus
+  }
+
+  async _readNewsMedia(handles, get, current) {
     const mediaTypes = new Map()
     for (let start = 0; start < handles.length; start += MEDIA_BATCH_SIZE) {
       const batch = handles.slice(start, start + MEDIA_BATCH_SIZE)
@@ -375,7 +408,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
           .join(',')}&keys=handle,mime&pagesize=${batch.length}`,
         {background: true, optional: true}
       ).catch(() => ({error: incompleteListMessage}))
-      if (session !== this._session) return null
+      if (!current()) return null
       if (result?.error && this.appState.auth?.readingBlock)
         return {mediaTypes, mediaRefused: true}
       if (!result?.error && Array.isArray(result?.data)) {
@@ -388,46 +421,80 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     return {mediaTypes, mediaRefused: false}
   }
 
-  async _readNews(get) {
+  async _readNews(get, current = this._newsCurrent()) {
     const accounts = parseNewsAccounts(
       this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS]
     )
-    const transactions = []
+    const visible = []
+    let read = 0
+    const {hiddenPhotos: hidden, photoStatus} = this.appState
+    const managed = new Set(
+      this.appState.permissions?.canViewPrivate ? hidden?.managed : []
+    )
+    const candidates = new Map()
     let news = []
-    const session = this._session
     let size = HISTORY_PAGE
     let total
     let complete
-    for (
-      let page = 1;
-      transactions.length < HISTORY_PAGE * HISTORY_PAGES;
-      page += 1
-    ) {
+    for (let page = 1; read < HISTORY_PAGE * HISTORY_PAGES; page += 1) {
       // each page tells whether the next is needed
       // eslint-disable-next-line no-await-in-loop
       const result = await get(`/api/news/?page=${page}&pagesize=${size}`, {
         background: true,
       })
       const more = result?.data
-      if (session !== this._session || !Array.isArray(more))
-        return {error: result.error || incompleteListMessage}
+      if (!current() || !Array.isArray(more))
+        return {error: result?.error || incompleteListMessage}
       if (page === 1) {
         total = Number(result.total_count ?? Infinity)
         if (more.length) size = more.length
       }
       if (Number(result.total_count ?? Infinity) !== total)
         return {error: incompleteListMessage}
-      transactions.push(...more)
-      complete = transactions.length >= total || more.length < size
-      if (complete && transactions.length < total && total !== Infinity)
+      read += more.length
+      complete = read >= total || more.length < size
+      if (complete && read < total && total !== Infinity)
         return {error: incompleteListMessage}
-      news = treeNews(transactions, {accounts, complete})
+      visible.push(...visibleHistory(more, [], hidden, photoStatus))
+      // Reserve positions in history order before asking for the pictures.
+      for (const row of more) {
+        for (const change of row.changes ?? []) {
+          if (change.obj_class !== 'Media') continue
+          const handle = mediaChangeHandle(change)
+          if (
+            managed.has(handle) &&
+            !candidates.has(handle) &&
+            !hiddenPhoto(
+              hidden,
+              handle,
+              change.new_data?.checksum ?? change.old_data?.checksum
+            )
+          )
+            candidates.set(handle, {timestamp: row.timestamp, media: handle})
+        }
+      }
+      news = treeNews(visible, {accounts, complete})
       if (complete) break
-      if (news.filter(({partial}) => !partial).length > NEWS_SHOWN) break
+      if (
+        news.filter(({partial}) => !partial).length + candidates.size >
+        NEWS_SHOWN
+      )
+        break
     }
+    const ordered = [...news, ...candidates.values()].sort(
+      (a, b) => b.timestamp - a.timestamp
+    )
+    const limit = this._allNews ? ordered.length : NEWS_SHOWN
+    const deferred = ordered.slice(limit).filter(item => item.media)
+    // A refusal of the optional MIME lookup can pause further reads.
+    const photos = await this._newsPhotos(
+      ordered.slice(0, limit).filter(item => item.media),
+      current
+    )
+    if (!current()) return {error: incompleteListMessage}
     const mediaHandles = [
       ...new Set(
-        transactions
+        visible
           .filter(({undo}) => !undo)
           .flatMap(({changes}) => newsKind(changes))
           .filter(({kind}) => kind === 'photo')
@@ -435,29 +502,56 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
           .filter(Boolean)
       ),
     ].slice(0, MEDIA_BATCH_SIZE * MEDIA_BATCHES)
-    const media = await this._readNewsMedia(mediaHandles, get)
-    if (!media || session !== this._session)
-      return {error: incompleteListMessage}
+    const media = await this._readNewsMedia(mediaHandles, get, current)
+    if (!media || !current()) return {error: incompleteListMessage}
     const {mediaTypes, mediaRefused} = media
     if (mediaTypes.size)
-      news = treeNews(transactions, {accounts, complete, mediaTypes})
+      news = treeNews(visible, {accounts, complete, mediaTypes})
+    news = [...news, ...photos].sort((a, b) => b.timestamp - a.timestamp)
     const handles = [
       ...new Set(news.map(({handle}) => handle).filter(Boolean)),
     ].slice(0, HISTORY_PAGE)
     const people = await this._people(handles, 'name', get)
+    if (!current()) return {error: incompleteListMessage}
     if (!people)
       return {
         error: incompleteListMessage,
         // An optional refusal can block the person request too. Show the news
         // we can before readBatches resumes the required lookup.
-        ...(mediaRefused && {data: {news, people: []}}),
+        ...(mediaRefused && {data: {news, people: [], deferred}}),
       }
-    return {data: {news, people}, mediaRefused}
+    return {data: {news, people, deferred}, mediaRefused}
+  }
+
+  async _newsPhotos(items, current) {
+    const {auth, hiddenPhotos} = this.appState
+    const photos = new Map()
+    const queue = [...items]
+    const read = async () => {
+      while (queue.length && current()) {
+        const {media} = queue.shift()
+        // eslint-disable-next-line no-await-in-loop
+        const result = await companionRequest(
+          auth,
+          `/photos/media/${encodeURIComponent(media)}`,
+          {
+            signal: AbortSignal.timeout(10000),
+          }
+        ).catch(() => null)
+        photos.set(media, result?.photo)
+      }
+    }
+    await Promise.all(Array.from({length: Math.min(4, items.length)}, read))
+    return photoNews(
+      items.map(item => photos.get(item.media)),
+      hiddenPhotos
+    )
   }
 
   _renderPerson(person) {
     const refs = person.media_list ?? []
-    const ref = refs[mainPictureIndex(refs, person.extended?.media)]
+    const media = person.extended?.media
+    const ref = refs[mainPictureIndex(refs, media, this.appState.hiddenPhotos)]
     return html`<a class="row" href="/person/${person.gramps_id}">
       ${renderIcon(
         {
@@ -510,46 +604,83 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     if (!this._news) return nothing
     const translate = this._.bind(this)
     const lang = this.appState.i18n.lang || 'en'
-    const shown = this._allNews ? this._news : this._news.slice(0, NEWS_SHOWN)
+    const visible = this._news.filter(
+      item =>
+        !hiddenPhoto(
+          this.appState.hiddenPhotos,
+          item.photo?.handle,
+          item.photo?.checksum
+        )
+    )
+    const shown = this._allNews ? visible : visible.slice(0, NEWS_SHOWN)
     return html`<section class="card" id="news" aria-labelledby="news-title">
       <h3 id="news-title">${this._('New in the tree')}</h3>
-      ${this._news.length
+      ${visible.length
         ? html`<ul>
-              ${shown.map(item => {
-                const person = this._newsPeople[item.handle]
-                const content = html`${newsSentence(
-                    item,
-                    person && personName(person, {unnamed: ''}),
-                    translate,
-                    lang
-                  )}
-                  <span class="when"
-                    ><grampsjs-timedelta
-                      timestamp="${item.timestamp}"
-                      locale="${lang}"
-                    ></grampsjs-timedelta
-                  ></span>`
-                return html`<li tabindex="-1">
-                  ${person
-                    ? html`<a class="row" href="/person/${person.gramps_id}"
-                        >${content}</a
-                      >`
-                    : html`<div class="row">${content}</div>`}
-                </li>`
-              })}
-            </ul>
-            ${shown.length < this._news.length
-              ? html`<md-text-button id="more-news" @click=${this._showAllNews}
-                  >${this._('See more')}</md-text-button
-                >`
-              : ''}`
+            ${shown.map(item => {
+              const person = this._newsPeople[item.handle]
+              const content = html`${item.photo
+                  ? html`<grampsjs-img
+                      handle=${item.photo.handle}
+                      mime="image/jpeg"
+                      size="100"
+                      checksum=${item.photo.checksum}
+                      displayHeight="72"
+                      square
+                    ></grampsjs-img>`
+                  : nothing}${newsSentence(
+                  item,
+                  item.photo?.people
+                    .filter(link => link.state === 'shown')
+                    .map(link => link.name)
+                    .join(', ') ||
+                    (person && personName(person, {unnamed: ''})),
+                  translate,
+                  lang
+                )}
+                <span class="when"
+                  ><grampsjs-timedelta
+                    timestamp="${item.timestamp}"
+                    locale="${lang}"
+                  ></grampsjs-timedelta
+                ></span>`
+              return html`<li tabindex="-1">
+                ${person
+                  ? html`<a class="row" href="/person/${person.gramps_id}"
+                      >${content}</a
+                    >`
+                  : html`<div class="row">${content}</div>`}
+              </li>`
+            })}
+          </ul>`
         : html`<p>${this._('Nothing new yet.')}</p>`}
+      ${shown.length < visible.length || this._deferredPhotos.length
+        ? html`<md-text-button id="more-news" @click=${this._showAllNews}
+            >${this._('See more')}</md-text-button
+          >`
+        : nothing}
     </section>`
   }
 
   // The focus goes on to the first line that was hidden
   async _showAllNews() {
     this._allNews = true
+    const deferred = this._deferredPhotos
+    if (deferred.length) {
+      const current = this._newsCurrent()
+      if (this.appState.auth?.readingBlock) return
+      const photos = await this._newsPhotos(deferred, current)
+      if (
+        !current() ||
+        this.appState.auth?.readingBlock ||
+        deferred !== this._deferredPhotos
+      )
+        return
+      this._deferredPhotos = []
+      this._news = [...this._news, ...photos].sort(
+        (a, b) => b.timestamp - a.timestamp
+      )
+    }
     await this.updateComplete
     const next = this.renderRoot.querySelectorAll('#news li')[NEWS_SHOWN]
     ;(next?.querySelector('a') ?? next)?.focus()

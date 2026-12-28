@@ -41,7 +41,18 @@ export function reviewPlace(item) {
   return {name, unlisted: name !== item.proposed}
 }
 
+export function photoLink(item) {
+  return item.photo?.people?.find(link => item.id === `photo-${link.link_id}`)
+}
+
 function question(item, translate) {
+  if (item.type === 'photo')
+    return translate(
+      'Is this a photo of %s?',
+      photoLink(item)?.name ?? item.person?.name
+    )
+  if (item.type === 'photo_down')
+    return translate('Should this photo stay down?')
   const name =
     item.person?.name?.trim() ||
     item.content_report?.media?.title ||
@@ -202,7 +213,7 @@ function reviewOutcome(item, translate) {
 }
 
 export function reviewCard(item, translate) {
-  const actions = item.actions ?? []
+  const actions = photoLink(item)?.actions ?? item.actions ?? []
   const disputed = item.open_disagreements > 0
   const death = awaitsConfirmation(item)
   const outcome = reviewOutcome(item, translate)

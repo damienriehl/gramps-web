@@ -8,6 +8,7 @@ import './GrampsjsNoteContent.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fetchInlineMedia} from '../inlineImages.js'
 import {formatBlogPostDate} from '../blog.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -107,6 +108,7 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
         <div id="note">
           <div id="note-wrapper">
             <grampsjs-note-content
+              .appState="${this.appState}"
               grampsId="${this.note?.grampsId}"
               .inlineMedia="${this._inlineMedia}"
               content="${this.note
@@ -145,6 +147,11 @@ export class GrampsjsBlogPost extends GrampsjsAppStateMixin(LitElement) {
   _renderImage() {
     const ref = this.source.media_list[0]
     const obj = this.source.extended.media[0]
+    if (
+      !obj ||
+      hiddenPhoto(this.appState.hiddenPhotos, obj.handle, obj.checksum)
+    )
+      return ''
     return html`
       <div id="img-container">
         ${isPlayableMime(obj.mime)

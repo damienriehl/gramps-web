@@ -15,19 +15,20 @@ export function formatChartName(profile, nameDisplayFormat) {
     surnameFirst: nameDisplayFormat !== chartNameDisplayFormat.givenThenSurname,
   })
 }
-export const getImageUrl = (person, size, square = true) => {
+export const getImageUrl = (person, size, hidden, square = true) => {
   if (!person.media_list || person.media_list.length === 0) {
     return ''
   }
-  const mediaRef =
-    person.media_list[
-      mainPictureIndex(person.media_list, person.extended?.media)
-    ]
+  const media = person.extended?.media
+  const index = mainPictureIndex(person.media_list, media, hidden)
+  const mediaRef = person.media_list[index]
+  if (!mediaRef) return ''
+  const checksum = media?.[index]?.checksum
   const rect = normalizeRect(mediaRef.rect)
   if (!rect) {
-    return getThumbnailUrl(mediaRef.ref, size, square)
+    return getThumbnailUrl(mediaRef.ref, size, square, checksum)
   }
-  return getThumbnailUrlCropped(mediaRef.ref, rect, size, square)
+  return getThumbnailUrlCropped(mediaRef.ref, rect, size, square, checksum)
 }
 
 // Returns whether the pointer can hover, so hover previews are shown

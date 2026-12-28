@@ -5,6 +5,8 @@ import {CacheableResponsePlugin} from 'workbox-cacheable-response'
 import {ExpirationPlugin} from 'workbox-expiration'
 import {
   isFreshResponse,
+  hiddenMediaRequest,
+  purgeHiddenMedia,
   MEDIA_CACHE_SECONDS,
   mediaCacheKey,
   mediaReader,
@@ -34,9 +36,16 @@ const READER_CACHE = 'gramps-media-reader-v1'
 // clear them at sign-in, sign-out and a change of role. The worker also clears
 // them when a request shows another reader, in case that message got lost.
 let currentReader
+const hiddenByReader = new Map()
 // Counts the clearings. A picture requested before one is not stored after it.
 let clearings = 0
+let visibility = 0
 let readerTurn = Promise.resolve()
+
+function hiddenFor(reader) {
+  // An older page may still send a list without a reader.
+  return hiddenByReader.get(reader) ?? hiddenByReader.get(undefined)
+}
 
 function clearMedia() {
   clearings += 1
@@ -64,12 +73,40 @@ function takeTurn(step) {
   return turn
 }
 
+function sameEntries(before, after) {
+  const previous = new Set(before)
+  const next = new Set(after)
+  return previous.size === next.size && [...next].every(id => previous.has(id))
+}
+
 self.addEventListener('message', event => {
+  if (event.data?.type === 'HIDE_MEDIA') {
+    const {reader} = event.data
+    const hidden = hiddenFor(reader)
+    const unchanged =
+      sameEntries(hidden?.handles, event.data.handles) &&
+      sameEntries(hidden?.checksums, event.data.checksums)
+    const version = unchanged ? hidden?.version ?? 0 : ++visibility
+    hiddenByReader.set(reader, {...event.data, version})
+    event.waitUntil(
+      takeTurn(async () => {
+        const stores = await Promise.all(
+          [THUMBNAIL_CACHE, TILE_CACHE].map(name => caches.open(name))
+        )
+        await Promise.all(
+          stores.map(cache => purgeHiddenMedia(cache, event.data))
+        )
+      })
+    )
+  }
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting()
   }
   if (event.data && event.data.type === 'CLEAR_MEDIA_CACHES') {
     clearings += 1
+    // Reset at the message boundary. A later hide can arrive before the
+    // queued clear runs or before the first request identifies its reader.
+    hiddenByReader.clear()
     event.waitUntil(takeTurn(clearMedia))
   }
 })
@@ -127,16 +164,35 @@ const withoutChecksum = {
 const readerPlugin = {
   handlerWillStart: async ({state}) => {
     state.clearings = clearings
+    state.visibility = hiddenFor(currentReader)?.version ?? 0
+    state.reader = currentReader
   },
   cacheKeyWillBeUsed: async ({request}) => mediaCacheKey(request),
-  cachedResponseWillBeUsed: async ({cachedResponse}) =>
-    isFreshResponse(cachedResponse) ? cachedResponse : null,
+  cachedResponseWillBeUsed: async ({request, cachedResponse, state}) =>
+    state.clearings === clearings &&
+    state.reader === currentReader &&
+    !hiddenMediaRequest(request, hiddenFor(currentReader)) &&
+    isFreshResponse(cachedResponse)
+      ? cachedResponse
+      : null,
   cacheWillUpdate: async ({request, response, state}) =>
     response.status === 200 &&
+    !hiddenMediaRequest(request, hiddenFor(currentReader)) &&
     state.clearings === clearings &&
+    state.visibility === (hiddenFor(currentReader)?.version ?? 0) &&
     mediaReader(request) === currentReader
       ? stampResponse(response)
       : null,
+  // A hide message can arrive while Workbox is still writing an approved entry.
+  cacheDidUpdate: async ({cacheName, request, state}) => {
+    if (
+      state.clearings !== clearings ||
+      hiddenMediaRequest(request, hiddenFor(currentReader))
+    ) {
+      const cache = await caches.open(cacheName)
+      await cache.delete(request)
+    }
+  },
 }
 
 // Keep pictures out of the browser's HTTP cache, which outlives a sign-out.
@@ -150,8 +206,8 @@ function mediaHandler(cacheName, maxEntries, plugins = []) {
     fetchOptions,
     plugins: [
       ...plugins,
-      readerPlugin,
       new ExpirationPlugin({maxEntries, maxAgeSeconds: MEDIA_CACHE_SECONDS}),
+      readerPlugin,
     ],
   })
   const direct = new NetworkOnly({fetchOptions, plugins})
@@ -161,7 +217,10 @@ function mediaHandler(cacheName, maxEntries, plugins = []) {
       () => true,
       () => false
     )
-    const strategy = ready && reader ? stored : direct
+    const strategy =
+      ready && reader && !hiddenMediaRequest(request, hiddenFor(reader))
+        ? stored
+        : direct
     return strategy.handle({event, request, url, params})
   }
 }
