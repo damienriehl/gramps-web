@@ -151,6 +151,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async url => {
+      if (url.endsWith('/transcript'))
+        return answers.transcript?.() ?? reply({}, 404)
       if (url.includes('/media?')) return answers.media?.() ?? reply({}, 404)
       const [, path, query = ''] = url.match(/api\/(\w+)\??(.*)$/)
       const name = path === 'stories' ? query.split('=')[0] || 'all' : path
@@ -399,6 +401,51 @@ describe('searching the stories', () => {
   beforeEach(() => {
     answers.config = () => reply({enabled: true, features: {transcripts: true}})
     answers.q = () => list([])
+  })
+
+  it('keeps corrections through search, Clear and navigation', async () => {
+    const recorded = story('a', {transcript: {state: 'ready'}})
+    answers.all = answers.q = () => list([recorded])
+    answers.transcript = () =>
+      reply({
+        takes: [
+          {
+            take: 't1',
+            state: 'ready',
+            version: 1,
+            can_correct: true,
+            segments: [{start_ms: 0, end_ms: 1500, text: 'A mill.'}],
+          },
+        ],
+      })
+    const pages = document.createElement('grampsjs-recording-pages')
+    pages.appState = state()
+    document.body.append(pages)
+    await settle()
+    const page = () => pages.renderRoot.querySelector('grampsjs-view-stories')
+    const reader = () =>
+      matches(page())[0].renderRoot.querySelector('grampsjs-story-words')
+    const draft = () => reader().renderRoot.querySelector('textarea')
+    reader().renderRoot.querySelector('button').click()
+    await settle()
+    reader().renderRoot.querySelector('section button:last-child').click()
+    await settle()
+    draft().value = 'A blue mill.'
+    draft().dispatchEvent(new Event('input'))
+    await search(page(), 'mill')
+    expect(draft()?.value).toBe('A blue mill.')
+    field(page()).form.querySelector('button[type=button]').click()
+    await settle()
+    expect(draft()?.value).toBe('A blue mill.')
+    pages.appState = state({path: {page: 'home'}})
+    await settle()
+    expect(
+      window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+    ).toBe(false)
+    pages.appState = state()
+    await settle()
+    expect(draft()?.value).toBe('A blue mill.')
+    window.dispatchEvent(new Event('user:loggedout'))
   })
 
   it('has the usual lists and no search with the switch off', async () => {

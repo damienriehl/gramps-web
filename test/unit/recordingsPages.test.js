@@ -1310,6 +1310,161 @@ describe('reading a story', () => {
       }
       const draft = reader => reader.renderRoot.querySelector('textarea').value
 
+      const warned = () =>
+        !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+
+      it('restores the original version after waiting and a fresh story', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        answers[path] = () => reply({takes: [{...take, state: 'waiting'}]})
+        reader.story = {...recorded}
+        await settle()
+        expect(reader.renderRoot.querySelector('textarea')).toBeNull()
+        expect(words(reader)).not.toContain('A blue mill.')
+        expect(warned()).toBe(true)
+        answers[path] = () => reply({takes: [theirs]})
+        reader.story = {...recorded}
+        await settle()
+        expect(draft(reader)).toBe('A blue mill.')
+        answers[patch] = () => reply(theirs)
+        await click(reader, 'Save')
+        expect(sent.find(item => item.path === patch).body).toEqual({
+          version: 1,
+          segments: [{start_ms: 0, end_ms: 1500, text: 'A blue mill.'}],
+        })
+      })
+
+      it('keeps the warning across removal and restores only the right story and take', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        reader.getRootNode().host.remove()
+        expect(warned()).toBe(true)
+        const other = await mount('grampsjs-story-words', {
+          story: {...recorded, id: 's2'},
+        })
+        expect(words(other)).toBe('Read along')
+        const next = await mount('grampsjs-story-words', {story: recorded})
+        expect(draft(next)).toBe('A blue mill.')
+        window.dispatchEvent(new Event('user:loggedout'))
+        await settle()
+        expect(warned()).toBe(false)
+        expect(words(next)).toBe('Read along')
+      })
+
+      it('drops old words and ignores an outstanding read on account change', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        let finish
+        answers[path] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        reader.story = {...recorded}
+        await settle()
+        account += 1
+        reader.appState = state()
+        await settle()
+        finish(reply({takes: [editable]}))
+        await settle()
+        expect(words(reader)).toBe('Read along')
+        expect(warned()).toBe(false)
+        answers[path] = () => reply({takes: [theirs]})
+        await click(reader, 'Read along')
+        expect(words(reader)).toContain('A lake.')
+        expect(words(reader)).not.toContain('A blue mill.')
+      })
+
+      it('reloads New stories and ignores an older queue after changing readers', async () => {
+        const held = {...recorded, visibility: 'held'}
+        answers['/stories'] = () => reply({stories: [held]})
+        answers[path] = () => reply({takes: [editable]})
+        const page = await mount('grampsjs-view-new-stories', {active: true})
+        const card = () => page.renderRoot.querySelector('grampsjs-story-card')
+        const reader = card().renderRoot.querySelector('grampsjs-story-words')
+        await click(reader, 'Read along')
+        await click(reader, 'Correct the words')
+        input(reader, 'A blue mill.')
+        let finish
+        answers['/stories'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        page._load()
+        await settle()
+        account += 1
+        page.appState = state()
+        await settle()
+        expect(card()).toBeNull()
+        expect(warned()).toBe(false)
+        answers['/stories'] = () => reply({stories: [{...held, id: 's2'}]})
+        await page._load()
+        finish(reply({stories: [held]}))
+        await settle()
+        expect(card().story.id).toBe('s2')
+        expect(sent.filter(item => item.path.includes('queue=1'))).toHaveLength(
+          4
+        )
+      })
+
+      it('restores a correction after sharing removes a held card', async () => {
+        const held = {...recorded, visibility: 'held', can: ['share']}
+        answers['/stories'] = () => reply({stories: [held]})
+        answers[path] = () => reply({takes: [editable]})
+        const page = await mount('grampsjs-view-new-stories', {active: true})
+        const card = page.renderRoot.querySelector('grampsjs-story-card')
+        const reader = card.renderRoot.querySelector('grampsjs-story-words')
+        await click(reader, 'Read along')
+        await click(reader, 'Correct the words')
+        input(reader, 'A blue mill.')
+        answers['/stories/s1/share'] = () => reply({})
+        answers['/stories/s1'] = () => reply(recorded)
+        card.renderRoot.querySelector('grampsjs-story-actions').dispatchEvent(
+          new CustomEvent('story:action', {
+            bubbles: true,
+            composed: true,
+            detail: {action: 'share'},
+          })
+        )
+        await settle()
+        expect(page.renderRoot.querySelector('grampsjs-story-card')).toBeNull()
+        expect(warned()).toBe(true)
+        const next = await mount('grampsjs-story-card', {story: recorded})
+        expect(
+          draft(next.renderRoot.querySelector('grampsjs-story-words'))
+        ).toBe('A blue mill.')
+      })
+
+      it('keeps a draft for its take when only a different take is editable', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        const another = {...recorded, takes: [{...story.takes[0], take: 't2'}]}
+        answers[path] = () => reply({takes: [{...editable, take: 't2'}]})
+        reader.story = another
+        await settle()
+        expect(words(reader)).not.toContain('A blue mill.')
+        expect(words(reader)).toContain('Correct the words')
+        reader.story = recorded
+        answers[path] = () => reply({takes: [editable]})
+        await settle()
+        expect(draft(reader)).toBe('A blue mill.')
+      })
+
+      it('ignores a previous reader’s late story details on a reused card', async () => {
+        let finish
+        answers['/stories/s1'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        const short = {...recorded, takes: undefined}
+        const card = await mount('grampsjs-story-card', {story: short})
+        account += 1
+        card.appState = state()
+        await settle()
+        finish(reply(recorded))
+        await settle()
+        expect(words(card)).not.toContain('Aster Finch')
+      })
+
       it('offers correction only by permission', async () => {
         const {reader} = await open()
         expect(words(reader)).not.toContain('Correct the words')

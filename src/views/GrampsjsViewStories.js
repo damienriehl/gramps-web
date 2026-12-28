@@ -10,6 +10,7 @@ import {
   storyExcerpt,
 } from '../personalHome.js'
 import {listStories, recordingsConfig} from '../recordings/api.js'
+import {draftAccount} from '../recordings/drafts.js'
 import {isToldBy, savedWords} from '../recordings/format.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
@@ -211,7 +212,7 @@ export class GrampsjsViewStories extends GrampsjsView {
 
   willUpdate(changed) {
     super.willUpdate(changed)
-    const account = this.appState.auth?.claims?.sub
+    const account = draftAccount(this.appState.auth)
     if (!this.active || (account === this._account && !changed.has('active')))
       return
     this._account = account

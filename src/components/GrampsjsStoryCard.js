@@ -212,6 +212,20 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   // A list may leave out the takes.
   willUpdate(changed) {
     const {story} = this
+    const account = this.appState.auth?.claims?.sub
+    if (this._account !== undefined && account !== this._account) {
+      this._features = undefined
+      this._editing = false
+      this._error = ''
+      this._askShare = false
+      this._answerNotice = ''
+      this._busy = false
+      if (!changed.has('story') || story === changed.get('story')) {
+        this.story = null
+        return
+      }
+    }
+    this._account = account
     if (
       changed.has('story') &&
       !this._features &&
@@ -222,7 +236,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
           story?.takes?.some(take => take.parts > 0)))
     ) {
       recordingsConfig(this.appState.auth).then(config => {
-        this._features = config?.features
+        if (account === this.appState.auth?.claims?.sub)
+          this._features = config?.features
       })
     }
     if (!changed.has('story') || !story) return
@@ -237,7 +252,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     }
     loadStory(this.appState.auth, story.id).then(
       whole => {
-        if (this.story === story) this.story = {takes: [], ...story, ...whole}
+        if (this.story === story && account === this.appState.auth?.claims?.sub)
+          this.story = {takes: [], ...story, ...whole}
       },
       () => {}
     )
@@ -601,22 +617,30 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   // that is gone for this person leaves the page.
   async _do(step) {
     const {id} = this.story
+    const {auth} = this.appState
+    const account = auth?.claims?.sub
+    const current = () =>
+      this.isConnected &&
+      this.story?.id === id &&
+      account === this.appState.auth?.claims?.sub
     this._busy = true
     this._error = ''
     try {
       await step?.()
-      const story = await loadStory(this.appState.auth, id).catch(error => {
+      if (!current()) return false
+      const story = await loadStory(auth, id).catch(error => {
         if (error.status === 404) return null
         throw error
       })
-      if (story && this.story?.id === id) this.story = story
+      if (!current()) return false
+      if (story) this.story = story
       fireEvent(this, 'story:changed', {id, story})
       return true
     } catch (error) {
-      this._error = storyProblem(error, this._.bind(this))
+      if (current()) this._error = storyProblem(error, this._.bind(this))
       return false
     } finally {
-      this._busy = false
+      if (current()) this._busy = false
     }
   }
 }
