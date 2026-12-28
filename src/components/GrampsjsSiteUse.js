@@ -24,7 +24,9 @@ function dailyVisits({start, end, visits}) {
   const date = new Date(end)
   while (date.toISOString().slice(0, 10) >= start) {
     const day = date.toISOString().slice(0, 10)
-    days.push({day, count: visits[day] ?? 0})
+    const count = visits[day] ?? 0
+    const weight = count === '<5' ? 1 : parseInt(count, 10)
+    days.push({day, count, weight})
     date.setUTCDate(date.getUTCDate() - 1)
   }
   return days
@@ -129,6 +131,13 @@ class GrampsjsSiteUse extends GrampsjsAppStateMixin(LitElement) {
     return value
   }
 
+  _renderCount(value) {
+    return html`<strong>
+      <span aria-hidden="true">${value}</span>
+      <span class="visually-hidden">${this._count(value)}</span>
+    </strong>`
+  }
+
   _page({kind, handle, name, views}) {
     const id = this._ids[kind]?.[handle]?.gramps_id
     const path =
@@ -139,10 +148,7 @@ class GrampsjsSiteUse extends GrampsjsAppStateMixin(LitElement) {
         : ''
     return html`<li>
       ${path ? html`<a href=${path}>${name}</a>` : html`<span>${name}</span>`}
-      <strong>
-        <span aria-hidden="true">${views}</span>
-        <span class="visually-hidden">${this._count(views)}</span>
-      </strong>
+      ${this._renderCount(views)}
     </li>`
   }
 
@@ -154,22 +160,23 @@ class GrampsjsSiteUse extends GrampsjsAppStateMixin(LitElement) {
 
   _visits() {
     if (!this._days.length) return html`<p>${this._('No visits yet.')}</p>`
-    const max = this._days.reduce((peak, {count}) => Math.max(peak, count), 1)
+    const max = this._days.reduce((peak, {weight}) => Math.max(peak, weight), 1)
     const more = !this._showAll && this._days.length > initialDays
     const days = more ? this._days.slice(0, initialDays) : this._days
     return html`<ul class="visits" aria-labelledby="visits">
         ${days.map(
-          ({day, count}, index) => html`<li
+          ({day, count, weight}, index) => html`<li
             tabindex=${index === initialDays ? -1 : nothing}
           >
             <time datetime=${day}
               >${activityDate(this.appState, day + 'T12:00:00')}</time
             >
-            <strong>${count}</strong>
+            ${this._renderCount(count)}
             <span
               class="bar"
               aria-hidden="true"
-              style="width:${(count / max) * 100}%"
+              style="width:${(weight / max) * 100}%;
+                min-width:${Math.min(weight, 5)}px"
             ></span>
           </li>`
         )}
@@ -204,7 +211,7 @@ class GrampsjsSiteUse extends GrampsjsAppStateMixin(LitElement) {
             ${Object.entries(sections).map(
               ([kind, label]) => html`<li>
                 <span>${this._(label)}</span>
-                <strong>${this.data.sections[kind]}</strong>
+                ${this._renderCount(this.data.sections[kind])}
               </li>`
             )}
           </ul>

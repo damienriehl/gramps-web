@@ -463,6 +463,65 @@ const figures = {
   other_pages: 3,
   shared: '<5',
 }
+const rounded = {
+  ...figures,
+  visits: {
+    '2026-12-25': '<5',
+    '2026-12-24': '5+',
+    '2026-12-23': '10+',
+    '2026-12-22': '0',
+    '2026-11-26': '100+',
+  },
+  sections: {home: '50+', tree: '25+', stories: '5+', photos: '<5', map: '0'},
+}
+
+it('shows short daily and section counts and speaks the translated bounds', async () => {
+  routes['/activity/views'] = rounded
+  appState.i18n.strings = {
+    'fewer than 5': 'under five',
+    '%s or more': 'at least %s',
+  }
+  const use = (await mount()).querySelector('grampsjs-site-use').renderRoot
+  const counts = selector =>
+    [...use.querySelectorAll(selector)].map(count => [
+      count.querySelector('[aria-hidden="true"]')?.textContent,
+      count.querySelector('.visually-hidden')?.textContent,
+    ])
+  expect(counts('.visits strong').slice(0, 5)).toEqual([
+    ['<5', 'under five'],
+    ['5+', 'at least 5'],
+    ['10+', 'at least 10'],
+    ['0', '0'],
+    ['0', '0'],
+  ])
+  expect(counts('.columns > div:nth-child(2) strong')).toEqual([
+    ['50+', 'at least 50'],
+    ['25+', 'at least 25'],
+    ['5+', 'at least 5'],
+    ['<5', 'under five'],
+    ['0', '0'],
+  ])
+})
+
+it('scales visit bars by the lower bounds across all days, including after expansion', async () => {
+  routes['/activity/views'] = rounded
+  const use = (await mount()).querySelector('grampsjs-site-use').renderRoot
+  const widths = () =>
+    [...use.querySelectorAll('.bar')].map(bar => parseFloat(bar.style.width))
+  const [stub, five, ten, zero, missing] = widths()
+  expect(stub).toBeGreaterThan(0)
+  expect(stub).toBeLessThan(five)
+  expect([five, ten, zero, missing]).toEqual([5, 10, 0, 0])
+  await click(use, 'Show all days')
+  expect(widths().at(-1)).toBe(100)
+  expect(widths()[1]).toBe(five)
+  use.host.data = figures
+  await use.host.updateComplete
+  expect(widths()[0]).toBe(100)
+  expect(widths()[1]).toBe(0)
+  expect(widths()[2]).toBeCloseTo((2 / 12) * 100)
+})
+
 it('loads site use last and displays only the supplied page totals and names', async () => {
   routes['/activity/views'] = figures
   appState.apiGet.mockImplementation(async url => {
