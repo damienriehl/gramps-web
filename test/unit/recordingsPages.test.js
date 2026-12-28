@@ -1631,9 +1631,15 @@ describe('reading a story', () => {
         expect(actions.querySelector('.main').textContent.trim()).toBe(
           'Keep writing'
         )
+        const revealReturn = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
         await click(reader, 'Leave')
         expect(area.classList.contains('editing')).toBe(false)
         expect(root.activeElement).toBe(root.querySelector('.correct'))
+        expect(revealReturn.mock.contexts).toContain(
+          area.querySelector('.paragraph:last-of-type')
+        )
+        expect(revealReturn.mock.contexts.at(-1)).toBe(root.activeElement)
+        revealReturn.mockRestore()
       })
 
       it('restores the original version after waiting and a fresh story', async () => {

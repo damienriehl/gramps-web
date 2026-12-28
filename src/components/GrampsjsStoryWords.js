@@ -379,7 +379,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     this._draft = newDraft(this.story.id, take)
     this.updateComplete.then(() => {
       const field =
-        this.renderRoot.querySelectorAll('textarea')[Math.max(0, index)]
+        this.renderRoot.querySelectorAll('textarea')[
+          index < 0 ? Math.max(0, paragraphs.length - 1) : index
+        ]
       field?.focus({preventScroll: true})
       field?.closest('p').scrollIntoView({block: 'nearest'})
     })
@@ -512,11 +514,12 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         this.renderRoot.querySelector('textarea') ??
         this.renderRoot.querySelector('button')
       button?.focus({preventScroll: true})
-      button?.scrollIntoView({block: 'nearest'})
       if (button?.classList.contains('correct')) {
         const last = section.querySelector('.paragraph:last-of-type')
         last?.scrollIntoView({block: 'nearest'})
       }
+      // Keep the end of a tall last paragraph and its correction button visible.
+      button?.scrollIntoView({block: 'nearest'})
     })
   }
 
