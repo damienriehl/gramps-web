@@ -1545,6 +1545,39 @@ describe('reading a story', () => {
       const warned = () =>
         !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
 
+      it('opens on the visible paragraph and reveals the leave prompt and return point', async () => {
+        const segments = [
+          ...editable.segments,
+          {start_ms: 5000, end_ms: 6000, text: 'A boat.'},
+        ]
+        answers[path] = () => reply({takes: [{...editable, segments}]})
+        const {reader} = await open()
+        const root = reader.renderRoot
+        const area = root.querySelector('#words')
+        vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 100})
+        const [first, second] = area.querySelectorAll('.paragraph')
+        vi.spyOn(first, 'getBoundingClientRect').mockReturnValue({bottom: 80})
+        vi.spyOn(second, 'getBoundingClientRect').mockReturnValue({bottom: 160})
+        await click(reader, 'Correct the words')
+        expect(area.classList.contains('editing')).toBe(true)
+        expect(root.activeElement.value).toBe('A boat.')
+        expect(
+          root.querySelector('.actions button.main').textContent.trim()
+        ).toBe('Save')
+        input(reader, 'A blue mill.')
+        const actions = root.querySelector('.actions')
+        const reveal = vi.spyOn(actions, 'scrollIntoView')
+        await click(reader, 'Go back')
+        expect(root.activeElement).toBe(actions.querySelector('[role=alert]'))
+        expect(reveal).toHaveBeenCalledWith({block: 'nearest'})
+        expect(actions.querySelector('.main').textContent.trim()).toBe(
+          'Keep writing'
+        )
+        await click(reader, 'Leave')
+        expect(area.classList.contains('editing')).toBe(false)
+        expect(root.activeElement).toBe(root.querySelector('.correct'))
+      })
+
       it('restores the original version after waiting and a fresh story', async () => {
         const reader = await edit()
         input(reader, 'A blue mill.')
@@ -1777,9 +1810,12 @@ describe('reading a story', () => {
             },
           })
           expect(words(reader)).toContain('Corrected by Mira.')
-          expect(
-            reader.renderRoot.querySelector('[role=status]').textContent.trim()
-          ).toBe('Saved.')
+          const saved = reader.renderRoot.querySelectorAll('[role=status]')
+          expect(saved).toHaveLength(1)
+          expect(saved[0].textContent.trim()).toBe('Saved.')
+          expect(saved[0].previousElementSibling).toBe(
+            reader.renderRoot.activeElement
+          )
         }
       )
 
@@ -1839,6 +1875,12 @@ describe('reading a story', () => {
           expect(words(reader)).toContain(
             'Someone else changed these words while you were writing.'
           )
+          expect(reader.renderRoot.activeElement).toBe(
+            reader.renderRoot.querySelector('.actions [role=alert]')
+          )
+          expect(
+            reader.renderRoot.querySelector('.actions .main').textContent.trim()
+          ).toBe('Save mine')
           answers[path] = () => reply({}, 500)
           await click(reader, choice)
           expect(draft(reader)).toBe('A blue mill.')

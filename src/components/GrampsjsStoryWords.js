@@ -50,6 +50,27 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           padding: 0 6px;
           scroll-behavior: auto;
         }
+        #words.editing {
+          max-height: none;
+          overflow: visible;
+        }
+        button.correct {
+          margin-inline-start: 0;
+        }
+        .correct + [role='status'] {
+          align-self: center;
+        }
+        .actions {
+          scroll-margin-block: 4rem 1rem;
+        }
+        .actions button.main {
+          min-height: 52px;
+          font-size: 1.0625rem;
+          border-radius: 26px;
+        }
+        .actions [role='alert']:focus {
+          outline: 3px solid var(--md-sys-color-primary);
+        }
         #words:focus-visible {
           outline: 3px solid var(--md-sys-color-primary);
         }
@@ -86,7 +107,8 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           border: 1px solid var(--md-sys-color-outline);
           border-radius: 8px;
           background: transparent;
-          resize: vertical;
+          resize: none;
+          overflow: hidden;
           field-sizing: content;
         }
         textarea:focus-visible {
@@ -235,10 +257,10 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       ${common && sources[0]
         ? html`<p class="quiet">${sources[0]}</p>`
         : nothing}
-      <div role="status">${this._saved ? this._('Saved.') : nothing}</div>
       <div
         id="words"
-        tabindex="0"
+        class=${this._draft ? 'editing' : ''}
+        tabindex=${this._draft ? nothing : '0'}
         role="region"
         aria-label=${this._('Read along')}
         @scroll=${this._scrolled}
@@ -268,20 +290,28 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
                 : nothing}
               ${this._draft?.take.take === take.take && take.can_correct
                 ? this._renderEditor(take)
-                : html`${this._renderTake(take)}
-                  ${take.can_correct && !this._draft
-                    ? html`<button
-                        class="plain correct"
-                        type="button"
-                        @click=${() => this._edit(take)}
-                      >
-                        ${this._(
-                          take.groups.length
-                            ? 'Correct the words'
-                            : 'Write it yourself'
-                        )}
-                      </button>`
-                    : nothing}`}
+                : html`${this._renderTake(take)} `}
+              ${take.can_correct
+                ? html`<div class="row">
+                    ${!this._draft
+                      ? html`<button
+                          class="plain correct"
+                          type="button"
+                          @click=${event =>
+                            this._edit(take, event.currentTarget)}
+                        >
+                          ${this._(
+                            take.groups.length
+                              ? 'Correct the words'
+                              : 'Write it yourself'
+                          )}
+                        </button>`
+                      : nothing}
+                    <div role="status">
+                      ${this._saved === take.take ? this._('Saved.') : nothing}
+                    </div>
+                  </div>`
+                : nothing}
             </section>
           `
         )}
@@ -320,12 +350,21 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     )
   }
 
-  _edit(take) {
+  _edit(take, button) {
+    const area = this.renderRoot.querySelector('#words')
+    const paragraphs = button.closest('section').querySelectorAll('.paragraph')
+    const top = Math.max(0, area.getBoundingClientRect().top)
+    const index = [...paragraphs].findIndex(
+      p => p.getBoundingClientRect().bottom > top
+    )
     this._saved = false
     this._draft = newDraft(this.story.id, take)
-    this.updateComplete.then(() =>
-      this.renderRoot.querySelector('textarea')?.focus()
-    )
+    this.updateComplete.then(() => {
+      const field =
+        this.renderRoot.querySelectorAll('textarea')[Math.max(0, index)]
+      field?.focus({preventScroll: true})
+      field?.closest('p').scrollIntoView({block: 'nearest'})
+    })
   }
 
   _renderEditor(take) {
@@ -347,12 +386,15 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           ></textarea>
         </p>`
       })}
-      ${draft.error ? html`<p role="alert">${draft.error}</p>` : nothing}
-      ${this._editorActions(draft)}
+      <div class="actions">
+        ${draft.error ? html`<p role="alert">${draft.error}</p>` : nothing}
+        ${this._editorActions(draft)}
+      </div>
     `
   }
 
   _grow(field) {
+    if (globalThis.CSS?.supports('field-sizing', 'content')) return
     field.style.height = 'auto'
     field.style.height = `${field.scrollHeight + 2}px`
   }
@@ -360,7 +402,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   _editorActions(draft) {
     if (draft.leaving)
       return html`<div class="sure">
-        <p role="alert">${this._('Leave without saving?')}</p>
+        <p role="alert" tabindex="-1">${this._('Leave without saving?')}</p>
         <div class="row">
           <button
             type="button"
@@ -372,9 +414,13 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           </button>
           <button
             type="button"
+            class="main"
             @click=${() => {
               draft.leaving = false
               this.requestUpdate()
+              this.updateComplete.then(() =>
+                this.renderRoot.querySelector('.actions button')?.focus()
+              )
             }}
           >
             ${this._('Keep writing')}
@@ -383,7 +429,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       </div>`
     return html`
       ${draft.conflict
-        ? html`<p role="alert">
+        ? html`<p role="alert" tabindex="-1">
             ${this._(
               'Someone else changed these words while you were writing.'
             )}
@@ -393,6 +439,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         <button
           type="button"
           ?disabled=${this._busy}
+          class="main"
           @click=${() => this._save(draft.conflict ? 'mine' : 'save')}
         >
           ${this._(draft.conflict ? 'Save mine' : 'Save')}
@@ -412,7 +459,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           @click=${() => {
             if (this._dirty) {
               draft.leaving = true
-              this.requestUpdate()
+              this._showPrompt()
             } else this._finish(draft)
           }}
         >
@@ -420,6 +467,14 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         </button>
       </div>
     `
+  }
+
+  async _showPrompt() {
+    this.requestUpdate()
+    await this.updateComplete
+    const actions = this.renderRoot.querySelector('.actions')
+    actions?.querySelector('[tabindex="-1"]')?.focus({preventScroll: true})
+    actions?.scrollIntoView({block: 'nearest'})
   }
 
   _restore() {
@@ -438,7 +493,12 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         section?.querySelector('.correct') ??
         this.renderRoot.querySelector('textarea') ??
         this.renderRoot.querySelector('button')
-      button?.focus()
+      button?.focus({preventScroll: true})
+      button?.scrollIntoView({block: 'nearest'})
+      if (button?.classList.contains('correct')) {
+        const last = section.querySelector('.paragraph:last-of-type')
+        last?.scrollIntoView({block: 'nearest'})
+      }
     })
   }
 
@@ -492,11 +552,12 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           : item
       )
       this._finish(draft)
-      this._saved = choice !== 'theirs'
+      this._saved = choice !== 'theirs' ? take.take : false
       if (this._saved) fireEvent(this, 'story-words:corrected', {id})
     } catch (error) {
       if (!current()) return
       const changed = error.status === 409 && error.code === 'changed'
+      if (changed) this._showPrompt()
       draft.conflict = changed || draft.conflict
       draft.error = changed ? '' : storyProblem(error, this._.bind(this))
     } finally {

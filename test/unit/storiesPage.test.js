@@ -430,7 +430,7 @@ describe('searching the stories', () => {
     const draft = () => reader().renderRoot.querySelector('textarea')
     reader().renderRoot.querySelector('button').click()
     await settle()
-    reader().renderRoot.querySelector('section button:last-child').click()
+    reader().renderRoot.querySelector('.correct').click()
     await settle()
     draft().value = 'A blue mill.'
     draft().dispatchEvent(new Event('input'))
