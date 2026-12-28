@@ -437,7 +437,7 @@ it.each(['ready', 'pending', 'failed'])(
           mediaAdded('suggested'),
           mediaAdded('unfinished'),
           mediaAdded('taken-down'),
-          {...mediaAdded('alias'), new_data: {checksum: 'hidden-checksum'}}
+          mediaAdded('alias')
         ),
         {...newsItem(mediaAdded('service')), user: {name: 'companion-service'}},
       ],
@@ -446,26 +446,32 @@ it.each(['ready', 'pending', 'failed'])(
     home.appState = {
       ...home.appState,
       photoStatus,
-      hiddenPhotos: {
-        handles: ['taken-down'],
-        checksums: ['hidden-checksum'],
-        managed: ['suggested', 'unfinished'],
-      },
+      hiddenPhotos:
+        photoStatus === 'ready'
+          ? {
+              handles: ['taken-down'],
+              checksums: ['hidden-checksum'],
+              managed: ['suggested', 'unfinished'],
+            }
+          : null,
     }
     await home._loadNews()
-    const handles = photoStatus === 'ready' ? 'clip,service' : 'clip'
-    const size = handles.split(',').length
-    expect(home.appState.apiGet.mock.lastCall[0]).toBe(
-      `/api/media/?handles=${handles}&keys=handle,mime&pagesize=${size}`
-    )
-    expect(home._news.map(({kind, count}) => [kind, count])).toEqual(
-      photoStatus === 'ready'
-        ? [
-            ['voice', 1],
-            ['photo', 1],
-          ]
-        : [['voice', 1]]
-    )
+    const {apiGet} = home.appState
+    if (photoStatus === 'ready') {
+      expect(apiGet.mock.lastCall[0]).toBe(
+        '/api/media/?handles=clip,alias,service&keys=handle,mime&pagesize=3'
+      )
+      expect(home._news.map(({kind, count}) => [kind, count])).toEqual([
+        ['photo', 1],
+        ['voice', 1],
+        ['photo', 1],
+      ])
+    } else {
+      expect(apiGet.mock.calls.map(([url]) => url.split('?')[0])).toEqual([
+        '/api/news/',
+      ])
+      expect(home._news).toEqual([])
+    }
   }
 )
 

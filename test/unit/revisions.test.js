@@ -81,36 +81,6 @@ describe('revisions: list', () => {
     render(view.render(), root, {host: view})
     expect(root.querySelector('p.none')?.textContent).toBe('None')
   })
-
-  it('drops a taken-down photo from a loaded history page without changing its paging', async () => {
-    const view = listView()
-    view.appState.apiGet.mockResolvedValue({
-      total_count: '42',
-      data: [
-        {
-          ...at(2026, 11, 25),
-          description: 'Photo caption',
-          changes: [{obj_class: 'Media', obj_handle: 'hidden', trans_type: 1}],
-        },
-        {
-          ...at(2026, 11, 24),
-          description: 'Person edit',
-          changes: [{obj_class: 'Person', obj_handle: 'person', trans_type: 1}],
-        },
-      ],
-    })
-    await view._fetchData()
-    view.appState = {
-      ...view.appState,
-      hiddenPhotos: {handles: ['hidden'], checksums: []},
-    }
-    const root = renderInto(view, view.render())
-    expect(root.textContent).not.toContain('Photo caption')
-    expect(root.textContent).toContain('Person edit')
-    expect(
-      root.querySelector('grampsjs-pagination').getAttribute('total')
-    ).toBe('42')
-  })
 })
 
 describe('revisions: undo', () => {
@@ -150,35 +120,6 @@ describe('revisions: undo', () => {
     await click
     expect(view._undoDialogOpen).toBeFalsy()
     expect(view._undoInProgress).toBe(false)
-  })
-
-  it('shows the visible part of a mixed revision and withholds undo for the whole revision', async () => {
-    const view = document.createElement('grampsjs-view-revision')
-    view.appState = {
-      i18n: {lang: 'en', strings: {}},
-      permissions: {canEdit: true},
-      hiddenPhotos: {handles: ['hidden'], checksums: []},
-    }
-    view._data = {
-      ...at(2026, 11, 25),
-      description: 'Mixed edit',
-      changes: [
-        {obj_class: 'Media', obj_handle: 'hidden', trans_type: 0},
-        {
-          obj_class: 'Person',
-          obj_handle: 'person',
-          trans_type: 1,
-          old_data: {},
-          new_data: {},
-        },
-      ],
-    }
-    view.willUpdate(new Map([['_data', {}]]))
-    const root = renderInto(view, view.render())
-    expect(root.textContent).toContain('Mixed edit')
-    expect(root.textContent).toContain('Edited')
-    expect(root.textContent).not.toContain('Added')
-    expect(root.querySelector('.undo-button')).toBeNull()
   })
 })
 

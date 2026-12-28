@@ -43,7 +43,6 @@ import '../components/GrampsjsHistoryUserSelect.js'
 
 import {GrampsjsView} from './GrampsjsView.js'
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
-import {visibleHistory} from '../treeNews.js'
 import {apiVersionAtLeast} from '../util.js'
 
 const changeIcons = {
@@ -220,8 +219,6 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
   }
 
   render() {
-    const {hiddenPhotos, photoStatus} = this.appState
-    const visible = visibleHistory(this._data, [], hiddenPhotos, photoStatus)
     return html`
       <div class="toolbar">
         <md-outlined-text-field
@@ -255,7 +252,7 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
       ${this._totalCount === 0
         ? html`<p class="none">${this._('None')}</p>`
         : ''}
-      ${groupByDay(visible).map(
+      ${groupByDay(this._data).map(
         group => html`
           <h3 class="day">${this._formatDay(group.date)}</h3>
           <md-list>

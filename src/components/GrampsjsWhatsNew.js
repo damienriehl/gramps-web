@@ -50,7 +50,6 @@ function historyItem(txn) {
       : `/revision/${id}`
   return {
     timestamp,
-    history: txn,
     touchesMedia: touchesMedia(txn),
     description: txn.description,
     name: user?.full_name || user?.name,
@@ -290,17 +289,13 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
   render() {
     if (!this.appState.permissions?.canEdit) return nothing
     const {hiddenPhotos, photoStatus} = this.appState
-    const visible = this._items.flatMap(item =>
-      photoStatus === 'pending' && item.touchesMedia
-        ? []
-        : visibleHistory(
-            [item.history ?? item],
-            [],
-            hiddenPhotos,
-            photoStatus
-          ).map(row =>
-            !item.history || row === item.history ? item : historyItem(row)
-          )
+    const visible = visibleHistory(
+      photoStatus === 'pending'
+        ? this._items.filter(item => !item.touchesMedia)
+        : this._items,
+      [],
+      hiddenPhotos,
+      photoStatus
     )
     const groups = groupByDay(visible.slice(0, this._limit))
     return html`<section aria-labelledby="news">

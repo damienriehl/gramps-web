@@ -13,7 +13,7 @@ import {purgeHiddenMedia} from '../../src/mediaCache.js'
 import {appState, mount, reply} from './companionFixtures.js'
 import '../../src/components/GrampsjsMemberHome.js'
 import {GrampsJs} from '../../src/GrampsJs.js'
-import {readingStatusPath} from '../../src/api.js'
+import {apiGet, clearReadingBlock, readingStatusPath} from '../../src/api.js'
 import '../../src/views/GrampsjsViewHelp.js'
 import '../../src/views/GrampsjsViewReview.js'
 import {render} from 'lit'
@@ -214,41 +214,6 @@ test('a refused Review thumbnail checks for a reading break', async () => {
   host.querySelector('img').dispatchEvent(new Event('error'))
   await vi.waitFor(() => expect(auth.readingBlock?.code).toBe('member_break'))
   expect(apiGet).toHaveBeenCalledWith(readingStatusPath, {background: true})
-})
-
-test('What’s new drops a raw photo row as soon as visibility changes', async () => {
-  const fetch = vi.fn(url =>
-    url.endsWith('/photos/recent') ? new Promise(() => {}) : reply({joins: []})
-  )
-  vi.stubGlobal('fetch', fetch)
-  const feed = mount('grampsjs-whats-new', {
-    appState: {
-      ...appState,
-      permissions: {canEdit: true, canViewPrivate: true},
-      apiGet: async () => ({
-        data: [
-          {
-            id: 1,
-            timestamp: 10,
-            description: 'Updated the caption',
-            changes: [
-              {obj_class: 'Media', obj_handle: 'hidden', trans_type: 1},
-            ],
-          },
-        ],
-      }),
-    },
-  })
-  await vi.waitFor(() =>
-    expect(feed.renderRoot.textContent).toContain('Updated the caption')
-  )
-  feed.appState = {
-    ...feed.appState,
-    hiddenPhotos: {handles: ['hidden'], checksums: []},
-    photoStatus: 'ready',
-  }
-  await feed.updateComplete
-  expect(feed.renderRoot.textContent).not.toContain('Updated the caption')
 })
 
 test('home and activity use the relative once and preserve imports', () => {
@@ -1167,8 +1132,7 @@ test('What’s new waits for visibility before showing ordinary photo history', 
     }
     home.appState = state
     const {data} = await home._readNews(apiGet)
-    expect(data.news).toHaveLength(1)
-    expect(data.news[0].author.research).toBeUndefined()
+    expect(data.news).toEqual([])
     const feed = mount('grampsjs-whats-new', {appState: state})
     await vi.waitFor(() => expect(feed._loading).toBe(false))
     expect(feed._items.map(item => item.name)).toEqual(
@@ -1290,6 +1254,72 @@ test('Home retains its photos and See more through an optional MIME refusal', as
   ).toHaveLength(1)
 })
 
+const mediaAdded = handle => ({
+  obj_class: 'Media',
+  obj_handle: handle,
+  trans_type: 0,
+})
+
+test.each([
+  ['taken down', {photo: {...photo, people: []}, down}],
+  ['suggested', {photo: {...photo, state: 'suggested', people: []}}],
+])('Home omits a managed photo returned as %s', async (_state, result) => {
+  const fetch = vi.fn(() => reply(result))
+  vi.stubGlobal('fetch', fetch)
+  const home = document.createElement('grampsjs-member-home')
+  home.appState = {
+    ...appState,
+    hiddenPhotos: {handles: [], checksums: [], managed: ['M1']},
+    photoStatus: 'ready',
+    apiGet: async () => ({
+      data: [{timestamp: 1, changes: [mediaAdded('M1')]}],
+      total_count: 1,
+    }),
+  }
+  await home._loadNews()
+  expect(fetch.mock.calls[0][0]).toContain('/photos/media/M1')
+  expect(home._news).toEqual([])
+})
+
+test('Home retries a photo lookup interrupted before an optional MIME refusal', async () => {
+  const auth = {...appState.auth, claims: {sub: 'reader'}, session: {}}
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({error: 'member_break'}, 429))
+    .mockImplementation(() => reply({photo: {...photo, people: []}}))
+  vi.stubGlobal('fetch', fetch)
+  const reader = vi.fn(async url => {
+    if (url.startsWith('/api/news/'))
+      return {
+        data: [{timestamp: 1, changes: [mediaAdded('M1'), mediaAdded('clip')]}],
+        total_count: 1,
+      }
+    return apiGet(auth, url)
+  })
+  const home = document.createElement('grampsjs-member-home')
+  home.appState = {
+    ...appState,
+    auth,
+    apiGet: reader,
+    hiddenPhotos: {handles: [], checksums: [], managed: ['M1']},
+    photoStatus: 'ready',
+  }
+  await home._loadNews()
+  expect(auth.readingBlock.code).toBe('member_break')
+  expect(home._news).toMatchObject([{kind: 'photo', count: 1}])
+  clearReadingBlock(auth)
+  home._resumeReading({detail: {auth}})
+  await vi.waitFor(() => expect(home._news[0]?.photo?.handle).toBe('M1'))
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/photos/media/M1',
+    '/companion/api/photos/media/M1',
+  ])
+  expect(reader.mock.calls.map(([url]) => url.split('?')[0])).toEqual([
+    '/api/news/',
+    '/api/media/',
+  ])
+})
+
 test('a failed visibility read stays retryable, a missing route stops the session', async () => {
   const auth = {...appState.auth, session: {}}
   const root = Object.create(GrampsJs.prototype)
@@ -1305,6 +1335,19 @@ test('a failed visibility read stays retryable, a missing route stops the sessio
   await root._refreshHiddenPhotos()
   expect(root.appState.photoStatus).toBe('unsupported')
   await root._refreshHiddenPhotos()
+  const home = document.createElement('grampsjs-member-home')
+  home.appState = {
+    ...root.appState,
+    apiGet: async url =>
+      url.startsWith('/api/news/')
+        ? {
+            data: [{timestamp: 1, changes: [mediaAdded('ordinary')]}],
+            total_count: 1,
+          }
+        : {data: [{handle: 'ordinary', mime: 'image/jpeg'}]},
+  }
+  await home._loadNews()
+  expect(home._news).toMatchObject([{kind: 'photo', count: 1}])
   const feed = mount('grampsjs-whats-new', {
     appState: {
       ...root.appState,

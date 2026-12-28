@@ -42,6 +42,7 @@ const HISTORY_PAGE = 100
 const HISTORY_PAGES = 10
 const MEDIA_BATCH_SIZE = 100
 const MEDIA_BATCHES = 5
+const mediaNewsReady = status => status !== 'pending' && status !== 'failed'
 const PLACES = [
   {href: '/search', label: 'Search', icon: mdiMagnify},
   {href: '/map', label: 'Map', icon: mdiMap},
@@ -244,6 +245,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       if (detail.auth !== this.appState.auth) return
       if (!this._skipNewsResume) this._loadNews()
       else if (this._allNews && this._deferredPhotos.length) this._showAllNews()
+      else this._loadDeferredPhotos()
       if (this._branchOf) this._loadBranch(this._branchOf)
     }
   }
@@ -366,7 +368,10 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     )
     if (!current()) return
     this._skipNewsResume =
-      result.stalled || (!result.error && result.mediaRefused)
+      result.stalled ||
+      (!result.error &&
+        (result.mediaRefused ||
+          result.data?.deferred.some(item => item.interrupted)))
     if (!result.data || (result.error && this._news)) return
     const {news, people, deferred} = result.data
     this._deferredPhotos = deferred
@@ -428,8 +433,11 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const visible = []
     let read = 0
     const {hiddenPhotos: hidden, photoStatus} = this.appState
+    const mediaReady = mediaNewsReady(photoStatus)
     const managed = new Set(
-      this.appState.permissions?.canViewPrivate ? hidden?.managed : []
+      mediaReady && this.appState.permissions?.canViewPrivate
+        ? hidden?.managed
+        : []
     )
     const candidates = new Map()
     let news = []
@@ -455,7 +463,19 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       complete = read >= total || more.length < size
       if (complete && read < total && total !== Infinity)
         return {error: incompleteListMessage}
-      visible.push(...visibleHistory(more, [], hidden, photoStatus))
+      for (const row of visibleHistory(more, [], hidden, photoStatus)) {
+        visible.push(
+          mediaReady
+            ? row
+            : {
+                ...row,
+                changes: row.changes?.filter(
+                  change =>
+                    change.obj_class !== 'Media' || change.trans_type !== 0
+                ),
+              }
+        )
+      }
       // Reserve positions in history order before asking for the pictures.
       for (const row of more) {
         for (const change of row.changes ?? []) {
@@ -485,13 +505,16 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       (a, b) => b.timestamp - a.timestamp
     )
     const limit = this._allNews ? ordered.length : NEWS_SHOWN
-    const deferred = ordered.slice(limit).filter(item => item.media)
     // A refusal of the optional MIME lookup can pause further reads.
-    const photos = await this._newsPhotos(
+    const {photos, interrupted} = await this._newsPhotos(
       ordered.slice(0, limit).filter(item => item.media),
       current
     )
     if (!current()) return {error: incompleteListMessage}
+    const deferred = [
+      ...interrupted,
+      ...ordered.slice(limit).filter(item => item.media),
+    ]
     const mediaHandles = [
       ...new Set(
         visible
@@ -527,9 +550,11 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const {auth, hiddenPhotos} = this.appState
     const photos = new Map()
     const queue = [...items]
+    const interrupted = []
     const read = async () => {
-      while (queue.length && current()) {
-        const {media} = queue.shift()
+      while (queue.length && current() && !auth?.readingBlock) {
+        const item = queue.shift()
+        const {media} = item
         // eslint-disable-next-line no-await-in-loop
         const result = await companionRequest(
           auth,
@@ -537,15 +562,24 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
           {
             signal: AbortSignal.timeout(10000),
           }
-        ).catch(() => null)
-        photos.set(media, result?.photo)
+        ).catch(() => {
+          if (auth?.readingBlock) interrupted.push(item)
+          return null
+        })
+        if (!result?.down) photos.set(media, result?.photo)
       }
     }
     await Promise.all(Array.from({length: Math.min(4, items.length)}, read))
-    return photoNews(
-      items.map(item => photos.get(item.media)),
-      hiddenPhotos
-    )
+    return {
+      photos: photoNews(
+        items.map(item => photos.get(item.media)),
+        hiddenPhotos
+      ),
+      interrupted: [...interrupted, ...queue].map(item => ({
+        ...item,
+        interrupted: true,
+      })),
+    }
   }
 
   _renderPerson(person) {
@@ -604,8 +638,10 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     if (!this._news) return nothing
     const translate = this._.bind(this)
     const lang = this.appState.i18n.lang || 'en'
+    const mediaReady = mediaNewsReady(this.appState.photoStatus)
     const visible = this._news.filter(
       item =>
+        (mediaReady || (item.kind !== 'photo' && item.kind !== 'voice')) &&
         !hiddenPhoto(
           this.appState.hiddenPhotos,
           item.photo?.handle,
@@ -662,25 +698,30 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     </section>`
   }
 
+  async _loadDeferredPhotos() {
+    const deferred = this._deferredPhotos
+    const items = new Set(
+      deferred.filter(item => this._allNews || item.interrupted)
+    )
+    if (!items.size) return true
+    if (this.appState.auth?.readingBlock) return false
+    const current = this._newsCurrent()
+    const {photos, interrupted} = await this._newsPhotos([...items], current)
+    if (!current() || deferred !== this._deferredPhotos) return false
+    this._deferredPhotos = [
+      ...interrupted,
+      ...deferred.filter(item => !items.has(item)),
+    ]
+    this._news = [...this._news, ...photos].sort(
+      (a, b) => b.timestamp - a.timestamp
+    )
+    return !this.appState.auth?.readingBlock
+  }
+
   // The focus goes on to the first line that was hidden
   async _showAllNews() {
     this._allNews = true
-    const deferred = this._deferredPhotos
-    if (deferred.length) {
-      const current = this._newsCurrent()
-      if (this.appState.auth?.readingBlock) return
-      const photos = await this._newsPhotos(deferred, current)
-      if (
-        !current() ||
-        this.appState.auth?.readingBlock ||
-        deferred !== this._deferredPhotos
-      )
-        return
-      this._deferredPhotos = []
-      this._news = [...this._news, ...photos].sort(
-        (a, b) => b.timestamp - a.timestamp
-      )
-    }
+    if (!(await this._loadDeferredPhotos())) return
     await this.updateComplete
     const next = this.renderRoot.querySelectorAll('#news li')[NEWS_SHOWN]
     ;(next?.querySelector('a') ?? next)?.focus()

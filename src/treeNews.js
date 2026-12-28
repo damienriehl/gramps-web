@@ -189,9 +189,8 @@ export function visibleHistory(transactions, photos, hidden, photoStatus) {
       if (change.obj_class === 'Media') {
         return service ||
           managed.has(mediaChangeHandle(change)) ||
-          hidden?.checksums.includes(
-            change.new_data?.checksum ?? change.old_data?.checksum
-          )
+          hidden?.checksums.includes(change.old_data?.checksum) ||
+          hidden?.checksums.includes(change.new_data?.checksum)
           ? []
           : [change]
       }
