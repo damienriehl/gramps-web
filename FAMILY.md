@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.36` and can be
+repository root. The image version defaults to `26.12.0-family.37` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -65,6 +65,8 @@ turns them on, the Review queue with one card for each decision, and the questio
 same name; it needs the companion of the same release.
 
 `family.36` also asks one short route for both lists on Home, and takes the API in which relatives read the day that they typed. It needs the companion that writes version 2 of its list of readers: with an older one, everybody below Editor sees months.
+
+`family.37` also shows the words of a story to accounts for which the recordings service opened transcripts, plays a story with a new player, and calls sound files voice clips in Home's news. It needs the recordings service that knows transcripts; with an older one, nothing of them shows.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
