@@ -17,11 +17,12 @@ import {recordingStyles} from '../recordings/styles.js'
 import {
   correctedSegments,
   correctTranscript,
+  paragraphText,
   paragraphs,
   readTranscript,
 } from '../recordings/transcript.js'
 import {storyProblem} from './storyProblem.js'
-import {fireEvent} from '../util.js'
+import {fireEvent, intlLocale} from '../util.js'
 
 class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
@@ -49,6 +50,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           max-height: 60vh;
           overflow: auto;
           overflow-anchor: none;
+          scrollbar-gutter: stable;
           padding: 0 6px;
           scroll-behavior: auto;
         }
@@ -63,6 +65,16 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           max-height: none;
           overflow: visible;
         }
+        .source {
+          align-items: center;
+        }
+        .source button {
+          align-self: start;
+          flex-basis: 15em;
+          justify-content: flex-start;
+          min-width: 0;
+        }
+        .source button,
         button.correct {
           margin-inline-start: 0;
         }
@@ -169,6 +181,8 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
+    if (changed.has('_takes') || changed.has('_draft'))
+      this._automatic = new Set()
     if (
       !changed.has('appState') &&
       !changed.has('story') &&
@@ -272,7 +286,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     if (!this._takes)
       return html`<p role="status">${this._('Getting the words…')}</p>`
     const sources = this._takes.map(take => this._source(take))
-    const common = sources.every(source => source === sources[0])
+    const common =
+      sources.every(source => source === sources[0]) &&
+      !this._takes.some(take => take.automatic_segments)
     return html`
       ${common && sources[0]
         ? html`<p class="quiet">${sources[0]}</p>`
@@ -310,7 +326,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
                         </p>`
                       : nothing}`
                 : nothing}
-              ${!common && sources[index]
+              ${!common && sources[index] && !take.automatic_segments
                 ? html`<p class="quiet">${sources[index]}</p>`
                 : nothing}
               ${take.outdated
@@ -323,6 +339,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
               ${this._draft?.take.take === take.take && take.can_correct
                 ? this._renderEditor(take)
                 : this._renderTake(take)}
+              ${take.automatic_segments
+                ? this._renderSource(take, sources[index])
+                : nothing}
               ${take.can_correct
                 ? html`<div class="row">
                     ${!this._draft
@@ -352,10 +371,48 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _source(take) {
-    if (take.corrected) return this._('Corrected by %s.', take.corrected.name)
+    const names = take.changed_by?.map(person => person.name)
+    if (names?.length) {
+      const list = new Intl.ListFormat(intlLocale(this.appState.i18n?.lang))
+      return this._('Changed by %s.', list.format(names))
+    }
+    if (take.corrected) return this._('Changed by %s.', take.corrected.name)
     return take.groups.length
       ? this._('Written automatically, so some words may be wrong.')
       : ''
+  }
+
+  _renderSource(take, source) {
+    const shown = this._automatic.has(take)
+    return html`
+      <div class="row source">
+        <span class="quiet">${source}</span>
+        ${this._draft
+          ? nothing
+          : html`<button
+              class="plain"
+              type="button"
+              aria-expanded=${shown}
+              @click=${() => {
+                if (shown) this._automatic.delete(take)
+                else this._automatic.add(take)
+                this.requestUpdate()
+              }}
+            >
+              ${this._(
+                shown ? 'Hide the automatic words' : 'Show the automatic words'
+              )}
+            </button>`}
+      </div>
+      ${shown
+        ? html`<h4>
+              ${this._('Written automatically, before anyone changed it.')}
+            </h4>
+            ${paragraphs(take.automatic_segments).map(
+              group => html`<p>${paragraphText(group)}</p>`
+            )}`
+        : nothing}
+    `
   }
 
   _renderTake(take) {
@@ -524,6 +581,8 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           ? {
               ...item,
               outdated: false,
+              changed_by: null,
+              automatic_segments: null,
               ...result,
               groups: paragraphs(result.segments),
             }

@@ -322,6 +322,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
             ? `${this._('Recorded by %s', others)}, `
             : ''}${this._date()}
         </p>
+        ${this._renderChange()}
       </div>
       ${this._features?.transcripts === true && this.query && this._excerpt
         ? this._renderExcerpt(this._excerpt)
@@ -359,7 +360,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     </article>`
   }
 
-  _renderExcerpt({take, start_ms: ms, text}) {
+  _renderExcerpt({take, start_ms: ms, text, automatic}) {
     const offset = clockStarts(
       this.story,
       this._features.interview === true
@@ -371,6 +372,15 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
           part.matched ? html`<mark>${part.text}</mark>` : part.text
         )}
       </p>
+      ${typeof automatic === 'boolean'
+        ? html`<p class="quiet">
+            <small>
+              ${this._(
+                automatic ? 'Written automatically' : 'Corrected by a person'
+              )}
+            </small>
+          </p>`
+        : nothing}
       ${offset === undefined
         ? nothing
         : html`<button
@@ -408,13 +418,33 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     )}${after}`
   }
 
-  _date() {
-    const date = new Date(this.story.created_at)
+  _date(at = this.story.created_at) {
+    const date = new Date(at)
     return Number.isNaN(date.getTime())
       ? ''
       : date.toLocaleDateString(intlLocale(this.appState.i18n?.lang), {
           dateStyle: 'long',
         })
+  }
+
+  _renderChange() {
+    const {story} = this
+    if (
+      this._features?.transcripts !== true ||
+      !isToldBy(story, this.appState.linkedPerson)
+    )
+      return nothing
+    const last = story.transcript?.changed_by
+      ?.filter(change => change.person !== story.storyteller.person)
+      .sort((a, b) => new Date(a.at) - new Date(b.at))
+      .pop()
+    if (!last?.name || !last.at) return nothing
+    const date = this._date(last.at)
+    return date
+      ? html`<p class="quiet">
+          ${this._('%s changed the words on %s.', last.name, date)}
+        </p>`
+      : nothing
   }
 
   // Only the service's answer to an admin names somebody here.

@@ -1146,6 +1146,67 @@ describe('reading a story', () => {
       expect(card.renderRoot.querySelector('grampsjs-story-words')).toBeNull()
     })
 
+    const changes = [
+      {person: 'p1', name: 'Rowan Finch', at: '2026-12-24T12:00:00Z'},
+      {person: 'p9', name: 'Wren Finch', at: '2026-12-28T12:00:00Z'},
+    ]
+
+    it('names the latest other editor on the storyteller’s card before reading', async () => {
+      const own = {...story.storyteller, at: '2026-12-29T12:00:00Z'}
+      const summary = changedBy => ({
+        ...recorded,
+        transcript: {state: 'ready', changed_by: changedBy},
+      })
+      const card = await mount('grampsjs-story-card', {
+        appState: state({linkedPerson: {handle: 'p2'}}),
+        story: summary([changes[1], own, changes[0]]),
+      })
+      expect(words(card)).toContain(
+        'Wren Finch changed the words on December 28, 2026.'
+      )
+      expect(sent.some(item => item.path === path)).toBe(false)
+      card.story = summary([own])
+      await settle()
+      expect(words(card)).not.toContain('changed the words')
+      card.story = summary(changes)
+      card.appState = state()
+      await settle()
+      expect(words(card)).not.toContain('changed the words')
+    })
+
+    it.each([
+      [true, 'Written automatically'],
+      [false, 'Corrected by a person'],
+      [undefined, undefined],
+    ])(
+      'labels a search excerpt with automatic set to %s',
+      async (automatic, label) => {
+        const card = await mount('grampsjs-story-card', {
+          story: recorded,
+          query: 'mill',
+          excerpt: {take: 't1', start_ms: 0, text: 'A mill.', automatic},
+        })
+        const excerpt = card.renderRoot.querySelector('mark').closest('p')
+        expect(
+          excerpt.nextElementSibling.querySelector('small')?.textContent.trim()
+        ).toBe(label)
+      }
+    )
+
+    it('lists all editors in order and keeps their names as text', async () => {
+      const changedBy = [...changes, {name: '<b>Mira</b>'}]
+      answers[path] = () =>
+        reply({
+          takes: [{...take, changed_by: changedBy, automatic_segments: null}],
+        })
+      const {reader} = await open()
+      expect(words(reader)).toContain(
+        'Changed by Rowan Finch, Wren Finch, and <b>Mira</b>.'
+      )
+      expect(reader.renderRoot.querySelector('b')).toBeNull()
+      expect(words(reader)).not.toContain('Show the automatic words')
+    })
+
     it('shows the words in playing order, as text, with each answer’s source', async () => {
       answers['/config'] = () =>
         reply({...on, features: {interview: true, transcripts: true}})
@@ -1184,7 +1245,7 @@ describe('reading a story', () => {
       expect(questions).toEqual(takes.map(t => t.question_text))
       expect(root.querySelector('b')).toBeNull()
       expect(words(reader)).toContain('<b>Lake</b>')
-      expect(words(reader)).toContain('Corrected by Mira.')
+      expect(words(reader)).toContain('Changed by Mira.')
       expect(words(reader)).toContain('More of this recording arrived')
       expect(words(reader)).toContain('No words were heard here.')
       expect(words(reader)).toContain("The words aren't ready yet.")
@@ -1974,6 +2035,44 @@ describe('reading a story', () => {
       const warned = () =>
         !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
 
+      it('shows the first words below the changed ones and closes them for editing', async () => {
+        answers[path] = () =>
+          reply({
+            takes: [
+              {
+                ...theirs,
+                changed_by: changes,
+                corrected: changes[1],
+                automatic_segments: take.segments,
+              },
+            ],
+          })
+        const {reader} = await open()
+        const root = reader.renderRoot
+        const toggle = root.querySelector('#words [aria-expanded]')
+        expect(words(reader)).toContain(
+          'Changed by Rowan Finch and Wren Finch.'
+        )
+        expect(toggle.getAttribute('aria-expanded')).toBe('false')
+        expect(words(reader)).not.toContain('A little mill.')
+        await click(reader, 'Show the automatic words')
+        expect(toggle.getAttribute('aria-expanded')).toBe('true')
+        expect(words(reader)).toContain(
+          'Written automatically, before anyone changed it. A little mill.'
+        )
+        expect(root.querySelector('textarea')).toBeNull()
+        await click(reader, 'Hide the automatic words')
+        expect(words(reader)).not.toContain('A little mill.')
+        await click(reader, 'Show the automatic words')
+        await click(reader, 'Correct the words')
+        expect(draft(reader)).toBe('A lake.')
+        expect(root.querySelector('#words [aria-expanded]')).toBeNull()
+        expect(words(reader)).not.toContain('A little mill.')
+        await click(reader, 'Go back')
+        expect(words(reader)).toContain('Show the automatic words')
+        expect(words(reader)).not.toContain('A little mill.')
+      })
+
       it('returns to the first visible paragraph after Go back', async () => {
         const segments = [
           ...editable.segments,
@@ -2277,7 +2376,7 @@ describe('reading a story', () => {
               segments: [{start_ms: 0, end_ms: 65000, text: 'A bell.'}],
             },
           })
-          expect(words(reader)).toContain('Corrected by Mira.')
+          expect(words(reader)).toContain('Changed by Mira.')
           const saved = reader.renderRoot.querySelectorAll('[role=status]')
           expect(saved).toHaveLength(1)
           expect(saved[0].textContent.trim()).toBe('Saved.')
@@ -2429,7 +2528,7 @@ describe('reading a story', () => {
         await click(reader, 'Save')
         expect(reader.renderRoot.querySelector('textarea')).toBeNull()
         expect(words(reader)).toContain('Saved.')
-        expect(words(reader)).toContain('Corrected by Mira.')
+        expect(words(reader)).toContain('Changed by Mira.')
         expect(words(reader)).not.toContain('Someone else changed')
         expect(sent.filter(item => item.path === patch)).toHaveLength(2)
       })
