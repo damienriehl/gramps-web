@@ -1551,6 +1551,7 @@
   "Hide the automatic words": "Hide the automatic words",
   "Written automatically, before anyone changed it.": "Written automatically, before anyone changed it.",
   "%s changed the words on %s.": "%s changed the words on %s.",
+  "%s changed the words, last on %s.": "%s changed the words, last on %s.",
   "Written automatically": "Written automatically",
   "Corrected by a person": "Corrected by a person",
   "Left out of the story.": "Left out of the story.",

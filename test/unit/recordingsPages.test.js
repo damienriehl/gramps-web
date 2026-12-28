@@ -1151,7 +1151,7 @@ describe('reading a story', () => {
       {person: 'p9', name: 'Wren Finch', at: '2026-12-28T12:00:00Z'},
     ]
 
-    it('names the latest other editor on the storyteller’s card before reading', async () => {
+    it('names a single other editor on the storyteller’s card before reading', async () => {
       const own = {...story.storyteller, at: '2026-12-29T12:00:00Z'}
       const summary = changedBy => ({
         ...recorded,
@@ -1159,7 +1159,7 @@ describe('reading a story', () => {
       })
       const card = await mount('grampsjs-story-card', {
         appState: state({linkedPerson: {handle: 'p2'}}),
-        story: summary([changes[1], own, changes[0]]),
+        story: summary([changes[1], own]),
       })
       expect(words(card)).toContain(
         'Wren Finch changed the words on December 28, 2026.'
@@ -1172,6 +1172,25 @@ describe('reading a story', () => {
       card.appState = state()
       await settle()
       expect(words(card)).not.toContain('changed the words')
+    })
+
+    it('names every other editor in order and dates their latest change', async () => {
+      const changedBy = [
+        changes[0],
+        {...story.storyteller, at: '2026-12-29T12:00:00Z'},
+        changes[1],
+        {person: 'p3', name: 'Ada Finch', at: '2026-12-26T12:00:00Z'},
+      ]
+      const card = await mount('grampsjs-story-card', {
+        appState: state({linkedPerson: {handle: 'p2'}}),
+        story: {
+          ...recorded,
+          transcript: {state: 'ready', changed_by: changedBy},
+        },
+      })
+      expect(words(card)).toContain(
+        'Rowan Finch, Wren Finch, and Ada Finch changed the words, last on December 28, 2026.'
+      )
     })
 
     it.each([
@@ -1957,6 +1976,44 @@ describe('reading a story', () => {
         expect(area.scrollTop).toBe(150 - offset)
       }
     )
+
+    it('releases kept space when playback scrolls back within the words', async () => {
+      const {card, reader} = await open()
+      card.addEventListener(
+        'story-words:play',
+        event => event.stopPropagation(),
+        {
+          capture: true,
+        }
+      )
+      const area = reader.renderRoot.querySelector('#words')
+      const spacer = area.querySelector('#words-space')
+      spacer.style.height = '50px'
+      const space = () => Number.parseFloat(spacer.style.height) || 0
+      let top = 150
+      Object.defineProperty(spacer, 'offsetHeight', {get: space})
+      Object.defineProperties(area, {
+        clientHeight: {value: 120},
+        scrollHeight: {get: () => 220 + space()},
+        scrollTop: {
+          get: () => Math.min(top, 100 + space()),
+          set: value => {
+            top = value
+          },
+        },
+      })
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 0})
+      vi.spyOn(
+        area.querySelector('.text > span'),
+        'getBoundingClientRect'
+      ).mockReturnValue({top: -10, height: 20})
+      area.dispatchEvent(new Event('scroll'))
+      area.querySelector('.time').click()
+      reader.hear({playing: true, take: 't1', ms: 100})
+      area.dispatchEvent(new Event('scroll'))
+      expect(area.scrollTop).toBe(100)
+      expect(spacer.style.height).toBe('')
+    })
 
     it('reveals a clipped control when it gets keyboard focus', async () => {
       const {reader} = await open()

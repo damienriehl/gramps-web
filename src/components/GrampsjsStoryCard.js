@@ -434,15 +434,26 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       !isToldBy(story, this.appState.linkedPerson)
     )
       return nothing
-    const last = story.transcript?.changed_by
-      ?.filter(change => change.person !== story.storyteller.person)
-      .sort((a, b) => new Date(a.at) - new Date(b.at))
-      .pop()
-    if (!last?.name || !last.at) return nothing
-    const date = this._date(last.at)
+    const changes = story.transcript?.changed_by?.filter(
+      change => change.person !== story.storyteller.person && change.name
+    )
+    if (!changes?.length) return nothing
+    const latest = changes.reduce((latest, {at}) => {
+      const time = Date.parse(at)
+      return time > latest ? time : latest
+    }, -Infinity)
+    const date = this._date(latest)
+    const list = new Intl.ListFormat(intlLocale(this.appState.i18n?.lang))
+    const names = list.format(changes.map(change => change.name))
     return date
       ? html`<p class="quiet">
-          ${this._('%s changed the words on %s.', last.name, date)}
+          ${this._(
+            changes.length === 1
+              ? '%s changed the words on %s.'
+              : '%s changed the words, last on %s.',
+            names,
+            date
+          )}
         </p>`
       : nothing
   }
