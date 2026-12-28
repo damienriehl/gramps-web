@@ -524,6 +524,69 @@ describe('searching the stories', () => {
     }
   )
 
+  it.each(['own', 'family'])(
+    'invalidates a pending search after a correction on the %s list',
+    async which => {
+      const recorded = (which === 'own' ? mine : story)('a')
+      answers[which === 'own' ? 'mine' : 'all'] = () => list([recorded])
+      const page = await open()
+      let finish
+      answers.q = () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+      await search(page, 'mill')
+      answers.q = () => list([])
+      matches(page)[0].dispatchEvent(
+        new CustomEvent('story-words:corrected', {
+          bubbles: true,
+          composed: true,
+          detail: {id: 'a'},
+        })
+      )
+      await settle()
+      finish(list([recorded]))
+      await settle()
+      expect(asked.filter(name => name === 'q')).toHaveLength(2)
+      expect(matches(page)).toHaveLength(0)
+    }
+  )
+
+  it.each(['failed refresh', 'different search'])(
+    'does not reuse a corrected result after a %s',
+    async action => {
+      const recorded = story('a', {
+        excerpt: {take: 't1', start_ms: 0, text: 'A mill.'},
+      })
+      answers.q = () => list([recorded])
+      const page = await open()
+      await search(page, 'mill')
+      const [card] = matches(page)
+      expect(card.renderRoot.querySelector('mark')).toBeTruthy()
+      answers.q = () =>
+        action === 'failed refresh' ? reply({}, 500) : list([])
+      card.dispatchEvent(
+        new CustomEvent('story-words:corrected', {
+          bubbles: true,
+          composed: true,
+          detail: {id: 'a'},
+        })
+      )
+      await settle()
+      if (action === 'failed refresh') {
+        expect(matches(page)[0]).toBe(card)
+        expect(card.renderRoot.querySelector('mark')).toBeNull()
+        answers.q = () => list([])
+        page.renderRoot.querySelector('[role=alert] button').click()
+        await settle()
+        expect(matches(page)[0]).toBe(card)
+        expect(card.renderRoot.querySelector('mark')).toBeNull()
+      }
+      await search(page, 'boat')
+      expect(matches(page)).toHaveLength(0)
+    }
+  )
+
   it('has the usual lists and no search with the switch off', async () => {
     answers.config = () =>
       reply({enabled: true, features: {transcripts: false}})

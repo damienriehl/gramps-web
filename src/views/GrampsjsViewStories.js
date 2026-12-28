@@ -434,8 +434,16 @@ export class GrampsjsViewStories extends GrampsjsView {
     if (!this._search) return
     const card = event.target
     const kept = new Map(this._search.kept)
-    const index = [...event.currentTarget.children].indexOf(card.parentElement)
-    kept.set(card.story.id, {story: card.story, own: card.own, index})
+    if (this._search.stories) {
+      const index = [...event.currentTarget.children].indexOf(
+        card.parentElement
+      )
+      kept.set(card.story.id, {story: card.story, own: card.own, index})
+      // The displayed results may outlive a failed refresh or a retry.
+      this._search.stories = this._search.stories.map(story =>
+        story.id === card.story.id ? {...story, excerpt: null} : story
+      )
+    }
     this._submitSearch(kept)
   }
 
@@ -462,7 +470,11 @@ export class GrampsjsViewStories extends GrampsjsView {
     try {
       const {stories} = await listStories(this.appState.auth, {q})
       if (this._search === search)
-        this._search = {q, stories, kept: search.kept}
+        this._search = {
+          q,
+          stories,
+          kept: q === search.q ? search.kept : undefined,
+        }
     } catch {
       if (this._search === search)
         this._search = {
@@ -533,9 +545,7 @@ export class GrampsjsViewStories extends GrampsjsView {
                 story,
                 mine.has(story),
                 q,
-                loading && kept?.has(story.id)
-                  ? null
-                  : excerpts.get(story.id) ?? null
+                excerpts.get(story.id) ?? null
               )}
             </li>`
         )}
@@ -590,7 +600,10 @@ export class GrampsjsViewStories extends GrampsjsView {
     return this._renderSection(
       'own',
       'Your stories',
-      html`<ul @story:changed=${this._changed}>
+      html`<ul
+        @story:changed=${this._changed}
+        @story-words:corrected=${this._corrected}
+      >
         ${repeat(
           entries,
           ({key}) => key,
@@ -650,7 +663,10 @@ export class GrampsjsViewStories extends GrampsjsView {
     return this._renderSection(
       'family',
       'Told by the family',
-      html`<ul @story:changed=${this._changed}>
+      html`<ul
+        @story:changed=${this._changed}
+        @story-words:corrected=${this._corrected}
+      >
         ${repeat(
           stories,
           ({id}) => id,
