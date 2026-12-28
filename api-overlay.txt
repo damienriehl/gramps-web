@@ -1,5 +1,6 @@
 app.py
 config.py
+sentry.py
 site_pages.py
 api/__init__.py
 api/artifacts.py
