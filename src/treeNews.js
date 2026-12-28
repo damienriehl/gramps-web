@@ -157,10 +157,12 @@ export function visibleHistory(transactions, photos, hidden, photoStatus) {
     ...(photos ?? []).map(photo => photo?.handle).filter(Boolean),
   ])
   return transactions.flatMap(transaction => {
-    const {changes, photo} = transaction
+    const {changes, description, photo} = transaction
     if (
       hidden?.handles.includes(photo?.handle) ||
-      (photo?.checksum && hidden?.checksums.includes(photo.checksum))
+      (photo?.checksum && hidden?.checksums.includes(photo.checksum)) ||
+      (managed.size &&
+        description?.match(/\w+/g)?.some(word => managed.has(word)))
     )
       return []
     if (!changes?.length) return [transaction]

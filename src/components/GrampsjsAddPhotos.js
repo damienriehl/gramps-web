@@ -118,6 +118,9 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
           gap: 12px;
           margin-top: 12px;
         }
+        form .controls > span {
+          min-width: 0;
+        }
         md-outlined-text-field {
           width: 100%;
           min-width: 0;
@@ -132,6 +135,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         md-outlined-button,
         md-filled-button,
         md-text-button {
+          max-width: 100%;
           height: auto;
           text-wrap: wrap;
           text-align: center;

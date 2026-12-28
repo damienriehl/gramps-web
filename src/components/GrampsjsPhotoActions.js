@@ -217,7 +217,10 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
               : nothing}
             ${this._description ? html`<p>${this._description}</p>` : nothing}
             ${down.objections?.map(
-              person => html`<p>${person.display_name} ${person.note}</p>`
+              person => html`<p>
+                  ${this._('Taken down by %s', person.display_name)}
+                </p>
+                ${person.note ? html`<p>${person.note}</p>` : nothing}`
             )}
           `
         : html`

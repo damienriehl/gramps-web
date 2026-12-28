@@ -143,6 +143,7 @@ test.each([
 
 test('has a translatable photo byline', () => {
   expect(english['Added by %s']).toBe('Added by %s')
+  expect(english['Taken down by %s']).toBe('Taken down by %s')
 })
 
 test('review restores with the saved preview and the current objection version', async () => {
@@ -150,7 +151,13 @@ test('review restores with the saved preview and the current objection version',
     id: 'photo-down-1',
     type: 'photo_down',
     photo,
-    down,
+    down: {
+      ...down,
+      objections: [
+        {...down.objections[0], note: 'Please keep it down.'},
+        down.objections[1],
+      ],
+    },
     actions: ['restore'],
   }
   const fetch = vi.fn(() => reply({photo, down: null, actions: []}))
@@ -158,8 +165,13 @@ test('review restores with the saved preview and the current objection version',
   const panel = mount('grampsjs-photo-actions', {item})
   await panel.updateComplete
   expect(panel.renderRoot.querySelector('img').src).toBe(down.preview)
-  expect(panel.renderRoot.textContent).toContain('Ash Finch')
-  expect(panel.renderRoot.textContent).toContain('Iris Finch')
+  expect(
+    [...panel.renderRoot.querySelectorAll('p')].map(p => p.textContent.trim())
+  ).toEqual([
+    'Taken down by Ash Finch',
+    'Please keep it down.',
+    'Taken down by Iris Finch',
+  ])
   panel.renderRoot.querySelector('[data-action=restore]').click()
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({version: 4})
@@ -227,6 +239,29 @@ test('filters managed history even when the companion lookup fails or the photo 
   expect(treeNews(history, {hidden, photos: [photo]})).toEqual(
     photoNews([photo])
   )
+})
+
+test('suppresses transactions naming companion or hidden photos by whole handle', () => {
+  const hidden = {handles: ['abc123'], checksums: [], managed: ['ftp601b9']}
+  const history = [
+    'Photo add ftp601b9',
+    'Photo unlink (ftp601b9)',
+    'Photo remove abc123',
+    'Photo restore abc123',
+    'Photo caption corrected',
+    'Photo add ftp601b90',
+    'Photo unlink other_ftp601b9',
+    'Photo restore abc1234',
+  ].map((description, id) => ({
+    id,
+    description,
+    timestamp: 10,
+    changes: [{obj_class: 'Person', obj_handle: `P${id}`, trans_type: 1}],
+  }))
+  expect(visibleHistory(history, [], hidden).map(row => row.id)).toEqual([
+    4, 5, 6, 7,
+  ])
+  expect(treeNews(history, {hidden})[0].count).toBe(4)
 })
 
 test('restores a legacy case by its own handle and shows the media description', async () => {
@@ -453,6 +488,63 @@ test('a failed recent read leaves ordinary history usable and a malformed photo 
   await vi.waitFor(() => expect(feed.renderRoot.textContent).toContain('Photo'))
   expect(feed.renderRoot.querySelector('li.photo')).toBeNull()
   expect(photoNews([null, photo])).toHaveLength(1)
+})
+
+test('What’s new reads past a page of photo link transactions', async () => {
+  const history = Array.from({length: 71}, (_, index) => ({
+    id: 71 - index,
+    timestamp: 71 - index,
+    description: index < 50 ? 'Photo add ftp601b9' : `Edited person ${index}`,
+    changes: [{obj_class: 'Person', trans_type: 1}],
+  }))
+  const apiGet = vi.fn(async url => {
+    const params = new URL(url, 'https://example.invalid').searchParams
+    const size = Number(params.get('pagesize'))
+    const start = (Number(params.get('page')) - 1) * size
+    return {data: history.slice(start, start + size), total_count: '71'}
+  })
+  vi.stubGlobal('fetch', () => reply({joins: [], photos: [], stories: []}))
+  const feed = mount('grampsjs-whats-new', {
+    appState: {
+      ...appState,
+      permissions: {...appState.permissions, canEdit: true},
+      hiddenPhotos: {handles: [], checksums: [], managed: ['ftp601b9']},
+      apiGet,
+    },
+  })
+  await vi.waitFor(() => expect(feed._loading).toBe(false))
+  const root = feed.renderRoot
+  expect(root.textContent).not.toContain('Photo add ftp601b9')
+  expect(root.querySelectorAll('li')).toHaveLength(20)
+  expect(root.textContent).toContain('Edited person 50')
+  root.querySelector('button').click()
+  await feed.updateComplete
+  expect(root.querySelectorAll('li')).toHaveLength(21)
+  expect(root.textContent).toContain('Edited person 70')
+  expect(root.querySelector('button')).toBeNull()
+})
+
+test('member news reads past a page of photo transactions when descriptions are supplied', async () => {
+  const home = document.createElement('grampsjs-member-home')
+  home.appState = {
+    ...appState,
+    hiddenPhotos: {handles: ['ftp601b9'], checksums: []},
+  }
+  home._people = async () => []
+  const rows = ['Photo remove ftp601b9', 'Photo caption corrected'].map(
+    (description, index) => ({
+      description,
+      timestamp: 10 - index,
+      changes: [{obj_class: 'Person', obj_handle: `P${index}`, trans_type: 1}],
+    })
+  )
+  const {data} = await home._readNews(async url => {
+    const page = new URL(url, 'https://example.invalid').searchParams.get(
+      'page'
+    )
+    return {data: [rows[Number(page) - 1]], total_count: 2}
+  })
+  expect(data.news.map(row => row.handle)).toEqual(['P1'])
 })
 
 test('member news resolves only managed media, even with no service name in history', async () => {

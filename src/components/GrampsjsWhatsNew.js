@@ -15,6 +15,8 @@ import {photoNews, visibleHistory} from '../treeNews.js'
 import './GrampsjsPhotoActions.js'
 
 const pageSize = 20
+const historyLimit = 50
+const historyPages = 5
 
 // A transaction has one link even when it created a whole album.
 function historyItem(txn) {
@@ -204,21 +206,37 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
         "We couldn't load recent joins. Reload the page to try again."
       )
     }
-    if (!this.isConnected) return
+    if (this._request !== request || !this.isConnected) return
     try {
-      const {data} = await this.appState.apiGet(
-        '/api/transactions/history/?sort=-id&page=1&pagesize=50&new=1',
-        {background: true}
-      )
-      items.push(
-        ...visibleHistory(data, photos, hidden, photoStatus).map(historyItem)
-      )
+      let shown = 0
+      let size = historyLimit
+      // The server counts raw transactions. Hidden rows do not use up the feed.
+      for (
+        let page = 1;
+        shown < historyLimit && page <= historyPages;
+        page += 1
+      ) {
+        // eslint-disable-next-line no-await-in-loop
+        const {data, total_count: total} = await this.appState.apiGet(
+          `/api/transactions/history/?sort=-id&page=${page}&pagesize=${size}&new=1`,
+          {background: true}
+        )
+        if (this._request !== request || !this.isConnected) return
+        if (page === 1 && data.length && total > data.length) size = data.length
+        const visible = visibleHistory(data, photos, hidden, photoStatus).slice(
+          0,
+          historyLimit - shown
+        )
+        items.push(...visible.map(historyItem))
+        shown += visible.length
+        if (data.length < size || (total != null && page * size >= total)) break
+      }
     } catch {
       errors.push(
         "We couldn't load edits and photos. Reload the page to try again."
       )
     }
-    if (!this.isConnected) return
+    if (this._request !== request || !this.isConnected) return
     try {
       const stories = await loadStories(auth, {})
       items.push(
@@ -247,12 +265,8 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     if (!this.appState.permissions?.canEdit) return nothing
-    const groups = groupByDay(
-      visibleHistory(this._items, [], this.appState.hiddenPhotos).slice(
-        0,
-        this._limit
-      )
-    )
+    const visible = visibleHistory(this._items, [], this.appState.hiddenPhotos)
+    const groups = groupByDay(visible.slice(0, this._limit))
     return html`<section aria-labelledby="news">
       <h2 id="news">${this._("What's new")}</h2>
       ${this._room
@@ -290,7 +304,7 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
           </ul>
         `
       )}
-      ${this._items.length > this._limit
+      ${visible.length > this._limit
         ? html`
             <button
               type="button"
