@@ -59,17 +59,27 @@ const handlesOf = (changes, name, type) =>
     .map(change => change.obj_handle)
 
 // What a transaction did, from the most telling of its changes: the records that
-// count, and the people whose pages show it
-export function newsKind(changes = []) {
+// count, and the people whose pages show it. Added media can yield two kinds.
+export function newsKind(changes = [], mediaTypes) {
   const find = (name, type) => handlesOf(changes, name, type)
   const people = find('Person')
   const added = find('Person', ADDED)
-  if (added.length) return {kind: 'person', records: added, people: added}
+  if (added.length) return [{kind: 'person', records: added, people: added}]
   const removed = find('Person', DELETED)
-  if (removed.length) return {kind: 'removed', records: removed, people: []}
-  const photos = find('Media', ADDED)
-  if (photos.length) return {kind: 'photo', records: photos, people}
-  if (people.length) return {kind: 'page', records: people, people}
+  if (removed.length) return [{kind: 'removed', records: removed, people: []}]
+  const media = find('Media', ADDED)
+  if (media.length) {
+    const recordsByKind = {photo: [], voice: []}
+    for (const handle of media) {
+      const mime = mediaTypes?.get(handle)
+      const kind = mime?.toLowerCase().startsWith('audio/') ? 'voice' : 'photo'
+      recordsByKind[kind].push(handle)
+    }
+    return Object.entries(recordsByKind)
+      .filter(([, records]) => records.length)
+      .map(([kind, records]) => ({kind, records, people}))
+  }
+  if (people.length) return [{kind: 'page', records: people, people}]
   for (const [kind, ...names] of [
     ['family', 'Family'],
     ['event', 'Event'],
@@ -79,9 +89,9 @@ export function newsKind(changes = []) {
     ['source', 'Source', 'Citation', 'Repository'],
   ]) {
     const records = names.flatMap(name => find(name))
-    if (records.length) return {kind, records, people: []}
+    if (records.length) return [{kind, records, people: []}]
   }
-  return null
+  return []
 }
 
 // News only when there is no other
@@ -90,12 +100,14 @@ const QUIET = new Set(['place', 'note', 'source'])
 const SENTENCES = {
   person: '%s added %s to the tree.',
   photo: '%s added a photo of %s.',
+  voice: '%s added a voice clip of %s.',
   page: '%s updated the page of %s.',
 }
 const PLAIN = {
   person: '%s added a person to the tree.',
   removed: '%s removed a person from the tree.',
   photo: '%s added a photo.',
+  voice: '%s added a voice clip.',
   page: "%s updated a person's page.",
   family: '%s updated a family.',
   event: '%s updated an event.',
@@ -108,6 +120,7 @@ const MANY = {
   person: '%s added %s people.',
   removed: '%s removed %s people.',
   photo: '%s added %s photos.',
+  voice: '%s added %s voice clips.',
   page: '%s updated the pages of %s people.',
   family: '%s updated %s families.',
   event: '%s updated %s events.',
@@ -123,20 +136,24 @@ const dayOf = ({timestamp}) => new Date(timestamp * 1000).toDateString()
 // The news in the order of the history, newest first: what one author did of one
 // kind on one day is one piece of news. The history is read in pages; without
 // `complete`, there may be more of its oldest day than the counts say.
-export function treeNews(transactions = [], {accounts, complete = true} = {}) {
+export function treeNews(
+  transactions = [],
+  {accounts, complete = true, mediaTypes} = {}
+) {
   const groups = new Map()
   // people who are gone again, and those that an author added on a day
   const removed = new Set()
   const added = new Set()
   const read = transactions
     .filter(({undo}) => !undo)
-    .map(transaction => ({
-      transaction,
-      what: newsKind(transaction.changes),
-      day: dayOf(transaction),
-      author: newsAuthor(transaction, accounts),
-    }))
-    .filter(({what}) => what)
+    .flatMap(transaction =>
+      newsKind(transaction.changes, mediaTypes).map(what => ({
+        transaction,
+        what,
+        day: dayOf(transaction),
+        author: newsAuthor(transaction, accounts),
+      }))
+    )
   for (const {what, day, author} of read) {
     if (what.kind === 'removed') what.records.forEach(h => removed.add(h))
     if (what.kind === 'person') {

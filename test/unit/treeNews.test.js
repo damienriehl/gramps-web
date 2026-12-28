@@ -104,6 +104,130 @@ it('says "more than" about a day that it has not read in full', () => {
   ])
 })
 
+it('names the subject of a voice clip when there is one', () => {
+  const news = treeNews(
+    [
+      transaction(
+        'Add',
+        [change('Media', 0, 'clip'), change('Person', 1, 'p1')],
+        ada
+      ),
+    ],
+    {mediaTypes: new Map([['clip', 'audio/ogg']])}
+  )
+  expect(news).toMatchObject([{kind: 'voice', count: 1, handle: 'p1'}])
+  expect(sentences(news, 'Otto Birch')).toEqual([
+    'Ada Finch added a voice clip of Otto Birch.',
+  ])
+  expect(sentences(news)).toEqual(['Ada Finch added a voice clip.'])
+})
+
+it.each([true, false])(
+  'counts several voice clips with complete history set to %s',
+  complete => {
+    const news = treeNews(
+      [
+        transaction(
+          'Add',
+          [change('Media', 0, 'clip1'), change('Person', 1, 'p1')],
+          service
+        ),
+        transaction(
+          'Add',
+          [change('Media', 0, 'clip2'), change('Person', 1, 'p2')],
+          service
+        ),
+      ],
+      {
+        complete,
+        mediaTypes: new Map([
+          ['clip1', 'audio/mpeg'],
+          ['clip2', 'audio/wav'],
+        ]),
+      }
+    )
+    expect(news).toMatchObject([{kind: 'voice', count: 2, partial: !complete}])
+    expect(news[0].handle).toBeUndefined()
+    expect(sentences(news)).toEqual([
+      complete
+        ? 'Family research added 2 voice clips.'
+        : 'Family research added more than 2 voice clips.',
+    ])
+  }
+)
+
+it('groups photos and clips from separate transactions by their own people', () => {
+  const news = treeNews(
+    [
+      transaction(
+        'Add',
+        [change('Media', 0, 'clip'), change('Person', 1, 'p1')],
+        ada
+      ),
+      transaction(
+        'Add',
+        [change('Media', 0, 'photo'), change('Person', 1, 'p2')],
+        ada
+      ),
+      transaction(
+        'Add',
+        [change('Media', 0, 'unknown'), change('Person', 1, 'p3')],
+        ada
+      ),
+    ],
+    {
+      mediaTypes: new Map([
+        ['clip', 'audio/ogg'],
+        ['photo', 'image/jpeg'],
+      ]),
+    }
+  )
+  expect(news).toMatchObject([
+    {kind: 'voice', count: 1, handle: 'p1'},
+    {kind: 'photo', count: 2},
+  ])
+  expect(news[1].handle).toBeUndefined()
+})
+
+it('reports both media kinds from a mixed transaction and keeps person additions first', () => {
+  const news = treeNews(
+    [
+      transaction(
+        'Add',
+        [change('Media', 0, 'otherClip'), change('Person', 0, 'p2')],
+        ada
+      ),
+      transaction(
+        'Add',
+        [
+          change('Media', 0, 'photo1'),
+          change('Media', 0, 'photo2'),
+          change('Media', 0, 'clip'),
+          change('Person', 1, 'p1'),
+        ],
+        ada
+      ),
+      transaction(
+        'Add',
+        [change('Media', 0, 'photo3'), change('Person', 1, 'p3')],
+        ada
+      ),
+    ],
+    {
+      mediaTypes: new Map([
+        ['clip', 'audio/ogg'],
+        ['otherClip', 'audio/mpeg'],
+      ]),
+    }
+  )
+  expect(news).toMatchObject([
+    {kind: 'person', count: 1, handle: 'p2'},
+    {kind: 'photo', count: 3},
+    {kind: 'voice', count: 1, handle: 'p1'},
+  ])
+  expect(news[1].handle).toBeUndefined()
+})
+
 it('takes a big change without a user for research', () => {
   const people = Array.from({length: 30}, (_, i) =>
     change('Person', 0, `p${i}`)

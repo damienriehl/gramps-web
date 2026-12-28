@@ -44,7 +44,8 @@ export async function readBatches(apiGet, key, load) {
     if (scope !== listScope(auth)) return {error: incompleteListMessage}
     if (batches.has(url)) return batches.get(url)
     const result = await apiGet(url, ...options)
-    if (result?.error) refused = url
+    // Optional lookups use their fallback for the rest of an interrupted read.
+    if (result?.error && !options[0]?.optional) refused = url
     else batches.set(url, result)
     return result
   }
