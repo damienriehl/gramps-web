@@ -137,9 +137,11 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
   render() {
     if (!this.story) return nothing
     const answers = answersOf(this.story)
-    if (!answers.some(answer => answer.isOut && answer.index === this._alone))
-      this._alone = null
-    const takes = playlistOf(this.story, this._alone)
+    const alone = answers.find(
+      answer => answer.isOut && answer.index === this._alone
+    )
+    if (this.transcripts && !alone) this._alone = null
+    const takes = playlistOf(this.story, alone?.index)
     const take = takes[this._at] ?? takes[0]
     const now = take && answers.find(answer => answer.takes.includes(take))
     return html`

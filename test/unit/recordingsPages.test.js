@@ -1255,6 +1255,113 @@ describe('reading a story', () => {
         }
       )
 
+      it.each(['tap', 'seek', 'pause'])(
+        'finishes an unknown duration probe after %s',
+        async action => {
+          const {player, media} = await playerFor()
+          Object.defineProperty(media, 'duration', {value: Infinity})
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          expect(media.currentTime).toBe(1e10)
+          // The browser cannot seek until it has measured the recording.
+          let time = media.currentTime
+          let measured = false
+          Object.defineProperty(media, 'currentTime', {
+            get: () => time,
+            set: value => {
+              if (measured) time = value
+            },
+          })
+          if (action === 'tap') player.playFrom('t1', 1800)
+          if (action === 'seek') {
+            const range = player.renderRoot.querySelector('input')
+            range.value = '2000'
+            range.dispatchEvent(new Event('input'))
+          }
+          if (action === 'pause')
+            player.renderRoot.querySelector('.play').click()
+          measured = true
+          media.dispatchEvent(new Event('durationchange'))
+          await settle()
+          expect(media.currentTime).toBe({tap: 1.8, seek: 2, pause: 0}[action])
+        }
+      )
+
+      it('keeps the playing controls during a cross-take seek', async () => {
+        const {player, media, play} = await playerFor([...story.takes, next])
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await player.playTake('t1')
+        media.dispatchEvent(new Event('playing'))
+        const range = player.renderRoot.querySelector('input')
+        range.value = '67000'
+        range.dispatchEvent(new Event('input'))
+        await settle()
+        expect(
+          player.renderRoot.querySelector('.play').getAttribute('aria-busy')
+        ).toBe('false')
+        play.mockImplementationOnce(() => new Promise(() => {}))
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(words(player)).not.toContain("It's ready. Tap Play.")
+        expect(
+          player.renderRoot.querySelector('.play').getAttribute('aria-label')
+        ).toBe('Pause')
+      })
+
+      it.each(['next take', 'expired link'])(
+        'keeps playing until the new source starts after %s with transcripts off',
+        async action => {
+          const {player, media} = await playerFor([...story.takes, next])
+          player.transcripts = false
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          await player.playTake('t1')
+          media.dispatchEvent(new Event('playing'))
+          media.dispatchEvent(
+            new Event(action === 'next take' ? 'ended' : 'error')
+          )
+          await settle()
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          expect(words(player)).not.toContain("It's ready. Tap Play.")
+          expect(
+            player.renderRoot.querySelector('.play').getAttribute('aria-label')
+          ).toBe('Pause')
+        }
+      )
+
+      it('does not prompt on an eager tap before playing', async () => {
+        const {player, media} = await playerFor()
+        await player.playTake('t1')
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(words(player)).not.toContain("It's ready. Tap Play.")
+      })
+
+      it('ignores an interrupted start', async () => {
+        const {player, media, play} = await playerFor()
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        play.mockRejectedValueOnce(
+          new DOMException('Interrupted', 'AbortError')
+        )
+        await player.playTake('t1')
+        await settle()
+        expect(words(player)).not.toContain("doesn't play")
+      })
+
+      it('uses a single source cache with the words open or closed', async () => {
+        const {card, reader} = await open()
+        const player = card.renderRoot.querySelector('grampsjs-story-player')
+        expect(player._sources.size).toBe(1)
+        reader.renderRoot.querySelector('button').click()
+        await settle()
+        expect(player._ready).toBeUndefined()
+        const plain = await mount('grampsjs-story-player', {story, eager: true})
+        expect(plain._ready).toBeUndefined()
+      })
+
       it('keeps the last target while an earlier take is still coming', async () => {
         let finish
         answers['/stories/s1/media'] = () =>
