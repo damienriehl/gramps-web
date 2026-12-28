@@ -3,6 +3,7 @@
 Base class for Components that fetch data when first loaded
 */
 
+import {fetchPages} from '../paging.js'
 import {LitElement} from 'lit'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {sharedStyles} from '../SharedStyles.js'
@@ -56,7 +57,7 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
     if (this.error && !this.renderOnError) {
       return ''
     }
-    if (this.loading) {
+    if ((this.loading || this._interrupted) && !this._data.data) {
       return this.renderLoading()
     }
     return this.renderContent()
@@ -99,15 +100,17 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
 
   async _updateData(clearData = true) {
     const url = this.getUrl()
+    const changed = url !== this._oldUrl || this.postData !== this._oldPostData
     this._oldUrl = url
     this._oldPostData = this.postData
     if (url === '') {
       return
     }
-    if (clearData) {
+    if (clearData && changed) {
       this._clearData()
     }
     this.loading = true
+    this._interrupted = false
     if (this.method === 'POST') {
       if (Object.keys(this.postData).length > 0) {
         await this._updatePostData(url)
@@ -118,13 +121,19 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
     this.loading = false
   }
 
+  _getData(url) {
+    return this.appState.apiGet(url)
+  }
+
   async _updateGetData(url) {
-    const data = await this.appState.apiGet(url)
+    const data = await this._getData(url)
+    this._readingStalled = data.stalled
+    this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
     if ('data' in data) {
       this._data = {data: data.data}
       this.error = false
       this._fireUpdateEvent()
-    } else if ('error' in data) {
+    } else if ('error' in data && !this._interrupted) {
       this.error = true
       this._errorMessage = data.error
       this._errorDetail = data.errorDetail ?? {}
@@ -136,11 +145,13 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
       dbChanged: false,
       saving: false,
     })
+    this._readingStalled = data.stalled
+    this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
     if ('data' in data) {
       this._data = {data: data.data}
       this.error = false
       this._fireUpdateEvent()
-    } else if ('error' in data) {
+    } else if ('error' in data && !this._interrupted) {
       this.error = true
       this._errorMessage = data.error
       this._errorDetail = data.errorDetail ?? {}
@@ -163,7 +174,7 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
 
   handleUpdateStaleData() {
     // reload with 0.1 second delay so the views are prioritized
-    setTimeout(() => this._updateData(), 100)
+    setTimeout(() => this._updateData(false), 100)
   }
 
   firstUpdated() {
@@ -189,5 +200,11 @@ export class GrampsjsConnectedComponent extends GrampsjsStaleDataMixin(
   disconnectedCallback() {
     window.removeEventListener('online', this._boundHandleOnline)
     super.disconnectedCallback()
+  }
+}
+
+export class GrampsjsPagedComponent extends GrampsjsConnectedComponent {
+  _getData(url) {
+    return fetchPages(this.appState.apiGet, url)
   }
 }

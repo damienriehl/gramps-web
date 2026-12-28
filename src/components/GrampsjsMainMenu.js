@@ -58,6 +58,12 @@ import './GrampsjsTooltip.js'
 const MAIN = [
   {id: 'home', href: '/', pages: ['home'], label: 'Home'},
   {id: 'review', href: '/review', pages: ['review'], label: 'Review queue'},
+  {
+    id: 'activity',
+    href: '/activity',
+    pages: ['activity', 'recording'],
+    label: 'Activity',
+  },
   {id: 'tree', href: '/tree', pages: ['tree'], label: 'Family tree'},
   {
     id: 'stories',
@@ -131,6 +137,7 @@ const CONTENT = {
 const ICONS = {
   home: [mdiHomeOutline, mdiHome],
   review: [mdiClipboardCheckOutline, mdiClipboardCheck],
+  activity: [mdiHistory],
   'my-suggestions': [mdiClipboardTextOutline, mdiClipboardText],
   blog: [mdiRss],
   tree: [mdiFamilyTree],
@@ -323,7 +330,7 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _isShown({id, pages}) {
-    if (id === 'review') return this._isEditor
+    if (id === 'review' || id === 'activity') return this._isEditor
     if (isGuestIdentity(this.appState)) {
       return ['home', 'tree', 'bookmarks'].includes(id)
     }

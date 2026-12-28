@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.34` and can be
+repository root. The image version defaults to `26.12.0-family.35` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -59,6 +59,10 @@ the question whether a relative knows somebody who waits; it needs companion rc3
 the birth date release. `api-overlay.txt` lists the API files that the image takes. Before each build, run
 `sh scripts/check-api-overlay.sh API_CHECKOUT v3.27.0 PINNED_REVISION`. It fails if a changed file is
 missing from the list.
+
+`family.35` also carries the activity page and the reading limits for members, both off until an operator
+turns them on, the Review queue with one card for each decision, and the question about people with the
+same name; it needs the companion of the same release.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,

@@ -384,6 +384,62 @@ await part('invite', async () => {
   record('ok', 'used and expired links explain themselves')
 })
 
+await part('counts', async () => {
+  const requests = []
+  const watch = page =>
+    page.context().route('**/companion/api/views', async route => {
+      const request = route.request()
+      requests.push(request.postDataJSON())
+      check(
+        request.method() === 'POST' &&
+          request.url() === origin + '/companion/api/views' &&
+          !request.headers().referer &&
+          !request.headers()['idempotency-key'],
+        'fixed address without a referrer or retry key'
+      )
+      await route.fulfill({status: 204})
+    })
+  const editor = await signedIn()
+  await watch(editor)
+  await editor.goto('/stories')
+  await settle(editor)
+  check(requests.length === 0, 'admin opens stories without a report')
+
+  const page = await visitor()
+  await watch(page)
+  await page.goto(await unusedInvitation())
+  await page.locator('#yes').click()
+  await page.locator('#password').fill(password)
+  await page.locator('#confirmation').fill(password)
+  await page.locator('#confirmation').press('Enter')
+  await page.getByText('Set your password').waitFor({state: 'detached'})
+  await settle(page)
+  // Start a new day on the synthetic device after sign-up.
+  await page.evaluate(() => localStorage.removeItem('grampsjs_page_counts'))
+  requests.length = 0
+  for (const path of [
+    '/stories',
+    '/event/S1',
+    '/event/S1',
+    '/person/P0001',
+    '/stories',
+  ]) {
+    await page.goto(path)
+    await settle(page)
+  }
+  check(
+    JSON.stringify(requests) ===
+      JSON.stringify([
+        {kind: 'visit'},
+        {kind: 'stories'},
+        {kind: 'story', handle: 'S1'},
+        {kind: 'person', handle: 'P0001'},
+      ]),
+    'one visit and one report per opened page across reloads',
+    requests
+  )
+})
+
 await part('photos', async () => {
   const page = await signedIn()
   await page.goto('/')

@@ -1,5 +1,6 @@
 import {
   captureTabSession,
+  readingRefusal,
   retryRateLimited,
   sendWithAuthRetry,
   SessionExpiredError,
@@ -15,19 +16,23 @@ export class CompanionError extends Error {
     {
       error,
       code,
+      namesakes,
       message,
       item,
       disagreement,
       placement,
       field,
       retryRequired,
+      account,
     } = {}
   ) {
     super(message ?? error?.message)
     this.status = status
     this.code =
       code ?? error?.code ?? (typeof error === 'string' ? error : error?.type)
+    this.namesakes = namesakes
     this.item = item
+    this.account = account
     this.disagreement = disagreement
     this.placement = placement
     this.field = field
@@ -178,7 +183,7 @@ async function request(path, method, body, auth, idempotencyKey, pageSignal) {
   const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
   try {
     signal?.throwIfAborted()
-    const {response, retryRequired} = await sendWithAuthRetry(
+    const {response, retryRequired, generation} = await sendWithAuthRetry(
       auth,
       async accessToken => {
         signal?.throwIfAborted()
@@ -199,14 +204,22 @@ async function request(path, method, body, auth, idempotencyKey, pageSignal) {
         signal?.throwIfAborted()
         return response
       },
-      {session, replay401: method === 'GET' || Boolean(idempotencyKey)}
+      {
+        session,
+        replay401: method === 'GET' || Boolean(idempotencyKey),
+        allowBlocked: path === '/me/identity' || path === '/me/confirmations',
+      }
     )
     const data =
       response.status === 204 ? null : await response.json().catch(() => null)
     signal?.throwIfAborted()
     auth?.assertSession?.(session)
     if (!response.ok || (!data && response.status !== 204)) {
-      throw new CompanionError(response.status, {...data, retryRequired})
+      readingRefusal(auth, response, data, generation)
+      throw new CompanionError(response.status, {
+        ...data,
+        retryRequired,
+      })
     }
     return data
   } finally {
@@ -221,7 +234,13 @@ const actionRoutes = {
   add_detail: 'detail',
   undo: 'reverse',
 }
-const revisionActions = new Set(['agree', 'take_back', 'accept', 'reject'])
+const revisionActions = new Set([
+  'agree',
+  'take_back',
+  'accept',
+  'reject',
+  'close',
+])
 
 export function companionAction(auth, item, action, fields) {
   const route = actionRoutes[action] ?? action

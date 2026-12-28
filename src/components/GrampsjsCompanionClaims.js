@@ -94,7 +94,9 @@ class GrampsjsCompanionClaims extends GrampsjsAppStateMixin(LitElement) {
       }
     } catch (error) {
       if (!request.signal.aborted) {
-        if ([403, 404].includes(error.status)) {
+        if (this.appState.auth.readingBlock) {
+          this._status = 'idle'
+        } else if ([403, 404].includes(error.status)) {
           this._status = 'loaded'
         } else {
           this._error = error

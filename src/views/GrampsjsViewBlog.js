@@ -1,3 +1,4 @@
+import {fetchPages, listReader} from '../paging.js'
 import {css, html} from 'lit'
 import {mdiPlus} from '@mdi/js'
 
@@ -112,6 +113,7 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   renderPosts() {
+    if (this.error) return html``
     if (this._firstLoaded && this._dataSources.length === 0) {
       if (!this.appState.permissions.canAdd) {
         return html`<p>${this._('None')}.</p>`
@@ -177,6 +179,7 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   handleUpdateStaleData() {
+    this._postIndex = null
     this._fetchData()
   }
 
@@ -184,35 +187,58 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
   // all posts, sorts them here and then fetches the full posts of the page.
   async _fetchData() {
     this.loading = true
+    this._readingStalled = false
+    const session = this.appState.auth?.session
+    const page = this._page
+    const request = {}
+    this._request = request
+    const current = () =>
+      request === this._request &&
+      page === this._page &&
+      session === this.appState.auth?.session
     try {
-      const posts = await this._fetchSortedPosts()
-      if (posts === null) {
+      if (!this._postIndex || this._postIndex.session !== session) {
+        this._postIndex = {session, posts: this._fetchSortedPosts()}
+      }
+      const posts = await this._postIndex.posts
+      if (!current()) return
+      if (posts.error) {
+        this._readingStalled = posts.stalled
+        this._postIndex = null
+        this.error = true
+        this._errorMessage = posts.error
+        return
+      }
+      const start = (page - 1) * this._pageSize
+      const sources = await this._fetchPosts(
+        posts.slice(start, start + this._pageSize)
+      )
+      if (!current()) return
+      this.error = Boolean(sources.error)
+      if (this.error) {
+        this._readingStalled = sources.stalled
+        this._errorMessage = sources.error
         return
       }
       this._totalCount = posts.length
       this._pages = Math.ceil(this._totalCount / this._pageSize)
-      const start = (this._page - 1) * this._pageSize
-      this._dataSources = await this._fetchPosts(
-        posts.slice(start, start + this._pageSize)
-      )
+      this._dataSources = sources
     } finally {
-      this.loading = false
-      this._firstLoaded = true
+      if (current()) {
+        this.loading = false
+        this._firstLoaded = true
+      }
     }
   }
 
   async _fetchSortedPosts() {
-    const data = await this.appState.apiGet(
+    const data = await fetchPages(
+      listReader(this.appState.apiGet, this.appState.auth),
       `/api/sources/?rules=${encodeURIComponent(
         JSON.stringify(blogRules)
       )}&keys=handle,gramps_id,attribute_list,change`
     )
-    if ('error' in data) {
-      this.error = true
-      this._errorMessage = data.error
-      return null
-    }
-    this.error = false
+    if (data.error) return data
     return sortBlogPosts(data.data ?? [])
   }
 
@@ -221,16 +247,13 @@ export class GrampsjsViewBlog extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (posts.length === 0) {
       return []
     }
-    const data = await this.appState.apiGet(
+    const data = await fetchPages(
+      listReader(this.appState.apiGet, this.appState.auth),
       `/api/sources/?rules=${encodeURIComponent(
         JSON.stringify(grampsIdRules(posts.map(post => post.gramps_id)))
       )}&locale=${this.appState.i18n.lang || 'en'}&profile=all&extend=all`
     )
-    if ('error' in data) {
-      this.error = true
-      this._errorMessage = data.error
-      return []
-    }
+    if (data.error) return data
     const byHandle = Object.fromEntries(
       (data.data ?? []).map(source => [source.handle, source])
     )

@@ -1,6 +1,7 @@
 import {css, html, nothing} from 'lit'
 import {repeat} from 'lit/directives/repeat.js'
 
+import {listReader} from '../paging.js'
 import {displayDate} from '../displayDate.js'
 import {
   FAMILIES_URL,
@@ -150,6 +151,15 @@ export class GrampsjsViewStories extends GrampsjsView {
   constructor() {
     super()
     this._forget()
+    this._resumeReading = ({detail}) => {
+      if (this.active && detail.auth === this.appState.auth && this._failed) {
+        this._failed = false
+        if (!this._written && !this._stalled)
+          this._part('_written', this._loadWritten())
+        if (!this._mine || !this._all) this._loadRecordings()
+        if (this._stalled) this._failed = true
+      }
+    }
     this._heard = ({detail: {key}}) => {
       if (this._device.some(row => row.key === key)) this._readDevice()
     }
@@ -158,10 +168,12 @@ export class GrampsjsViewStories extends GrampsjsView {
   connectedCallback() {
     super.connectedCallback()
     sharedOutbox().addEventListener('change', this._heard)
+    window.addEventListener('reading:resumed', this._resumeReading)
   }
 
   disconnectedCallback() {
     sharedOutbox().removeEventListener('change', this._heard)
+    window.removeEventListener('reading:resumed', this._resumeReading)
     super.disconnectedCallback()
   }
 
@@ -174,15 +186,24 @@ export class GrampsjsViewStories extends GrampsjsView {
     this._queue = undefined
     this._device = []
     this._written = undefined
+    this._stalled = false
     this._failed = false
     this._shown = false
   }
 
   willUpdate(changed) {
     super.willUpdate(changed)
-    const account = this.appState.auth?.claims?.sub
-    if (!this.active || (account === this._account && !changed.has('active')))
+    const {auth} = this.appState
+    const account = auth?.claims?.sub
+    const session = auth?.session
+    if (
+      !this.active ||
+      (account === this._account &&
+        session === this._session &&
+        !changed.has('active'))
+    )
       return
+    this._session = session
     this._account = account
     this._load()
   }
@@ -197,8 +218,11 @@ export class GrampsjsViewStories extends GrampsjsView {
     try {
       const found = await step
       if (turn === this._turn) this[name] = found
-    } catch {
-      if (turn === this._turn) this._failed = true
+    } catch (error) {
+      if (turn === this._turn) {
+        this._failed = true
+        if (name === '_written') this._stalled = error.stalled
+      }
     }
   }
 
@@ -223,7 +247,10 @@ export class GrampsjsViewStories extends GrampsjsView {
   // The same rule as on Home: a story with a child of the reader who died does
   // not meet them here. Until it is sure whom they lost, there is no list.
   async _loadWritten() {
-    const get = url => this.appState.apiGet(url, {background: true})
+    const get = listReader(
+      url => this.appState.apiGet(url, {background: true}),
+      this.appState.auth
+    )
     const ask = async url => {
       const {data} = await get(url)
       if (!data || typeof data !== 'object') throw new Error('request failed')
@@ -249,6 +276,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     const config = await recordingsConfig(auth)
     if (turn !== this._turn) return
     this._config = config
+    if (!config && auth.readingBlock) this._failed = true
     if (!config) return
     await Promise.all([
       this._readDevice(),

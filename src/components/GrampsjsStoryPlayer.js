@@ -2,6 +2,7 @@ import {css, html, LitElement} from 'lit'
 import {mdiPause, mdiPlay} from '@mdi/js'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {countPage} from '../pageCounts.js'
 import {clock} from '../recordings/format.js'
 import {reportOutcome} from '../recordings/api.js'
 import {
@@ -385,6 +386,9 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _play() {
+    if (this.isConnected && this._takes.length) {
+      countPage(this.appState, 'recording', this.story.id)
+    }
     if (playing !== this) playing?._pause()
     playing = this
     this._wanted = true

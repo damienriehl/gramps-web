@@ -35,6 +35,8 @@
 #           newcomer; it needs companion rc3.16.
 # family.33 also leaves sounds out of Photos until somebody filters for them; it needs companion rc3.16.
 # family.34 also carries birthdays by month for living relatives; it needs the companion of the birth date release.
+# family.35 also carries the activity page, the reading limits for members, the Review queue and the question about
+#           people with the same name; it needs the companion of the same release.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -46,11 +48,15 @@
 # aff22d7: reports need the export permission, and the export setting is read strictly
 # 7baa5c9: living people's birth dates with month and year for everybody below Editor, except for confirmed relatives
 #          (GRAMPSWEB_LIVING_BIRTH_DATES); it needs the companion that publishes the list of confirmed relatives
+# 9ed8ffa2: limit bulk reading by relatives, allow admin decisions and cap large answers
+# 7379954: both together
 # api-overlay.txt lists the API files that this image takes. Run scripts/check-api-overlay.sh before each build.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=7baa5c9
+ARG API_PATCH_REV=7379954
+
+FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62 AS stock
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -58,7 +64,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=7baa5c96f30c5ef15fecd963894e5f1d90e410ec
+ARG API_PATCH_REF=737995455d5d093ac5fd29a8eeb425764fa374e2
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -78,7 +84,17 @@ RUN set -eu; \
         msgfmt --check -o "/api-overlay/$messages/gramps-webapi.mo" "$messages/gramps-webapi.po"; \
     done
 
-FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62
+# Compare the fork with the API shipped in the pinned image. The frontend
+# supplies reset_password.html below. The catalogs are rebuilt from their PO files.
+COPY --from=stock /venv/lib/python3.13/site-packages/gramps_webapi/ /stock-api/
+RUN set -eu; \
+    find . -type f ! -path './templates/reset_password.html' -print | while read -r file; do \
+        if ! cmp -s "$file" "/stock-api/$file" && ! test -f "/api-overlay/$file"; then \
+            echo "Missing from the API overlay: $file" >&2; exit 1; \
+        fi; \
+    done
+
+FROM stock
 
 RUN find /app/static -mindepth 1 -delete
 COPY dist /app/static
@@ -86,8 +102,8 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.34
-ARG API_PATCH_REV=7baa5c9
+ARG FAMILY_VERSION=26.12.0-family.35
+ARG API_PATCH_REV=7379954
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \

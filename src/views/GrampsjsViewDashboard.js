@@ -14,6 +14,7 @@ import '../components/GrampsjsConnectedNote.js'
 import '../components/GrampsjsImg.js'
 import '../components/GrampsjsGetStarted.js'
 import '../components/GrampsjsGuestHome.js'
+import '../components/GrampsjsPolicyNotice.js'
 import '../components/GrampsjsMemberHome.js'
 import '../components/GrampsjsPersonalHome.js'
 import '../components/GrampsjsRecordButton.js'
@@ -74,6 +75,9 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     return [
       super.styles,
       css`
+        .guest {
+          max-width: 36rem;
+        }
         /* the column count follows the width beside the navigation */
         .dashboard-container {
           container-type: inline-size;
@@ -370,14 +374,20 @@ export class GrampsjsViewDashboard extends GrampsjsView {
   }
 
   renderContent() {
+    const notice = html`<grampsjs-policy-notice
+      .appState=${this.appState}
+    ></grampsjs-policy-notice>`
     if (isGuestIdentity(this.appState)) {
-      return html`<grampsjs-guest-home
-        .appState=${this.appState}
-      ></grampsjs-guest-home>`
+      return html`<div class="guest">
+        ${notice}<grampsjs-guest-home
+          .appState=${this.appState}
+        ></grampsjs-guest-home>
+      </div>`
     }
     return html`
       <div class="dashboard-container">
         <div class="dashboard">
+          ${notice}
           <grampsjs-member-home
             .appState="${this.appState}"
             .treeName="${getTreeName(this.appState)}"

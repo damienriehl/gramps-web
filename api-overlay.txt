@@ -46,3 +46,9 @@ api/resources/verify.py
 api/resources/merge.py
 api/resources/objects.py
 api/search/text.py
+api/member_limits.py
+api/reading_state.py
+api/resources/member_reading.py
+api/resources/object_query.py
+api/resources/sort.py
+api/resources/timeline.py

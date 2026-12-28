@@ -52,6 +52,15 @@ describe('the menu', () => {
     expect(appState.apiGet).not.toHaveBeenCalled()
   })
 
+  it.each([{}, {canViewPrivate: true, canAdd: true}, {canViewPrivate: false}])(
+    'hides activity for non-admin permissions %j',
+    async permissions => {
+      const menu = mount('grampsjs-main-menu', {appState: state({permissions})})
+      await menu.updateComplete
+      expect(hrefs(menu)).not.toContain('/activity')
+    }
+  )
+
   it('has the tools of an admin under More, the empty ones only once filled', async () => {
     let filled = false
     const appState = state({
@@ -64,7 +73,8 @@ describe('the menu', () => {
     await menu.updateComplete
     expect(menu.renderRoot.querySelector('h2').textContent).toBe('More')
     expect(hrefs(menu)).toContain('/review')
-    expect(hrefs(menu).slice(10)).toEqual([
+    expect(hrefs(menu)).toContain('/activity')
+    expect(hrefs(menu).slice(11)).toEqual([
       '/people',
       '/timeline',
       '/reports',

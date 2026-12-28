@@ -132,6 +132,10 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     this._dragStartPanX = 0
     this._dragStartPanY = 0
     this._handleDbChanged = this._updateData.bind(this)
+    this._resumeReading = ({detail}) => {
+      if (detail.auth === this.appState.auth && this._interrupted)
+        this._updateData()
+    }
   }
 
   renderContent() {
@@ -593,10 +597,14 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   _updateData() {
     if (this.handle !== undefined && this.handle) {
       const {handle} = this
-      this._data = {}
+      if (this._data?.handle !== handle) this._data = {}
       this.appState.apiGet(this.getUrl()).then(data => {
         // a response for a media shown earlier must not replace the current one
         if (handle !== this.handle) return
+        this._interrupted = Boolean(
+          data.error && this.appState.auth?.readingBlock
+        )
+        if (this._interrupted) return
         if ('data' in data) {
           this.error = false
           this._data = data.data
@@ -615,12 +623,14 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('db:changed', this._handleDbChanged)
+    window.addEventListener('reading:resumed', this._resumeReading)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
     clearTimeout(this._sharpenTimer)
     window.removeEventListener('db:changed', this._handleDbChanged)
+    window.removeEventListener('reading:resumed', this._resumeReading)
   }
 }
 

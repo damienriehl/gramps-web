@@ -1,0 +1,554 @@
+import {afterEach, expect, it, vi} from 'vitest'
+import {render} from 'lit'
+import {fetchAllTags, clearTagCache} from '../../src/tags.js'
+import {fetchLinkedPeople} from '../../src/userPersonLink.js'
+import {loadWrittenStories} from '../../src/stories.js'
+import {GrampsjsViewSearch} from '../../src/views/GrampsjsViewSearch.js'
+import {GrampsjsViewPlaces} from '../../src/views/GrampsjsViewPlaces.js'
+import {GrampsjsViewMap} from '../../src/views/GrampsjsViewMap.js'
+import {GrampsjsViewTimeline} from '../../src/views/GrampsjsViewTimeline.js'
+import {GrampsJs} from '../../src/GrampsJs.js'
+import {GrampsjsViewPerson} from '../../src/views/GrampsjsViewPerson.js'
+import {GrampsjsViewDnaMatches} from '../../src/views/GrampsjsViewDnaMatches.js'
+import {GrampsjsViewYDna} from '../../src/views/GrampsjsViewYDna.js'
+import {GrampsjsViewObjectNotes} from '../../src/views/GrampsjsViewObjectNotes.js'
+import {GrampsjsViewSourceCitations} from '../../src/views/GrampsjsViewSourceCitations.js'
+import {GrampsjsViewTasks} from '../../src/views/GrampsjsViewTasks.js'
+import {GrampsjsViewBlog} from '../../src/views/GrampsjsViewBlog.js'
+import {GrampsjsViewRecentBlogPosts} from '../../src/views/GrampsjsViewRecentBlogPosts.js'
+import {GrampsjsViewTree} from '../../src/views/GrampsjsViewTree.js'
+import {GrampsjsMediaStatus} from '../../src/components/GrampsjsMediaStatus.js'
+import {GrampsjsMediaFileStatus} from '../../src/components/GrampsjsMediaFileStatus.js'
+import {GrampsjsFilterTags} from '../../src/components/GrampsjsFilterTags.js'
+import {GrampsjsConnectionChart} from '../../src/components/GrampsjsConnectionChart.js'
+import {MEDIA_URL, STORIES_URL} from '../../src/personalHome.js'
+import '../../src/components/GrampsjsPersonalHome.js'
+import '../../src/components/GrampsjsMemberHome.js'
+import '../../src/components/GrampsjsRecordChanges.js'
+
+const rows = Array.from({length: 205}, (_, i) => ({
+  handle: 'h' + i,
+  gramps_id: 'I' + i,
+  type: 'Story',
+  change: i,
+  extended: {tags: [{name: 'Map highlight'}]},
+}))
+const handles = rows.map(row => row.handle)
+const checkRows = (actual, expected = rows) => {
+  expect(actual).toHaveLength(expected.length)
+  expect(actual).toEqual(expected)
+}
+
+async function capped(url) {
+  const params = new URL(url, 'https://example.invalid').searchParams
+  const requested = params.get('handles')?.split(',')
+  const matches = requested
+    ? rows.filter(row => requested.includes(row.handle))
+    : rows
+  if (
+    url.includes('keys=date,handle,place,type') ||
+    url.includes('keys=handle,name')
+  )
+    return {data: matches}
+  const size = Math.min(100, Number(params.get('pagesize') || 100))
+  const start = (Number(params.get('page') || 1) - 1) * size
+  return {
+    data: matches.slice(start, start + size),
+    total_count: String(matches.length),
+  }
+}
+
+function viewFor(View, apiGet = vi.fn(capped)) {
+  const view =
+    typeof View === 'string' ? document.createElement(View) : new View()
+  view.appState = {
+    apiGet,
+    i18n: {lang: 'en', strings: {}},
+    permissions: {},
+    settings: {},
+    dbInfo: {},
+  }
+  return view
+}
+
+afterEach(clearTagCache)
+
+it('Places selects every matching backlink row', async () => {
+  const view = viewFor(GrampsjsViewPlaces)
+  Object.defineProperty(view, '_filters', {value: {filters: []}})
+  await view._selectAllMatching()
+  checkRows(view._selectedHandles, handles)
+})
+
+it('Map gets all family events', async () => {
+  const view = viewFor(GrampsjsViewMap)
+  const family = {event_ref_list: handles.map(ref => ({ref}))}
+  checkRows(await view._fetchFamilyEvents({extended: {families: [family]}}))
+})
+
+it('Map highlights include the last story', async () => {
+  const view = viewFor(GrampsjsViewMap)
+  await view._fetchHighlights(rows)
+  expect(view._highlights.size).toBe(handles.length)
+})
+
+it('Map layers include the last media record', async () => {
+  const view = viewFor(GrampsjsViewMap)
+  await view._fetchDataLayers()
+  checkRows(view._dataLayers)
+})
+
+it.each(['click', 'zoom'])('Timeline %s loads every detail', async action => {
+  const view = viewFor(GrampsjsViewTimeline)
+  view._timelineEl = () => null
+  view._data = rows.map(row => ({...row, jsDate: new Date(0)}))
+  if (action === 'click') await view._handleDotClick(handles.at(-1))
+  else await view._handleZoomEnd({detail: {handles, innerWidth: 100000}})
+  checkRows(Object.values(view._details))
+})
+
+it('keeps a slash inside the person ID through routing and lookup', () => {
+  const app = {
+    _disableEditMode: vi.fn(),
+    _closeDrawer: vi.fn(),
+    _updateAppState: vi.fn(),
+  }
+  GrampsJs.prototype._loadPage.call(app, '/person/I%2F20')
+  const {path} = app._updateAppState.mock.calls[0][0]
+  expect(path).toEqual({page: 'person', pageId: 'I/20', pageId2: ''})
+  const url = GrampsjsViewPerson.prototype.getUrl.call({
+    grampsId: path.pageId,
+    appState: {i18n: {lang: 'en'}},
+  })
+  expect(url).toContain('gramps_id=I%2F20&')
+})
+
+it('Person timeline includes later events', async () => {
+  const view = viewFor(GrampsjsViewPerson)
+  view._data = rows[0]
+  view._fetchTimeline()
+  await vi.waitFor(() => checkRows(view._timelineData))
+})
+
+it.each([GrampsjsViewDnaMatches, GrampsjsViewYDna])(
+  '%p has all DNA choices',
+  async View => {
+    const view = viewFor(View)
+    await view._fetchSelectData()
+    checkRows(view._data)
+  }
+)
+
+it.each([GrampsjsViewSourceCitations, GrampsjsViewObjectNotes])(
+  '%p gets every referenced object in order',
+  async View => {
+    const view = viewFor(View)
+    view.handles = [...handles].reverse()
+    view._updateData()
+    await vi.waitFor(() => expect(view.loading).toBe(false))
+    checkRows(view._data, [...rows].reverse())
+  }
+)
+
+it('ObjectNotes reloads every note', async () => {
+  const view = viewFor(GrampsjsViewObjectNotes)
+  view.handles = handles
+  await view._reloadNotes()
+  checkRows(view._data)
+})
+
+it('Tasks gets all matching sources', async () => {
+  const view = viewFor(GrampsjsViewTasks)
+  await view._fetchData()
+  checkRows(view._data)
+})
+
+it('Blog sorts the entire index before choosing a page', async () => {
+  const view = viewFor(GrampsjsViewBlog)
+  const posts = await view._fetchSortedPosts()
+  checkRows(posts, [...rows].reverse())
+})
+
+it('Blog reuses the sorted index while changing pages', async () => {
+  const view = viewFor(
+    GrampsjsViewBlog,
+    vi.fn(async url => {
+      if (url.includes('attribute_list')) return capped(url)
+      return {data: rows.slice(-12)}
+    })
+  )
+  await view._fetchData()
+  view._page = 2
+  await view._fetchData()
+  expect(
+    view.appState.apiGet.mock.calls.filter(([url]) =>
+      url.includes('attribute_list')
+    )
+  ).toHaveLength(3)
+  expect(view._dataSources).toEqual(rows.slice(-12, -6).reverse())
+})
+
+it('RecentBlogPosts chooses a post from the last page', async () => {
+  const view = viewFor(
+    GrampsjsViewRecentBlogPosts,
+    vi.fn(url =>
+      url.includes('/sources/?') ? capped(url) : {data: rows.at(-1)}
+    )
+  )
+  await view._updateGetData(view.getUrl())
+  expect(view.appState.apiGet.mock.lastCall[0]).toContain('/sources/h204?')
+})
+
+it.each([STORIES_URL, MEDIA_URL])(
+  'PersonalHome reads the whole tagged list %s',
+  async url => {
+    const home = viewFor('grampsjs-personal-home')
+    checkRows(await home._get(url))
+  }
+)
+
+it('PersonalHome gets all cached face media', async () => {
+  const home = viewFor('grampsjs-personal-home')
+  checkRows(
+    await home._get(
+      '/api/media/?handles=' + handles.join(',') + '&extend=tag_list'
+    )
+  )
+})
+
+it('MemberHome keeps the requested order across batches', async () => {
+  const home = viewFor('grampsjs-member-home')
+  checkRows(await home._people([...handles].reverse()), [...rows].reverse())
+})
+
+it('linked users get all their people', async () => {
+  const people = await fetchLinkedPeople({apiGet: vi.fn(capped)}, handles)
+  checkRows(Object.values(people))
+})
+
+it('RecordChanges resolves every record', async () => {
+  const list = viewFor('grampsjs-record-changes')
+  await list._fetchRecords(
+    handles.map(handle => ({
+      handle,
+      type: 'update',
+      objClass: 'person',
+      rows: [],
+    }))
+  )
+  checkRows(Object.values(list._objects))
+})
+
+it('the shared tag cache includes all tags', async () => {
+  const result = await fetchAllTags({apiGet: vi.fn(capped)})
+  checkRows(result.data)
+})
+
+it.each([GrampsjsFilterTags, GrampsjsMediaStatus, GrampsjsMediaFileStatus])(
+  '%p loads all entries',
+  async View => {
+    const view = viewFor(View)
+    await view._updateGetData(view.getUrl())
+    checkRows(view._data.data)
+  }
+)
+
+it('written stories also work below the default cap', async () => {
+  const stories = await loadWrittenStories(
+    url => capped(url.replace('handles=', 'pagesize=40&handles=')),
+    'en'
+  )
+  checkRows(stories)
+})
+
+it('a failed later page never becomes a complete task list', async () => {
+  const view = viewFor(
+    GrampsjsViewTasks,
+    vi
+      .fn(capped)
+      .mockImplementationOnce(capped)
+      .mockResolvedValueOnce({error: 'Unavailable'})
+  )
+  await view._fetchData()
+  expect(view.error).toBe(true)
+  expect(view._data).toEqual([])
+})
+
+const tooLarge = {
+  error: 'Too large',
+  errorDetail: {status: 422, response: {error: {type: 'chart_too_large'}}},
+}
+const message = 'This chart is too large. Please choose fewer generations.'
+it.each([GrampsjsViewTree, GrampsjsConnectionChart])(
+  '%p displays the chart limit locally',
+  async View => {
+    const view = viewFor(View, vi.fn().mockResolvedValue(tooLarge))
+    const container = document.createElement('div')
+    if (view instanceof GrampsjsViewTree) {
+      view.grampsId = 'I1'
+      await view._fetchData('/api/people/')
+      render(view.renderChart(), container)
+    } else {
+      view.grampsId1 = 'I1'
+      view.grampsId2 = 'I2'
+      await view._updateData()
+      render(view.render(), container)
+    }
+    expect(container.textContent).toContain(message)
+    expect(view.error).toBe(false)
+    view.appState.apiGet.mockResolvedValue({data: []})
+    if (view instanceof GrampsjsViewTree) {
+      await view._fetchData('/api/people/?smaller')
+      render(view.renderChart(), container)
+    } else {
+      await view._updateData()
+      render(view.render(), container)
+    }
+    expect(container.textContent).not.toContain(message)
+  }
+)
+
+it('Timeline keeps the family filter available when the chart is too large', async () => {
+  const view = viewFor(
+    GrampsjsViewTimeline,
+    vi.fn().mockResolvedValue(tooLarge)
+  )
+  view._activeFilter = {object_type: 'person', object: rows[0]}
+  view._personFilterMode = 'ancestors'
+  await view._fetchPersonEvents()
+  const container = document.createElement('div')
+  render(view.renderContent(), container)
+  expect(container.querySelector('grampsjs-pill-toggle')).toBeTruthy()
+  expect(container.querySelector('grampsjs-timeline').chartError).toBe(message)
+})
+
+it('MemberHome reads through a smaller news cap until the first screen is ready', async () => {
+  const news = rows.map((row, i) => ({
+    timestamp: (205 - i) * 86400,
+    changes: [{obj_class: 'Person', trans_type: 1, obj_handle: row.handle}],
+  }))
+  const home = viewFor(
+    'grampsjs-member-home',
+    vi.fn(async url => {
+      if (!url.startsWith('/api/news/')) return capped(url)
+      const params = new URL(url, 'https://example.invalid').searchParams
+      const start = (Number(params.get('page')) - 1) * 3
+      return {data: news.slice(start, start + 3), total_count: '205'}
+    })
+  )
+  await home._loadNews()
+  expect(home._news.length).toBeGreaterThan(6)
+  expect(home._news.length).toBeLessThan(20)
+  expect(home.appState.apiGet.mock.lastCall[0]).toContain('profile=name')
+  expect(home.appState.apiGet.mock.lastCall[0]).not.toContain(
+    'extend=media_list'
+  )
+})
+
+it('Search counts pages using the effective page size', async () => {
+  const view = viewFor(
+    GrampsjsViewSearch,
+    vi.fn().mockResolvedValue({
+      data: rows.slice(0, 10).map(object => ({object, object_type: 'person'})),
+      total_count: '205',
+    })
+  )
+  await view._fetchData('query=x&page=1&pagesize=20')
+  expect(view._pages).toBe(21)
+})
+
+it('Object lists use the smaller server page size for the page count', async () => {
+  const view = viewFor(
+    GrampsjsViewPlaces,
+    vi.fn().mockResolvedValue({
+      data: rows.slice(0, 10).map(row => ({...row, name: {value: ''}})),
+      total_count: '205',
+    })
+  )
+  Object.defineProperty(view, '_filters', {value: {filters: []}})
+  view._fetchData()
+  await vi.waitFor(() => expect(view._pages).toBe(21))
+  expect(view._pageSize).toBe(10)
+})
+
+it('retains a complete note list and resumes only the failed batch', async () => {
+  const view = viewFor(GrampsjsViewObjectNotes)
+  view.appState.auth = {claims: {sub: 'reader'}, session: {}}
+  view.handles = handles
+  view.active = true
+  document.body.append(view)
+  await vi.waitFor(() => checkRows(view._data))
+  const {auth, apiGet} = view.appState
+  apiGet.mockClear()
+  apiGet.mockImplementation(async url => {
+    if (url.includes('h100') && auth.readingBlock) return {error: 'break'}
+    return capped(url)
+  })
+  auth.readingBlock = {code: 'member_break'}
+  view._updateData()
+  await vi.waitFor(() => expect(view.loading).toBe(false))
+  checkRows(view._data)
+  auth.readingBlock = null
+  window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+  await vi.waitFor(() => expect(apiGet).toHaveBeenCalledTimes(4))
+  expect(apiGet.mock.calls[2][0]).toContain('h100')
+  checkRows(view._data)
+  view.remove()
+})
+
+it.each(['ancestors', 'enclosed'])(
+  'retries the interrupted %s filter on resume',
+  async mode => {
+    const view = viewFor(GrampsjsViewTimeline)
+    const auth = {readingBlock: {code: 'member_break'}}
+    view.appState.auth = auth
+    view.active = true
+    const person = mode === 'ancestors'
+    view._activeFilter = {
+      object_type: person ? 'person' : 'place',
+      object: rows[0],
+    }
+    view._personFilterMode = mode
+    view._placeFilterMode = mode
+    const fetchFilter = person ? '_fetchPersonEvents' : '_fetchEnclosedPlaces'
+    view.appState.apiGet.mockResolvedValueOnce({error: 'break'})
+    await view[fetchFilter]()
+    auth.readingBlock = null
+    view._resumeReading({detail: {auth}})
+    await vi.waitFor(() =>
+      expect(
+        person ? view._filterEventHandles : view._filterPlaceHandles
+      ).toBeInstanceOf(Set)
+    )
+  }
+)
+
+it('keeps the previous news on a refused person lookup', async () => {
+  const home = viewFor(
+    'grampsjs-member-home',
+    vi.fn(async url =>
+      url.startsWith('/api/news/')
+        ? {
+            data: [
+              {
+                timestamp: 1234,
+                changes: [
+                  {obj_class: 'Person', trans_type: 1, obj_handle: 'h1'},
+                ],
+              },
+            ],
+          }
+        : {error: 'break'}
+    )
+  )
+  const news = [{handle: 'old'}]
+  home._news = news
+  await home._loadNews()
+  expect(home._news).toBe(news)
+})
+
+it('keeps the map filter pending on a failed second family batch', async () => {
+  const view = viewFor(GrampsjsViewMap)
+  const family = {event_ref_list: handles.map(ref => ({ref}))}
+  view._personFilter = {person: rows[0], eventHandles: null}
+  view.appState.apiGet
+    .mockResolvedValueOnce({
+      data: {extended: {families: [family], events: [rows[0]]}},
+    })
+    .mockResolvedValueOnce({data: rows.slice(0, 100)})
+    .mockResolvedValueOnce({error: 'break'})
+  expect(await view._loadPersonDetails(view._personFilter)).toBeNull()
+})
+
+it('ignores a failed old blog page and its loading flag', async () => {
+  const view = viewFor(GrampsjsViewBlog)
+  view._postIndex = {posts: Promise.resolve(rows)}
+  let release
+  view.appState.apiGet.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        release = resolve
+      })
+  )
+  const first = view._fetchData()
+  await Promise.resolve()
+  view._page = 2
+  await view._fetchData()
+  const shown = view._dataSources
+  release({error: 'old'})
+  await first
+  expect(view.error).toBe(false)
+  expect(view._dataSources).toBe(shown)
+  expect(view.loading).toBe(false)
+})
+
+it('does not automatically repeat the same failed blog batch twice', async () => {
+  const view = viewFor(GrampsjsViewBlog)
+  view.active = true
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  view.appState.auth = auth
+  view.appState.apiGet.mockImplementation(async url => {
+    if (url.includes('page=2')) {
+      auth.readingBlock = {code: 'member_break'}
+      return {error: 'break'}
+    }
+    return capped(url)
+  })
+  await view._fetchData()
+  for (let i = 0; i < 2; i += 1) {
+    auth.readingBlock = null
+    view._resumeReading({detail: {auth}})
+    // eslint-disable-next-line no-await-in-loop
+    await vi.waitFor(() => expect(view.loading).toBe(false))
+    expect(view.appState.apiGet).toHaveBeenCalledTimes(3)
+  }
+})
+
+it('retries a blocked note reload without clearing the last good list', async () => {
+  const view = viewFor(GrampsjsViewObjectNotes)
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  view.appState.auth = auth
+  view.handles = handles
+  view.active = true
+  await view._updateData()
+  view.appState.apiGet.mockClear()
+  auth.readingBlock = {code: 'member_break'}
+  view.appState.apiGet
+    .mockResolvedValueOnce({data: rows.slice(0, 100)})
+    .mockResolvedValueOnce({error: 'break'})
+  await view._reloadNotes()
+  checkRows(view._data)
+  auth.readingBlock = null
+  view._resumeReading({detail: {auth}})
+  await vi.waitFor(() => expect(view.appState.apiGet).toHaveBeenCalledTimes(4))
+  expect(view.appState.apiGet.mock.calls[2][0]).toContain('h100')
+})
+
+it('does not replay the news pages after a person lookup is refused', async () => {
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  const news = [
+    {
+      timestamp: 1234,
+      changes: [{obj_class: 'Person', trans_type: 1, obj_handle: 'h1'}],
+    },
+  ]
+  const home = viewFor(
+    'grampsjs-member-home',
+    vi.fn(async url => {
+      if (url.startsWith('/api/news/')) return {data: news, total_count: '1'}
+      if (auth.readingBlock) return {error: 'break'}
+      return capped(url)
+    })
+  )
+  home.appState.auth = auth
+  auth.readingBlock = {code: 'member_break'}
+  await home._loadNews()
+  auth.readingBlock = null
+  await home._loadNews()
+  expect(
+    home.appState.apiGet.mock.calls.filter(([url]) =>
+      url.startsWith('/api/news/')
+    )
+  ).toHaveLength(1)
+  expect(home._news).toHaveLength(1)
+})

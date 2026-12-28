@@ -79,9 +79,7 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
         overflow-wrap: anywhere;
       }
       .subject {
-        border: 2px solid var(--companion-accent);
-        background: var(--md-sys-color-primary-container);
-        color: var(--md-sys-color-on-primary-container);
+        border: 2px solid currentColor;
       }
       .proposed {
         border-style: dashed;
@@ -94,13 +92,15 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
       ins {
         text-decoration: none;
         font-weight: 600;
-        background: var(--grampsjs-color-revision-added-background-green);
       }
     `
   }
 
   render() {
     const rows = (this.context?.rows ?? []).filter(row => row.people.length)
+    const proposed = rows
+      .flatMap(row => row.people)
+      .find(person => person.proposed)
     return html`
       <h3>${this._('Family picture')}</h3>
       ${rows.length
@@ -110,7 +110,7 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
                 <h4>${this._(row.label || 'Person and family')}</h4>
                 <ul class="people">
                   ${uniquePeople(row.people).map(person =>
-                    this._renderPerson(person)
+                    this._renderPerson(person, proposed)
                   )}
                 </ul>
               </section>
@@ -120,7 +120,13 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  _renderPerson(person) {
+  _renderPerson(person, proposed) {
+    const repeatsPerson =
+      person.subject &&
+      !person.old &&
+      proposed?.name &&
+      (person.new === proposed.name ||
+        person.new?.startsWith(proposed.name + ' · '))
     return html`
       <li class=${classMap({branch: true, adopted: person.adopted})}>
         <div
@@ -140,8 +146,10 @@ class GrampsjsCompanionFamily extends GrampsjsAppStateMixin(LitElement) {
             ? html`<small>${this._('Proposed person')}</small>`
             : ''}
           ${person.adopted ? html`<small>${this._('Adopted')}</small>` : ''}
-          ${person.old ? html`<del>${person.old}</del>` : ''}
-          ${person.new ? html`<ins>${person.new}</ins>` : ''}
+          ${person.old && person.old !== person.new
+            ? html`<del>${person.old}</del>`
+            : ''}
+          ${person.new && !repeatsPerson ? html`<ins>${person.new}</ins>` : ''}
         </div>
       </li>
     `

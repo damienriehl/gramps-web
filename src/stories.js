@@ -3,6 +3,7 @@ Stories are events of the type "Story", or "Shipwreck". The description is the
 title, and the note tells what happened.
 */
 
+import {fetchByHandles, readBatches} from './paging.js'
 import {displayDate} from './displayDate.js'
 import {plainNoteText} from './legacyHtml.js'
 import {eventTypeKey} from './mapFilters.js'
@@ -40,6 +41,32 @@ export const storyParagraphs = notes =>
     .map(text => text.trim())
     .filter(Boolean)
 
+// Every story in the tree that this reader may see, with its notes and people,
+// the oldest first. The first request is the map's.
+export async function loadWrittenStories(apiGet, lang) {
+  const {data, error, stalled} = await readBatches(
+    apiGet,
+    'stories:' + lang,
+    async get => {
+      const events = await get('/api/events/?keys=date,handle,place,type')
+      if (!Array.isArray(events.data))
+        return {error: events.error || 'request failed'}
+      const handles = events.data.filter(isStory).map(({handle}) => handle)
+      return fetchByHandles(
+        get,
+        handles,
+        batch =>
+          `/api/events/?handles=${batch.join(
+            ','
+          )}&extend=note_list&profile=participants&locale=${lang || 'en'}`
+      )
+    }
+  )
+  if (error) throw Object.assign(new Error(error), {stalled})
+  const day = ({date}) => date?.sortval || Number.MAX_SAFE_INTEGER
+  return data.sort((a, b) => day(a) - day(b))
+}
+
 // The recording in which somebody tells the story: the first private sound file
 // of the event. Its attributes "Speaker" and "Seconds" describe it.
 export function storyClip(media) {
@@ -55,32 +82,4 @@ export function storyClip(media) {
     speaker: attribute('Speaker') ?? '',
     seconds: Number(attribute('Seconds')) || 0,
   }
-}
-
-const AT_ONCE = 100
-
-// Every story in the tree that this reader may see, with its notes and people,
-// the oldest first. The first request is the map's.
-export async function loadWrittenStories(apiGet, lang) {
-  const ask = async url => {
-    const {data, error} = await apiGet(url)
-    if (!Array.isArray(data)) throw new Error(error)
-    return data
-  }
-  const events = await ask('/api/events/?keys=date,handle,place,type')
-  const handles = events.filter(isStory).map(({handle}) => handle)
-  const groups = []
-  for (let at = 0; at < handles.length; at += AT_ONCE)
-    groups.push(handles.slice(at, at + AT_ONCE).join(','))
-  const stories = await Promise.all(
-    groups.map(group =>
-      ask(
-        `/api/events/?handles=${group}&extend=note_list&profile=participants&locale=${
-          lang || 'en'
-        }`
-      )
-    )
-  )
-  const day = ({date}) => date?.sortval || Number.MAX_SAFE_INTEGER
-  return stories.flat().sort((a, b) => day(a) - day(b))
 }

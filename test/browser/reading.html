@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reading preview</title>
+  <link rel="stylesheet" href="../../fonts/fonts.css" />
+  <link rel="stylesheet" href="../../global.css" />
+  <style>
+    body {
+      margin: 0;
+      color: var(--md-sys-color-on-surface);
+      background: var(--md-sys-color-surface);
+      font: 17px/1.5 'Inter var', sans-serif;
+    }
+    main {
+      margin: 28px auto;
+      width: min(72rem, 100% - 40px);
+    }
+    button {
+      min-height: 44px;
+      padding: 8px;
+      font: inherit;
+      background: transparent;
+      color: var(--md-sys-color-primary);
+      border: 1px solid currentColor;
+      border-radius: 6px;
+    }
+    progress {
+      width: min(24rem, 100%);
+      accent-color: var(--md-sys-color-primary);
+    }
+    textarea {
+      display: block;
+      width: min(32rem, 100%);
+      background: inherit;
+      color: inherit;
+      font: inherit;
+    }
+  </style>
+  <body>
+    <main></main>
+    <script type="module">
+      import '../../src/components/GrampsjsReadingPause.js'
+      import '../../src/views/GrampsjsViewActivity.js'
+      import {setRecordingBusy} from '../../src/recordings/busy.js'
+      import {applyScheme} from '../../src/theme.js'
+
+      const query = new URLSearchParams(location.search)
+      const demo = query.get('state') || 'admin'
+      applyScheme(undefined, undefined, query.get('theme') || 'light')
+      const main = document.querySelector('main')
+      const now = Math.floor(Date.now() / 1000)
+      const paused = {
+        name: 'P-101',
+        user_id: 'a',
+        state: 'paused',
+        version: 1,
+        since: now - 7200,
+        amount: 210,
+        kind: 'records',
+        window: 'day',
+      }
+      const decision = {
+        by: 'editor',
+        state: 'free',
+        at: now - 3600,
+        until: now + 6 * 86400,
+      }
+      const decided = {
+        name: 'P-102',
+        user_id: 'b',
+        state: 'free',
+        version: 2,
+        decision,
+      }
+      const recent = {
+        name: 'P-103',
+        user_id: 'c',
+        state: 'open',
+        last_break: now - 86400,
+      }
+      const accounts = [paused, decided, recent]
+      const answer = (account, state, status) => ({
+        ...account,
+        version: account.version + 1,
+        amount: null,
+        state: status === 202 ? account.state : state,
+        decision: {
+          by: 'editor',
+          at: now,
+          state,
+          pending: status === 202,
+          until: state === 'free' ? now + 7 * 86400 : null,
+        },
+      })
+      const status = Number(demo) || 200
+      const result = (data, code = 200) => Response.json(data, {status: code})
+      window.fetch = async (url, options) => {
+        const path = url
+          .replace(/^\/(companion|recordings)\/api/, '')
+          .split('?')[0]
+        if (path === '/activity/reading' && options.method === 'POST') {
+          const body = JSON.parse(options.body)
+          const index = accounts.findIndex(row => row.user_id === body.user_id)
+          const account = answer(
+            accounts[index],
+            status === 409 ? 'closed' : body.state,
+            status
+          )
+          accounts[index] = account
+          return result(
+            {account, ...(status === 409 && {error: 'conflict'})},
+            status
+          )
+        }
+        const replies = {
+          '/activity/reading': {mode: 'full', accounts},
+          '/activity/invitations': {enabled: false},
+          '/activity/waiting': {sign_ups: 1, suggestions: 3, reports: 0},
+          '/activity/joins': {joins: []},
+          '/activity/views': {enabled: false},
+          '/stories': {stories: []},
+        }
+        return result(replies[path] ?? {}, replies[path] ? 200 : 404)
+      }
+      const appState = {
+        auth: {
+          claims: {sub: 'editor'},
+          getValidAccessToken: async () => 'preview',
+        },
+        permissions: {canEdit: true, canViewPrivate: true},
+        path: {page: 'activity'},
+        i18n: {lang: 'en', strings: {}},
+        apiGet: async url => ({
+          data:
+            url === '/api/users/-/reading/'
+              ? {state: 'open'}
+              : url === '/api/users/'
+              ? [{user_id: 'editor', name: 'P-104'}]
+              : [],
+        }),
+        signout: () => location.reload(),
+      }
+      const mount = (tag, properties = {}) => {
+        const element = document.createElement('grampsjs-' + tag)
+        Object.assign(element, {active: true, appState}, properties)
+        main.append(element)
+        return element
+      }
+      if (['break', 'pause', 'upload'].includes(demo)) {
+        if (demo === 'upload') {
+          main.innerHTML =
+            '<h1>Your story</h1><p>Saving your story.</p><progress value="65" max="100"></progress><p><button>Finish upload</button></p>'
+          setRecordingBusy(main, true)
+          main.querySelector('button').onclick = () => {
+            main.innerHTML = '<h1>Your story</h1><p>Your story is saved.</p>'
+            setRecordingBusy(main, false)
+          }
+        } else {
+          main.innerHTML =
+            '<h1>Family notes</h1><label>Note<textarea rows="4">The garden was still there in spring.</textarea></label>'
+        }
+        const block =
+          demo === 'break'
+            ? {code: 'member_break', until: Date.now() + 60000}
+            : {
+                code: 'member_paused',
+                message:
+                  'Your account is paused because it read far more than usual. A family admin will look at it soon. Nothing is lost. If you need the site sooner, please contact a family admin.',
+              }
+        const notice = mount('reading-pause', {block})
+        main.prepend(notice)
+        notice.addEventListener('reading:resume', () => notice.remove())
+      } else {
+        mount('view-activity')
+      }
+      document.addEventListener('click', event => {
+        if (
+          event.composedPath().some(node => node instanceof HTMLAnchorElement)
+        )
+          event.preventDefault()
+      })
+    </script>
+  </body>
+</html>

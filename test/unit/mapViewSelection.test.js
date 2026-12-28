@@ -453,15 +453,16 @@ describe('map view: persons', () => {
     expect(view._highlightedHandles).to.deep.equal(['P2'])
   })
 
-  it('keeps individual route events if family events fail to load', async () => {
+  it('keeps the whole filter pending if family events fail to load', async () => {
     const {view} = makeView()
     view.appState.apiGet
       .mockResolvedValueOnce({data: withFamilyEvents(PERSON_DATA, 'E2')})
       .mockResolvedValueOnce({error: 'Network error'})
     view._handlePersonSelected(PERSON)
     await flushPromises()
-    expect(routeEvents(view)).to.deep.equal(['E1'])
-    expect(visiblePlaces(view)).to.deep.equal(['P1'])
+    expect(view._personFilter.eventHandles).toBeNull()
+    expect(routeEvents(view)).to.deep.equal([])
+    expect(visiblePlaces(view)).to.deep.equal([])
   })
 
   it.each(['person', 'family'])(

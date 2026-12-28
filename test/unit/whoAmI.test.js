@@ -604,7 +604,7 @@ it.each([
   const card = await answerCard(more, owner)
   expect(card.text()).toContain('Rowan R. says they are Rowan Reed.')
   await card.press('#confirm')
-  expect(card.text()).toContain('Confirmed.')
+  expect(card.text()).toContain("You linked Rowan R.'s sign-in to Rowan Reed.")
   card.wait()
   await card.press('#undo')
   expect(card.text()).toContain('Rowan R. says they are Rowan Reed.')
@@ -631,7 +631,7 @@ it('asks once before "Not them", and then offers Undo', async () => {
   await card.press('#reject')
   card.wait()
   await card.press('#confirm-reject')
-  expect(card.text()).toContain('Done: not Rowan Reed.')
+  expect(card.text()).toContain('You ruled out Rowan Reed.')
   expect(card.updated.mock.calls[0][0].detail.action).toBe('reject')
   card.wait()
   await card.press('#undo')
@@ -764,7 +764,7 @@ it('shows where a word that was taken back went', async () => {
     ['/items/9/reverse', {}],
     ['/claims/claim-3/seen', {version: 'v1'}],
   ])
-  expect(card.text()).toContain('Done.')
+  expect(card.text()).toContain('You reviewed the changes for Rowan Reed.')
   expect(card.element.renderRoot.querySelector('#undo')).toBeNull()
 })
 

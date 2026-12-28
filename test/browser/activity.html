@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Activity preview</title>
+  <link rel="stylesheet" href="../../fonts/fonts.css" />
+  <link rel="stylesheet" href="../../global.css" />
+  <style>
+    grampsjs-policy-notice {
+      display: block;
+      margin: 20px;
+      font: 17px/1.5 'Inter var', sans-serif;
+    }
+  </style>
+  <body>
+    <script type="module">
+      import '../../src/components/GrampsjsPolicyNotice.js'
+      import '../../src/views/GrampsjsViewActivity.js'
+      import '../../src/views/GrampsjsViewPrivacy.js'
+      import '../../src/views/GrampsjsViewRecording.js'
+      import {applyScheme} from '../../src/theme.js'
+
+      const query = new URLSearchParams(location.search)
+      applyScheme(undefined, undefined, query.get('theme') || 'light')
+      const at = day => `2026-12-${day}T14:30:00Z`
+      const names = [
+        'Juniper Vale',
+        'Pip Alder',
+        'Clover Vale',
+        'Briar Stone',
+        'Fern Vale',
+        'Aster Stone',
+        'Linden Alder',
+        'Moss Vale',
+        'Ivy Rowan',
+        'Sorrel Rowan',
+        'Rowan Stone',
+        'Rain Alder',
+      ]
+      const rows = names.map((name, index) => {
+        const status = ['not_joined', 'bounced', 'joined', 'declined'][
+          index % 4
+        ]
+        const open = ['not_joined', 'bounced'].includes(status)
+        const marked = index === 8
+        return {
+          account_key: 'invite-' + index,
+          name,
+          status,
+          marked,
+          person: index === 3 ? null : 'branch-' + index,
+          email: open ? `relative-${index}@example.test` : undefined,
+          at: at(20 + (index % 6)),
+          follow_up: open && !marked,
+          expired: index === 0,
+          held_replacement: index === 4,
+          notes:
+            index === 1
+              ? [
+                  {
+                    id: 1,
+                    text: 'Called on Tuesday. Try again after the holiday.',
+                    author: 'Sage Vale',
+                    at: at(24),
+                  },
+                ]
+              : [],
+        }
+      })
+      const snapshot = {
+        enabled: true,
+        synced_at: at(25),
+        rows,
+        counts: {
+          invited: 12,
+          joined: 3,
+          bounced: 3,
+          declined: 3,
+          not_joined: 3,
+        },
+      }
+      const story = {
+        id: 'tales',
+        state: 'saved',
+        visibility: 'shared',
+        created_at: at(25),
+        recorder: {name: 'Sage Vale'},
+        storyteller: {name: 'Rain Alder'},
+        subjects: [],
+        takes: [],
+        can: [],
+      }
+      const quiet = query.has('quiet')
+      const replies = {
+        '/activity/views': {
+          enabled: true,
+          days: quiet ? null : 7,
+          start: quiet ? '2026-12-01' : '2026-12-19',
+          end: '2026-12-25',
+          visits: {
+            '2026-12-19': 4,
+            '2026-12-20': 9,
+            '2026-12-21': 0,
+            '2026-12-22': 14,
+            '2026-12-23': 5,
+            '2026-12-24': 7,
+            '2026-12-25': 12,
+          },
+          sections: {home: 32, tree: 18, stories: 11, photos: 9, map: 6},
+          pages: quiet
+            ? []
+            : [
+                {
+                  kind: 'person',
+                  handle: 'branch-2',
+                  name: names[2],
+                  views: '25+',
+                },
+                {
+                  kind: 'story',
+                  handle: 'river',
+                  name: 'The long walk home from the river',
+                  views: '10+',
+                },
+                {
+                  kind: 'recording',
+                  handle: 'a'.repeat(32),
+                  name: 'Rain Alder',
+                  views: '10+',
+                },
+                {
+                  kind: 'person',
+                  handle: 'branch-3',
+                  name: names[3],
+                  views: '5+',
+                },
+                {
+                  kind: 'person',
+                  handle: 'branch-6',
+                  name: names[6],
+                  views: '5+',
+                },
+              ],
+          other_pages: 3,
+          shared: '<5',
+        },
+        '/activity/invitations': snapshot,
+        '/activity/reading': {mode: 'off', accounts: []},
+        '/activity/waiting': {sign_ups: 1, suggestions: 4, reports: 0},
+        '/activity/joins': {
+          joins: [{name: names[2], person: 'branch-2', at: at(24)}],
+        },
+        '/stories': {stories: [story]},
+        '/stories/tales': {story},
+      }
+      let nextNote = 2
+      window.fetch = async (url, options) => {
+        const path = url
+          .replace(/^\/(companion|recordings)\/api/, '')
+          .split('?')[0]
+        const body = options?.body && JSON.parse(options.body)
+        let data = replies[path]
+        if (path === '/activity/notes') {
+          data = {
+            note: {
+              id: nextNote++,
+              text: body.text,
+              author: 'Sage Vale',
+              at: at(26),
+            },
+          }
+        } else if (path.startsWith('/activity/notes/')) {
+          data = {deleted: true}
+        } else if (path === '/activity/marks') {
+          data = {marked: body.marked}
+        } else if (path.endsWith('/contacts')) {
+          data = {contacts: [{kind: 'phone', value: '555-0100'}]}
+        }
+        return new Response(JSON.stringify(data || {}), {
+          status: data ? 200 : 404,
+        })
+      }
+      const history = Array.from({length: 24}, (_, index) => ({
+        id: 24 - index,
+        description:
+          index % 2 ? 'Added a garden photo' : 'Added a letter from the farm',
+        timestamp: Date.parse(at(24)) / 1000 - index * 3600,
+        connection: {user: {full_name: names[index % names.length]}},
+        changes: [
+          {
+            obj_class: 'Media',
+            trans_type: 0,
+            new_data: {mime: index % 2 ? 'image/jpeg' : 'application/pdf'},
+          },
+        ],
+      }))
+      const appState = {
+        auth: {
+          claims: {sub: 'preview-editor', tree: 'preview'},
+          getValidAccessToken: async () => 'preview',
+        },
+        permissions: {canEdit: true, canViewPrivate: true},
+        path: {page: 'activity', pageId: 'tales'},
+        i18n: {lang: 'en', strings: {}},
+        apiGet: async url => ({
+          data: url.startsWith('/api/people/')
+            ? names.map((_, index) => ({
+                handle: 'branch-' + index,
+                gramps_id: 'I' + index,
+              }))
+            : url.startsWith('/api/events/')
+            ? [{handle: 'river', gramps_id: 'E1'}]
+            : history,
+        }),
+      }
+      const mount = tag => {
+        const element = document.createElement('grampsjs-' + tag)
+        Object.assign(element, {active: true, appState})
+        document.body.append(element)
+      }
+      if (query.has('privacy')) {
+        mount('view-privacy')
+      } else if (query.has('recording')) {
+        mount('view-recording')
+      } else {
+        mount('policy-notice')
+        mount('view-activity')
+      }
+      // Keep the preview local when following a link.
+      document.addEventListener('click', event => {
+        const link = event.composedPath().find(node => node.localName === 'a')
+        if (!link) return
+        event.preventDefault()
+        if (link.pathname === '/privacy') location.search = '?privacy'
+        if (link.pathname === '/recording/tales') location.search = '?recording'
+      })
+    </script>
+  </body>
+</html>

@@ -13,10 +13,15 @@ export class CompanionPersonItems {
   }
 
   hostDisconnected() {
+    window.removeEventListener('reading:resumed', this._resume)
     this.sync('', null)
   }
 
   hostConnected() {
+    this._resume = ({detail}) => {
+      if (detail.auth === this._auth && this._interrupted) this._load()
+    }
+    window.addEventListener('reading:resumed', this._resume)
     this.host.requestUpdate()
   }
 
@@ -91,6 +96,7 @@ export class CompanionPersonItems {
 
   async _load() {
     if (!this._handle || !this._auth || this.retryDisabled) return
+    this._interrupted = false
     const request = new AbortController()
     this._request = request
     const {signal} = request
@@ -114,6 +120,10 @@ export class CompanionPersonItems {
       this._failures = 0
     } catch (error) {
       if (signal.aborted) return
+      if (this._auth.readingBlock) {
+        this._interrupted = true
+        return
+      }
       const accessDenied = [401, 403].includes(error.status)
       if (accessDenied) this._drafts.clear()
       this.items = this.items.filter(item => this._drafts.has(item.id))

@@ -19,6 +19,7 @@ import {isGuestIdentity} from '../companionJoin.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
 import {familyProfileName} from '../personName.js'
+import {countRecord} from '../pageCounts.js'
 import {splitTechnical} from '../technicalRecords.js'
 import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
 
@@ -82,6 +83,15 @@ export class GrampsjsViewObject extends GrampsjsView {
     this._boundHandleEditAction = this.handleEditAction.bind(this)
     this._dataRequestId = 0
     this._dataLang = ''
+    this._resumeReading = ({detail}) => {
+      if (
+        detail.auth === this.appState.auth &&
+        this.active &&
+        this._interrupted &&
+        !this.edit
+      )
+        this._updateData(false)
+    }
   }
 
   get canEdit() {
@@ -215,6 +225,14 @@ export class GrampsjsViewObject extends GrampsjsView {
       this._data?.gramps_id === this.grampsId &&
       (changed.has('_data') || changed.has('active') || changed.has('appState'))
     ) {
+      if (
+        this.isConnected &&
+        !this.loading &&
+        !this.error &&
+        this._className === this.appState.path?.page
+      ) {
+        countRecord(this.appState, this._data)
+      }
       const title = !this.appState.permissions?.canEdit ? this._pageTitle() : ''
       if (
         !changed.has('active') &&
@@ -237,6 +255,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   connectedCallback() {
     super.connectedCallback()
+    window.addEventListener('reading:resumed', this._resumeReading)
     window.addEventListener('edit-mode:off', this._boundDisableEditMode)
     window.addEventListener('edit-mode:delete', this._boundDeleteSelf)
     window.addEventListener('edit-mode:delete-check', this._boundCheckDelete)
@@ -246,6 +265,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   disconnectedCallback() {
     this._lessExact?.(false)
+    window.removeEventListener('reading:resumed', this._resumeReading)
     this.removeEventListener('edit:action', this._boundHandleEditAction)
     window.removeEventListener('edit-mode:off', this._boundDisableEditMode)
     window.removeEventListener('edit-mode:delete', this._boundDeleteSelf)
@@ -296,7 +316,7 @@ export class GrampsjsViewObject extends GrampsjsView {
       return Promise.resolve()
     }
     if (this.grampsId !== undefined && this.grampsId) {
-      if (clearData) {
+      if (clearData && this._data?.gramps_id !== this.grampsId) {
         this._clearData()
       }
       this.loading = true
@@ -310,6 +330,10 @@ export class GrampsjsViewObject extends GrampsjsView {
           return
         }
         this.loading = false
+        this._interrupted = Boolean(
+          data.error && this.appState.auth?.readingBlock
+        )
+        if (this._interrupted) return
         if ('data' in data) {
           ;[this._data] = data.data
           this.error = false

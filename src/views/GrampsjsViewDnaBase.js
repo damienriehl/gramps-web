@@ -1,5 +1,6 @@
 /* eslint-disable class-methods-use-this */
 
+import {fetchPages} from '../paging.js'
 import {css, html} from 'lit'
 
 import '@material/web/select/filled-select'
@@ -111,7 +112,8 @@ export class GrampsjsViewDnaBase extends GrampsjsStaleDataMixin(GrampsjsView) {
     this.loading = true
     this._selectDataLoading = true
     const uri = this._selectUrl
-    const data = await this.appState.apiGet(uri)
+    const data = await fetchPages(this.appState.apiGet, uri)
+    this._readingStalled = data.stalled
     this.loading = false
     this._selectDataLoading = false
     if ('data' in data) {

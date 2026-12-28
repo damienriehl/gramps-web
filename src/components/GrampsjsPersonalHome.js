@@ -4,6 +4,7 @@ who has died, a few smaller ones, and up to three stories from the family.
 Whatever is unsure is left out.
 */
 
+import {fetchList} from '../paging.js'
 import {LitElement, css, html, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 
@@ -507,6 +508,9 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
       forget()
       this._restart()
     }
+    this._resumeReading = () => {
+      if (!this._view) this._restart()
+    }
     this._handleVisible = () => {
       this._startDeadline()
       this._maybeStart()
@@ -541,6 +545,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     super.connectedCallback()
     window.addEventListener('local-data:cleared', this._handleReset)
     window.addEventListener('db:changed', this._handleChanged)
+    window.addEventListener('reading:resumed', this._resumeReading)
     document.addEventListener('visibilitychange', this._handleVisible)
     window.addEventListener('token:refreshed', this._handleRefreshed)
     window.addEventListener('scroll', this._handleScroll, {
@@ -564,6 +569,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
   disconnectedCallback() {
     window.removeEventListener('local-data:cleared', this._handleReset)
     window.removeEventListener('db:changed', this._handleChanged)
+    window.removeEventListener('reading:resumed', this._resumeReading)
     document.removeEventListener('visibilitychange', this._handleVisible)
     window.removeEventListener('token:refreshed', this._handleRefreshed)
     window.removeEventListener('scroll', this._handleScroll, {capture: true})
@@ -929,7 +935,9 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _get(url) {
-    const result = await this.appState.apiGet(url, {background: true})
+    const result = await fetchList(this.appState.apiGet, url, {
+      background: true,
+    })
     if (!result || !('data' in result)) throw new Error('request failed')
     return result.data
   }
@@ -939,12 +947,13 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     if (cached) {
       return {derived: cached.derived, tags: cached.tags, fromCache: true}
     }
-    const [people, families, stories, media, tagList] = await Promise.all(
-      [PEOPLE_URL, FAMILIES_URL, STORIES_URL, MEDIA_URL, TAGS_URL].map(url =>
-        this._get(url)
-      )
+    const [people, families, tagList] = await Promise.all(
+      [PEOPLE_URL, FAMILIES_URL, TAGS_URL].map(url => this._get(url))
     )
     const tags = tagHandles(tagList)
+    const [stories, media] = tags.home
+      ? await Promise.all([this._get(STORIES_URL), this._get(MEDIA_URL)])
+      : [[], []]
     const me = this.appState.linkedPerson?.handle ?? null
     const derived = deriveHome({people, families, stories, media, me, tags})
     if (tags.home) {

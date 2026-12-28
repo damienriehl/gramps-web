@@ -1,6 +1,19 @@
 import {css, html, LitElement, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 
+import {
+  closeMatches,
+  knownName,
+  namedRelative,
+  namedRelatives,
+  namesakeYears,
+  omittedFacts,
+  reviewCard,
+  reviewPlace,
+} from '../reviewCard.js'
+import {personProfileName} from '../personName.js'
+import {matchStyles, namesakeChoices, renderChoice} from './companionMatches.js'
+import {fireEvent} from '../util.js'
 import {describeValue} from '../chatProposal.js'
 import {companionItemPath, companionRequest} from '../companionApi.js'
 import {
@@ -25,6 +38,7 @@ import './GrampsjsCompanionIntroduction.js'
 const checkMarks = {
   ok: ['✓', 'OK'],
   warning: ['!', 'Warning'],
+  failed: ['!', 'Failed'],
   information: ['i', 'Information'],
   unknown: ['?', 'Unknown'],
 }
@@ -38,6 +52,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
       report: {type: Boolean},
       hideHeading: {type: Boolean},
       _detail: {state: true},
+      _matchConflict: {state: true},
+      _matchPerson: {state: true},
+      _personLinks: {state: true},
       _error: {state: true},
       _stale: {state: true},
     }
@@ -46,6 +63,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
       companionStyles,
+      matchStyles,
       css`
         :host {
           display: block;
@@ -78,6 +96,7 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         }
         .comparison,
         .evidence {
+          margin: 16px 0;
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
           gap: 8px;
@@ -87,9 +106,6 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           background: var(--companion-surface);
           padding: 10px 12px;
           border-radius: 6px;
-        }
-        .comparison .proposed {
-          background: var(--grampsjs-color-revision-added-background-green);
         }
         dt {
           color: var(--companion-muted);
@@ -102,13 +118,37 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         }
         .conflict {
           padding: 10px 12px;
-          border-inline-start: 4px solid var(--md-sys-color-error);
-          background: var(--md-sys-color-error-container);
-          color: var(--md-sys-color-on-error-container);
+          border-inline-start: 4px solid currentColor;
+          background: var(--companion-surface);
         }
         .dots {
-          color: var(--companion-accent);
+          color: inherit;
           letter-spacing: 4px;
+        }
+        .change p {
+          margin: 0 0 16px;
+        }
+        .namesake a {
+          color: var(--companion-accent);
+        }
+        .namesake summary,
+        .namesake-links a,
+        .family-link {
+          min-height: 44px;
+          min-width: 44px;
+        }
+        .namesake summary {
+          cursor: pointer;
+          line-height: 1.5;
+          padding-block: 10px;
+          box-sizing: border-box;
+        }
+        .namesake-links a,
+        .family-link {
+          display: flex;
+          align-items: center;
+          width: fit-content;
+          color: var(--companion-accent);
         }
         .checks ul,
         .notes ul {
@@ -119,7 +159,8 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         .notes {
           margin-bottom: 16px;
         }
-        li {
+        .checks li,
+        .notes li {
           padding-block: 6px;
           border-bottom: 1px solid var(--companion-border);
         }
@@ -130,11 +171,9 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         }
         .mark {
           font-weight: bold;
-          color: var(--companion-accent);
+          color: inherit;
         }
-        .mark[data-status='warning'] {
-          color: var(--md-sys-color-error);
-        }
+
         @media (max-width: 900px) {
           .item-layout {
             grid-template-columns: minmax(0, 1fr);
@@ -163,12 +202,19 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         changed.get('appState')?.auth !== this.appState.auth)
     ) {
       this._detail = null
+      this._matchConflict = null
+      this._matchPerson = null
+      this._personLinks = null
       this._stale = false
       this._load(true)
     }
   }
 
-  async _load(focusError = false) {
+  refresh() {
+    this._load()
+  }
+
+  async _load(focusError = false, conflictItem) {
     const request = ++this._request
     const {itemId, report} = this
     this._error = ''
@@ -190,7 +236,15 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
         report ||
         detail.item.revision >= (this._detail?.item.revision ?? 0)
       ) {
+        // A match can change without a new revision. Keep the decision data
+        // from the 409 while reloading the family picture and checks.
+        if (conflictItem && detail.item.revision === conflictItem.revision)
+          detail.item = conflictItem
+        this._matchConflict = null
         this._detail = detail
+        this._loadPersonLinks(detail.item)
+        if (this.hideHeading && !report)
+          fireEvent(this, 'companion:review-detail', {item: detail.item})
       }
     } catch (error) {
       if (
@@ -204,23 +258,77 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  async _loadPersonLinks(item) {
+    const {apiGet, auth} = this.appState
+    if (
+      !apiGet ||
+      !this.appState.permissions?.canEdit ||
+      !item.namesakes?.length
+    )
+      return
+    const people = [...item.namesakes]
+    const choices =
+      item.actions?.includes('close') && closeMatches(item).length > 1
+    if (item.namesakes_total > 5) people.push(item.person)
+    const links = new Map()
+    this._personLinks = links
+    await Promise.all(
+      people.map(async ({handle, can_close: canClose, can_use: canUse}) => {
+        try {
+          const fields =
+            (choices && canClose) || (canUse && people.length > 1)
+              ? 'profile=all&keys=gramps_id,profile'
+              : 'keys=gramps_id'
+          const {data} = await apiGet(
+            `/api/people/${encodeURIComponent(handle)}?${fields}`,
+            {background: true}
+          )
+          const {father, mother} = data?.profile?.primary_parent_family ?? {}
+          const parents = [father, mother]
+            .map(parent => personProfileName(parent, {unnamed: ''}))
+            .filter(Boolean)
+          const href =
+            data?.gramps_id && '/person/' + encodeURIComponent(data.gramps_id)
+          const spouse = data?.profile?.families
+            ?.flatMap(family => [family.father, family.mother])
+            .find(partner => partner?.handle && partner.handle !== handle)
+          links.set(handle, {
+            href,
+            parents,
+            gramps_id: data?.gramps_id,
+            spouse: personProfileName(spouse, {unnamed: ''}).trim(),
+          })
+        } catch {
+          // A record that cannot be read still has its review label.
+        }
+      })
+    )
+    if (this._personLinks === links && this.appState.auth === auth)
+      this.requestUpdate()
+  }
+
   _updatedItem(event) {
     const {
       item,
+      matchConflict,
       acceptConflict,
       votesRestarted,
       placementConflict,
       undoMessage,
     } = event.detail
     if (item.id !== this.itemId) return
+    this._matchConflict = matchConflict
+    this._matchPerson = null
     this._stale =
-      event.type === 'companion:item-conflict'
+      !matchConflict && event.type === 'companion:item-conflict'
         ? {acceptConflict, votesRestarted, placementConflict, undoMessage}
         : null
     this._detail = this._stale ? {item} : {...this._detail, item}
+    if (matchConflict) this._loadPersonLinks(item)
     if (this._stale && !placementConflict)
       focusCompanionMessage(this, '.conflict')
-    this._load()
+    if (this.hideHeading) fireEvent(this, 'companion:review-detail', {item})
+    this._load(false, matchConflict ? item : undefined)
   }
 
   render() {
@@ -282,26 +390,58 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     const proposal = companionParentProposal(item, translate)
     // The journal values are display-ready text. Use the same field-value
     // descriptors as the transaction change rows.
+    const review = this.appState.permissions?.canEdit
     const value = side =>
-      describeValue(item.field, item[side])?.text ?? this._('Nothing recorded')
+      (review && item[side] === 'Nothing recorded'
+        ? null
+        : describeValue(item.field, item[side])?.text) ??
+      this._(review ? 'Nothing yet' : 'Nothing recorded')
     const {agreements} = item
+    const card = review && reviewCard(item, translate)
+    const place = review && reviewPlace(item)
+    const quiet = check =>
+      ['ok', 'information', 'unknown'].includes(check.status)
+    const passed = review && checks?.filter(quiet)
+    const author = companionAuthorName(item.author, translate)
+    const visible = review ? checks?.filter(check => !quiet(check)) : checks
     return html`
       <div class="item-layout">
         <section class="change">
-          <p class="meta">
-            ${proposal ? '' : html`${this._(companionKind(item.kind))} ·`}
-            ${this._('Revision %s', item.revision)}
-          </p>
-          ${this.hideHeading ? '' : html`<h2>${item.person.name}</h2>`}
-          ${renderCompanionState(item, translate)}
-          <p>
-            ${this._(
-              'Suggested by %s',
-              companionAuthorName(item.author, translate)
-            )}
-            ${item.author?.relation ? html` · ${item.author.relation}` : ''}
-          </p>
-          ${this._stale || item.conflict
+          ${!this.hideHeading
+            ? html`<h2>${card?.question ?? item.person?.name}</h2>`
+            : nothing}
+          ${review
+            ? html`
+                ${place?.unlisted
+                  ? html`<p>
+                      ${this._("This place isn't in the place list.")}
+                    </p>`
+                  : nothing}
+                ${card.explanation ? html`<p>${card.explanation}</p>` : nothing}
+                ${card.namesake ? this._renderNamesakes(item) : nothing}
+                ${card.outcome ? html`<p>${card.outcome}</p>` : nothing}
+                ${card.saidDifferent.map(line => html`<p>${line}</p>`)}
+                ${item.state === 'unapplicable'
+                  ? renderCompanionState(item, translate)
+                  : nothing}
+              `
+            : html`
+                <p class="meta">
+                  ${proposal ? '' : html`${this._(companionKind(item.kind))} ·`}
+                  ${this._('Revision %s', item.revision)}
+                </p>
+                ${renderCompanionState(item, translate)}
+              `}
+          ${card?.namesake
+            ? nothing
+            : html`<p>
+                ${this._('Suggested by %s', author)}
+                ${item.author?.relation ? html` · ${item.author.relation}` : ''}
+              </p>`}
+          ${!this._matchConflict &&
+          !card?.exact &&
+          !card?.namesake &&
+          (this._stale || item.conflict)
             ? html`
                 <p
                   class="conflict"
@@ -316,8 +456,10 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                         ? ` ${this._(votesRestartMessage)}`
                         : '')
                     : html`
-                        ${this._('Revision %s', item.revision)} ·
-                        ${this._('The current value has changed.')}
+                        ${review
+                          ? nothing
+                          : html`${this._('Revision %s', item.revision)} ·`}
+                        ${this._('The tree changed after this was suggested.')}
                         ${this._stale
                           ? this._('Review the current value and decide again.')
                           : ''}
@@ -325,16 +467,25 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 </p>
               `
             : ''}
-          <dl class="comparison">
-            <div>
-              <dt>${this._('Current value')}</dt>
-              <dd>${value('current')}</dd>
-            </div>
-            <div class="proposed">
-              <dt>${this._('Proposed value')}</dt>
-              <dd>${proposal || value('proposed')}</dd>
-            </div>
-          </dl>
+          ${card?.exact ||
+          card?.death ||
+          card?.namesake ||
+          (review && !proposal && value('current') === value('proposed'))
+            ? nothing
+            : html`<dl class="comparison">
+                <div>
+                  <dt>${this._(review ? 'The tree says' : 'Current value')}</dt>
+                  <dd>${value('current')}</dd>
+                </div>
+                <div class="proposed">
+                  <dt>
+                    ${review
+                      ? this._('%s suggests', author)
+                      : this._('Proposed value')}
+                  </dt>
+                  <dd>${proposal || place?.name || value('proposed')}</dd>
+                </div>
+              </dl>`}
           ${renderCompanionParentImpact(item, translate)}
           <dl class="evidence">
             <div>
@@ -346,26 +497,33 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
               <dd>${this._(confidence[item.confidence] ?? 'Unknown')}</dd>
             </div>
           </dl>
-          <p>
-            <span class="dots" aria-hidden="true"
-              >${Array.from({length: agreements.needed}, (_, i) =>
-                i < agreements.count ? '●' : '○'
-              ).join('')}</span
-            >
-            ${this._(
-              '%s of %s agreements',
-              agreements.count,
-              agreements.needed
-            )}
-            ${agreements.names?.length
-              ? html`<span class="meta">
-                  · ${agreements.names.join(', ')}</span
-                >`
-              : ''}
-          </p>
-          ${renderParkNotice(item.parked, translate)}
-          ${renderAwaitingNotice(item, translate)}
-          ${item.notes?.length
+          ${!agreements || (review && !card.showAgreements)
+            ? nothing
+            : html`<p>
+                <span class="dots" aria-hidden="true"
+                  >${Array.from({length: agreements.needed}, (_, i) =>
+                    i < agreements.count ? '●' : '○'
+                  ).join('')}</span
+                >
+                ${this._(
+                  review ? '%s of %s relatives agree' : '%s of %s agreements',
+                  agreements.count,
+                  agreements.needed
+                )}
+                ${agreements.names?.length
+                  ? html`<span class="meta">
+                      · ${agreements.names.join(', ')}</span
+                    >`
+                  : ''}
+              </p>`}
+          ${review && item.parked
+            ? html`<p>
+                ${this._('Come back on %s.', item.parked.until)}
+                ${item.parked.reason}
+              </p>`
+            : renderParkNotice(item.parked, translate)}
+          ${review ? nothing : renderAwaitingNotice(item, translate)}
+          ${!review && item.notes?.length
             ? html`
                 <section class="notes">
                   <h3>${this._('Notes')}</h3>
@@ -390,6 +548,17 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
                 .discussionCapabilities=${discussion}
                 .disagreements=${disagreements}
                 .parentPlacement=${placement}
+                .personLinks=${this._personLinks}
+                .matchPerson=${this._matchPerson}
+                .externalSuccess=${review && this.hideHeading}
+                .passedChecks=${passed?.length
+                  ? html`${visible?.length
+                        ? nothing
+                        : html`<h3>${this._('Checks')}</h3>`}
+                      <ul>
+                        ${passed.map(check => this._renderCheck(check))}
+                      </ul>`
+                  : nothing}
                 @companion:item-updated=${this._updatedItem}
                 @companion:item-conflict=${this._updatedItem}
                 @companion:discussion-changed=${() => this._load()}
@@ -398,11 +567,17 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
           )}
         </section>
         <section class="checks">
-          <h3>${this._('Plausibility checks')}</h3>
-          ${checks?.length
+          ${!review || visible?.length
+            ? html`<h3>
+                ${this._(review ? 'Checks' : 'Plausibility checks')}
+              </h3>`
+            : nothing}
+          ${visible?.length
             ? html`<ul>
-                ${checks.map(check => this._renderCheck(check))}
+                ${visible.map(check => this._renderCheck(check))}
               </ul>`
+            : review
+            ? nothing
             : html`<p>${this._('No checks available.')}</p>`}
         </section>
         <grampsjs-companion-family
@@ -413,8 +588,138 @@ class GrampsjsCompanionItem extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  _renderNamesakes(item) {
+    const translate = this._.bind(this)
+    const matches = closeMatches(item)
+    const canClose = item.actions?.includes('close') && matches.length
+    const family = this._personLinks?.get(item.person?.handle)?.href
+    const author = companionAuthorName(item.author, translate)
+    const descriptions = {
+      child: [
+        namedRelative.child,
+        '%s suggests adding a child with this name.',
+      ],
+      parent: [
+        namedRelative.parent,
+        '%s suggests adding a parent with this name.',
+      ],
+      spouse: [
+        namedRelative.spouse,
+        '%s suggests adding a spouse with this name.',
+      ],
+      sibling: [
+        namedRelative.sibling,
+        '%s suggests adding a sibling with this name.',
+      ],
+      other_parent: [
+        'The other parent has the same name as',
+        '%s suggests adding %s as a child.',
+      ],
+    }
+    const life = person => namesakeYears(person, translate)
+    const subject = knownName(item.person?.name, translate)
+    const link = person => {
+      const name = knownName(person.name, translate)
+      const href = this._personLinks?.get(person.handle)?.href
+      return href
+        ? html`<a href=${href}>${name}</a>`
+        : html`<strong>${name}</strong>`
+    }
+    const render = person => {
+      const [existing, suggested] = descriptions[person.role] ?? []
+      const years = life(person)
+      return html`<p class="namesake">
+        ${existing ? translate(existing, subject) : ''}
+        ${link(person)}${years ? ', ' + years : ''}.${suggested
+          ? ' ' +
+            translate(
+              suggested,
+              author,
+              knownName(item.proposed_name, translate)
+            )
+          : ''}
+      </p>`
+    }
+    const choices = canClose && matches.length > 1
+    const others = choices
+      ? item.namesakes.filter(person => !matches.includes(person))
+      : item.namesakes
+    const count = others.length ? matches.length : item.namesakes_total
+    const linked =
+      choices &&
+      matches.filter(person => this._personLinks?.get(person.handle)?.href)
+    return html`
+      ${item.namesakes_total > 5
+        ? html`<p>
+            ${translate(
+              'There are %s people with this name in the family.',
+              item.namesakes_total
+            )}
+            ${family
+              ? html`<a class="family-link" href=${family}
+                  >${translate('Look at the family first.')}</a
+                >`
+              : translate('Look at the family first.')}
+          </p>`
+        : nothing}
+      ${choices
+        ? html`
+            <p class="namesake">
+              ${translate(
+                namedRelatives[matches[0].role],
+                subject,
+                count,
+                knownName(
+                  item.proposed_name?.trim() || matches[0].name,
+                  translate
+                )
+              )}
+              ${translate('%s suggests adding another.', author)}
+            </p>
+            <ul class="matches">
+              ${namesakeChoices(matches, translate, this._personLinks).map(
+                person =>
+                  renderChoice(this, person, {
+                    life: person.life,
+                    more: person.detail,
+                    enabled: true,
+                    checked: this._matchPerson === person.handle,
+                    choose: () => {
+                      this._matchPerson = person.handle
+                    },
+                  })
+              )}
+            </ul>
+            ${linked.length
+              ? html`<details class="namesake namesake-links">
+                  <summary>${translate('View people')}</summary>
+                  ${linked.map(
+                    person => html`<a
+                      href=${this._personLinks.get(person.handle).href}
+                    >
+                      ${knownName(person.name, translate)}${life(person)
+                        ? ', ' + life(person)
+                        : ''}
+                    </a>`
+                  )}
+                </details>`
+              : nothing}
+          `
+        : nothing}
+      ${others.map(render)}
+      ${canClose && item.unmatched?.length
+        ? html`<p>
+            ${translate(
+              "If you choose Same person, this isn't added: %s.",
+              omittedFacts(item, translate)
+            )}
+          </p>`
+        : nothing}
+    `
+  }
+
   _renderCheck({status, text}) {
-    const [mark, label] = checkMarks[status] ?? checkMarks.unknown
+    const [mark, label] = checkMarks[status] ?? checkMarks.failed
     return html`<li>
       <span class="mark" data-status=${status} aria-hidden="true">${mark}</span>
       <span><strong>${this._(label)}</strong> · ${text}</span>

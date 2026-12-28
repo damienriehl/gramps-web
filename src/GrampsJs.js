@@ -19,6 +19,7 @@ import {
   SessionExpiredError,
   TREE_CONFIG_PRIMARY_COLOR,
   TREE_CONFIG_SECONDARY_COLOR,
+  clearReadingBlock,
   guestBreaks,
 } from './api.js'
 import './dayjs_locales.js'
@@ -37,6 +38,7 @@ import {
 } from './util.js'
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
+import {incompleteListMessage} from './paging.js'
 import {whenRecordingIsOver} from './recordings/busy.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
 import {isOpenCompanionState} from './companionDisplay.js'
@@ -45,6 +47,7 @@ import {
   isGuestIdentity,
   joinAccountKey,
 } from './companionJoin.js'
+import {countSection} from './pageCounts.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {firstName} from './firstName.js'
@@ -71,6 +74,7 @@ import './components/GrampsjsAppBar.js'
 import './components/GrampsjsDnaTabBar.js'
 import './components/GrampsjsCreateTree.js'
 import './components/GrampsjsFirstRun.js'
+import './components/GrampsjsReadingPause.js'
 import './components/GrampsjsIcon.js'
 import './components/GrampsjsFormRegister.js'
 import './components/GrampsjsGuestBar.js'
@@ -197,6 +201,9 @@ export class GrampsJs extends LitElement {
     this._scrollPositions = new Map()
     this._handleStorage = this._handleStorage.bind(this)
     this._handlePageShow = this._handlePageShow.bind(this)
+    this._readingBlocked = ({detail}) => {
+      if (detail.auth === this.appState.auth) this.requestUpdate()
+    }
   }
 
   get canUseChat() {
@@ -364,7 +371,28 @@ export class GrampsJs extends LitElement {
 
   render() {
     if (this._sessionInvalidated) return html``
+    const {readingBlock} = this.appState.auth
+    // Links from the pause open in a new tab so the original form stays put.
+    if (readingBlock?.code === 'member_paused') {
+      if (this.appState.path.page === 'privacy')
+        return html`<grampsjs-view-privacy
+          active
+          .appState=${this.appState}
+        ></grampsjs-view-privacy>`
+      if (this.appState.path.page === 'help')
+        return html`<grampsjs-view-help
+          active
+          .appState=${this.appState}
+        ></grampsjs-view-help>`
+    }
     return html`
+      ${readingBlock
+        ? html`<grampsjs-reading-pause
+            .appState=${this.appState}
+            .block=${readingBlock}
+            @reading:resume=${this._resumeReading}
+          ></grampsjs-reading-pause>`
+        : ''}
       ${this.renderContent()} ${this._renderKeyboardShortcuts()}
       <div role="status" class=${this._refreshNotice ? 'refresh-notice' : ''}>
         ${this._refreshNotice
@@ -792,6 +820,7 @@ export class GrampsJs extends LitElement {
 
   connectedCallback() {
     super.connectedCallback()
+    window.addEventListener('reading:blocked', this._readingBlocked)
     this.appState.auth.bindToTab()
 
     // Clean up old editor drafts (older than 7 days)
@@ -863,6 +892,7 @@ export class GrampsJs extends LitElement {
   }
 
   disconnectedCallback() {
+    window.removeEventListener('reading:blocked', this._readingBlocked)
     this._identityController?.abort()
     super.disconnectedCallback()
     this.appState.auth.unbindFromTab()
@@ -893,7 +923,7 @@ export class GrampsJs extends LitElement {
     })
     installRouter((location, event) => {
       if (event?.type === 'popstate') this._returnToScroll()
-      this._loadPage(decodeURIComponent(location.pathname))
+      this._loadPage(location.pathname)
       // a link opens its page at the top; back and forward keep the
       // position the browser restores
       if (event?.type === 'click') {
@@ -978,6 +1008,7 @@ export class GrampsJs extends LitElement {
       if (this._sessionExpired || auth?.isSessionCurrent(session) === false)
         return
       if ('error' in data) {
+        if (auth?.readingBlock) return
         if (data.errorDetail?.status === 429) {
           // The refresh status is already announced. Leave the signed-in view
           // in place so a temporary limit cannot cause an onboarding redirect.
@@ -1101,13 +1132,16 @@ export class GrampsJs extends LitElement {
     this._homePersonMissing = false
     this.appState
       .apiGet(
-        `/api/people/?gramps_id=${grampsId}&profile=self&extend=media_list`
+        `/api/people/?gramps_id=${encodeURIComponent(
+          grampsId
+        )}&profile=self&extend=media_list`
       )
       .then(data => {
         if (grampsId !== this._homePersonFetchingId) {
           return
         }
         this._homePersonFetchingId = null
+        if (this.appState.auth.readingBlock) return
         if ('error' in data) {
           // Another account's choice on this device may be private to a Guest.
           if (!this._isGuest) this._showError(data.error)
@@ -1134,7 +1168,10 @@ export class GrampsJs extends LitElement {
       ? await fetchLinkedPerson(this.appState)
       : null
     // a later lookup or a logout came meanwhile
-    if (generation !== this._linkedPersonGeneration) {
+    if (
+      generation !== this._linkedPersonGeneration ||
+      this.appState.auth.readingBlock
+    ) {
       return
     }
     this._setHomePersonFromLink(person, tree)
@@ -1254,7 +1291,16 @@ export class GrampsJs extends LitElement {
     if (path === '/') {
       this._updateAppState({path: {page: 'home', pageId: '', pageId2: ''}})
     } else {
-      const [page, pageId, pageId2] = path.slice(1).split('/')
+      const [page, pageId, pageId2] = path
+        .slice(1)
+        .split('/')
+        .map(part => {
+          try {
+            return decodeURIComponent(part)
+          } catch {
+            return part
+          }
+        })
       if (this._isGuest && !isGuestPage(page, pageId)) {
         window.history.replaceState({}, '', '/')
         this._loadPage('/')
@@ -1376,6 +1422,7 @@ export class GrampsJs extends LitElement {
     const now = Date.now()
     if (
       document.visibilityState === 'hidden' ||
+      auth?.readingBlock ||
       !identity ||
       this._isGuest ||
       !auth?.claims?.sub ||
@@ -1491,6 +1538,10 @@ export class GrampsJs extends LitElement {
       ? {verified_link: true, required: false, undo: profile.undo}
       : await companionRequest(auth, '/me/identity', {signal}).catch(() => null)
     if (!isCurrent()) return
+    if (identity?.reading && identity.confirmed) {
+      this._updateAppState({identity: {...identity, required: false}})
+      return
+    }
     const eligible = identity?.verified_link === false && !identity.claim
     let writeInPending = eligible && !!remembered?.startsWith('write-in:')
     let writeInState = writeInPending
@@ -1601,7 +1652,8 @@ export class GrampsJs extends LitElement {
     }
     const pageTitle = PAGE_TITLES[page]
     if (pageTitle) {
-      document.title = `${this._(pageTitle)} · ${suffix}`
+      const separator = ['activity', 'recording'].includes(page) ? ' – ' : ' · '
+      document.title = `${this._(pageTitle)}${separator}${suffix}`
     } else {
       document.title = suffix
     }
@@ -1650,6 +1702,7 @@ export class GrampsJs extends LitElement {
   // Goes to `path`, which adds an entry to the browser history, or with
   // `replace`, replaces the current one
   _handleNav(e) {
+    if (this.appState.auth?.readingBlock?.code === 'member_paused') return
     const {path, replace = false} = e.detail
     const page = path.split('/')[0]
     const pageId = path.split('/')[1]
@@ -1678,7 +1731,19 @@ export class GrampsJs extends LitElement {
   }
 
   _handleError(e) {
-    const {message, silent = false, source = 'api', detail = {}} = e.detail
+    if (
+      this.appState.auth?.readingBlock &&
+      !guestBreaks.includes(e.detail.message)
+    )
+      return
+    const {
+      message: original,
+      silent = false,
+      source = 'api',
+      detail = {},
+    } = e.detail
+    const message =
+      original === incompleteListMessage ? this._(original) : original
     this.appState.addNotification({type: 'error', message, source, detail})
     if (guestBreaks.includes(message)) {
       this._showMessage(this._(message), {dismissible: true})
@@ -1697,6 +1762,25 @@ export class GrampsJs extends LitElement {
   _handleNotification(e) {
     const {message, ...options} = e.detail
     this._showMessage(message, options)
+  }
+
+  _resumeReading({detail: {block}}) {
+    const {auth} = this.appState
+    if (auth.readingBlock !== block) return
+    clearReadingBlock(auth)
+    this.requestUpdate()
+    fireEvent(window, 'reading:resumed', {auth})
+    if (!this._metadataConfirmed) {
+      this._loadDbInfo()
+      return
+    }
+    if (this._stringsFailed) this._stringsRequestedLang = null
+    if (this._shouldLoadStrings())
+      this._loadStrings(grampsStrings, this.appState.settings.lang)
+    this._loadTreeConfig()
+    this._loadHomePersonInfo()
+    this._loadLinkedPerson()
+    this._loadIdentity()
   }
 
   _handleUpdateAvailable(e) {
@@ -1744,6 +1828,7 @@ export class GrampsJs extends LitElement {
     } catch (error) {
       if (
         error instanceof SessionExpiredError ||
+        auth.readingBlock ||
         error instanceof RateLimitError ||
         !isCurrent()
       )
@@ -1759,6 +1844,22 @@ export class GrampsJs extends LitElement {
   }
 
   updated(changed) {
+    if (
+      (changed.has('appState') || changed.has('loadingState')) &&
+      this.loadingState === LOADING_STATE_READY &&
+      !this._sessionInvalidated &&
+      !this._sessionExpired
+    ) {
+      const previous = changed.get('appState')
+      const sameReader =
+        previous?.auth === this.appState.auth &&
+        previous?.permissions?.canViewPrivate &&
+        !previous.permissions.canEdit
+      countSection(
+        this.appState,
+        !changed.has('loadingState') && sameReader ? previous.path : undefined
+      )
+    }
     if (changed.has('appState')) {
       this._applyDocumentLanguage()
     }
@@ -1853,6 +1954,7 @@ export class GrampsJs extends LitElement {
   }
 
   _showError(msg) {
+    if (this.appState.auth?.readingBlock && !guestBreaks.includes(msg)) return
     this._showMessage(
       guestBreaks.includes(msg) ? this._(msg) : `${this._('Error')}: ${msg}`
     )
@@ -1864,6 +1966,7 @@ export class GrampsJs extends LitElement {
   }
 
   _handleLogout(e) {
+    clearReadingBlock(this.appState.auth)
     this._historyPoller.stop()
     this.appState.clearSessionState?.()
     this._linkedPersonGeneration += 1
@@ -1976,6 +2079,7 @@ export class GrampsJs extends LitElement {
   }
 
   _handleKey(e) {
+    if (this.appState.auth.readingBlock?.code === 'member_paused') return
     if (isKeyEventInInput(e)) {
       return
     }

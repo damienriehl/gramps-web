@@ -4,6 +4,7 @@ import {SessionExpiredError} from '../api.js'
 import {putPart, recordingsRequest, RecordingsError, storyPath} from './api.js'
 import {questionOnly, sharedOutbox, StoreError, takeKey} from './outbox.js'
 import {takeId} from './playback.js'
+import {setRecordingBusy, setTransferring} from './busy.js'
 
 const FIRST_WAIT = 1000
 const LONGEST_WAIT = 30000
@@ -110,6 +111,12 @@ export class Uploader extends EventTarget {
       this._start()
     })
     globalThis.addEventListener?.('online', () => this.wake())
+    globalThis.addEventListener?.('user:loggedout', () =>
+      setRecordingBusy(this, false)
+    )
+    globalThis.addEventListener?.('reading:resumed', ({detail}) => {
+      if (detail.auth === this._auth && this._isSignedIn) this.wake()
+    })
     // A request on a dead line can hang for minutes, and the next one would
     // have to wait for it.
     globalThis.addEventListener?.('offline', () => {
@@ -119,10 +126,12 @@ export class Uploader extends EventTarget {
   }
 
   async _watch(sending) {
+    setTransferring(this, true)
     const timer = setTimeout(() => this._setState(SLOW), SLOW_AFTER)
     try {
       return await sending
     } finally {
+      setTransferring(this, false)
       clearTimeout(timer)
       if (this.state === SLOW) this._setState(SENDING)
     }
@@ -175,6 +184,7 @@ export class Uploader extends EventTarget {
         // The rest waits on the device until its owner signs in again. After a
         // new sign-in to the same account it goes on by itself.
         if (!this._isSignedIn) {
+          setRecordingBusy(this, false)
           this._again = false
           break
         }
@@ -201,6 +211,14 @@ export class Uploader extends EventTarget {
 
   async _sendAll() {
     const rows = await this._outbox.stories(this.account)
+    setRecordingBusy(
+      this,
+      this._isSignedIn &&
+        rows.some(
+          row => !row.synced && !row.discarded && !this.refused.has(row.key)
+        ),
+      false
+    )
     for (const key of this._outRetries.keys()) {
       if (!rows.some(row => row.key === key)) this._outRetries.delete(key)
     }
@@ -212,6 +230,7 @@ export class Uploader extends EventTarget {
       if (!questionOnly(row) && this.refused.get(row.key) !== 404)
         await this._guard(row.key)
     }
+    if (!this._again) setRecordingBusy(this, false)
   }
 
   // One refused story does not hold up the others.
@@ -221,6 +240,7 @@ export class Uploader extends EventTarget {
       if (this.refused.has(key)) await this._sendOut(before)
       else await this._sendStory(key)
     } catch (error) {
+      if (['member_paused', 'member_break'].includes(error.code)) return
       if (!isFinal(error)) throw error
       // Another tab was faster and has done it all.
       const row = await this._outbox.story(key)
@@ -274,9 +294,18 @@ export class Uploader extends EventTarget {
         return
       }
       if (!(await this._sendOut(row, {fresh: true}))) return
+      const current = await this._outbox.story(key)
+      if (
+        !current ||
+        current.discarded ||
+        current.leftOutRevision !== row.leftOutRevision ||
+        JSON.stringify(current.patch?.left_out) !==
+          JSON.stringify(row.patch?.left_out)
+      )
+        return
       await this._finish(row)
     }
-    await this._sendChoices(key)
+    if (!this._auth.readingBlock) await this._sendChoices(key)
   }
 
   // A delay belongs to this story alone. Sending a part also wakes the
@@ -343,9 +372,15 @@ export class Uploader extends EventTarget {
         body: {left_out: out},
       })
       story = answer.story ?? answer
-      if (!Array.isArray(story.takes) || isStillIn(story, out))
+      // During a break or pause the service confirms without any story content.
+      const brief =
+        !('takes' in story) &&
+        story.id === remoteId &&
+        ['recording', 'saved'].includes(story.state)
+      if (!brief && (!Array.isArray(story.takes) || isStillIn(story, out)))
         throw new RecordingsError(503)
       if (
+        !brief &&
         !pending.every(take =>
           story.takes.some(
             one =>
@@ -357,6 +392,7 @@ export class Uploader extends EventTarget {
       )
         throw new RecordingsError(503)
     } catch (error) {
+      if (['member_paused', 'member_break'].includes(error.code)) return false
       if (
         error.status === 404 ||
         error instanceof SessionExpiredError ||
@@ -536,21 +572,18 @@ export class Uploader extends EventTarget {
     this._tell('saved', {key, id: remoteId})
   }
 
-  // The service deletes only what is saved, so the part that it has is saved
-  // first. Admins can restore it for as long as any other story.
+  // A recording must never become shareable on the way to deletion. The service
+  // keeps what it has for the admins, for as long as any other deleted story.
   async _throwAway({key, remoteId}) {
+    if (this._auth.readingBlock) return
     this._setState(SENDING)
-    const ask = path =>
-      this._request(storyPath(remoteId, path), {method: 'POST', body: {}})
     try {
-      await ask('/finish').catch(error => {
-        if (error.status !== 409 || error.code === 'nothing_saved') throw error
+      await this._request(storyPath(remoteId, '/delete'), {
+        method: 'POST',
+        body: {},
       })
-      const {can} = await this._load(remoteId)
-      if (!can?.includes('delete')) throw new RecordingsError(409)
-      await ask('/delete')
     } catch (error) {
-      if (error.status !== 404 && error.code !== 'nothing_saved') throw error
+      if (error.status !== 404) throw error
     }
     await this._outbox.updateStory(key, () => null)
   }

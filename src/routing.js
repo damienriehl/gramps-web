@@ -128,6 +128,8 @@ export const OBJECT_PAGES = new Set([
 export const PAGE_TITLES = {
   home: 'Home',
   review: 'Review queue',
+  activity: 'Activity',
+  recording: 'Recording',
   'my-suggestions': 'My suggestions',
   identity: 'Find yourself in the tree',
   blog: 'Blog',
@@ -200,7 +202,9 @@ export function isGuestPage(page, pageId) {
 // Whether this reader can follow a link to a page, such as a place's
 export function canOpenPage(appState, page, pageId) {
   return (
-    appState?.permissions?.canViewPrivate !== false || isGuestPage(page, pageId)
+    !isAdminPage(appState, page) &&
+    (appState?.permissions?.canViewPrivate !== false ||
+      isGuestPage(page, pageId))
   )
 }
 
@@ -216,7 +220,8 @@ export function isAdminPage(appState, page) {
   if (['export', 'reports', 'report'].includes(page))
     return !canExport(appState)
   return (
-    ['revisions', 'revision'].includes(page) && !appState?.permissions?.canEdit
+    ['revisions', 'revision', 'activity', 'recording'].includes(page) &&
+    !appState?.permissions?.canEdit
   )
 }
 

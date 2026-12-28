@@ -296,10 +296,11 @@ it('asks a relative with the full view before a less exact suggestion', async ()
   await vi.waitFor(() =>
     expect(form.renderRoot.querySelector('md-dialog')).toBeTruthy()
   )
-  expect(sent).toEqual([body])
+  const asked = {...body, ask_namesakes: true}
+  expect(sent).toEqual([asked])
   form.renderRoot.querySelector('md-dialog [value="ok"]').click()
   await vi.waitFor(() => expect(sent).toHaveLength(2))
-  expect(sent[1]).toEqual({...body, less_exact: true})
+  expect(sent[1]).toEqual({...asked, less_exact: true})
 })
 
 it.each([

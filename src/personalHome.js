@@ -24,8 +24,8 @@ export const PEOPLE_URL =
   '/api/people/?keys=handle,gramps_id,family_list,parent_family_list,media_list,death_ref_index'
 export const FAMILIES_URL =
   '/api/families/?keys=handle,father_handle,mother_handle,child_ref_list'
-export const STORIES_URL = `/api/events/?rules=${tagRules}&extend=note_list,tag_list&profile=participants`
-export const MEDIA_URL = `/api/media/?rules=${tagRules}&extend=tag_list`
+export const STORIES_URL = `/api/events/?rules=${tagRules}&extend=note_list,tag_list&profile=participants&keys=handle,gramps_id,description,profile,extended`
+export const MEDIA_URL = `/api/media/?rules=${tagRules}&extend=tag_list&keys=handle,checksum,mime,extended`
 
 export const TAGS_URL = '/api/tags/?keys=handle,name'
 

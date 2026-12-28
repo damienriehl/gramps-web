@@ -1,4 +1,5 @@
 import {css, html} from 'lit'
+import {chartLimitMessage, chartTooLarge} from '../chartLimit.js'
 import {select} from 'd3-selection'
 
 import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
@@ -76,7 +77,17 @@ export class GrampsjsConnectionChart extends GrampsjsChartCanvasMixin(
     this._otherHandle = null
   }
 
+  async _updateGetData(url) {
+    await super._updateGetData(url)
+    this._chartTooLarge =
+      this.error && chartTooLarge({errorDetail: this._errorDetail})
+    if (this._chartTooLarge) this.error = false
+  }
+
   renderContent() {
+    if (this._chartTooLarge) {
+      return html`<p role="alert">${this._(chartLimitMessage)}</p>`
+    }
     if (this._data?.data?.length === 0 || !this.grampsId1 || !this.grampsId2) {
       return ''
     }

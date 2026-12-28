@@ -1,10 +1,14 @@
 /* eslint-disable class-methods-use-this */
+import {fetchList, listReader} from '../paging.js'
 import {html, css} from 'lit'
 
+import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import {GrampsjsView} from './GrampsjsView.js'
 import {arrayEqual} from '../util.js'
 
-export class GrampsjsViewObjectsDetail extends GrampsjsView {
+export class GrampsjsViewObjectsDetail extends GrampsjsStaleDataMixin(
+  GrampsjsView
+) {
   static get styles() {
     return [
       super.styles,
@@ -37,7 +41,7 @@ export class GrampsjsViewObjectsDetail extends GrampsjsView {
   }
 
   renderContent() {
-    if (this.loading) {
+    if (this.loading && !this._data.length) {
       return this.renderLoading()
     }
     if (this._data.length === 0) {
@@ -83,25 +87,39 @@ export class GrampsjsViewObjectsDetail extends GrampsjsView {
     this._data = this.handles.map(handle => byHandle.get(handle) ?? {handle})
   }
 
-  _updateData() {
-    if (this._url === '') {
+  handleUpdateStaleData(resumed) {
+    if (resumed && this._interrupted) this._updateData()
+  }
+
+  async _updateData(showLoading = true) {
+    const url = this.getUrl()
+    const {auth, apiGet} = this.appState
+    const session = auth?.session
+    const request = {}
+    this._request = request
+    this._interrupted = false
+    this.loading = Boolean(showLoading && url && this.handles.length)
+    if (!url || !this.handles.length) {
+      this._data = []
       return
     }
-    if (this.handles.length === 0) {
-      this._data = []
+    const data = await fetchList(listReader(apiGet, auth), url)
+    if (
+      request !== this._request ||
+      url !== this.getUrl() ||
+      auth !== this.appState.auth ||
+      session !== auth?.session
+    )
+      return
+    this.loading = false
+    if ('data' in data) {
+      this.error = false
+      this._arrangeData(data.data)
+    } else if (auth?.readingBlock) {
+      this._interrupted = !data.stalled
     } else {
-      this._data = []
-      this.loading = true
-      this.appState.apiGet(this.getUrl()).then(data => {
-        this.loading = false
-        if ('data' in data) {
-          this.error = false
-          this._arrangeData(data.data)
-        } else if ('error' in data) {
-          this.error = true
-          this._errorMessage = data.error
-        }
-      })
+      this.error = true
+      this._errorMessage = data.error
     }
   }
 }

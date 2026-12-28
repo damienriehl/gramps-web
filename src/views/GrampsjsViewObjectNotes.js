@@ -249,11 +249,8 @@ export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
   }
 
   // Fetch the notes again without showing the loading skeleton
-  async _reloadNotes() {
-    const res = await this.appState.apiGet(this.getUrl())
-    if ('data' in res) {
-      this._arrangeData(res.data)
-    }
+  _reloadNotes() {
+    return this._updateData(false)
   }
 
   _handleNoteRefDel(index) {

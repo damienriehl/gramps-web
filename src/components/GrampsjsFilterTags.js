@@ -1,9 +1,9 @@
 import {html} from 'lit'
 
-import {GrampsjsConnectedComponent} from './GrampsjsConnectedComponent.js'
+import {GrampsjsPagedComponent} from './GrampsjsConnectedComponent.js'
 import './GrampsjsFilterCheckboxes.js'
 
-export class GrampsjsFilterTags extends GrampsjsConnectedComponent {
+export class GrampsjsFilterTags extends GrampsjsPagedComponent {
   static get properties() {
     return {
       section: {type: Object},
@@ -32,7 +32,7 @@ export class GrampsjsFilterTags extends GrampsjsConnectedComponent {
 
   // eslint-disable-next-line class-methods-use-this
   getUrl() {
-    return '/api/tags/'
+    return '/api/tags/?keys=handle,name'
   }
 }
 

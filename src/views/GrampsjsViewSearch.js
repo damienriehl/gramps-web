@@ -129,6 +129,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._data = []
     this._totalCount = -1
     this._page = 1
+    this._pageSize = PAGE_SIZE
     this._pages = -1
     // names close to a query that found nothing
     this._suggestions = []
@@ -139,6 +140,14 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._searchId = 0
     // Parameters of the latest request, to skip repeating it
     this._lastSearch = ''
+    this._resumeReading = ({detail}) => {
+      if (
+        detail.auth === this.appState.auth &&
+        this.active &&
+        this._interrupted
+      )
+        this._executeSearch(this._page)
+    }
     this._debouncedSearch = debounce(() => this._executeSearch(), 300)
     // Searches while typing; checks the length when it runs
     this._debouncedLiveSearch = debounce(() => {
@@ -199,7 +208,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
               page="${this._page}"
               pages="${this._pages}"
               total="${this._totalCount}"
-              pageSize="${PAGE_SIZE}"
+              pageSize="${this._pageSize}"
               .appState="${this.appState}"
               @page:changed="${this._handlePageChanged}"
             ></grampsjs-pagination>
@@ -375,7 +384,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
       locale: this.appState.i18n.lang || 'en',
       profile: 'all',
       page,
-      pagesize: PAGE_SIZE,
+      pagesize: this._pageSize,
       type: this._getSelectedObjectTypes().join(','),
     }).toString()
     if (params === this._lastSearch) return
@@ -402,6 +411,11 @@ export class GrampsjsViewSearch extends GrampsjsView {
     const data = await this.appState.apiGet(`/api/search/?${params}`)
     if (searchId !== this._searchId) return
     this.loading = false
+    this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
+    if (this._interrupted) {
+      this._lastSearch = ''
+      return
+    }
     if ('data' in data) {
       this.error = false
       const total = parseInt(data.total_count, 10)
@@ -416,7 +430,10 @@ export class GrampsjsViewSearch extends GrampsjsView {
         0,
         total - data.data.length + this._data.length
       )
-      this._pages = Math.ceil(total / PAGE_SIZE)
+      if (this._page === 1 && data.data.length && data.data.length < total) {
+        this._pageSize = Math.min(this._pageSize, data.data.length)
+      }
+      this._pages = Math.ceil(total / this._pageSize)
       this._suggestions = []
       if (this._totalCount === 0) this._fetchSuggestions(searchId)
     } else if ('error' in data) {
@@ -442,8 +459,14 @@ export class GrampsjsViewSearch extends GrampsjsView {
 
   connectedCallback() {
     super.connectedCallback()
+    window.addEventListener('reading:resumed', this._resumeReading)
     window.addEventListener('nav', event => this._handleNav(event))
     window.addEventListener('search:query', event => this._handleQuery(event))
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('reading:resumed', this._resumeReading)
+    super.disconnectedCallback()
   }
 
   // a search submitted from the app bar, with the object types selected there

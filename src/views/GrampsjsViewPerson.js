@@ -1,3 +1,4 @@
+import {fetchPages} from '../paging.js'
 import {html} from 'lit'
 
 import {GrampsjsViewObject} from './GrampsjsViewObject.js'
@@ -63,7 +64,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     const url = `/api/people/${handle}/timeline?locale=${
       this.appState.i18n.lang || 'en'
     }&precision=1`
-    this.appState.apiGet(url).then(result => {
+    fetchPages(this.appState.apiGet, url).then(result => {
+      if (this._data?.handle !== handle) return
       this._timelineLoading = false
       if ('data' in result) {
         this._timelineData = result.data.filter(
@@ -76,7 +78,9 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
   }
 
   getUrl() {
-    return `/api/people/?gramps_id=${this.grampsId}&locale=${
+    return `/api/people/?gramps_id=${encodeURIComponent(
+      this.grampsId
+    )}&locale=${
       this.appState.i18n.lang || 'en'
     }&profile=all&backlinks=true&extend=all&precision=1`
   }

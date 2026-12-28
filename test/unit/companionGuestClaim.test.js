@@ -496,7 +496,7 @@ it('shows reviewer-only roster flags without forwarding them to a general item r
     active: true,
     appState: reviewer,
   })
-  await shown(queue, 'Roster match needs review')
+  await shown(queue, 'Who uses this account?')
   expect(queue.renderRoot.querySelectorAll('.queue-row')).toHaveLength(1)
   queue.renderRoot.querySelector('.queue-row').click()
   await shown(queue, 'Guest account ID')
@@ -531,9 +531,7 @@ it.each([true, false])(
       waiting
     )
     expect(textContent).toContain(
-      waiting
-        ? "Select the person's own record."
-        : "Select the applicant's own record."
+      waiting ? "Select the person's own record." : 'Choose their own record.'
     )
     expect(queue.renderRoot.querySelector('.queue-row').textContent).toContain(
       waiting
@@ -879,4 +877,22 @@ it('asks for the name again only when the server has none', async () => {
   view.renderRoot.querySelector('form').requestSubmit()
   await shown(view, 'Change my answer')
   expect(body(fetch, 1)).toEqual({choice_id: 'lark', use_intro: false})
+})
+
+it('uses the same two short reasons on a sign-up card', async () => {
+  const {view, root} = reviewCard({}, () =>
+    reply({
+      suggestions: [
+        {
+          person: person('perrin', 'Perrin Reed'),
+          reasons: ['name', 'relatives'],
+        },
+      ],
+      relatives: [],
+    })
+  )
+  await shown(view, 'Perrin Reed')
+  expect(root.querySelector('.reasons').textContent).toBe(
+    'Same first name. Fits the family they named.'
+  )
 })

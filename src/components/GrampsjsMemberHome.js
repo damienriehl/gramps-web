@@ -3,6 +3,12 @@ The home page of a signed-in relative: a greeting, one-click ways to their own
 branch and to the tree, and the latest news of the tree in plain sentences
 */
 
+import {
+  fetchList,
+  listReader,
+  readBatches,
+  incompleteListMessage,
+} from '../paging.js'
 import {LitElement, css, html, nothing} from 'lit'
 import {mdiAccountPlus, mdiImage, mdiMagnify, mdiMap} from '@mdi/js'
 
@@ -225,6 +231,11 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     this.treeName = ''
     this._reset()
     this._handleDbChanged = () => this._load()
+    this._resumeReading = ({detail}) => {
+      if (detail.auth !== this.appState.auth) return
+      if (!this._newsStalled) this._loadNews()
+      if (this._branchOf) this._loadBranch(this._branchOf)
+    }
   }
 
   _reset() {
@@ -240,10 +251,12 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('db:changed', this._handleDbChanged)
+    window.addEventListener('reading:resumed', this._resumeReading)
   }
 
   disconnectedCallback() {
     window.removeEventListener('db:changed', this._handleDbChanged)
+    window.removeEventListener('reading:resumed', this._resumeReading)
     super.disconnectedCallback()
   }
 
@@ -281,16 +294,21 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   }
 
   // The people with these handles, in this order
-  async _people(handles, profile = 'self') {
+  async _people(handles, profile = 'self', get = this.appState.apiGet) {
     if (!handles.length) return []
-    const people = await this._get(
+    const session = this._session
+    const fields =
+      profile === 'name' ? 'keys=handle,gramps_id,profile' : 'extend=media_list'
+    const result = await fetchList(
+      get,
       `/api/people/?handles=${handles.join(',')}&locale=${
         this.appState.i18n.lang || 'en'
-      }&profile=${profile}&extend=media_list`
+      }&profile=${profile}&${fields}`,
+      {background: true}
     )
-    return handles
-      .map(handle => people?.find(person => person.handle === handle))
-      .filter(Boolean)
+    if (session !== this._session || result.error) return null
+    const byHandle = new Map(result.data.map(person => [person.handle, person]))
+    return handles.map(handle => byHandle.get(handle)).filter(Boolean)
   }
 
   async _loadBranch(handle) {
@@ -300,33 +318,75 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       this._grandparents = []
       return
     }
-    const [me] = await this._people([handle], 'self,families')
-    if (handle !== this._branchOf) return
+    const people = await this._people([handle], 'self,families')
+    if (!people) return
+    const [me] = people
+    if (handle !== this._branchOf || this.appState.auth?.readingBlock) return
     this._me = me ?? null
     const parents = await this._people(parentHandles(me), 'self,families')
-    if (handle !== this._branchOf) return
+    if (handle !== this._branchOf || this.appState.auth?.readingBlock) return
+    if (!parents) return
     this._parents = parents
     const grandparents = await this._people(parents.flatMap(parentHandles))
-    if (handle !== this._branchOf) return
-    this._grandparents = grandparents
+    if (handle !== this._branchOf || this.appState.auth?.readingBlock) return
+    if (grandparents) this._grandparents = grandparents
   }
 
   // A day of research fills many pages of the history but is a few lines of news
   async _loadNews() {
+    const {auth, apiGet} = this.appState
+    const session = this._session
+    const request = {}
+    this._newsRequest = request
+    const result = await readBatches(listReader(apiGet, auth), 'news', get =>
+      this._readNews(get)
+    )
+    if (session !== this._session || request !== this._newsRequest) return
+    this._newsStalled = result.stalled
+    if (result.error) return
+    const {news, people} = result.data
+    this._newsPeople = Object.fromEntries(
+      people.map(person => [person.handle, person])
+    )
+    // Nothing about a person whose page this reader cannot open.
+    this._news = news.filter(
+      ({handle, kind}) =>
+        !handle || kind === 'photo' || handle in this._newsPeople
+    )
+  }
+
+  async _readNews(get) {
     const accounts = parseNewsAccounts(
       this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS]
     )
     const transactions = []
     let news = []
-    for (let page = 1; page <= HISTORY_PAGES; page += 1) {
+    const session = this._session
+    let size = HISTORY_PAGE
+    let total
+    for (
+      let page = 1;
+      transactions.length < HISTORY_PAGE * HISTORY_PAGES;
+      page += 1
+    ) {
       // each page tells whether the next is needed
       // eslint-disable-next-line no-await-in-loop
-      const more = await this._get(
-        `/api/news/?page=${page}&pagesize=${HISTORY_PAGE}`
-      )
-      if (!more) break
+      const result = await get(`/api/news/?page=${page}&pagesize=${size}`, {
+        background: true,
+      })
+      const more = result?.data
+      if (session !== this._session || !Array.isArray(more))
+        return {error: result.error || incompleteListMessage}
+      if (page === 1) {
+        total = Number(result.total_count ?? Infinity)
+        if (more.length) size = more.length
+      }
+      if (Number(result.total_count ?? Infinity) !== total)
+        return {error: incompleteListMessage}
       transactions.push(...more)
-      const complete = more.length < HISTORY_PAGE
+      const complete = transactions.length >= total || more.length < size
+      if (complete && transactions.length < total && total !== Infinity)
+        return {error: incompleteListMessage}
       news = treeNews(transactions, {accounts, complete})
       if (complete) break
       if (news.filter(({partial}) => !partial).length > NEWS_SHOWN) break
@@ -334,15 +394,9 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const handles = [
       ...new Set(news.map(({handle}) => handle).filter(Boolean)),
     ].slice(0, HISTORY_PAGE)
-    const people = await this._people(handles)
-    this._newsPeople = Object.fromEntries(
-      people.map(person => [person.handle, person])
-    )
-    // nothing about a person whose page this reader cannot open
-    this._news = news.filter(
-      ({handle, kind}) =>
-        !handle || kind === 'photo' || handle in this._newsPeople
-    )
+    const people = await this._people(handles, 'name', get)
+    if (!people) return {error: incompleteListMessage}
+    return {data: {news, people}}
   }
 
   _renderPerson(person) {

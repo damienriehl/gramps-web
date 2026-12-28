@@ -648,17 +648,17 @@ export class GrampsjsViewRecord extends GrampsjsView {
   // Says whether a reload would take something from the person: a recording,
   // the page after it, or parts that only this page's memory has.
   _hold() {
-    const isOpen =
-      this.isConnected &&
-      this.active &&
-      (this._opening ||
-        (this._recorder?.state ?? READY) !== READY ||
-        Boolean(this._finishing?.key))
+    const active = this.isConnected && this.active
+    const state = this._recorder?.state ?? READY
+    const capturing =
+      active && (this._opening || [STARTING, RECORDING].includes(state))
     setRecordingBusy(
       this,
-      isOpen ||
+      (active &&
+        (this._opening || state !== READY || Boolean(this._finishing?.key))) ||
         Boolean(this._leaving) ||
-        (this._heard && sharedOutbox().isLoose())
+        (this._heard && sharedOutbox().isLoose()),
+      capturing || Boolean(this._leaving)
     )
   }
 
