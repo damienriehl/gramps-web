@@ -2212,6 +2212,7 @@ export class GrampsJs extends LitElement {
 
   setPermissions() {
     this.appState = appStateUpdatePermissions(this.appState)
+    this._noteRole()
     const session =
       this.appState.permissions.canViewPrivate && this.appState.auth.session
     if (session !== this._photoSession) {
@@ -2223,7 +2224,7 @@ export class GrampsJs extends LitElement {
         photoStatus: session ? 'pending' : undefined,
       })
       fireEvent(window, 'photos:visibility', {hidden})
-      purgePhotoCaches(hidden)
+      purgePhotoCaches(hidden, this.appState.auth)
       if (session) {
         this._photoTimer = setInterval(() => {
           if (!document.hidden) this._refreshHiddenPhotos()
@@ -2231,7 +2232,6 @@ export class GrampsJs extends LitElement {
         this._refreshHiddenPhotos()
       }
     }
-    this._noteRole()
   }
 
   async _refreshHiddenPhotos(changed = false) {
@@ -2271,7 +2271,7 @@ export class GrampsJs extends LitElement {
       })
     if (changedList) {
       saveHiddenPhotos(auth, hidden)
-      purgePhotoCaches(hidden)
+      purgePhotoCaches(hidden, auth)
       fireEvent(window, 'photos:visibility', {hidden})
     }
     if (request.changed) await this._refreshHiddenPhotos()

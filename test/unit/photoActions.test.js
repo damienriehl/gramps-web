@@ -490,6 +490,69 @@ test('a failed recent read leaves ordinary history usable and a malformed photo 
   expect(photoNews([null, photo])).toHaveLength(1)
 })
 
+test('What’s new skips a repeated transaction when an edit shifts the pages', async () => {
+  const edit = id => ({
+    id,
+    timestamp: id,
+    description: `Edit ${id}`,
+    changes: [{obj_class: 'Person', trans_type: 1}],
+  })
+  const apiGet = vi.fn(async url => ({
+    data: url.includes('page=1&') ? [edit(4), edit(3)] : [edit(3), edit(2)],
+    total_count: 4,
+  }))
+  vi.stubGlobal('fetch', () => reply({joins: [], stories: []}))
+  const feed = mount('grampsjs-whats-new', {
+    appState: {...appState, permissions: {canEdit: true}, apiGet},
+  })
+  await vi.waitFor(() => expect(feed._loading).toBe(false))
+  expect(feed._items.map(item => item.href)).toEqual([
+    '/revision/4',
+    '/revision/3',
+    '/revision/2',
+  ])
+})
+
+test('What’s new withholds media and link edits until visibility is known', async () => {
+  const changes = [
+    {obj_class: 'Media', trans_type: 1},
+    {
+      obj_class: 'Person',
+      trans_type: 1,
+      old_data: {},
+      new_data: {media_list: [{ref: 'M1'}]},
+    },
+    {obj_class: 'Person', trans_type: 1},
+    {obj_class: 'Person', trans_type: 1},
+  ]
+  const apiGet = async () => ({
+    data: changes.map((change, id) => ({
+      id,
+      timestamp: id + 1,
+      changes: [change],
+      description: id === 3 ? 'Photo add ftp601b9' : 'Edit',
+    })),
+  })
+  vi.stubGlobal('fetch', () => reply({joins: [], stories: [], photos: []}))
+  const state = {...appState, permissions: {canEdit: true}, apiGet}
+  const feed = mount('grampsjs-whats-new', {
+    appState: {...state, photoStatus: 'pending'},
+  })
+  await vi.waitFor(() => expect(feed._loading).toBe(false))
+  expect(feed._items.map(item => item.href)).toEqual(['/revision/2'])
+  feed.appState = {
+    ...state,
+    photoStatus: 'ready',
+    hiddenPhotos: {handles: [], checksums: []},
+  }
+  await vi.waitFor(() => expect(feed._items).toHaveLength(4))
+  feed.appState = {...state, photoStatus: 'pending'}
+  await feed.updateComplete
+  expect(feed.renderRoot.querySelector('[href="/revision/0"]')).toBeNull()
+  expect(feed.renderRoot.querySelector('[href="/revision/1"]')).toBeNull()
+  expect(feed.renderRoot.textContent).not.toContain('ftp601b9')
+})
+
 test('What’s new reads past a page of photo link transactions', async () => {
   const history = Array.from({length: 71}, (_, index) => ({
     id: 71 - index,
@@ -602,6 +665,32 @@ test('purges old thumbnails, crops and tiles by handle or checksum only', async 
   await purgeHiddenMedia(cache, {handles: ['M1'], checksums: ['old']})
   expect(cache.delete.mock.calls.map(([req]) => req)).toEqual(keys.slice(0, 3))
 })
+
+test.each(['grampsjs-view-search', 'grampsjs-view-media-objects'])(
+  '%s keeps the last page reachable after filtering a hidden photo',
+  async tag => {
+    const view = document.createElement(tag)
+    const search = tag === 'grampsjs-view-search'
+    const rows = ['M1', 'M2'].map(handle => {
+      const object = {handle, change: 1}
+      return search ? {object_type: 'media', object} : object
+    })
+    view.appState = {
+      ...appState,
+      hiddenPhotos: {handles: ['M1'], checksums: []},
+      apiGet: async () => ({data: rows, total_count: '3'}),
+    }
+    view._pageSize = 2
+    if (search) await view._fetchData('page=1')
+    else {
+      Object.defineProperty(view, '_filterQuery', {value: ''})
+      view._fetchData()
+      await vi.waitFor(() => expect(view.loading).toBe(false))
+    }
+    expect(view._data).toHaveLength(1)
+    expect(view._pages).toBe(2)
+  }
+)
 
 test('hides handles and aliases in galleries, lists and search without shifting the linked crop', async () => {
   const hiddenPhotos = {handles: ['M1'], checksums: ['old']}
@@ -999,7 +1088,7 @@ test('a drawn raster overlay disappears and returns without changing its toggle'
   expect(layer().hidden).toBe(false)
 })
 
-test('both feeds withhold companion history while pending and after failure, preserving ordinary photos', async () => {
+test('What’s new waits for visibility before showing ordinary photo history', async () => {
   const history = ['companion-service', 'Iris'].map((name, i) => ({
     id: i,
     timestamp: i + 1,
@@ -1032,7 +1121,9 @@ test('both feeds withhold companion history while pending and after failure, pre
     expect(data.news[0].author.research).toBeUndefined()
     const feed = mount('grampsjs-whats-new', {appState: state})
     await vi.waitFor(() => expect(feed._loading).toBe(false))
-    expect(feed._items.map(item => item.name)).toEqual(['Iris'])
+    expect(feed._items.map(item => item.name)).toEqual(
+      photoStatus === 'pending' ? [] : ['Iris']
+    )
   }
 })
 

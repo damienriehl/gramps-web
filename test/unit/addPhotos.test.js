@@ -120,6 +120,32 @@ test('the reset lets the same file be chosen again without adding a duplicate', 
   expect(send).toHaveBeenCalledOnce()
 })
 
+test('a slow first file shows waiting and prompts before leaving the sheet', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {root, sheet} = await open(send)
+  const read = Promise.withResolvers()
+  const bytes = await files[0].arrayBuffer()
+  vi.spyOn(files[0], 'arrayBuffer').mockReturnValueOnce(read.promise)
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  const choosing = sheet._choose([files[0]])
+  const leave = new Event('beforeunload', {cancelable: true})
+  window.dispatchEvent(leave)
+  expect(leave.defaultPrevented).toBe(true)
+  await sheet.updateComplete
+  expect(root.querySelector('main').textContent).toContain('Waiting to send')
+  root.querySelector('#done').click()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(root.querySelector('dialog').open).toBe(true)
+  read.resolve(bytes)
+  await choosing
+  await vi.waitFor(() => expect(sheet._unfinished).toBe(false))
+  expect(send).toHaveBeenCalledOnce()
+  expect(root.querySelector('main').textContent).not.toContain(
+    'Waiting to send'
+  )
+})
+
 test('a hashed row appears while the next file is still being hashed', async () => {
   const {root, sheet} = await open(() => reply(photo))
   const pending = Promise.withResolvers()
@@ -766,6 +792,35 @@ test('only the private link attribute overrides the portrait guess', () => {
       media
     )
   ).toBe(1)
+})
+
+test('refreshes open suggestions on a visibility change and drops only withdrawn cards', async () => {
+  const offered = [photo, {...photo, id: 8, handle: 'M2'}]
+  const fetch = vi.fn(url =>
+    url.includes('/options?') ? reply(options) : reply({photos: offered})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const hiddenPhotos = {handles: ['M1', 'M2'], checksums: []}
+  const sheet = mount('grampsjs-add-photos', {
+    person: 'P1',
+    appState: {...appState, hiddenPhotos},
+  })
+  const cards = () => [
+    ...sheet.renderRoot.querySelectorAll('grampsjs-photo-actions'),
+  ]
+  await vi.waitFor(() => expect(cards()).toHaveLength(2))
+  expect(cards()[0].renderRoot.querySelector('img')).toBeTruthy()
+  offered.shift()
+  sheet.appState = {
+    ...appState,
+    hiddenPhotos: {...hiddenPhotos, checksums: ['down']},
+  }
+  await vi.waitFor(() => expect(cards()).toHaveLength(1))
+  expect(cards()[0].suggestion.handle).toBe('M2')
+  expect(cards()[0].renderRoot.querySelector('img')).toBeTruthy()
+  expect(
+    fetch.mock.calls.filter(([url]) => url.includes('state=suggested'))
+  ).toHaveLength(2)
 })
 
 test('a suggestion lets a relative agree or leave it open without a vote', async () => {

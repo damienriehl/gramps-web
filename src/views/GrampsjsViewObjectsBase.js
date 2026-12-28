@@ -1118,14 +1118,13 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
         this._totalCount = data.total_count
         if (
           this._page === 1 &&
-          data.data.length &&
-          data.data.length === result.data.length &&
-          data.data.length < Number(this._totalCount)
+          result.data.length &&
+          result.data.length < Number(result.total_count)
         ) {
-          this._pageSize = Math.min(this._pageSize, data.data.length)
+          this._pageSize = Math.min(this._pageSize, result.data.length)
           this._oldUrl = this._fullUrl
         }
-        this._pages = Math.ceil(this._totalCount / this._pageSize)
+        this._pages = Math.ceil(result.total_count / this._pageSize)
       } else if ('error' in data) {
         this.error = true
         this._errorMessage = data.error

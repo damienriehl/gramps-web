@@ -1,5 +1,9 @@
 import {afterEach, expect, test, vi} from 'vitest'
-import {mediaReader, stampResponse} from '../../src/mediaCache.js'
+import {
+  mediaCacheKey,
+  mediaReader,
+  stampResponse,
+} from '../../src/mediaCache.js'
 
 const {registerRoute} = vi.hoisted(() => ({registerRoute: vi.fn()}))
 
@@ -11,15 +15,21 @@ vi.mock('workbox-routing', () => ({
 vi.mock('workbox-cacheable-response', () => ({
   CacheableResponsePlugin: class {},
 }))
-vi.mock('workbox-expiration', () => ({ExpirationPlugin: class {}}))
+vi.mock('workbox-expiration', () => ({
+  ExpirationPlugin: class {
+    cachedResponseWillBeUsed = vi.fn(async ({cachedResponse}) => cachedResponse)
+  },
+}))
 vi.mock('workbox-strategies', () => ({
   CacheFirst: class {
     constructor({plugins}) {
-      this.handle = async () => plugins.find(plugin => plugin.cacheWillUpdate)
+      this.handle = async () => plugins
     }
   },
   NetworkFirst: class {},
-  NetworkOnly: class {},
+  NetworkOnly: class {
+    handle = async () => null
+  },
 }))
 
 const jwt = `x.${btoa(
@@ -30,7 +40,7 @@ const request = new Request(
 )
 const empty = {handles: [], checksums: []}
 
-async function startWorker() {
+async function startWorker(stored = mediaReader(request)) {
   vi.resetModules()
   const listeners = new Map()
   const cache = {keys: vi.fn(async () => []), delete: vi.fn()}
@@ -38,9 +48,10 @@ async function startWorker() {
     addEventListener: (type, handler) => listeners.set(type, handler),
   })
   vi.stubGlobal('caches', {
+    delete: vi.fn(),
     open: async name =>
       name === 'gramps-media-reader-v1'
-        ? {match: async () => new Response(mediaReader(request))}
+        ? {match: async () => stored && new Response(stored), put: vi.fn()}
         : cache,
   })
   registerRoute.mockClear()
@@ -49,16 +60,121 @@ async function startWorker() {
   const [, handle] = registerRoute.mock.calls.find(
     ([match]) => typeof match === 'function' && match({url, request})
   )
-  const plugin = await handle({request, url})
-  const hide = data => {
+  const send = data => {
     const waitUntil = vi.fn()
-    listeners.get('message')({data: {type: 'HIDE_MEDIA', ...data}, waitUntil})
+    listeners.get('message')({data, waitUntil})
     return waitUntil.mock.calls[0][0]
   }
-  return {plugin, hide, cache}
+  const hide = data => send({type: 'HIDE_MEDIA', ...data})
+  const clear = () => send({type: 'CLEAR_MEDIA_CACHES'})
+  const read = (picture = request) =>
+    handle({request: picture, url: new URL(picture.url)})
+  return {read, hide, clear, cache}
+}
+
+async function startReader() {
+  const worker = await startWorker()
+  const plugins = await worker.read()
+  return {...worker, plugins, plugin: plugins.find(p => p.cacheWillUpdate)}
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+test('another reader’s visibility update cannot unhide a picture in this tab', async () => {
+  const {read, hide, cache} = await startWorker()
+  const other = new Request(
+    request.url.replace(
+      jwt,
+      `x.${btoa(
+        JSON.stringify({
+          sub: 'other',
+          tree: 'tree',
+          permissions: ['ViewPrivate'],
+        })
+      )}.x`
+    )
+  )
+  await hide({reader: mediaReader(request), handles: ['M1'], checksums: []})
+  await hide({reader: mediaReader(other), ...empty})
+  expect(await read()).toBeNull()
+  expect(await read(other)).toBeTruthy()
+  const key = new Request(mediaCacheKey(other))
+  cache.keys.mockResolvedValueOnce([key])
+  await hide({reader: mediaReader(request), handles: ['M1'], checksums: []})
+  expect(cache.delete).not.toHaveBeenCalled()
+  expect(await read()).toBeNull()
+})
+
+test('a clear followed immediately by a new list keeps the new list only', async () => {
+  const {read, hide, clear} = await startWorker()
+  await hide({handles: ['M1'], checksums: []})
+  const clearing = clear()
+  const hiding = hide({handles: ['M2'], checksums: []})
+  await Promise.all([clearing, hiding])
+  expect(await read()).toBeTruthy()
+  expect(await read(new Request(request.url.replace('M1', 'M2')))).toBeNull()
+})
+
+test.each([null, 'other reader'])(
+  'keeps a hide received before reader setup with stored reader %s',
+  async stored => {
+    const {hide, read} = await startWorker(stored)
+    await hide({handles: ['M1'], checksums: []})
+    expect(await read()).toBeNull()
+  }
+)
+
+test.each(['hide', 'clear'])(
+  'rejects a hit interrupted by %s during expiration lookup',
+  async action => {
+    const worker = await startReader()
+    const {plugins, plugin} = worker
+    const state = {}
+    await plugin.handlerWillStart({state})
+    const expiration = plugins.find(
+      p => p !== plugin && p.cachedResponseWillBeUsed
+    )
+    expiration.cachedResponseWillBeUsed.mockImplementationOnce(
+      async ({cachedResponse}) => {
+        if (action === 'hide')
+          await worker.hide({handles: ['M1'], checksums: []})
+        else await worker.clear()
+        return cachedResponse
+      }
+    )
+    const key = new Request(await plugin.cacheKeyWillBeUsed({request}))
+    let cachedResponse = stampResponse(new Response('photo'))
+    for (const p of plugins) {
+      cachedResponse = await p.cachedResponseWillBeUsed({
+        request: key,
+        state,
+        cachedResponse,
+      })
+    }
+    expect(cachedResponse).toBeNull()
+  }
+)
+
+test('an unrelated hide during a write keeps the approved entry', async () => {
+  const {plugin, hide, cache} = await startReader()
+  const state = {}
+  await plugin.handlerWillStart({state})
+  expect(
+    await plugin.cacheWillUpdate({
+      request,
+      state,
+      response: new Response('photo'),
+    })
+  ).toBeTruthy()
+  const key = new Request(await plugin.cacheKeyWillBeUsed({request}))
+  await hide({handles: ['M2'], checksums: []})
+  await plugin.cacheDidUpdate({
+    cacheName: 'gramps-tiles-v2',
+    request: key,
+    state,
+  })
+  expect(cache.delete).not.toHaveBeenCalled()
+})
 
 test.each([
   [
@@ -89,7 +205,7 @@ test.each([
 ])(
   '%s preserves storage only if visibility is unchanged',
   async (_label, before, after, storable) => {
-    const {plugin, hide, cache} = await startWorker()
+    const {plugin, hide, cache} = await startReader()
     if (before) await hide(before)
     cache.keys.mockClear()
     const state = {}
@@ -109,7 +225,7 @@ test.each([
   {handles: ['M1'], checksums: []},
   {handles: [], checksums: ['photo']},
 ])('purges and blocks a picture hidden in flight by %j', async hidden => {
-  const {plugin, hide, cache} = await startWorker()
+  const {plugin, hide, cache} = await startReader()
   const state = {}
   await plugin.handlerWillStart({state})
   const key = new Request(await plugin.cacheKeyWillBeUsed({request}))
@@ -123,12 +239,12 @@ test.each([
   expect(await plugin.cacheWillUpdate({request, state, response})).toBeNull()
   const cachedResponse = stampResponse(response)
   expect(
-    await plugin.cachedResponseWillBeUsed({request, cachedResponse})
+    await plugin.cachedResponseWillBeUsed({request, cachedResponse, state})
   ).toBeNull()
 })
 
 test('removes a hidden write that finishes after the purge', async () => {
-  const {plugin, hide, cache} = await startWorker()
+  const {plugin, hide, cache} = await startReader()
   const state = {}
   await plugin.handlerWillStart({state})
   expect(

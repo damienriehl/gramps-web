@@ -36,15 +36,20 @@ const READER_CACHE = 'gramps-media-reader-v1'
 // clear them at sign-in, sign-out and a change of role. The worker also clears
 // them when a request shows another reader, in case that message got lost.
 let currentReader
-let hidden
+const hiddenByReader = new Map()
 // Counts the clearings. A picture requested before one is not stored after it.
 let clearings = 0
+let visibility = 0
 let readerTurn = Promise.resolve()
+
+function hiddenFor(reader) {
+  // An older page may still send a list without a reader.
+  return hiddenByReader.get(reader) ?? hiddenByReader.get(undefined)
+}
 
 function clearMedia() {
   clearings += 1
   currentReader = undefined
-  hidden = undefined
   return Promise.all(
     [THUMBNAIL_CACHE, TILE_CACHE, READER_CACHE].map(name => caches.delete(name))
   )
@@ -76,13 +81,15 @@ function sameEntries(before, after) {
 
 self.addEventListener('message', event => {
   if (event.data?.type === 'HIDE_MEDIA') {
+    const {reader} = event.data
+    const hidden = hiddenFor(reader)
     if (
       !sameEntries(hidden?.handles, event.data.handles) ||
       !sameEntries(hidden?.checksums, event.data.checksums)
     ) {
-      clearings += 1
+      visibility += 1
     }
-    hidden = event.data
+    hiddenByReader.set(reader, event.data)
     event.waitUntil(
       takeTurn(async () => {
         const stores = await Promise.all(
@@ -99,6 +106,9 @@ self.addEventListener('message', event => {
   }
   if (event.data && event.data.type === 'CLEAR_MEDIA_CACHES') {
     clearings += 1
+    // Reset at the message boundary. A later hide can arrive before the
+    // queued clear runs or before the first request identifies its reader.
+    hiddenByReader.clear()
     event.waitUntil(takeTurn(clearMedia))
   }
 })
@@ -156,22 +166,31 @@ const withoutChecksum = {
 const readerPlugin = {
   handlerWillStart: async ({state}) => {
     state.clearings = clearings
+    state.visibility = visibility
+    state.reader = currentReader
   },
   cacheKeyWillBeUsed: async ({request}) => mediaCacheKey(request),
-  cachedResponseWillBeUsed: async ({request, cachedResponse}) =>
-    !hiddenMediaRequest(request, hidden) && isFreshResponse(cachedResponse)
+  cachedResponseWillBeUsed: async ({request, cachedResponse, state}) =>
+    state.clearings === clearings &&
+    state.reader === currentReader &&
+    !hiddenMediaRequest(request, hiddenFor(currentReader)) &&
+    isFreshResponse(cachedResponse)
       ? cachedResponse
       : null,
   cacheWillUpdate: async ({request, response, state}) =>
     response.status === 200 &&
-    !hiddenMediaRequest(request, hidden) &&
+    !hiddenMediaRequest(request, hiddenFor(currentReader)) &&
     state.clearings === clearings &&
+    state.visibility === visibility &&
     mediaReader(request) === currentReader
       ? stampResponse(response)
       : null,
   // A hide message can arrive while Workbox is still writing an approved entry.
   cacheDidUpdate: async ({cacheName, request, state}) => {
-    if (state.clearings !== clearings || hiddenMediaRequest(request, hidden)) {
+    if (
+      state.clearings !== clearings ||
+      hiddenMediaRequest(request, hiddenFor(currentReader))
+    ) {
       const cache = await caches.open(cacheName)
       await cache.delete(request)
     }
@@ -189,8 +208,8 @@ function mediaHandler(cacheName, maxEntries, plugins = []) {
     fetchOptions,
     plugins: [
       ...plugins,
-      readerPlugin,
       new ExpirationPlugin({maxEntries, maxAgeSeconds: MEDIA_CACHE_SECONDS}),
+      readerPlugin,
     ],
   })
   const direct = new NetworkOnly({fetchOptions, plugins})
@@ -201,7 +220,9 @@ function mediaHandler(cacheName, maxEntries, plugins = []) {
       () => false
     )
     const strategy =
-      ready && reader && !hiddenMediaRequest(request, hidden) ? stored : direct
+      ready && reader && !hiddenMediaRequest(request, hiddenFor(reader))
+        ? stored
+        : direct
     return strategy.handle({event, request, url, params})
   }
 }

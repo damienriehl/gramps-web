@@ -18,6 +18,18 @@ const pageSize = 20
 const historyLimit = 50
 const historyPages = 5
 
+function touchesMedia({changes, description}) {
+  return (
+    /^Photo\b/i.test(description) ||
+    changes?.some(
+      change =>
+        change.obj_class === 'Media' ||
+        JSON.stringify(change.old_data?.media_list ?? []) !==
+          JSON.stringify(change.new_data?.media_list ?? [])
+    )
+  )
+}
+
 // A transaction has one link even when it created a whole album.
 function historyItem(txn) {
   const {changes, connection, timestamp, id} = txn
@@ -38,6 +50,7 @@ function historyItem(txn) {
       : `/revision/${id}`
   return {
     timestamp,
+    touchesMedia: touchesMedia(txn),
     description: txn.description,
     name: user?.full_name || user?.name,
     label: photo ? 'Photo' : story ? 'Story' : 'Edit',
@@ -210,6 +223,7 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
     try {
       let shown = 0
       let size = historyLimit
+      const seen = new Set()
       // The server counts raw transactions. Hidden rows do not use up the feed.
       for (
         let page = 1;
@@ -223,10 +237,19 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
         )
         if (this._request !== request || !this.isConnected) return
         if (page === 1 && data.length && total > data.length) size = data.length
-        const visible = visibleHistory(data, photos, hidden, photoStatus).slice(
-          0,
-          historyLimit - shown
-        )
+        const unread = data.filter(txn => {
+          if (txn.id != null) {
+            if (seen.has(txn.id)) return false
+            seen.add(txn.id)
+          }
+          return photoStatus !== 'pending' || !touchesMedia(txn)
+        })
+        const visible = visibleHistory(
+          unread,
+          photos,
+          hidden,
+          photoStatus
+        ).slice(0, historyLimit - shown)
         items.push(...visible.map(historyItem))
         shown += visible.length
         if (data.length < size || (total != null && page * size >= total)) break
@@ -265,7 +288,15 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     if (!this.appState.permissions?.canEdit) return nothing
-    const visible = visibleHistory(this._items, [], this.appState.hiddenPhotos)
+    const {hiddenPhotos, photoStatus} = this.appState
+    const visible = visibleHistory(
+      photoStatus === 'pending'
+        ? this._items.filter(item => !item.touchesMedia)
+        : this._items,
+      [],
+      hiddenPhotos,
+      photoStatus
+    )
     const groups = groupByDay(visible.slice(0, this._limit))
     return html`<section aria-labelledby="news">
       <h2 id="news">${this._("What's new")}</h2>

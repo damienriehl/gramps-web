@@ -28,6 +28,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       _options: {state: true},
       _suggestions: {state: true},
       _rows: {state: true},
+      _choosing: {state: true},
       _busy: {state: true},
       _announcement: {state: true},
       _interrupted: {state: true},
@@ -150,6 +151,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this._rows = []
+    this._choosing = 0
     this._suggestions = []
     this._deferred = []
     this._resume = () => {
@@ -209,7 +211,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     super.disconnectedCallback()
   }
 
-  willUpdate() {
+  willUpdate(changed) {
     const {auth, permissions} = this.appState
     const session = permissions?.canViewPrivate && (auth?.session ?? auth)
     if (session !== this._session || this.person !== this._person) {
@@ -224,7 +226,11 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this._options = undefined
       this._suggestions = []
       this._load()
-    }
+    } else if (
+      changed.has('appState') &&
+      changed.get('appState')?.hiddenPhotos !== this.appState.hiddenPhotos
+    )
+      this._load()
   }
 
   _record() {
@@ -281,6 +287,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     this._transfer?.abort()
     this._transfer = null
     this._busy = false
+    this._choosing = 0
     this._rows.forEach(row => {
       if (row.url) URL.revokeObjectURL(row.url)
       if (row.state && !this._completed.some(entry => entry.id === row.id)) {
@@ -297,6 +304,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   get _unfinished() {
     return (
       this._busy ||
+      this._choosing > 0 ||
       this._rows.some(
         row =>
           row.pending ||
@@ -377,7 +385,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
 
   async _choose(files) {
     const sheet = this._sheetId
-    if (!sheet) return
+    if (!sheet || !files.length) return
+    this._choosing += 1
     for (const file of Array.from(files)) {
       let digest
       try {
@@ -422,6 +431,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       row.pending = true
       if (!existing) this._rows = [...this._rows, row]
     }
+    this._choosing -= 1
     this._receiptName ??= this.personName
     this._record()
     this._send()
@@ -791,6 +801,9 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         </header>
         <main>
           <div class="controls">${picker(false)}${picker(true)}</div>
+          ${this._choosing
+            ? html`<p>${this._('Waiting to send')}</p>`
+            : nothing}
           <div role="status" aria-atomic="false" aria-relevant="additions">
             ${this._announcement}
           </div>

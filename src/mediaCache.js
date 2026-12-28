@@ -7,6 +7,12 @@ export const MEDIA_CACHE_SECONDS = 24 * 60 * 60
 const storedAt = 'X-Gramps-Stored-At'
 const readerParam = 'media-reader'
 
+export function mediaReaderForClaims({sub, tree, permissions} = {}) {
+  return sub && permissions?.includes('ViewPrivate')
+    ? JSON.stringify([tree, sub, [...permissions].sort()])
+    : ''
+}
+
 // The reader that a stored picture belongs to, or '' if it must not be stored:
 // a Guest, whose pictures can turn private at any time, or an unknown reader.
 export function mediaReader(request) {
@@ -14,10 +20,7 @@ export function mediaReader(request) {
     new URL(request.url).searchParams.get('jwt') ??
     request.headers.get('Authorization')?.replace(/^Bearer /, '')
   try {
-    const {sub, tree, permissions} = jwtDecode(token)
-    return sub && permissions.includes('ViewPrivate')
-      ? JSON.stringify([tree, sub, [...permissions].sort()])
-      : ''
+    return mediaReaderForClaims(jwtDecode(token))
   } catch {
     return ''
   }
@@ -62,7 +65,12 @@ export async function purgeHiddenMedia(cache, hidden) {
   const keys = await cache.keys()
   await Promise.all(
     keys
-      .filter(key => hiddenMediaRequest(key, hidden))
+      .filter(
+        key =>
+          (!hidden.reader ||
+            new URL(key.url).searchParams.get(readerParam) === hidden.reader) &&
+          hiddenMediaRequest(key, hidden)
+      )
       .map(key => cache.delete(key))
   )
 }

@@ -1,5 +1,6 @@
 import {companionRequest, photosUnsupported} from './companionApi.js'
 import {joinAccountKey} from './companionJoin.js'
+import {mediaReaderForClaims} from './mediaCache.js'
 
 const prefix = 'grampsjs:photo-visibility:'
 
@@ -58,11 +59,12 @@ export async function loadHiddenPhotos(auth, previous = null, reportStatus) {
   return previous
 }
 
-export function purgePhotoCaches(hidden) {
+export function purgePhotoCaches(hidden, auth) {
   const worker = navigator.serviceWorker
   if (!worker || !hidden) return
   const message = {
     type: 'HIDE_MEDIA',
+    reader: mediaReaderForClaims(auth?.claims) || undefined,
     handles: hidden.handles,
     checksums: hidden.checksums,
   }

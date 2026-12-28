@@ -203,7 +203,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
         linked
       ></grampsjs-search-result-list>
 
-      ${this._totalCount > 0
+      ${this._totalCount > 0 || (this._totalCount === 0 && this._pages > 1)
         ? html`
             <grampsjs-pagination
               page="${this._page}"
@@ -421,10 +421,8 @@ export class GrampsjsViewSearch extends GrampsjsView {
   async _fetchData(params) {
     this._searchId += 1
     const searchId = this._searchId
-    const data = visibleResults(
-      await this.appState.apiGet(`/api/search/?${params}`),
-      this.appState.hiddenPhotos
-    )
+    const result = await this.appState.apiGet(`/api/search/?${params}`)
+    const data = visibleResults(result, this.appState.hiddenPhotos)
     if (searchId !== this._searchId) return
     this.loading = false
     this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
@@ -448,13 +446,12 @@ export class GrampsjsViewSearch extends GrampsjsView {
       )
       if (
         this._page === 1 &&
-        !this.appState.hiddenPhotos?.handles.length &&
-        data.data.length &&
-        data.data.length < total
+        result.data.length &&
+        result.data.length < Number(result.total_count)
       ) {
-        this._pageSize = Math.min(this._pageSize, data.data.length)
+        this._pageSize = Math.min(this._pageSize, result.data.length)
       }
-      this._pages = Math.ceil(total / this._pageSize)
+      this._pages = Math.ceil(result.total_count / this._pageSize)
       this._suggestions = []
       if (this._totalCount === 0) this._fetchSuggestions(searchId)
     } else if ('error' in data) {
