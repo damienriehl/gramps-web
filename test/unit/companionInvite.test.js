@@ -9,6 +9,12 @@ import {
 } from '../../src/routing.js'
 import {__APIHOST__, apiGetTokens} from '../../src/api.js'
 import {getInitialAppState} from '../../src/appState.js'
+import {
+  draftAccount,
+  draftFor,
+  newDraft,
+  remember,
+} from '../../src/recordings/drafts.js'
 import {mount, reply} from './companionFixtures.js'
 
 const AUTH_SESSION_KEY = 'grampsjs_auth_session'
@@ -18,6 +24,7 @@ const password = 'Synthetic-fixture-only'
 const email = 'relative+invite@example.invalid'
 
 afterEach(() => {
+  draftAccount()
   document.body.replaceChildren()
   localStorage.clear()
   vi.unstubAllGlobals()
@@ -206,10 +213,19 @@ it.each(['same account', 'different account', 'different tree', 'sign-out'])(
     text.value = 'Synthetic correction'
     source.value = 'Synthetic source'
 
+    const {auth} = app.appState
+    draftAccount(auth)
+    const words = newDraft('story', {take: 'first', groups: []})
+    remember(words, 0, 'A blue mill.')
+    const canLeave = () =>
+      window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+    expect(canLeave()).toBe(false)
     const replace = vi
       .spyOn(window.location, 'replace')
-      .mockImplementation(() => {})
-    const {auth} = app.appState
+      .mockImplementation(() => {
+        expect(draftFor('story', 'first')).toBeUndefined()
+        expect(canLeave()).toBe(true)
+      })
     const previous = auth.session
     const next = tokenFor(
       change === 'different account' ? 'other-fixture' : subject,
@@ -235,6 +251,8 @@ it.each(['same account', 'different account', 'different tree', 'sign-out'])(
     expect(previous.signal.aborted).toBe(true)
     if (change === 'same account') {
       expect(replace).not.toHaveBeenCalled()
+      expect(draftFor('story', 'first')).toBe(words)
+      expect(canLeave()).toBe(false)
       expect(suggestion()).toBe(draft)
       expect(draft.shadowRoot.querySelector('[name=firstName]').value).toBe(
         'Synthetic correction'

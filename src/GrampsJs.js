@@ -38,6 +38,7 @@ import {
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
 import {whenRecordingIsOver} from './recordings/busy.js'
+import {draftAccount} from './recordings/drafts.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
 import {isOpenCompanionState} from './companionDisplay.js'
 import {
@@ -1904,6 +1905,7 @@ export class GrampsJs extends LitElement {
     }
 
     this._sessionInvalidated = true
+    draftAccount()
     this.style.display = 'none'
     auth.invalidate()
     this._historyPoller.stop()
