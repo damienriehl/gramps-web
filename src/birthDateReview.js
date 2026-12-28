@@ -5,7 +5,7 @@ export const monthAlreadyKnown =
   'We already have this month and year. Add the day if you know it.'
 
 export const birthDateVoteRefusal =
-  "A family admin decides about a living relative's birth date."
+  "An admin or the person decides about a living relative's birth date."
 
 // The review card and the confirmation use the same two values from the item.
 export function renderBirthDateWarning(item, translate) {

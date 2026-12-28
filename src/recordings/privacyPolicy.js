@@ -15,6 +15,8 @@ This site is for our family. It isn't public, shows no ads, and sells nothing ab
 - **People who join through the family link** get in at once until December 31, 2026, and we check them afterwards. From January 1, 2027, we check them first.
 - **Family admins** can see everything on the site, correct it, and undo changes.
 
+Signed-in relatives see only the month and year of a living relative's birth date. The person, their husband or wife, their parents, and family admins can see the full date, once we've confirmed who they are. Notes, stories, and scans can still show it.
+
 Only family admins can see living relatives' contact details. We cover details that someone could misuse, such as Social Security numbers.
 
 ## When you record a story

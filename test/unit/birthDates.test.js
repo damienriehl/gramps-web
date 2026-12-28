@@ -308,7 +308,7 @@ it('explains who decides when a vote is refused', async () => {
   })
   await actions.updateComplete
   expect(actions.renderRoot.textContent).toContain(
-    "A family admin decides about a living relative's birth date."
+    "An admin or the person decides about a living relative's birth date."
   )
 })
 
