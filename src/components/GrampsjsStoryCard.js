@@ -243,6 +243,19 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     )
   }
 
+  updated(changed) {
+    const excerpt = this.story?.excerpt
+    if (
+      this._features?.transcripts === true &&
+      this.query &&
+      excerpt &&
+      (changed.has('story') || changed.has('_features') || changed.has('query'))
+    ) {
+      const take = this.story.takes?.find(item => takeId(item) === excerpt.take)
+      if (take?.processed) this._listener?.prepare(excerpt.take)
+    }
+  }
+
   render() {
     const {story} = this
     if (!story) return nothing

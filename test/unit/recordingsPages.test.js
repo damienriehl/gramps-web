@@ -1212,6 +1212,25 @@ describe('reading a story', () => {
       expect(sent.filter(item => item.path === path)).toHaveLength(5)
     })
 
+    it('starts a later processed take on the first tap without waiting for another request', async () => {
+      const takes = [
+        story.takes[0],
+        {take: 't2', parts: 1, processed: true, duration_ms: 5000},
+      ]
+      answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
+      answers['/stories/s1/media?take=t2'] = () =>
+        reply({processed: 'https://b/two'})
+      answers[path] = () => reply({takes: [take, {...take, take: 't2'}]})
+      const {card, reader} = await open({...recorded, takes})
+      const player = card.renderRoot.querySelector('grampsjs-story-player')
+      const media = player.renderRoot.querySelector('video')
+      const play = vi.spyOn(media, 'play').mockResolvedValue()
+      reader.renderRoot.querySelectorAll('.time')[1].click()
+      expect(play).toHaveBeenCalledOnce()
+      expect(media.src).toBe('https://b/two')
+      expect(player._position).toBe(65000)
+    })
+
     it('starts from a time in the tap and follows only inside the words', async () => {
       answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
       answers[path] = () =>

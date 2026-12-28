@@ -279,7 +279,8 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async playFrom(id, ms) {
-    const answer = answersOf(this.story).find(({takes}) =>
+    const {story} = this
+    const answer = answersOf(story).find(({takes}) =>
       takes.some(take => takeId(take) === id)
     )
     if (!answer) return
@@ -287,6 +288,7 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
     if (this._alone !== alone) {
       this._alone = alone
       await this.updateComplete
+      if (story !== this.story) return
     }
     this.renderRoot.querySelector('grampsjs-story-player')?.playFrom(id, ms)
   }

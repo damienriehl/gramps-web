@@ -151,6 +151,7 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async url => {
+      if (url.includes('/media?')) return answers.media?.() ?? reply({}, 404)
       const [, path, query = ''] = url.match(/api\/(\w+)\??(.*)$/)
       const name = path === 'stories' ? query.split('=')[0] || 'all' : path
       asked.push(name)
@@ -452,10 +453,11 @@ describe('searching the stories', () => {
           excerpt,
           takes: [
             ...story('a').takes,
-            {take: 't2', parts: 1, duration_ms: 30000},
+            {take: 't2', parts: 1, duration_ms: 30000, processed: true},
           ],
         }),
       ])
+    answers.media = () => reply({processed: 'https://b/two'})
     const page = await open()
     await search(page, 'cafe')
     const root = matches(page)[0].renderRoot
@@ -465,12 +467,14 @@ describe('searching the stories', () => {
       'Café',
     ])
     const player = root.querySelector('grampsjs-story-player')
-    const play = vi.spyOn(player, 'playFrom').mockResolvedValue()
+    const media = player.renderRoot.querySelector('video')
+    const play = vi.spyOn(media, 'play').mockResolvedValue()
     const button = [...root.querySelectorAll('button')].find(
       b => words(b) === 'Play from 1:24'
     )
     button.click()
-    expect(play).toHaveBeenCalledWith('t2', 19000)
+    expect(play).toHaveBeenCalledOnce()
+    expect(media.currentTime).toBe(19)
     expect(status(page)).toBe('1 story found')
   })
 

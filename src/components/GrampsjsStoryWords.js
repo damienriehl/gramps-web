@@ -475,6 +475,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         .querySelectorAll('textarea')
         .forEach(field => this._grow(field))
     }
+    this._spans = [...this.renderRoot.querySelectorAll('#words section')].map(
+      section => section.querySelectorAll('span')
+    )
     this._mark()
   }
 
@@ -490,8 +493,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     const at = segments.findIndex(
       segment => ms >= segment.start_ms && ms < segment.end_ms
     )
-    const current =
-      at < 0 ? null : area.children[index].querySelectorAll('span')[at]
+    const current = at < 0 ? null : this._spans[index]?.[at]
     if (current === this._current && current?.hasAttribute('aria-current'))
       return
     this._current?.removeAttribute('aria-current')

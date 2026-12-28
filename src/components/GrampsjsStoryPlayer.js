@@ -170,6 +170,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   willUpdate(changed) {
     const before = changed.get('story')
     if (changed.has('story') && before && before.id !== this.story?.id) {
+      this._pause()
       this._reset()
     }
   }
@@ -334,9 +335,10 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   // Puts a take into the player at `ms`, without starting it. One at a time:
   // a tap can come while the first take is still on its way.
   _show(index, ms) {
+    const {signal} = this._abort
     const turn = (this._turn ?? Promise.resolve())
       .catch(() => {})
-      .then(() => this._put(index, ms))
+      .then(() => !signal.aborted && this._put(index, ms))
     this._turn = turn
     return turn
   }
@@ -397,9 +399,13 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   }
 
   prepare(id) {
-    const index =
-      id === undefined ? 0 : this._takes.findIndex(take => takeId(take) === id)
-    if (this._takes[index]) this._source(index).catch(() => {})
+    // On opening the words, get the first source and the later playable
+    // files. Leave joining the parts of other takes until they are needed.
+    this._takes.forEach((take, index) => {
+      const wanted =
+        id === undefined ? index === 0 || take.processed : takeId(take) === id
+      if (wanted) this._source(index).catch(() => {})
+    })
   }
 
   async playFrom(id, ms) {
