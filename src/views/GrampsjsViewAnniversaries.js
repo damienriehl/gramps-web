@@ -1,6 +1,7 @@
 import {html, css} from 'lit'
 import '@material/web/list/list'
 import '@material/web/list/list-item'
+import '@material/web/button/text-button.js'
 
 import '../components/GrampsjsTimedelta.js'
 import {GrampsjsConnectedComponent} from '../components/GrampsjsConnectedComponent.js'
@@ -21,6 +22,10 @@ const MOST = 10
 const isAlternate = event => /^Alternate /i.test(eventTypeKey(event?.type))
 
 export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
+  static get properties() {
+    return {...super.properties, _allBirthdays: {state: true}}
+  }
+
   static get styles() {
     return [
       super.styles,
@@ -91,6 +96,7 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
   async _updateGetData(url) {
     this._monthEnabled = monthBirthDates(this.appState)
     this._birthdays = null
+    this._allBirthdays = false
     if (!this._monthEnabled) return super._updateGetData(url)
     const request = {}
     this._monthRequest = request
@@ -143,10 +149,14 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
   }
 
   _renderBirthdays() {
+    const total = this._birthdays.length
+    const shown = this._allBirthdays
+      ? this._birthdays
+      : this._birthdays.slice(0, MOST)
     return html`<h3>${this._('Birthdays this month')}</h3>
       ${this._birthdays.length
-        ? html`<md-list class="large">
-            ${this._birthdays.map(
+        ? html`<md-list class="large birthdays">
+            ${shown.map(
               ({event, name}) => html`
                 <md-list-item
                   type="link"
@@ -161,7 +171,19 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
               `
             )}
           </md-list>`
-        : html`<p>${this._('None')}.</p>`}`
+        : html`<p>${this._('None')}.</p>`}
+      ${shown.length < total
+        ? html`<md-text-button id="all-birthdays" @click=${this._showBirthdays}
+            >${this._('Show all %s', total)}</md-text-button
+          >`
+        : ''}`
+  }
+
+  async _showBirthdays() {
+    this._allBirthdays = true
+    await this.updateComplete
+    // The button is gone. Go on at the first name that it brought.
+    this.renderRoot.querySelectorAll('.birthdays md-list-item')[MOST]?.focus()
   }
 
   _renderEvent(event) {

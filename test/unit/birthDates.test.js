@@ -135,6 +135,38 @@ it('reads every capped page, shows only month births by name and keeps the full 
   expect(apiGet.mock.calls[1][0]).toContain('pagesize=100')
 })
 
+it.each([10, 11, 60])('shows ten of %s birthdays, then all', async total => {
+  vi.useFakeTimers({toFake: ['Date'], now: new Date(2026, 4, 17)})
+  const month = Array.from({length: total}, (_, i) =>
+    birth(`E${i}`, `Name ${String(i).padStart(2, '0')}`)
+  )
+  const view = mount('grampsjs-view-anniversaries', {
+    appState: {
+      ...state,
+      apiGet: async url =>
+        url.includes('dates=*/5/*')
+          ? {data: month, total_count: String(total)}
+          : {data: []},
+    },
+  })
+  const root = view.renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('md-list-item')).toHaveLength(10)
+  )
+  const button = root.querySelector('#all-birthdays')
+  if (total === 10) {
+    expect(button).toBeNull()
+    return
+  }
+  expect(button.textContent.trim()).toBe(`Show all ${total}`)
+  button.click()
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('md-list-item')).toHaveLength(total)
+  )
+  expect(root.querySelector('#all-birthdays')).toBeNull()
+  expect(root.activeElement ?? document.activeElement).toBeTruthy()
+})
+
 it.each([false, undefined])(
   'uses only the day request when the flag is %s',
   async enabled => {
