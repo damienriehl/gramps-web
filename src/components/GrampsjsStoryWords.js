@@ -15,68 +15,72 @@ import {storyProblem} from './storyProblem.js'
 import {fireEvent} from '../util.js'
 
 class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
-  static properties = {
-    story: {attribute: false},
-    _open: {state: true},
-    _takes: {state: true},
-    _failed: {state: true},
-    _draft: {state: true},
-    _saved: {state: true},
+  static get properties() {
+    return {
+      story: {attribute: false},
+      _open: {state: true},
+      _takes: {state: true},
+      _failed: {state: true},
+      _draft: {state: true},
+      _saved: {state: true},
+    }
   }
 
-  static styles = [
-    recordingStyles,
-    css`
-      :host {
-        display: block;
-        line-height: 1.6;
-      }
-      #words {
-        max-height: 60vh;
-        overflow: auto;
-        overflow-anchor: none;
-        padding: 0 6px;
-        scroll-behavior: auto;
-      }
-      #words:focus-visible {
-        outline: 3px solid var(--md-sys-color-primary);
-      }
-      p,
-      h4 {
-        margin: 12px 0;
-      }
-      .time {
-        min-height: 44px;
-        min-width: 44px;
-        padding: 4px 8px;
-        font-variant-numeric: tabular-nums;
-        vertical-align: baseline;
-      }
-      textarea {
-        display: block;
-        width: 100%;
-        box-sizing: border-box;
-        min-height: 44px;
-        padding: 8px;
-        font: inherit;
-        color: inherit;
-        border: 1px solid var(--md-sys-color-outline);
-        border-radius: 8px;
-        background: transparent;
-        resize: vertical;
-        field-sizing: content;
-      }
-      textarea:focus-visible {
-        outline: 3px solid var(--md-sys-color-primary);
-      }
-      [aria-current] {
-        background: var(--grampsjs-tonal-color);
-        color: var(--grampsjs-on-tonal-color);
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
-      }
-    `,
-  ]
+  static get styles() {
+    return [
+      recordingStyles,
+      css`
+        :host {
+          display: block;
+          line-height: 1.6;
+        }
+        #words {
+          max-height: 60vh;
+          overflow: auto;
+          overflow-anchor: none;
+          padding: 0 6px;
+          scroll-behavior: auto;
+        }
+        #words:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+        }
+        p,
+        h4 {
+          margin: 12px 0;
+        }
+        .time {
+          min-height: 44px;
+          min-width: 44px;
+          padding: 4px 8px;
+          font-variant-numeric: tabular-nums;
+          vertical-align: baseline;
+        }
+        textarea {
+          display: block;
+          width: 100%;
+          box-sizing: border-box;
+          min-height: 44px;
+          padding: 8px;
+          font: inherit;
+          color: inherit;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 8px;
+          background: transparent;
+          resize: vertical;
+          field-sizing: content;
+        }
+        textarea:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+        }
+        [aria-current] {
+          background: var(--grampsjs-tonal-color);
+          color: var(--grampsjs-on-tonal-color);
+          text-decoration: underline;
+          text-underline-offset: 0.2em;
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()
