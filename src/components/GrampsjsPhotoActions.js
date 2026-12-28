@@ -39,6 +39,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       compact: {type: Boolean},
       hideNotice: {type: Boolean},
       news: {type: Boolean},
+      recent: {attribute: false},
       _media: {state: true},
       _busy: {state: true},
       _error: {state: true},
@@ -103,12 +104,19 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     if (
       session !== this._session ||
       changed.has('handle') ||
+      changed.has('recent') ||
       changed.has('item') ||
       changed.has('suggestion')
     ) {
       this._session = session
       this.renderRoot?.querySelector('dialog')?.close()
-      this._media = null
+      this._media = this.recent
+        ? {
+            photo: this.recent,
+            actions: this.recent.actions,
+            handle: this.recent.handle,
+          }
+        : null
       this._answered = false
       this._error = ''
       this._confirm = null
@@ -118,11 +126,13 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       this._description = ''
       if (this.item?.type === 'photo_down' && !this.item.photo)
         this._loadDescription(this.item)
-      if (this.handle && !this.item && !this.suggestion) this._load()
+      if (this.handle && !this.item && !this.suggestion && !this.recent)
+        this._load()
     } else if (
       this.handle &&
       !this.item &&
       !this.suggestion &&
+      !this.recent &&
       changed.has('appState') &&
       changed.get('appState')?.hiddenPhotos !== this.appState.hiddenPhotos
     )
@@ -373,6 +383,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       <dialog
         aria-label=${this._(label ?? 'Photo actions')}
         @cancel=${this._cancel}
+        @keydown=${event => event.stopPropagation()}
       >
         ${this._confirm === 'actions'
           ? controls

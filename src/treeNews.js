@@ -148,39 +148,53 @@ export function photoNews(photos = [], hidden) {
   return news
 }
 
-export function visibleHistory(transactions, photos, hidden) {
-  if (!hidden && !photos?.length) return transactions
+export function visibleHistory(transactions, photos, hidden, photoStatus) {
+  const uncertain = photoStatus === 'pending' || photoStatus === 'failed'
+  if (!hidden && !photos?.length && !uncertain) return transactions
   const managed = new Set([
     ...(hidden?.managed ?? []),
     ...(hidden?.handles ?? []),
-    ...(photos ?? []).map(photo => photo?.handle),
+    ...(photos ?? []).map(photo => photo?.handle).filter(Boolean),
   ])
   return transactions.flatMap(transaction => {
     const {changes, photo} = transaction
-    if (hidden?.handles.includes(photo?.handle)) return []
+    if (
+      hidden?.handles.includes(photo?.handle) ||
+      (photo?.checksum && hidden?.checksums.includes(photo.checksum))
+    )
+      return []
     if (!changes?.length) return [transaction]
-    const visible = changes.filter(change => {
-      if (change.obj_class === 'Media')
-        return !managed.has(
+    const user = transaction.user ?? transaction.connection?.user
+    const service =
+      uncertain && user?.name?.toLowerCase() === DEFAULT_NEWS_ACCOUNTS
+    const visible = changes.flatMap(change => {
+      if (change.obj_class === 'Media') {
+        const handle =
           change.obj_handle ??
-            change.new_data?.handle ??
-            change.old_data?.handle
-        )
+          change.new_data?.handle ??
+          change.old_data?.handle
+        return service ||
+          managed.has(handle) ||
+          hidden?.checksums.includes(
+            change.new_data?.checksum ?? change.old_data?.checksum
+          )
+          ? []
+          : [change]
+      }
       if (change.obj_class !== 'Person' || !change.new_data || !change.old_data)
-        return true
-      const before = change.old_data.media_list ?? []
-      const after = change.new_data.media_list ?? []
-      return !(
-        [...before, ...after].some(ref => managed.has(ref.ref)) &&
-        JSON.stringify(before) !== JSON.stringify(after)
+        return [change]
+      const {media_list: before = [], ...oldData} = change.old_data
+      const {media_list: after = [], ...newData} = change.new_data
+      if (
+        JSON.stringify(before) === JSON.stringify(after) ||
+        (!service && ![...before, ...after].some(ref => managed.has(ref.ref)))
       )
+        return [change]
+      return JSON.stringify(oldData) === JSON.stringify(newData)
+        ? []
+        : [{...change, old_data: oldData, new_data: newData}]
     })
-    if (!visible.length) return []
-    return [
-      visible.length === changes.length
-        ? transaction
-        : {...transaction, changes: visible},
-    ]
+    return visible.length ? [{...transaction, changes: visible}] : []
   })
 }
 
@@ -189,9 +203,9 @@ export function visibleHistory(transactions, photos, hidden) {
 // `complete`, there may be more of its oldest day than the counts say.
 export function treeNews(
   transactions = [],
-  {accounts, complete = true, photos, hidden} = {}
+  {accounts, complete = true, photos, hidden, photoStatus} = {}
 ) {
-  transactions = visibleHistory(transactions, photos, hidden)
+  transactions = visibleHistory(transactions, photos, hidden, photoStatus)
   const groups = new Map()
   // people who are gone again, and those that an author added on a day
   const removed = new Set()

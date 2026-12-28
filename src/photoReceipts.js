@@ -12,17 +12,20 @@ export function photoReceiptKey(auth, person) {
 }
 
 export function readPhotoReceipts(key) {
-  if (!key) return []
-  try {
-    const {rows} = JSON.parse(sessionStorage.getItem(key)) ?? {}
-    return Array.isArray(rows) ? rows : []
-  } catch {
-    return []
+  if (key) {
+    try {
+      const {rows, name} = JSON.parse(sessionStorage.getItem(key)) ?? {}
+      if (Array.isArray(rows)) return {rows, name}
+    } catch {
+      // Storage is unavailable.
+    }
   }
+  return {rows: []}
 }
 
 export function photoReceipts(rows) {
-  return rows.map(({id, name, size, modified, uncertain, state}) => ({
+  return rows.map(({id, name, size, modified, uncertain, state, digest}) => ({
+    digest,
     id,
     name,
     size,
@@ -32,7 +35,7 @@ export function photoReceipts(rows) {
   }))
 }
 
-export function savePhotoReceipts(key, page, rows) {
+export function savePhotoReceipts(key, page, rows, name) {
   if (!key) return
   try {
     if (!rows.length) {
@@ -41,7 +44,7 @@ export function savePhotoReceipts(key, page, rows) {
     }
     sessionStorage.setItem(
       key,
-      JSON.stringify({page, rows: photoReceipts(rows)})
+      JSON.stringify({page, name, rows: photoReceipts(rows)})
     )
   } catch {
     // The sheet still warns before leaving if storage is unavailable.
@@ -54,8 +57,9 @@ export function photoRecoveryPages(auth) {
   try {
     return Object.keys(sessionStorage)
       .filter(key => key.startsWith(account))
-      .map(key => JSON.parse(sessionStorage.getItem(key))?.page)
-      .filter(Boolean)
+      .map(key => JSON.parse(sessionStorage.getItem(key)))
+      .filter(receipt => receipt?.page)
+      .map(({page, name}) => ({id: page, name}))
   } catch {
     return []
   }

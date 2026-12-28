@@ -1,5 +1,7 @@
 import {afterEach, expect, test, vi} from 'vitest'
 import '../../src/components/GrampsjsAddPhotos.js'
+import {render} from 'lit'
+import {GrampsJs} from '../../src/GrampsJs.js'
 import {uploadPhoto} from '../../src/companionApi.js'
 import {mainPictureIndex} from '../../src/pictures.js'
 import {appState, mount, reply} from './companionFixtures.js'
@@ -61,9 +63,17 @@ test('sign-in offers a return to the interrupted page for this account alone and
     ...appState,
     auth,
   })
-  sheet._choose(files)
+  await sheet._choose(files)
   sheet.remove()
-  expect(photoRecoveryPages(auth)).toEqual(['I1'])
+  expect(photoRecoveryPages(auth)).toEqual([{id: 'I1'}])
+  const host = document.createElement('div')
+  const state = {...appState, auth, path: {page: 'home'}}
+  render(
+    GrampsJs.prototype._renderPhotoRecovery.call({appState: state, _: s => s}),
+    host
+  )
+  expect(host.querySelector('a').textContent).toBe("Open the person's page")
+  expect(host.querySelector('a').getAttribute('href')).toBe('/person/I1')
   expect(
     photoRecoveryPages({...auth, claims: {sub: 'ash', tree: 'tree'}})
   ).toEqual([])
@@ -99,12 +109,12 @@ test('a lost reply checks the original upload before retrying and never posts it
 test('reopening the sheet and choosing a finished file again shows its result without sending twice', async () => {
   const send = vi.fn(() => reply(photo))
   const {sheet, root} = await open(send)
-  sheet._choose([files[0]])
+  await sheet._choose([files[0]])
   await vi.waitFor(() => expect(sheet._busy).toBe(false))
   root.querySelector('#done').click()
   await sheet.updateComplete
   root.querySelector('#add').click()
-  sheet._choose([files[0]])
+  await sheet._choose([files[0]])
   await sheet.updateComplete
   expect(send).toHaveBeenCalledOnce()
   expect(root.querySelector('article').textContent).toContain('On the page now')
@@ -333,7 +343,7 @@ test('a stalled phone transfer has a deadline and a late reply cannot restart a 
   timeout.mockReturnValueOnce(deadline.signal)
   sheet._choose([files[0]])
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-  expect(timeout).toHaveBeenCalledWith(expect.any(Number))
+  expect(timeout).toHaveBeenCalledWith(600000)
   expect(root.querySelector('progress')).toBeTruthy()
   deadline.abort()
   expect(send.mock.calls[0][1].signal.aborted).toBe(true)
@@ -544,7 +554,10 @@ test.each([
   {enabled: true, can_add: false, reason: 'not_close_family'},
 ])('hides the button for unavailable options %j', async rights => {
   vi.stubGlobal('fetch', () => reply(rights, rights ? 200 : 404))
-  const sheet = mount('grampsjs-add-photos', {person: 'P1'})
+  const sheet = mount('grampsjs-add-photos', {
+    person: 'P1',
+    appState: {...appState, auth: {...appState.auth, session: {}}},
+  })
   await vi.waitFor(() => expect(sheet._options).not.toBeUndefined())
   expect(sheet.renderRoot.querySelector('#add')).toBeNull()
   if (rights?.enabled)
@@ -658,4 +671,81 @@ test('saves optional people and promotes a picture with separate keyed writes', 
   expect(writes[0][1].headers['Idempotency-Key']).not.toBe(
     writes[1][1].headers['Idempotency-Key']
   )
+})
+
+test('same file metadata with different bytes sends both, including after reopening', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {sheet, root} = await open(send)
+  const file = bytes => new File([bytes], 'IMG.jpg', {lastModified: 1})
+  const first = file('a')
+  const second = file('b')
+  await sheet._choose([first, second, file('a')])
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  expect(send.mock.calls.map(([, init]) => init.body)).toEqual([first, second])
+  root.querySelector('#done').click()
+  await sheet.updateComplete
+  root.querySelector('#add').click()
+  await sheet._choose([file('a'), file('b'), file('c')])
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  expect(send).toHaveBeenCalledTimes(3)
+  expect(send.mock.calls[2][1].body.size).toBe(1)
+})
+
+test('each upload request gets ten minutes and long waits show a message', async () => {
+  const send = vi
+    .fn()
+    .mockImplementationOnce(() => reply({state: 'processing'}, 202))
+    .mockImplementationOnce(() => reply({code: 'send_again'}, 410))
+    .mockImplementationOnce(() => new Promise(() => {}))
+  const {sheet, root} = await open(send)
+  const timeouts = vi.spyOn(AbortSignal, 'timeout')
+  const timers = vi.spyOn(globalThis, 'setTimeout')
+  await sheet._choose([files[0]])
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3), {timeout: 2500})
+  expect(timeouts.mock.calls.filter(([ms]) => ms === 600000)).toHaveLength(3)
+  expect(new Set(send.mock.calls.map(([, init]) => init.signal)).size).toBe(3)
+  const slow = timers.mock.calls.find(([, ms]) => ms === 20000)
+  expect(slow).toBeTruthy()
+  slow[0]()
+  await sheet.updateComplete
+  expect(root.textContent).toContain('Large photos can take a few minutes.')
+})
+
+test('the receipt keeps the name from the time of sending and links with a bracketed ID', async () => {
+  const auth = {...appState.auth, claims: {sub: 'iris', tree: 'tree'}}
+  const {sheet} = await open(() => new Promise(() => {}), options, {
+    ...appState,
+    auth,
+  })
+  sheet.personName = 'Iris Finch'
+  await sheet._choose([files[0]])
+  sheet.personName = 'Other'
+  sheet.remove()
+  const host = document.createElement('div')
+  render(
+    GrampsJs.prototype._renderPhotoRecovery.call({
+      appState: {...appState, auth, path: {page: 'home'}},
+      _: s => s,
+    }),
+    host
+  )
+  expect(host.querySelector('a').textContent).toBe('Iris Finch [I1]')
+})
+
+test('token acquisition does not use up the upload deadline', async () => {
+  let authorize
+  const auth = {
+    getValidAccessToken: () =>
+      new Promise(resolve => {
+        authorize = resolve
+      }),
+  }
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  vi.stubGlobal('fetch', () => reply(photo))
+  const sending = uploadPhoto(auth, 'P1', files[0], crypto.randomUUID())
+  await vi.waitFor(() => expect(authorize).toBeTruthy())
+  expect(timeout).not.toHaveBeenCalledWith(600000)
+  authorize('synthetic')
+  expect(await sending).toEqual(photo)
+  expect(timeout).toHaveBeenCalledWith(600000)
 })

@@ -1,17 +1,60 @@
-import {companionRequest} from './companionApi.js'
+import {companionRequest, photosUnsupported} from './companionApi.js'
+import {joinAccountKey} from './companionJoin.js'
 
-export async function loadHiddenPhotos(auth, previous = null) {
+const prefix = 'grampsjs:photo-visibility:'
+
+export function savedHiddenPhotos(auth) {
+  if (!auth?.claims?.sub) return null
+  try {
+    const data = JSON.parse(localStorage.getItem(prefix + joinAccountKey(auth)))
+    return Array.isArray(data?.handles) && Array.isArray(data?.checksums)
+      ? data
+      : null
+  } catch {
+    return null
+  }
+}
+
+export function saveHiddenPhotos(auth, {handles, checksums}) {
+  if (!auth?.claims?.sub) return
+  try {
+    localStorage.setItem(
+      prefix + joinAccountKey(auth),
+      JSON.stringify({handles, checksums})
+    )
+  } catch {
+    // The current tab still has its list.
+  }
+}
+
+export function clearHiddenPhotos() {
+  try {
+    Object.keys(localStorage)
+      .filter(key => key.startsWith(prefix))
+      .forEach(key => localStorage.removeItem(key))
+  } catch {
+    // Storage is unavailable.
+  }
+}
+
+export async function loadHiddenPhotos(auth, previous = null, reportStatus) {
   try {
     const data = await companionRequest(auth, '/photos/hidden', {
       etag: previous?.etag,
       signal: AbortSignal.timeout(10000),
     })
-    if (data === null) return previous
-    if (Array.isArray(data.handles) && Array.isArray(data.checksums))
+    if (data === null && previous) {
+      reportStatus?.('ready')
+      return previous
+    }
+    if (Array.isArray(data?.handles) && Array.isArray(data?.checksums)) {
+      reportStatus?.('ready')
       return data
+    }
   } catch {
     // Older companions and offline readers can still use the tree.
   }
+  reportStatus?.(photosUnsupported(auth) ? 'unsupported' : 'failed')
   return previous
 }
 

@@ -7,6 +7,7 @@ import {interpolateWarm} from 'd3-scale-chromatic'
 import {getThumbnailUrl, getThumbnailUrlCropped} from '../api.js'
 import {chartNameDisplayFormat, normalizeRect} from '../util.js'
 import {personProfileName} from '../personName.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 import {mainPictureIndex} from '../pictures.js'
 
 // Returns the name of a person profile in a chart name display format
@@ -15,14 +16,14 @@ export function formatChartName(profile, nameDisplayFormat) {
     surnameFirst: nameDisplayFormat !== chartNameDisplayFormat.givenThenSurname,
   })
 }
-export const getImageUrl = (person, size, square = true) => {
+export const getImageUrl = (person, size, hidden, square = true) => {
   if (!person.media_list || person.media_list.length === 0) {
     return ''
   }
-  const mediaRef =
-    person.media_list[
-      mainPictureIndex(person.media_list, person.extended?.media)
-    ]
+  const media = person.extended?.media
+  const index = mainPictureIndex(person.media_list, media)
+  const mediaRef = person.media_list[index]
+  if (hiddenPhoto(hidden, mediaRef.ref, media?.[index]?.checksum)) return ''
   const rect = normalizeRect(mediaRef.rect)
   if (!rect) {
     return getThumbnailUrl(mediaRef.ref, size, square)

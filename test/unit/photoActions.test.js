@@ -6,7 +6,7 @@ import '../../src/views/GrampsjsViewSearch.js'
 import '../../src/views/GrampsjsViewMediaObjects.js'
 import '../../src/components/GrampsjsWhatsNew.js'
 import {reviewCard} from '../../src/reviewCard.js'
-import {treeNews, photoNews} from '../../src/treeNews.js'
+import {treeNews, photoNews, visibleHistory} from '../../src/treeNews.js'
 import {loadHiddenPhotos, visibleResults} from '../../src/photoVisibility.js'
 import {purgeHiddenMedia} from '../../src/mediaCache.js'
 import {appState, mount, reply} from './companionFixtures.js'
@@ -15,6 +15,8 @@ import {GrampsJs} from '../../src/GrampsJs.js'
 import '../../src/views/GrampsjsViewHelp.js'
 import '../../src/views/GrampsjsViewReview.js'
 import {render} from 'lit'
+import '../../src/components/GrampsjsRelationshipChart.js'
+import {GrampsjsViewMap} from '../../src/views/GrampsjsViewMap.js'
 
 const photo = {
   id: 2,
@@ -41,6 +43,9 @@ const translate = (s, name) => s.replace('%s', name)
 afterEach(() => {
   document.body.replaceChildren()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  localStorage.clear()
 })
 
 test.each([
@@ -210,7 +215,8 @@ test('restores a legacy case by its own handle and shows the media description',
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({version: 4})
 })
 
-test('a missing or failing hidden route keeps the old behavior', async () => {
+test('a missing hidden route stops photo calls for this session, while a failure can retry', async () => {
+  const auth = {...appState.auth, session: {}}
   vi.stubGlobal(
     'fetch',
     vi
@@ -218,8 +224,16 @@ test('a missing or failing hidden route keeps the old behavior', async () => {
       .mockImplementationOnce(() => reply({}, 404))
       .mockRejectedValueOnce(new Error('offline'))
   )
-  expect(await loadHiddenPhotos(appState.auth)).toBeNull()
-  expect(await loadHiddenPhotos(appState.auth)).toBeNull()
+  expect(await loadHiddenPhotos(auth)).toBeNull()
+  expect(await loadHiddenPhotos(auth)).toBeNull()
+  const panel = mount('grampsjs-photo-actions', {
+    handle: 'M1',
+    appState: {...appState, auth},
+  })
+  await panel.updateComplete
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(await loadHiddenPhotos({...auth, session: {}})).toBeNull()
+  expect(fetch).toHaveBeenCalledTimes(2)
 })
 
 test('a 304 retains the last hidden list for this reader', async () => {
@@ -519,6 +533,61 @@ test('an open lightbox drops the image when another window takes it down', async
   )
 })
 
+test('another admin can restore the photo in the same open lightbox', async () => {
+  const state = {
+    ...appState,
+    hiddenPhotos: {handles: [], checksums: []},
+    apiGet: async () => ({data: {handle: 'M1', mime: 'image/jpeg'}}),
+  }
+  vi.stubGlobal('fetch', () => reply({photo, down: {}, actions: []}))
+  const view = mount('grampsjs-view-media-lightbox', {
+    appState: state,
+    active: true,
+    handle: 'M1',
+  })
+  await vi.waitFor(() =>
+    expect(view.renderRoot.querySelector('grampsjs-img')).toBeTruthy()
+  )
+  view.open()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain('taken down')
+  )
+  view.appState = {...state, hiddenPhotos: {handles: ['M1'], checksums: []}}
+  await view.updateComplete
+  vi.stubGlobal('fetch', () => reply({photo, down: null, actions: []}))
+  view.appState = {...state}
+  await vi.waitFor(() =>
+    expect(view.renderRoot.querySelector('grampsjs-img')).toBeTruthy()
+  )
+})
+
+test('Escape in the actions dialog leaves the viewer open', async () => {
+  vi.stubGlobal('fetch', () => reply({photo, actions: ['remove'], down: null}))
+  const viewer = mount('grampsjs-lightbox', {open: true})
+  const panel = mount('grampsjs-photo-actions', {handle: 'M1', compact: true})
+  await viewer.updateComplete
+  // happy-dom does not route events through slots.
+  viewer.renderRoot.querySelector('#button-container').append(panel)
+  await vi.waitFor(() =>
+    expect(panel.renderRoot.querySelector('[data-action=actions]')).toBeTruthy()
+  )
+  panel.renderRoot.querySelector('[data-action=actions]').click()
+  await panel.updateComplete
+  const dialog = panel.renderRoot.querySelector('dialog')
+  expect(dialog.open).toBe(true)
+  dialog.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      code: 'Escape',
+      key: 'Escape',
+      bubbles: true,
+      composed: true,
+    })
+  )
+  dialog.dispatchEvent(new Event('cancel', {cancelable: true}))
+  expect(dialog.open).toBe(false)
+  expect(viewer.open).toBe(true)
+})
+
 test('keeps a case down and replaces a stale preview with all the objections', async () => {
   const fetch = vi
     .fn()
@@ -560,17 +629,14 @@ test('keeps a case down and replaces a stale preview with all the objections', a
 })
 
 test('shows capacity and one finished photo with the relative and Remove for admins', async () => {
-  const hiddenPhotos = {handles: ['M2'], checksums: []}
-  const state = {
-    ...appState,
-    hiddenPhotos,
-    permissions: {canEdit: true, canViewPrivate: true},
-    apiGet: async () => ({data: []}),
-  }
-  vi.stubGlobal('fetch', url => {
+  const fetch = vi.fn(url => {
     if (url.endsWith('/photos/recent'))
       return reply({
-        photos: [photo, photo, {...photo, handle: 'M2', state: 'suggested'}],
+        photos: [
+          {...photo, actions: ['remove']},
+          photo,
+          {...photo, handle: 'M2', state: 'suggested'},
+        ],
         room: {
           used_bytes: 600000000,
           total_bytes: 750000000,
@@ -578,10 +644,16 @@ test('shows capacity and one finished photo with the relative and Remove for adm
           accepting: true,
         },
       })
-    if (url.endsWith('/photos/media/M1'))
-      return reply({photo, actions: ['remove'], down: null})
     return reply({joins: [], stories: []})
   })
+  const hiddenPhotos = {handles: ['M2'], checksums: []}
+  const state = {
+    ...appState,
+    hiddenPhotos,
+    permissions: {canEdit: true, canViewPrivate: true},
+    apiGet: async () => ({data: []}),
+  }
+  vi.stubGlobal('fetch', fetch)
   const feed = mount('grampsjs-whats-new', {appState: state})
   await vi.waitFor(() =>
     expect(feed.renderRoot.querySelector('li.photo')).toBeTruthy()
@@ -596,4 +668,252 @@ test('shows capacity and one finished photo with the relative and Remove for adm
   await vi.waitFor(() =>
     expect(actions.renderRoot.textContent).toContain('Remove')
   )
+  expect(
+    fetch.mock.calls
+      .filter(([url]) => url.includes('/photos/'))
+      .map(([url]) => url)
+  ).toEqual(['/companion/api/photos/recent'])
+})
+
+test('a visible tab refreshes at five minutes and reload keeps only this reader’s hidden handles and checksums', async () => {
+  vi.useFakeTimers()
+  const claims = {sub: 'iris', tree: 'tree', permissions: ['ViewPrivate']}
+  localStorage.setItem(
+    'access_token',
+    'x.' + btoa(JSON.stringify(claims)) + '.x'
+  )
+  const fetch = vi.fn(() =>
+    reply({handles: ['M1'], checksums: ['old'], managed: ['M2']})
+  )
+  vi.stubGlobal('fetch', fetch)
+  const start = (account = claims) => {
+    const root = Object.create(GrampsJs.prototype)
+    root.appState = {
+      ...appState,
+      auth: {...appState.auth, session: {}, claims: account},
+    }
+    root._noteRole = vi.fn()
+    root.setPermissions()
+    return root
+  }
+  const root = start()
+  expect(root.appState.photoStatus).toBe('pending')
+  const img = mount('grampsjs-img', {
+    handle: 'M3',
+    mime: 'image/jpeg',
+    checksum: 'new',
+  })
+  await vi.advanceTimersByTimeAsync(299999)
+  expect(root.appState.photoStatus).toBe('ready')
+  expect(img.renderRoot.querySelector('img')).toBeTruthy()
+  fetch.mockImplementationOnce(() =>
+    reply({handles: ['M1'], checksums: ['old', 'new'], managed: ['M2']})
+  )
+  expect(fetch).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(img.renderRoot.querySelector('img')).toBeNull()
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+  await vi.advanceTimersByTimeAsync(300000)
+  expect(fetch).toHaveBeenCalledTimes(2)
+  fetch.mockImplementation(() => new Promise(() => {}))
+  expect(start().appState.hiddenPhotos).toEqual({
+    handles: ['M1'],
+    checksums: ['old', 'new'],
+  })
+  expect(start({...claims, sub: 'ash'}).appState.hiddenPhotos).toBeNull()
+  expect(start({...claims, tree: 'other'}).appState.hiddenPhotos).toBeNull()
+  expect(root.appState.hiddenPhotos.managed).toEqual(['M2'])
+  root._historyPoller = {stop: vi.fn()}
+  root.appState.auth.unpinTree = vi.fn()
+  root._handleLogout({detail: {redirecting: true}})
+  expect(start().appState.hiddenPhotos).toBeNull()
+})
+
+test('an existing SVG portrait disappears and returns by checksum', async () => {
+  const person = {
+    handle: 'P1',
+    gramps_id: 'I1',
+    profile: {name_given: 'Iris'},
+    media_list: [{ref: 'M1'}],
+    extended: {
+      families: [],
+      media: [{handle: 'M1', checksum: 'old', mime: 'image/jpeg'}],
+    },
+  }
+  const chart = mount('grampsjs-relationship-chart', {
+    data: [person],
+    grampsId: 'I1',
+  })
+  const image = () => chart.renderRoot.querySelector('image')
+  await vi.waitFor(() => expect(image()).toBeTruthy())
+  chart.appState = {
+    ...appState,
+    hiddenPhotos: {handles: [], checksums: ['old']},
+  }
+  await chart.updateComplete
+  expect(image()).toBeNull()
+  chart.appState = appState
+  await chart.updateComplete
+  expect(image()).toBeTruthy()
+})
+
+test('the home portrait follows a hidden checksum even with a different handle', () => {
+  const home = document.createElement('grampsjs-member-home')
+  const person = {
+    handle: 'P1',
+    gramps_id: 'I1',
+    profile: {name_given: 'Iris'},
+    media_list: [{ref: 'M1'}],
+    extended: {media: [{handle: 'M1', checksum: 'old', mime: 'image/jpeg'}]},
+  }
+  const host = document.createElement('div')
+  const avatar = () => {
+    render(home._renderPerson(person), host)
+    return host.querySelector('grampsjs-img')
+  }
+  home.appState = appState
+  expect(avatar()).toBeTruthy()
+  home.appState = {...appState, hiddenPhotos: {handles: [], checksums: ['old']}}
+  expect(avatar()).toBeNull()
+  home.appState = appState
+  expect(avatar()).toBeTruthy()
+})
+
+test('a drawn raster overlay disappears and returns without changing its toggle', () => {
+  const view = new GrampsjsViewMap()
+  view._dataLayers = [{handle: 'M1', checksum: 'old'}]
+  const host = document.createElement('div')
+  const layer = () => {
+    render(view._renderLayers(), host)
+    return host.querySelector('grampsjs-map-tile-layer')
+  }
+  view.appState = appState
+  expect(layer().hidden).toBe(false)
+  view.appState = {...appState, hiddenPhotos: {handles: ['M1'], checksums: []}}
+  expect(layer()).toBeNull()
+  view.appState = appState
+  expect(layer().hidden).toBe(false)
+})
+
+test('both feeds withhold companion history while pending and after failure, preserving ordinary photos', async () => {
+  const history = ['companion-service', 'Iris'].map((name, i) => ({
+    id: i,
+    timestamp: i + 1,
+    user: {name},
+    connection: {user: {name}},
+    changes: [
+      {
+        obj_class: 'Media',
+        obj_handle: 'M' + i,
+        trans_type: 0,
+        new_data: {mime: 'image/jpeg'},
+      },
+    ],
+  }))
+  const apiGet = async () => ({data: history, total_count: 2})
+  vi.stubGlobal('fetch', () => reply({joins: [], stories: []}))
+  const home = document.createElement('grampsjs-member-home')
+  home._people = async () => []
+  for (const photoStatus of ['pending', 'failed']) {
+    const state = {
+      ...appState,
+      permissions: {canEdit: true, canViewPrivate: true},
+      photoStatus,
+      hiddenPhotos: null,
+      apiGet,
+    }
+    home.appState = state
+    const {data} = await home._readNews(apiGet)
+    expect(data.news).toHaveLength(1)
+    expect(data.news[0].author.research).toBeUndefined()
+    const feed = mount('grampsjs-whats-new', {appState: state})
+    await vi.waitFor(() => expect(feed._loading).toBe(false))
+    expect(feed._items.map(item => item.name)).toEqual(['Iris'])
+  }
+})
+
+test('a rename survives a managed link change in the same edit', () => {
+  const change = {
+    obj_class: 'Person',
+    obj_handle: 'P1',
+    trans_type: 1,
+    old_data: {name: 'Iris', media_list: [{ref: 'M1'}]},
+    new_data: {name: 'Rose', media_list: [{ref: 'M1'}, {ref: 'M2'}]},
+  }
+  const hidden = {handles: [], checksums: [], managed: ['M1']}
+  const history = [{timestamp: 1, changes: [change]}]
+  expect(treeNews(history, {hidden})[0]?.kind).toBe('page')
+  expect(visibleHistory(history, [], hidden)[0].changes[0].new_data).toEqual({
+    name: 'Rose',
+  })
+})
+
+test('home fetches only the six drawn photos, four at a time', async () => {
+  const handles = Array.from({length: 10}, (_, i) => 'M' + i)
+  const changes = handles.map(handle => ({
+    obj_class: 'Media',
+    obj_handle: handle,
+    trans_type: 0,
+  }))
+  const home = document.createElement('grampsjs-member-home')
+  home.appState = {
+    ...appState,
+    hiddenPhotos: {managed: handles, handles: [], checksums: []},
+  }
+  home._people = async () => []
+  let active = 0
+  let peak = 0
+  const fetch = vi.fn(async url => {
+    active += 1
+    peak = Math.max(peak, active)
+    await Promise.resolve()
+    active -= 1
+    return reply({photo: {...photo, handle: url.split('/').at(-1)}})
+  })
+  vi.stubGlobal('fetch', fetch)
+  const {data} = await home._readNews(async () => ({
+    data: [{changes, timestamp: 1}],
+    total_count: 1,
+  }))
+  expect(peak).toBe(4)
+  expect(fetch).toHaveBeenCalledTimes(6)
+  expect(data.news).toHaveLength(6)
+  home.render = () => home._renderNews()
+  home._session = home.appState.auth
+  document.body.append(home)
+  await home.updateComplete
+  home._news = data.news
+  home._deferredPhotos = data.deferred
+  await home._showAllNews()
+  expect(fetch).toHaveBeenCalledTimes(10)
+  expect(home._news).toHaveLength(10)
+})
+
+test('a failed visibility read stays retryable, a missing route stops the session', async () => {
+  const auth = {...appState.auth, session: {}}
+  const root = Object.create(GrampsJs.prototype)
+  root.appState = {...appState, auth, photoStatus: 'pending'}
+  root._photoSession = auth.session
+  const fetch = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockImplementation(() => reply({}, 404))
+  vi.stubGlobal('fetch', fetch)
+  await root._refreshHiddenPhotos()
+  expect(root.appState.photoStatus).toBe('failed')
+  await root._refreshHiddenPhotos()
+  expect(root.appState.photoStatus).toBe('unsupported')
+  await root._refreshHiddenPhotos()
+  const feed = mount('grampsjs-whats-new', {
+    appState: {
+      ...root.appState,
+      permissions: {canEdit: true, canViewPrivate: true},
+      apiGet: async () => ({data: []}),
+    },
+  })
+  await vi.waitFor(() => expect(feed._loading).toBe(false))
+  expect(
+    fetch.mock.calls.filter(([url]) => url.includes('/photos'))
+  ).toHaveLength(2)
 })

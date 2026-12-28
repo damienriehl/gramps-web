@@ -6,7 +6,6 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/textfield/outlined-text-field.js'
 import {companionRequest, uploadPhoto} from '../companionApi.js'
-import {combineAbortSignals} from '../abortSignals.js'
 import {
   photoReceiptKey,
   photoReceipts,
@@ -24,6 +23,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     return {
       person: {type: String},
       grampsId: {type: String},
+      personName: {type: String},
       _options: {state: true},
       _suggestions: {state: true},
       _rows: {state: true},
@@ -213,7 +213,9 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this._person = this.person
       this._completed = []
       this._journal = session && photoReceiptKey(auth, this.person)
-      this._interrupted = readPhotoReceipts(this._journal)
+      const receipt = readPhotoReceipts(this._journal)
+      this._interrupted = receipt.rows
+      this._receiptName = receipt.name
       this._options = undefined
       this._suggestions = []
       this._load()
@@ -221,7 +223,12 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _record() {
-    savePhotoReceipts(this._journal, this.grampsId, this._rows)
+    savePhotoReceipts(
+      this._journal,
+      this.grampsId,
+      this._rows,
+      this._receiptName
+    )
   }
 
   async _load() {
@@ -272,8 +279,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     this._rows.forEach(row => {
       if (row.url) URL.revokeObjectURL(row.url)
       if (row.state && !this._completed.some(entry => entry.id === row.id)) {
-        const {id, name, size, modified, state} = row
-        this._completed.push({id, name, size, modified, state})
+        const {id, name, size, modified, state, digest} = row
+        this._completed.push({id, name, size, modified, state, digest})
       }
     })
     this._rows = []
@@ -334,6 +341,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _open() {
+    if (!this._interrupted.length) this._receiptName = undefined
     this._rows = this._interrupted
       .filter(row => row.id)
       .map(row => ({
@@ -362,10 +370,27 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     )
   }
 
-  _choose(files) {
-    if (!this._sheetId) return
+  async _choose(files) {
+    const sheet = this._sheetId
+    if (!sheet) return
     for (const file of files) {
+      let digest
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const bytes = await crypto.subtle.digest(
+          'SHA-256',
+          await file.arrayBuffer()
+        )
+        digest = Array.from(new Uint8Array(bytes), byte =>
+          byte.toString(16).padStart(2, '0')
+        ).join('')
+      } catch {
+        // A file we cannot compare must never be mistaken for a previous one.
+      }
+      if (sheet !== this._sheetId) return
       const matches = row =>
+        digest &&
+        row.digest === digest &&
         row.name === file.name &&
         row.size === file.size &&
         row.modified === file.lastModified
@@ -385,12 +410,14 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         name: file.name,
         size: file.size,
         modified: file.lastModified,
+        digest,
       }
       row.file = file
       row.url = URL.createObjectURL(file)
       row.pending = true
       if (!existing) this._rows = [...this._rows, row]
     }
+    this._receiptName ??= this.personName
     this._record()
     this._send()
   }
@@ -420,10 +447,10 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       const checkFirst = row.uncertain
       row.uncertain = true
       this._record()
-      const {signal, cleanup} = combineAbortSignals(
-        controller.signal,
-        AbortSignal.timeout(120000)
-      )
+      const slow = setTimeout(() => {
+        row.slow = true
+        this.requestUpdate()
+      }, 20000)
       this.requestUpdate()
       try {
         // eslint-disable-next-line no-await-in-loop
@@ -432,7 +459,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
           row.person,
           row.file,
           row.id,
-          signal,
+          controller.signal,
           checkFirst
         )
         if (controller.signal.aborted) return
@@ -455,7 +482,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
             ? this._retryMessage(row.uncertain)
             : photoError(error.code, this._.bind(this))
       } finally {
-        cleanup?.()
+        clearTimeout(slow)
+        row.slow = false
       }
       row.sending = false
       this._record()
@@ -654,7 +682,15 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
           ${row.sending
             ? html`<progress aria-label=${row.name}></progress>`
             : nothing}
-          <p>${row.result ?? row.error ?? this._('Waiting to send')}</p>
+          <p>
+            ${row.result ??
+            row.error ??
+            this._(
+              row.slow
+                ? 'Large photos can take a few minutes.'
+                : 'Waiting to send'
+            )}
+          </p>
           ${row.error && (row.file || row.uncertain)
             ? html`<md-text-button
                 data-retry

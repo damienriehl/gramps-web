@@ -163,7 +163,8 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
   updated(changed) {
     if (
       changed.get('appState') &&
-      changed.get('appState').hiddenPhotos !== this.appState.hiddenPhotos &&
+      (changed.get('appState').hiddenPhotos !== this.appState.hiddenPhotos ||
+        changed.get('appState').photoStatus !== this.appState.photoStatus) &&
       this.appState.permissions?.canEdit
     )
       this._load()
@@ -176,9 +177,11 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
     this._loading = true
     const items = []
     const errors = []
-    const hidden = this.appState.hiddenPhotos
+    const {hiddenPhotos: hidden, photoStatus} = this.appState
     const recent =
-      hidden !== undefined && this.appState.permissions?.canViewPrivate
+      hidden &&
+      (!photoStatus || photoStatus === 'ready') &&
+      this.appState.permissions?.canViewPrivate
         ? await companionRequest(auth, '/photos/recent', {
             signal: AbortSignal.timeout(10000),
           }).catch(() => null)
@@ -207,7 +210,9 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
         '/api/transactions/history/?sort=-id&page=1&pagesize=50&new=1',
         {background: true}
       )
-      items.push(...visibleHistory(data, photos, hidden).map(historyItem))
+      items.push(
+        ...visibleHistory(data, photos, hidden, photoStatus).map(historyItem)
+      )
     } catch {
       errors.push(
         "We couldn't load edits and photos. Reload the page to try again."
@@ -333,6 +338,7 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
           news
           .appState=${this.appState}
           .handle=${photo.handle}
+          .recent=${photo}
           @photo:answered=${this._load}
         ></grampsjs-photo-actions>
       </li>`

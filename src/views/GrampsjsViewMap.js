@@ -10,6 +10,7 @@ import '@material/web/list/list-item'
 import '@material/web/iconbutton/icon-button.js'
 import {mdiClose, mdiFilterVariant} from '@mdi/js'
 
+import {hiddenPhoto} from '../photoVisibility.js'
 import {GrampsjsView} from './GrampsjsView.js'
 import '../components/GrampsjsMap.js'
 import '../components/GrampsjsMapFamilyFilter.js'
@@ -1635,8 +1636,18 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     return this._mapEl._map.getZoom()
   }
 
+  get _visibleOverlays() {
+    return this._dataLayers.filter(
+      obj => !hiddenPhoto(this.appState.hiddenPhotos, obj.handle, obj.checksum)
+    )
+  }
+
   _renderLayers() {
-    return html` ${this._dataLayers.map(obj => this._renderMapLayer(obj))} `
+    return repeat(
+      this._visibleOverlays,
+      obj => obj.handle,
+      obj => this._renderMapLayer(obj)
+    )
   }
 
   _renderMapLayer(obj) {
@@ -1708,7 +1719,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   _getOverlaysForLayerSwitcher() {
-    const visibleLayers = this._dataLayers.filter(obj =>
+    const visibleLayers = this._visibleOverlays.filter(obj =>
       this._isLayerVisible(
         JSON.parse(
           obj.attribute_list?.filter(attr => attr.type === 'map:bounds')?.[0]

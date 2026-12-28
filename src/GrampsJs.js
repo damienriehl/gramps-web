@@ -6,7 +6,13 @@ import {mdiLogout} from '@mdi/js'
 import {LitElement, css, html} from 'lit'
 import {installMediaQueryWatcher} from 'pwa-helpers/media-query.js'
 import {installRouter} from 'pwa-helpers/router.js'
-import {loadHiddenPhotos, purgePhotoCaches} from './photoVisibility.js'
+import {
+  loadHiddenPhotos,
+  purgePhotoCaches,
+  savedHiddenPhotos,
+  saveHiddenPhotos,
+  clearHiddenPhotos,
+} from './photoVisibility.js'
 import {clearPhotoReceipts, photoRecoveryPages} from './photoReceipts.js'
 import {
   getSettings,
@@ -899,6 +905,8 @@ export class GrampsJs extends LitElement {
   }
 
   disconnectedCallback() {
+    clearInterval(this._photoTimer)
+    this._photoSession = null
     window.removeEventListener('reading:blocked', this._readingBlocked)
     this._identityController?.abort()
     super.disconnectedCallback()
@@ -1398,15 +1406,15 @@ export class GrampsJs extends LitElement {
     const {permissions, auth, path} = this.appState
     if (!permissions?.canViewPrivate) return ''
     const pages = photoRecoveryPages(auth).filter(
-      id => path.page !== 'person' || path.pageId !== id
+      ({id}) => path.page !== 'person' || path.pageId !== id
     )
     if (!pages.length) return ''
     return html`<p role="status">
       ${this._('Check your photos. Some may still need to be sent.')}
       ${pages.map(
-        id =>
+        ({id, name}) =>
           html`<a href="/person/${encodeURIComponent(id)}"
-            >${this._('Open the person’s page')} (${id})</a
+            >${name ? `${name} [${id}]` : this._("Open the person's page")}</a
           > `
       )}
     </p>`
@@ -2004,7 +2012,14 @@ export class GrampsJs extends LitElement {
     this._role = undefined
     this._upgraded = false
     this._welcome = ''
-    this._updateAppState({linkedPerson: null, identity: undefined})
+    clearInterval(this._photoTimer)
+    this._photoSession = null
+    this._updateAppState({
+      linkedPerson: null,
+      identity: undefined,
+      hiddenPhotos: null,
+      photoStatus: undefined,
+    })
     this._metadataConfirmed = false
     // On an OIDC logout the browser is about to leave for the identity
     // provider; showing the login view here would re-enter the OIDC flow
@@ -2014,6 +2029,7 @@ export class GrampsJs extends LitElement {
     if (!this._sessionExpired) {
       clearAllIdentityDrafts()
       clearPhotoReceipts()
+      clearHiddenPhotos()
       forgetTours()
     }
     if (!e?.detail?.redirecting) {
@@ -2049,6 +2065,8 @@ export class GrampsJs extends LitElement {
     }
 
     this._sessionInvalidated = true
+    clearInterval(this._photoTimer)
+    this._photoSession = null
     // Somebody signed out in another tab, perhaps for somebody else.
     forgetTours()
     this.style.display = 'none'
@@ -2067,6 +2085,8 @@ export class GrampsJs extends LitElement {
       identity: undefined,
       linkedPerson: null,
       permissions: {},
+      hiddenPhotos: null,
+      photoStatus: undefined,
       path: {page: 'home', pageId: '', pageId2: ''},
     }
     this.appState.clearSessionState()
@@ -2196,15 +2216,30 @@ export class GrampsJs extends LitElement {
       this.appState.permissions.canViewPrivate && this.appState.auth.session
     if (session !== this._photoSession) {
       this._photoSession = session
-      this._updateAppState({hiddenPhotos: null})
-      fireEvent(window, 'photos:visibility', {hidden: null})
-      this._refreshHiddenPhotos()
+      clearInterval(this._photoTimer)
+      const hidden = session ? savedHiddenPhotos(this.appState.auth) : null
+      this._updateAppState({
+        hiddenPhotos: hidden,
+        photoStatus: session ? 'pending' : undefined,
+      })
+      fireEvent(window, 'photos:visibility', {hidden})
+      purgePhotoCaches(hidden)
+      if (session) {
+        this._photoTimer = setInterval(() => {
+          if (!document.hidden) this._refreshHiddenPhotos()
+        }, 300000)
+        this._refreshHiddenPhotos()
+      }
     }
     this._noteRole()
   }
 
   async _refreshHiddenPhotos(changed = false) {
-    if (!this._photoSession || !this.appState.permissions?.canViewPrivate)
+    if (
+      !this._photoSession ||
+      !this.appState.permissions?.canViewPrivate ||
+      this.appState.photoStatus === 'unsupported'
+    )
       return
     const pending = this._photoRequest
     if (pending?.session === this._photoSession) {
@@ -2212,10 +2247,10 @@ export class GrampsJs extends LitElement {
       return pending.promise
     }
     const {auth, hiddenPhotos} = this.appState
-    const request = {
-      session: this._photoSession,
-      promise: loadHiddenPhotos(auth, hiddenPhotos),
-    }
+    const request = {session: this._photoSession}
+    request.promise = loadHiddenPhotos(auth, hiddenPhotos, status => {
+      request.status = status
+    })
     this._photoRequest = request
     const hidden = await request.promise
     if (this._photoRequest !== request) return
@@ -2225,9 +2260,18 @@ export class GrampsJs extends LitElement {
       !this.appState.permissions?.canViewPrivate
     )
       return
-    purgePhotoCaches(hidden)
-    if (JSON.stringify(hidden) !== JSON.stringify(hiddenPhotos)) {
-      this._updateAppState({hiddenPhotos: hidden})
+    const photoStatus = request.status
+    const changedList =
+      hidden && JSON.stringify(hidden) !== JSON.stringify(hiddenPhotos)
+    if (photoStatus === 'unsupported') clearInterval(this._photoTimer)
+    if (changedList || this.appState.photoStatus !== photoStatus)
+      this._updateAppState({
+        hiddenPhotos: changedList ? hidden : hiddenPhotos,
+        photoStatus,
+      })
+    if (changedList) {
+      saveHiddenPhotos(auth, hidden)
+      purgePhotoCaches(hidden)
       fireEvent(window, 'photos:visibility', {hidden})
     }
     if (request.changed) await this._refreshHiddenPhotos()

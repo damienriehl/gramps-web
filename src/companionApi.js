@@ -43,15 +43,32 @@ export class CompanionError extends Error {
   }
 }
 
+const unsupportedPhotos = new WeakSet()
+
+export function photosUnsupported(auth) {
+  return Boolean(auth && unsupportedPhotos.has(auth.session ?? auth))
+}
+
 export async function companionRequest(
   auth,
   path,
   {method = 'GET', body, idempotencyKey, signal, etag} = {}
 ) {
   if (!auth) throw new CompanionError(401)
+  const session = auth.session ?? auth
+  if (path.startsWith('/photos') && photosUnsupported(auth))
+    throw new CompanionError(404)
   try {
     return await request(path, method, body, auth, idempotencyKey, signal, etag)
   } catch (error) {
+    // A missing media handle or upload receipt is a valid response.
+    if (
+      error.status === 404 &&
+      (path === '/photos/hidden' ||
+        path.startsWith('/photos/options?') ||
+        path === '/photos/recent')
+    )
+      unsupportedPhotos.add(session)
     if (error instanceof SessionExpiredError) {
       throw new CompanionError(401, {message: error.message})
     }
@@ -193,16 +210,26 @@ async function request(
   const payload = binary ? body : JSON.stringify(body)
   const session = auth?.session
   const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
+  let deadline
   try {
     signal?.throwIfAborted()
     const {response, retryRequired, generation} = await sendWithAuthRetry(
       auth,
       async accessToken => {
         signal?.throwIfAborted()
+        if (path.startsWith('/photos') && photosUnsupported(auth))
+          throw new CompanionError(404)
         if (auth && !accessToken) throw new CompanionError(401)
+        if (
+          (path.startsWith('/photos?') && binary) ||
+          path.startsWith('/photos/uploads/')
+        ) {
+          deadline?.cleanup?.()
+          deadline = combineAbortSignals(signal, AbortSignal.timeout(600000))
+        }
         const response = await fetch(`/companion/api${path}`, {
           method,
-          signal,
+          signal: deadline?.signal ?? signal,
           headers: {
             ...(body !== undefined && {
               'Content-Type': binary
@@ -218,6 +245,7 @@ async function request(
           cache: 'no-store',
           referrerPolicy: 'no-referrer',
         })
+        deadline?.signal.throwIfAborted()
         signal?.throwIfAborted()
         return response
       },
@@ -230,6 +258,7 @@ async function request(
     if (response.status === 304 && path === '/photos/hidden') return null
     const data =
       response.status === 204 ? null : await response.json().catch(() => null)
+    deadline?.signal.throwIfAborted()
     signal?.throwIfAborted()
     auth?.assertSession?.(session)
     if (!response.ok || (!data && response.status !== 204)) {
@@ -243,6 +272,7 @@ async function request(
       return {...data, etag: response.headers.get('ETag')}
     return data
   } finally {
+    deadline?.cleanup?.()
     cleanup?.()
   }
 }

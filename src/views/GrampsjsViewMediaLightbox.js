@@ -617,12 +617,23 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   update(changed) {
     super.update(changed)
     if (changed.has('handle')) {
+      this._photoStatus = null
       this._updateData()
       this._resetZoom()
     } else if (
       changed.has('appState') &&
       changed.get('appState')?.hiddenPhotos !== this.appState.hiddenPhotos
     ) {
+      const previous = changed.get('appState')?.hiddenPhotos
+      if (
+        hiddenPhoto(previous, this.handle, this._data?.checksum) &&
+        !hiddenPhoto(
+          this.appState.hiddenPhotos,
+          this.handle,
+          this._data?.checksum
+        )
+      )
+        this._photoStatus = null
       this._updateData()
     }
   }

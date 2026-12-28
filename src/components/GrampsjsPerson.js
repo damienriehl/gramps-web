@@ -32,7 +32,7 @@ import './GrampsjsAddPhotos.js'
 import {renderPersonSuggestion} from './GrampsjsCompanionSuggest.js'
 import './GrampsjsContacts.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
-import {personProfileName} from '../personName.js'
+import {personName, personProfileName} from '../personName.js'
 import {canOpenPage} from '../routing.js'
 import {displayDate} from '../displayDate.js'
 import {mainPictureIndex} from '../pictures.js'
@@ -286,6 +286,7 @@ export class GrampsjsPerson extends GrampsjsObject {
               .appState=${this.appState}
               .person=${this.data.handle}
               .grampsId=${this.data.gramps_id}
+              .personName=${personName(this.data, {unnamed: ''})}
             ></grampsjs-add-photos>`
           )
         : ''}
