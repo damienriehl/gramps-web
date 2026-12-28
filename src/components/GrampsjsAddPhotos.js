@@ -608,13 +608,12 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
               ? html`<md-text-button
                   type="button"
                   ?disabled=${row.saving}
-                  @click=${() =>
-                    this._write(
-                      row,
-                      '/people/' + encodeURIComponent(person.handle),
-                      undefined,
-                      'DELETE'
-                    )}
+                  @click=${() => {
+                    let path = `/people/${encodeURIComponent(person.handle)}`
+                    if (person.link_id != null)
+                      path += `?link_id=${encodeURIComponent(person.link_id)}`
+                    this._write(row, path, undefined, 'DELETE')
+                  }}
                   >${this._('Remove')}</md-text-button
                 >`
               : nothing}
@@ -651,7 +650,11 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         ? html` <md-outlined-button
             type="button"
             ?disabled=${row.saving}
-            @click=${() => this._write(row, '/main', {person: row.person})}
+            @click=${() =>
+              this._write(row, '/main', {
+                person: row.person,
+                link_id: link.link_id ?? undefined,
+              })}
             >${this._('Use as main picture')}</md-outlined-button
           >`
         : nothing}

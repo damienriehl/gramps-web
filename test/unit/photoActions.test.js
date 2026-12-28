@@ -88,40 +88,50 @@ test('shows a sentence for a removed picture without a broken image', async () =
   expect(panel.renderRoot.querySelector('img')).toBeNull()
 })
 
-test('review uses the exact link, the saved preview and the current objection version', async () => {
-  const suggestion = {
-    id: 'photo-9',
-    type: 'photo',
-    photo: {...photo, people: [{link_id: 1, name: 'Will'}, ...photo.people]},
+test.each(['accept', 'close', 'take_back_agreement'])(
+  'review sends the exact link for %s',
+  async action => {
+    const link = {...photo.people[0], actions: [action]}
+    const suggestion = {
+      id: 'photo-9',
+      type: 'photo',
+      photo: {...photo, people: [{...link, link_id: 1, name: 'Will'}, link]},
+    }
+    expect(reviewCard(suggestion, translate).question).toBe(
+      'Is this a photo of Iris Finch?'
+    )
+    const fetch = vi.fn(() => reply(photo))
+    vi.stubGlobal('fetch', fetch)
+    const panel = mount('grampsjs-photo-actions', {item: suggestion})
+    await panel.updateComplete
+    panel.renderRoot.querySelector(`[data-action=${action}]`).click()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    expect(fetch.mock.calls[0][0]).toBe(
+      `/companion/api/photos/2/people/P1/${action.replaceAll('_', '-')}`
+    )
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({link_id: 9})
   }
-  expect(reviewCard(suggestion, translate).question).toBe(
-    'Is this a photo of Iris Finch?'
-  )
-  const fetch = vi.fn(() => reply(photo))
-  vi.stubGlobal('fetch', fetch)
-  const panel = mount('grampsjs-photo-actions', {item: suggestion})
-  await panel.updateComplete
-  expect(panel.renderRoot.textContent).toContain('Not this person')
-  panel.renderRoot.querySelector('[data-action=accept]').click()
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-  expect(fetch.mock.calls[0][0]).toBe(
-    '/companion/api/photos/2/people/P1/accept'
-  )
-  panel.item = {
+)
+
+test('review restores with the saved preview and the current objection version', async () => {
+  const item = {
     id: 'photo-down-1',
     type: 'photo_down',
     photo,
     down,
     actions: ['restore'],
   }
+  const fetch = vi.fn(() => reply({photo, down: null, actions: []}))
+  vi.stubGlobal('fetch', fetch)
+  const panel = mount('grampsjs-photo-actions', {item})
   await panel.updateComplete
   expect(panel.renderRoot.querySelector('img').src).toBe(down.preview)
   expect(panel.renderRoot.textContent).toContain('Ash Finch')
   expect(panel.renderRoot.textContent).toContain('Iris Finch')
   panel.renderRoot.querySelector('[data-action=restore]').click()
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({version: 4})
-  expect(fetch.mock.calls[1][0]).toBe('/companion/api/photos/media/M1/restore')
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({version: 4})
+  expect(fetch.mock.calls[0][0]).toBe('/companion/api/photos/media/M1/restore')
 })
 
 test('the queue shows each suggestion and saved preview beside one question', () => {
@@ -616,7 +626,7 @@ test('keeps a case down and replaces a stale preview with all the objections', a
     },
   })
   await panel.updateComplete
-  panel.renderRoot.querySelector('[data-action=restore]').click()
+  panel.renderRoot.querySelector('[data-action=keep]').click()
   await vi.waitFor(() =>
     expect(panel.renderRoot.textContent).toContain('Rae Finch')
   )
@@ -625,8 +635,40 @@ test('keeps a case down and replaces a stale preview with all the objections', a
   )
   panel.renderRoot.querySelector('[data-action=keep]').click()
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({kept_down: true})
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+    {kept_down: true, version: 4},
+    {kept_down: true, version: 5},
+  ])
 })
+
+test.each(['restore', 'keep'])(
+  'shows the server message after %s on the media page',
+  async action => {
+    const message = 'The photo review is complete.'
+    const fetch = vi
+      .fn()
+      .mockImplementationOnce(() => reply({photo, down, actions: ['restore']}))
+      .mockImplementationOnce(() =>
+        reply({
+          photo,
+          down: action === 'keep' ? {} : null,
+          actions: [],
+          message,
+        })
+      )
+    vi.stubGlobal('fetch', fetch)
+    const panel = mount('grampsjs-photo-actions', {handle: photo.handle})
+    const button = () =>
+      panel.renderRoot.querySelector(`[data-action=${action}]`)
+    await vi.waitFor(() => expect(button()).toBeTruthy())
+    button().click()
+    await vi.waitFor(() =>
+      expect(
+        panel.renderRoot.querySelector('[role=status]')?.textContent.trim()
+      ).toBe(message)
+    )
+  }
+)
 
 test('shows capacity and one finished photo with the relative and Remove for admins', async () => {
   const fetch = vi.fn(url => {

@@ -24,7 +24,13 @@ const photo = {
   actions: ['edit', 'add_person'],
   camera_date: '1982-06-02',
   people: [
-    {handle: 'P1', name: 'Ada Finch', state: 'shown', actions: ['make_main']},
+    {
+      link_id: 13,
+      handle: 'P1',
+      name: 'Ada Finch',
+      state: 'shown',
+      actions: ['make_main'],
+    },
   ],
 }
 const files = ['one.jpg', 'two.heic', 'three.png'].map(
@@ -622,9 +628,7 @@ test('a suggestion lets a relative agree or leave it open without a vote', async
   const suggestion = {
     ...photo,
     state: 'suggested',
-    people: [
-      {handle: 'P1', name: 'Ada Finch', state: 'suggested', actions: ['agree']},
-    ],
+    people: [{...photo.people[0], state: 'suggested', actions: ['agree']}],
   }
   const fetch = vi.fn(url =>
     url.includes('/options?')
@@ -655,6 +659,7 @@ test('a suggestion lets a relative agree or leave it open without a vote', async
       '/companion/api/photos/7/people/P1/agree'
     )
   )
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({link_id: 13})
   expect(fetch.mock.calls[2][1].headers['Idempotency-Key']).toBeTruthy()
 })
 
@@ -686,10 +691,38 @@ test('saves optional people and promotes a picture with separate keyed writes', 
   )
   expect(writes.map(([, init]) => JSON.parse(init.body))).toEqual([
     {person: 'P2'},
-    {person: 'P1'},
+    {person: 'P1', link_id: 13},
   ])
   expect(writes[0][1].headers['Idempotency-Key']).not.toBe(
     writes[1][1].headers['Idempotency-Key']
+  )
+})
+
+test('unlinks the selected row when two links point to the same person', async () => {
+  const person = {...photo.people[0], handle: 'P2', actions: ['unlink']}
+  const linkedPhoto = {
+    ...photo,
+    people: [
+      ...photo.people,
+      {...person, link_id: 20},
+      {...person, link_id: 21},
+    ],
+  }
+  const {sheet, root, fetch} = await open((url, init) =>
+    reply(init.method === 'DELETE' ? photo : linkedPhoto)
+  )
+  sheet._choose([files[0]])
+  const removeButtons = () =>
+    [...root.querySelectorAll('form md-text-button')].filter(
+      button => button.textContent.trim() === 'Remove'
+    )
+  await vi.waitFor(() => expect(removeButtons()).toHaveLength(2))
+  removeButtons()[1].click()
+  await vi.waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      '/companion/api/photos/7/people/P2?link_id=21',
+      expect.objectContaining({method: 'DELETE', body: undefined})
+    )
   )
 })
 

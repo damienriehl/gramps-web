@@ -262,20 +262,21 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     if (this._busy) return
     const photo = this._photo
     const link = this._link
+    const restoring = action === 'restore' || action === 'keep'
     const handle = encodeURIComponent(
       this._media?.handle ?? this.item?.handle ?? this.handle ?? photo?.handle
     )
     let path = `/photos/media/${handle}/removal`
     let body = {action}
     if (link && !this._down) {
-      body = {}
+      body = {link_id: link.link_id ?? undefined}
       path = `/photos/${photo.id}/people/${encodeURIComponent(
         link.handle
       )}/${action.replaceAll('_', '-')}`
-    } else if (action === 'restore' || action === 'keep') {
+    } else if (restoring) {
       path = `/photos/media/${handle}/restore`
-      body =
-        action === 'keep' ? {kept_down: true} : {version: this._down.version}
+      body = {version: this._down.version}
+      if (action === 'keep') body.kept_down = true
     }
     const key = JSON.stringify([path, body, action])
     if (this._key?.request !== key)
@@ -297,11 +298,14 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       const state = result?.people?.find(
         person => person.link_id === link?.link_id
       )?.state
+      const restoreMessage = restoring && result?.message
       const message =
-        state && state !== 'closed'
+        restoreMessage ||
+        (state && state !== 'closed'
           ? photoResult(state, this._.bind(this))
-          : this._('Done')
-      this._answered = message
+          : this._('Done'))
+      this._answered =
+        this.handle && result?.down && !restoreMessage ? false : message
       fireEvent(this, 'photo:answered', {message})
       if (this.handle)
         fireEvent(this, 'photo:loaded', {handle: this.handle, media: result})
@@ -362,7 +366,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
           ></grampsjs-companion-photo-report>`
         : nothing}
     </div>`
-    return html` ${this._answered && !down
+    return html` ${this._answered
         ? html`<p role="status">${this._answered}</p>`
         : nothing}
       ${down && !this.compact && !this.hideNotice
