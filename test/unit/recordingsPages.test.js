@@ -1409,6 +1409,83 @@ describe('reading a story', () => {
         ).toBe('Pause')
       })
 
+      const seekIntoSlowTake = async () => {
+        let finish
+        answers['/stories/s1/media?take=t2'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        const first = await playerFor([...story.takes, next])
+        const {player, media, paused} = first
+        const button = player.renderRoot.querySelector('.play')
+        vi.spyOn(media, 'pause').mockImplementation(() => {
+          if (media.paused) return
+          paused.mockReturnValue(true)
+          setTimeout(() => media.dispatchEvent(new Event('pause')))
+        })
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await player.playTake('t1')
+        media.dispatchEvent(new Event('playing'))
+        const range = player.renderRoot.querySelector('input')
+        range.value = '67000'
+        range.dispatchEvent(new Event('input'))
+        await settle()
+        expect(media.src).toBe('https://b/one')
+        return {
+          ...first,
+          button,
+          finish: () => finish(reply({processed: 'https://b/two'})),
+        }
+      }
+
+      it('ignores buffering from a stale take after another story starts', async () => {
+        const {media, paused, play, button, finish} = await seekIntoSlowTake()
+        answers['/stories/s2/media'] = () =>
+          reply({processed: 'https://b/other'})
+        const other = await playerFor(story.takes, true, 's2')
+        other.media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await other.player.playTake('t1')
+        other.media.dispatchEvent(new Event('playing'))
+        await settle()
+
+        paused.mockReturnValue(false)
+        media.dispatchEvent(new Event('waiting'))
+        await settle()
+        expect(button.getAttribute('aria-busy')).toBe('false')
+        media.dispatchEvent(new Event('playing'))
+        finish()
+        await settle()
+        expect(media.paused).toBe(true)
+        expect(other.media.paused).toBe(false)
+        expect(button.getAttribute('aria-label')).toBe('Play')
+        expect(play).toHaveBeenCalledOnce()
+      })
+
+      it('shows an external pause during a slow seek and keeps the pending turn', async () => {
+        const {media, paused, play, button, finish} = await seekIntoSlowTake()
+        media.dispatchEvent(new Event('playing'))
+        await settle()
+        expect(media.paused).toBe(true)
+        expect(button.getAttribute('aria-label')).toBe('Pause')
+
+        // The old source resumes and stops again before reaching playing.
+        paused.mockReturnValue(false)
+        media.dispatchEvent(new Event('play'))
+        paused.mockReturnValue(true)
+        media.dispatchEvent(new Event('pause'))
+        await settle()
+        expect(button.getAttribute('aria-label')).toBe('Play')
+
+        finish()
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(play).toHaveBeenCalledTimes(2)
+      })
+
       it.each(['next take', 'expired link'])(
         'keeps playing until the new source starts after %s with transcripts off',
         async action => {

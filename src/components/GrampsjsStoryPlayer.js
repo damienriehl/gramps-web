@@ -248,6 +248,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         @playing=${() => {
           if (this._media.paused) return
           if (this._shown !== this._index) {
+            this._silencing = true
             this._media.pause()
             return
           }
@@ -257,7 +258,8 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
           this._report('ok')
         }}
         @waiting=${() => {
-          if (!this._media.paused) this._state = LOADING
+          if (this._shown === this._index && !this._media.paused)
+            this._state = LOADING
         }}
         @pause=${this._paused}
         @timeupdate=${this._moved}
@@ -394,6 +396,8 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   _attach(index, url) {
     this._measuring = null
     this._shown = index
+    // Loading a new source drops queued media events from the old one.
+    this._silencing = false
     this._media.src = url
   }
 
@@ -537,7 +541,11 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _paused() {
-    if (this._shown !== this._index) return
+    if (this._silencing) {
+      this._silencing = false
+      return
+    }
+    // A media pause can also come from switching sources. Only update the controls.
     if (this._state === PLAYING && !this._media.ended) {
       this._state = LOADED
       this._prompt = true
