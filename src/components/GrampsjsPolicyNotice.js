@@ -92,10 +92,7 @@ class GrampsjsPolicyNotice extends GrampsjsAppStateMixin(LitElement) {
     const title = this._('Our privacy policy has changed.')
     return html`<section aria-label=${title}>
       <p>
-        ${title}
-        ${this._(
-          'It now explains what we count and what family admins can see about invitations.'
-        )}
+        ${title} ${this._('It now explains what happens when you add a photo.')}
       </p>
       <a href="/privacy">${this._('Read the privacy policy')}</a>
       <button
