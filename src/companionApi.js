@@ -61,12 +61,10 @@ export async function companionRequest(
   try {
     return await request(path, method, body, auth, idempotencyKey, signal, etag)
   } catch (error) {
-    // A missing media handle or upload receipt is a valid response.
+    // A person, media handle, or upload receipt can be missing on its own.
     if (
       error.status === 404 &&
-      (path === '/photos/hidden' ||
-        path.startsWith('/photos/options?') ||
-        path === '/photos/recent')
+      (path === '/photos/hidden' || path === '/photos/recent')
     )
       unsupportedPhotos.add(session)
     if (error instanceof SessionExpiredError) {

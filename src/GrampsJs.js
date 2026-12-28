@@ -1414,7 +1414,7 @@ export class GrampsJs extends LitElement {
       ${pages.map(
         ({id, name}) =>
           html`<a href="/person/${encodeURIComponent(id)}"
-            >${name ? `${name} [${id}]` : this._("Open the person's page")}</a
+            >${name || this._("Open the person's page")}</a
           > `
       )}
     </p>`

@@ -564,6 +564,26 @@ test.each([
     expect(sheet.renderRoot.textContent).toContain('Only close family')
 })
 
+test('an unknown person hides the button while another person can add photos in the same session', async () => {
+  const fetch = vi.fn(url => {
+    if (url.endsWith('/photos/options?person=unknown')) return reply({}, 404)
+    if (url.endsWith('/photos/options?person=P1')) return reply(options)
+    return reply({photos: []})
+  })
+  vi.stubGlobal('fetch', fetch)
+  const sheet = mount('grampsjs-add-photos', {
+    person: 'unknown',
+    appState: {...appState, auth: {...appState.auth, session: {}}},
+  })
+  await vi.waitFor(() => expect(sheet._options).toBeNull())
+  expect(sheet.renderRoot.querySelector('#add')).toBeNull()
+
+  sheet.person = 'P1'
+  await vi.waitFor(() =>
+    expect(sheet.renderRoot.querySelector('#add')).toBeTruthy()
+  )
+})
+
 test('an explicit main picture beats the document heuristic', () => {
   expect(
     mainPictureIndex(
@@ -711,7 +731,7 @@ test('each upload request gets ten minutes and long waits show a message', async
   expect(root.textContent).toContain('Large photos can take a few minutes.')
 })
 
-test('the receipt keeps the name from the time of sending and links with a bracketed ID', async () => {
+test('the receipt links using only the name from the time of sending', async () => {
   const auth = {...appState.auth, claims: {sub: 'iris', tree: 'tree'}}
   const {sheet} = await open(() => new Promise(() => {}), options, {
     ...appState,
@@ -729,7 +749,9 @@ test('the receipt keeps the name from the time of sending and links with a brack
     }),
     host
   )
-  expect(host.querySelector('a').textContent).toBe('Iris Finch [I1]')
+  const link = host.querySelector('a')
+  expect(link.textContent).toBe('Iris Finch')
+  expect(link.getAttribute('href')).toBe('/person/I1')
 })
 
 test('token acquisition does not use up the upload deadline', async () => {
