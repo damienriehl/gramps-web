@@ -302,6 +302,28 @@ it('asks a relative with the full view before a less exact suggestion', async ()
   expect(sent[1]).toEqual({...body, less_exact: true})
 })
 
+it.each([
+  ['the person', ['accept', 'reject'], ['accept', 'reject']],
+  ['an admin', ['note', 'park', 'accept', 'reject'], []],
+  ['another relative', [], []],
+])(
+  'shows %s what they can decide on the person page',
+  async (_who, actions, buttons) => {
+    stubCompanion(() => reply({items: [item({actions})]}))
+    const list = mount('grampsjs-companion-overlays', {
+      items: [item({actions, open_disagreements: 0})],
+      appState: state,
+    })
+    await list.updateComplete
+    const inner = list.renderRoot.querySelector('grampsjs-companion-actions')
+    await inner?.updateComplete
+    const found = [
+      ...(inner?.renderRoot.querySelectorAll('[data-action]') ?? []),
+    ]
+    expect(found.map(button => button.dataset.action)).toEqual(buttons)
+  }
+)
+
 it('explains who decides when a vote is refused', async () => {
   const actions = mount('grampsjs-companion-actions', {
     item: item({vote_refusal: 'birth_date'}),
