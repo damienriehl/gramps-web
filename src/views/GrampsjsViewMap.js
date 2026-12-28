@@ -1675,7 +1675,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   _renderVectorLayers() {
     return repeat(
-      this._placeVectors.layers.filter(
+      this._visiblePlaceVectors.filter(
         l => l.data && !this._hiddenOverlaysHandles.includes(l.handle)
       ),
       layer => layer.handle,
@@ -1685,6 +1685,13 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
           .data="${layer.data}"
         ></grampsjs-map-vector-layer>
       `
+    )
+  }
+
+  get _visiblePlaceVectors() {
+    return this._placeVectors.layers.filter(
+      ({media}) =>
+        !hiddenPhoto(this.appState.hiddenPhotos, media.handle, media.checksum)
     )
   }
 
@@ -1741,7 +1748,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         ...toOverlay(obj),
         opacity: this._overlayOpacity[obj.handle] ?? 1,
       })),
-      ...this._placeVectors.layers.map(l => ({
+      ...this._visiblePlaceVectors.map(l => ({
         ...toOverlay(l.media),
         desc: l.media.desc || l.media.gramps_id,
         status: l.loading ? this._('Loading...') : '',

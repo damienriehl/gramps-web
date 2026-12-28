@@ -4,6 +4,7 @@ import '../../src/components/GrampsjsGallery.js'
 import '../../src/views/GrampsjsViewMedia.js'
 import '../../src/views/GrampsjsViewSearch.js'
 import '../../src/views/GrampsjsViewMediaObjects.js'
+import '../../src/views/GrampsjsViewRecentlyChanged.js'
 import '../../src/components/GrampsjsWhatsNew.js'
 import {reviewCard} from '../../src/reviewCard.js'
 import {treeNews, photoNews, visibleHistory} from '../../src/treeNews.js'
@@ -540,6 +541,43 @@ test('hides handles and aliases in galleries, lists and search without shifting 
   expect(visibleResults(search, hiddenPhotos).data).toEqual([search.data[2]])
   expect(visibleResults(search, null)).toBe(search)
 })
+
+test.each([null, {handles: ['M1'], checksums: []}])(
+  'recently changed follows photo visibility from the initial load (%j)',
+  async hiddenPhotos => {
+    const row = {
+      object_type: 'media',
+      object: {handle: 'M1', desc: 'Family reunion', checksum: 'old'},
+    }
+    const apiGet = vi.fn(async () => ({data: [row]}))
+    const state = {...appState, apiGet}
+    const view = mount('grampsjs-view-recently-changed', {
+      appState: {...state, hiddenPhotos},
+    })
+    const results = () =>
+      view.renderRoot.querySelector('grampsjs-search-result-list')
+    const expectEmpty = () => {
+      expect(results()).toBeNull()
+      expect(view.renderRoot.querySelector('p')?.textContent).toBe('None.')
+    }
+    await vi.waitFor(() => expect(view.loading).toBe(false))
+    if (hiddenPhotos) expectEmpty()
+    else expect(results()?.data).toEqual([row])
+
+    view.appState = {...state, hiddenPhotos: {handles: [], checksums: ['old']}}
+    await view.updateComplete
+    expectEmpty()
+
+    view.appState = {...state, hiddenPhotos: {handles: [], checksums: []}}
+    await view.updateComplete
+    expect(results()?.data).toEqual([row])
+
+    view.appState = {...state, hiddenPhotos: {handles: ['M1'], checksums: []}}
+    await view.updateComplete
+    expectEmpty()
+    expect(apiGet).toHaveBeenCalledOnce()
+  }
+)
 
 test('an open lightbox drops the image when another window takes it down', async () => {
   const data = {

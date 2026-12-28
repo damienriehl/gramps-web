@@ -15,6 +15,7 @@ import './GrampsjsImg.js'
 import './GrampsjsTagChips.js'
 import {sharedStyles, listAvatarStyles} from '../SharedStyles.js'
 import {canOpenPage} from '../routing.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 const objectKinds = {
   person: 'Person',
@@ -156,19 +157,28 @@ export class GrampsjsSearchResultList extends GrampsjsAppStateMixin(
     if (this.loading) {
       return this.renderLoading()
     }
+    const rows = [...this.data.entries()].filter(
+      ([, {object_type: type, object, handle}]) =>
+        type !== 'media' ||
+        !hiddenPhoto(
+          this.appState.hiddenPhotos,
+          object?.handle ?? handle,
+          object?.checksum
+        )
+    )
     return html`
       <md-list
         id="search-results"
         class="${classMap({activatable: this.activatable, large: this.large})}"
       >
-        ${this.data.length === 0 && this.textEmpty
+        ${rows.length === 0 && this.textEmpty
           ? html`
               <md-list-item type="text">
                 <span>${this.textEmpty}</span>
               </md-list-item>
             `
           : ''}
-        ${this.data.map((obj, i, arr) => {
+        ${rows.map(([i, obj], position) => {
           const desc = objectDescription(
             obj.object_type,
             obj.object,
@@ -210,7 +220,7 @@ export class GrampsjsSearchResultList extends GrampsjsAppStateMixin(
                       >${this._renderSecondary(obj)}</span
                     >${this._renderTags(obj)}`}
             </md-list-item>
-            ${!this.noSep && arr.length - 1 !== i
+            ${!this.noSep && rows.length - 1 !== position
               ? html`<md-divider></md-divider>`
               : ''}
           `
