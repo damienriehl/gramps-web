@@ -345,6 +345,237 @@ it('MemberHome reads through a smaller news cap until the first screen is ready'
   )
 })
 
+const mediaAdded = handle => ({
+  obj_class: 'Media',
+  trans_type: 0,
+  obj_handle: handle,
+})
+const personEdited = handle => ({
+  obj_class: 'Person',
+  trans_type: 1,
+  obj_handle: handle,
+})
+const newsItem = (...changes) => ({
+  timestamp: 1234,
+  user: {name: 'iris_test', full_name: 'Iris Thorne'},
+  changes,
+})
+
+function homeWithNews(news, lookup) {
+  return viewFor(
+    'grampsjs-member-home',
+    vi.fn(async url => {
+      if (url.startsWith('/api/news/'))
+        return {data: news, total_count: String(news.length)}
+      return lookup(url)
+    })
+  )
+}
+
+it('MemberHome looks up the clip before people and keeps its person link', async () => {
+  const home = homeWithNews(
+    [newsItem(mediaAdded('clip'), personEdited('p1'))],
+    url =>
+      url.startsWith('/api/media/')
+        ? {data: [{handle: 'clip', mime: 'audio/ogg'}]}
+        : {
+            data: [
+              {
+                handle: 'p1',
+                gramps_id: 'I1',
+                profile: {name_given: 'Bram', name_surname: 'Wren'},
+              },
+            ],
+          }
+  )
+  await home._loadNews()
+
+  expect(home.appState.apiGet.mock.calls.map(([url]) => url)).toEqual([
+    expect.stringMatching(/^\/api\/news\//),
+    '/api/media/?handles=clip&keys=handle,mime&pagesize=1',
+    expect.stringMatching(/^\/api\/people\/\?handles=p1&/),
+  ])
+  const container = document.createElement('div')
+  render(home._renderNews(), container)
+  expect(container.querySelector('a[href="/person/I1"]').textContent).toContain(
+    'Iris Thorne added a voice clip of Bram Wren.'
+  )
+})
+
+it('MemberHome keeps a clip with no readable person and defaults an omitted media record to photo', async () => {
+  const home = homeWithNews(
+    [
+      newsItem(
+        mediaAdded('clip'),
+        mediaAdded('omitted'),
+        personEdited('hidden')
+      ),
+    ],
+    url =>
+      url.startsWith('/api/media/')
+        ? {data: [{handle: 'clip', mime: 'audio/wav'}], total_count: '1'}
+        : {data: []}
+  )
+  await home._loadNews()
+
+  const container = document.createElement('div')
+  render(home._renderNews(), container)
+  expect(container.querySelectorAll('li')).toHaveLength(2)
+  expect(container.textContent).toContain('Iris Thorne added a voice clip.')
+  expect(container.textContent).toContain('Iris Thorne added a photo.')
+  expect(container.querySelector('a')).toBeNull()
+})
+
+it.each(['returns an error', 'rejects'])(
+  'MemberHome falls back to photos when an optional media lookup %s',
+  async failure => {
+    const home = homeWithNews([newsItem(mediaAdded('clip'))], () => {
+      if (failure === 'rejects') throw new Error('Unavailable')
+      return {error: 'Unavailable'}
+    })
+    await home._loadNews()
+
+    expect(home.appState.apiGet).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^\/api\/media\//),
+      expect.objectContaining({background: true})
+    )
+    expect(home._news).toMatchObject([{kind: 'photo', count: 1}])
+  }
+)
+
+it('MemberHome shows media news on a reading refusal and resumes people without replaying media', async () => {
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  const home = homeWithNews(
+    [newsItem(mediaAdded('clip'), personEdited('p1'))],
+    url => {
+      if (url.startsWith('/api/media/'))
+        auth.readingBlock = {code: 'member_break'}
+      return auth.readingBlock
+        ? {error: 'break'}
+        : {data: [{handle: 'p1', gramps_id: 'I1'}]}
+    }
+  )
+  home.appState.auth = auth
+  await home._loadNews()
+
+  expect(home._news).toMatchObject([{kind: 'photo', count: 1}])
+  expect(home._newsPeople).toEqual({})
+  auth.readingBlock = null
+  home._resumeReading({detail: {auth}})
+  await vi.waitFor(() => expect(home._newsPeople.p1?.gramps_id).toBe('I1'))
+  expect(
+    home.appState.apiGet.mock.calls.map(([url]) => url.split('?')[0])
+  ).toEqual(['/api/news/', '/api/media/', '/api/people/', '/api/people/'])
+})
+
+it('MemberHome does not repeat an optional media refusal on reading resume when news is already ready', async () => {
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  const home = homeWithNews([newsItem(mediaAdded('clip'))], () => {
+    auth.readingBlock = {code: 'member_break'}
+    return {error: 'break'}
+  })
+  home.appState.auth = auth
+  await home._loadNews()
+  expect(home._news).toMatchObject([{kind: 'photo', count: 1}])
+  expect(auth.readingBlock).toEqual({code: 'member_break'})
+  auth.readingBlock = null
+  home._resumeReading({detail: {auth}})
+  expect(
+    home.appState.apiGet.mock.calls.map(([url]) => url.split('?')[0])
+  ).toEqual(['/api/news/', '/api/media/'])
+})
+
+it('MemberHome looks up at most five batches of 100 unique media handles, newest first', async () => {
+  const media = Array.from({length: 515}, (_, i) => `m${i}`)
+  const home = homeWithNews(
+    [
+      {
+        ...newsItem(mediaAdded('skipped'), {
+          ...personEdited('p1'),
+          trans_type: 0,
+        }),
+        timestamp: 90300,
+      },
+      {...newsItem(mediaAdded('undone')), undo: true, timestamp: 90200},
+      {...newsItem(...media.slice(0, 250).map(mediaAdded)), timestamp: 90100},
+      newsItem(mediaAdded(media[0]), ...media.slice(250).map(mediaAdded)),
+    ],
+    url => {
+      const params = new URL(url, 'https://example.invalid').searchParams
+      return url.startsWith('/api/media/')
+        ? {
+            data: params
+              .get('handles')
+              .split(',')
+              .slice(0, Number(params.get('pagesize')))
+              .map(handle => ({handle, mime: 'audio/ogg'})),
+          }
+        : {data: [{handle: 'p1', gramps_id: 'I1'}]}
+    }
+  )
+  await home._loadNews()
+
+  const lookups = home.appState.apiGet.mock.calls
+    .map(([url]) => url)
+    .filter(url => url.startsWith('/api/media/'))
+    .map(url => new URL(url, 'https://example.invalid').searchParams)
+  expect(lookups.map(params => params.get('pagesize'))).toEqual(
+    Array(5).fill('100')
+  )
+  expect(lookups.flatMap(params => params.get('handles').split(','))).toEqual(
+    media.slice(0, 500)
+  )
+  expect(
+    home._news.filter(({kind}) => kind === 'voice').map(({count}) => count)
+  ).toEqual([250, 251])
+  expect(home._news.filter(({kind}) => kind === 'photo')).toMatchObject([
+    {count: 15},
+  ])
+})
+
+it('MemberHome skips the media lookup when no transaction qualifies', async () => {
+  const home = homeWithNews(
+    [
+      newsItem(mediaAdded('hiddenByPerson'), {
+        ...personEdited('p1'),
+        trans_type: 0,
+      }),
+      newsItem({...mediaAdded('edited'), trans_type: 1}),
+      {...newsItem(mediaAdded('undone')), undo: true},
+    ],
+    () => ({data: [{handle: 'p1', gramps_id: 'I1'}]})
+  )
+  await home._loadNews()
+  expect(
+    home.appState.apiGet.mock.calls.map(([url]) => url.split('?')[0])
+  ).toEqual(['/api/news/', '/api/people/'])
+  expect(home._news.map(({kind}) => kind)).toEqual(['person', 'pictures'])
+})
+
+it('MemberHome discards a media lookup when its session changes and skips the people request', async () => {
+  const auth = {claims: {sub: 'reader'}, session: {}}
+  const home = homeWithNews(
+    [newsItem(mediaAdded('clip'), personEdited('p1'))],
+    url => {
+      if (url.startsWith('/api/media/')) {
+        auth.session = {}
+        return {data: [{handle: 'clip', mime: 'audio/ogg'}]}
+      }
+      return {data: [{handle: 'p1', gramps_id: 'I1'}]}
+    }
+  )
+  home.appState.auth = auth
+  const previous = [{handle: 'old'}]
+  home._news = previous
+  await home._loadNews()
+
+  expect(
+    home.appState.apiGet.mock.calls.map(([url]) => url.split('?')[0])
+  ).toEqual(['/api/news/', '/api/media/'])
+  expect(home._news).toBe(previous)
+  expect(home._newsPeople).toEqual({})
+})
+
 it('Search counts pages using the effective page size', async () => {
   const view = viewFor(
     GrampsjsViewSearch,

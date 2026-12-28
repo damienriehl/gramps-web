@@ -20,6 +20,7 @@ import {mainPictureIndex} from '../pictures.js'
 import {firstName} from '../firstName.js'
 import {
   TREE_CONFIG_NEWS_ACCOUNTS,
+  newsKind,
   newsSentence,
   parseNewsAccounts,
   treeNews,
@@ -33,6 +34,8 @@ const NEWS_SHOWN = 6
 // The history is read until there is a page of news, at most this far back
 const HISTORY_PAGE = 100
 const HISTORY_PAGES = 10
+const MEDIA_BATCH_SIZE = 100
+const MEDIA_BATCHES = 5
 const PLACES = [
   {href: '/search', label: 'Search', icon: mdiMagnify},
   {href: '/map', label: 'Map', icon: mdiMap},
@@ -233,7 +236,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     this._handleDbChanged = () => this._load()
     this._resumeReading = ({detail}) => {
       if (detail.auth !== this.appState.auth) return
-      if (!this._newsStalled) this._loadNews()
+      if (!this._skipNewsResume) this._loadNews()
       if (this._branchOf) this._loadBranch(this._branchOf)
     }
   }
@@ -245,6 +248,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     this._grandparents = []
     this._news = null
     this._newsPeople = {}
+    this._skipNewsResume = false
     this._allNews = false
   }
 
@@ -342,17 +346,46 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       this._readNews(get)
     )
     if (session !== this._session || request !== this._newsRequest) return
-    this._newsStalled = result.stalled
-    if (result.error) return
+    this._skipNewsResume =
+      result.stalled || (!result.error && result.mediaRefused)
+    if (!result.data || (result.error && this._news)) return
     const {news, people} = result.data
     this._newsPeople = Object.fromEntries(
       people.map(person => [person.handle, person])
     )
-    // Nothing about a person whose page this reader cannot open.
+    // Media additions can be shown without naming a person the reader cannot open.
     this._news = news.filter(
       ({handle, kind}) =>
-        !handle || kind === 'photo' || handle in this._newsPeople
+        !handle ||
+        kind === 'photo' ||
+        kind === 'voice' ||
+        handle in this._newsPeople
     )
+  }
+
+  async _readNewsMedia(handles, get) {
+    const session = this._session
+    const mediaTypes = new Map()
+    for (let start = 0; start < handles.length; start += MEDIA_BATCH_SIZE) {
+      const batch = handles.slice(start, start + MEDIA_BATCH_SIZE)
+      // eslint-disable-next-line no-await-in-loop
+      const result = await get(
+        `/api/media/?handles=${batch
+          .map(encodeURIComponent)
+          .join(',')}&keys=handle,mime&pagesize=${batch.length}`,
+        {background: true, optional: true}
+      ).catch(() => ({error: incompleteListMessage}))
+      if (session !== this._session) return null
+      if (result?.error && this.appState.auth?.readingBlock)
+        return {mediaTypes, mediaRefused: true}
+      if (!result?.error && Array.isArray(result?.data)) {
+        for (const row of result.data) {
+          if (typeof row?.mime === 'string')
+            mediaTypes.set(row.handle, row.mime)
+        }
+      }
+    }
+    return {mediaTypes, mediaRefused: false}
   }
 
   async _readNews(get) {
@@ -364,6 +397,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const session = this._session
     let size = HISTORY_PAGE
     let total
+    let complete
     for (
       let page = 1;
       transactions.length < HISTORY_PAGE * HISTORY_PAGES;
@@ -384,19 +418,41 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       if (Number(result.total_count ?? Infinity) !== total)
         return {error: incompleteListMessage}
       transactions.push(...more)
-      const complete = transactions.length >= total || more.length < size
+      complete = transactions.length >= total || more.length < size
       if (complete && transactions.length < total && total !== Infinity)
         return {error: incompleteListMessage}
       news = treeNews(transactions, {accounts, complete})
       if (complete) break
       if (news.filter(({partial}) => !partial).length > NEWS_SHOWN) break
     }
+    const mediaHandles = [
+      ...new Set(
+        transactions
+          .filter(({undo}) => !undo)
+          .flatMap(({changes}) => newsKind(changes))
+          .filter(({kind}) => kind === 'photo')
+          .flatMap(({records}) => records)
+          .filter(Boolean)
+      ),
+    ].slice(0, MEDIA_BATCH_SIZE * MEDIA_BATCHES)
+    const media = await this._readNewsMedia(mediaHandles, get)
+    if (!media || session !== this._session)
+      return {error: incompleteListMessage}
+    const {mediaTypes, mediaRefused} = media
+    if (mediaTypes.size)
+      news = treeNews(transactions, {accounts, complete, mediaTypes})
     const handles = [
       ...new Set(news.map(({handle}) => handle).filter(Boolean)),
     ].slice(0, HISTORY_PAGE)
     const people = await this._people(handles, 'name', get)
-    if (!people) return {error: incompleteListMessage}
-    return {data: {news, people}}
+    if (!people)
+      return {
+        error: incompleteListMessage,
+        // An optional refusal can block the person request too. Show the news
+        // we can before readBatches resumes the required lookup.
+        ...(mediaRefused && {data: {news, people: []}}),
+      }
+    return {data: {news, people}, mediaRefused}
   }
 
   _renderPerson(person) {
