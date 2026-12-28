@@ -27,6 +27,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       story: {attribute: false},
+      interview: {type: Boolean},
       _open: {state: true},
       _takes: {state: true},
       _failed: {state: true},
@@ -171,12 +172,18 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     if (
       !changed.has('appState') &&
       !changed.has('story') &&
+      !changed.has('interview') &&
       !changed.has('_open')
     )
       return
     const account = draftAccount(this.appState.auth)
     const switched = account !== this._account
-    if (switched || changed.has('story') || changed.has('_open')) {
+    if (
+      switched ||
+      changed.has('story') ||
+      changed.has('interview') ||
+      changed.has('_open')
+    ) {
       this._account = account
       this._request?.abort()
       this._takes = null
@@ -215,7 +222,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       )
       if (!current()) return
       const byId = new Map(takes.map(take => [take.take, take]))
-      const starts = clockStarts(story)
+      const starts = clockStarts(story, this.interview)
       this._takes = playableTakes(story).flatMap(item => {
         const take = byId.get(takeId(item))
         if (!take || !starts.has(take.take)) return []
@@ -277,6 +284,13 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         role="region"
         aria-label=${this._('Read along')}
         @scroll=${this._scrolled}
+        @focusin=${event => {
+          const button = event.target
+          if (button.hasAttribute('data-clipped')) {
+            button.removeAttribute('data-clipped')
+            button.scrollIntoView({block: 'nearest'})
+          }
+        }}
       >
         ${this._takes.map(
           (take, index) => html`
@@ -377,11 +391,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     )
     this._saved = false
     this._draft = newDraft(this.story.id, take)
+    this._anchor = index < 0 ? Math.max(0, paragraphs.length - 1) : index
     this.updateComplete.then(() => {
-      const field =
-        this.renderRoot.querySelectorAll('textarea')[
-          index < 0 ? Math.max(0, paragraphs.length - 1) : index
-        ]
+      const field = this.renderRoot.querySelectorAll('textarea')[this._anchor]
       field?.focus({preventScroll: true})
       field?.closest('p').scrollIntoView({block: 'nearest'})
     })
@@ -499,6 +511,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _restore() {
+    this._anchor = undefined
     this._draft = this._takes
       .map(take => take.can_correct && draftFor(this.story.id, take.take))
       .find(Boolean)
@@ -517,6 +530,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           : item
       )
     }
+    const anchor = this._anchor
     this._restore()
     const index = this._takes.findIndex(take => take.take === draft.take.take)
     this.updateComplete.then(() => {
@@ -526,12 +540,16 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         this.renderRoot.querySelector('textarea') ??
         this.renderRoot.querySelector('button')
       button?.focus({preventScroll: true})
-      if (button?.classList.contains('correct')) {
-        const last = section.querySelector('.paragraph:last-of-type')
-        last?.scrollIntoView({block: 'nearest'})
+      const paragraphs = section?.querySelectorAll('.paragraph')
+      const paragraph =
+        paragraphs?.[anchor] ?? paragraphs?.[paragraphs.length - 1]
+      // Give the visible paragraph priority when the button is farther down.
+      if (paragraph && paragraph !== paragraphs[paragraphs.length - 1]) {
+        paragraph.scrollIntoView({block: 'nearest'})
+      } else {
+        paragraph?.scrollIntoView({block: 'nearest'})
+        button?.scrollIntoView({block: 'nearest'})
       }
-      // Keep the end of a tall last paragraph and its correction button visible.
-      button?.scrollIntoView({block: 'nearest'})
     })
   }
 
@@ -671,7 +689,10 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       const bounds = more && button.getBoundingClientRect()
       button.toggleAttribute(
         'data-clipped',
-        more && bounds.top < bottom && bounds.bottom > bottom
+        more &&
+          button !== this.renderRoot.activeElement &&
+          bounds.top < bottom &&
+          bounds.bottom > bottom
       )
     }
   }

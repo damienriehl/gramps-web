@@ -93,7 +93,7 @@ export function playlistOf(story, alone = null) {
   return story.takes.filter(take => chosen.has(take))
 }
 
-export function clockStarts(story) {
+export function clockStarts(story, interview) {
   const starts = new Map()
   const add = takes => {
     let offset = 0
@@ -102,8 +102,10 @@ export function clockStarts(story) {
       offset += take.duration_ms ?? 0
     }
   }
-  add(playlistOf(story))
-  if (isInterview(story)) {
+  if (!interview || !isInterview(story)) {
+    add(playableTakes(story))
+  } else {
+    add(playlistOf(story))
     for (const answer of answersOf(story)) {
       if (answer.isOut) add(answer.takes)
     }

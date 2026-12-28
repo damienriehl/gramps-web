@@ -1460,6 +1460,21 @@ describe('reading a story', () => {
         })
       })
 
+      it('uses the plain player clock when the interview switch is off', async () => {
+        answers['/config'] = () => reply({...on, features: {transcripts: true}})
+        const {reader, card} = await open({...interview, excerpt})
+        card.query = 'mill'
+        await settle()
+        const player = card.renderRoot.querySelector('grampsjs-story-player')
+        expect(words(player)).toContain('0:00 / 0:20')
+        expect(
+          [...reader.renderRoot.querySelectorAll('.time')].map(button =>
+            button.textContent.trim()
+          )
+        ).toEqual(['0:01', '0:06', '0:11', '0:16'])
+        expect(words(card)).toContain('Play from 0:11')
+      })
+
       it('labels only the left-out answer for a reader who can hear it', async () => {
         const {reader} = await open(interview)
         const sections = [...reader.renderRoot.querySelectorAll('section')]
@@ -1653,6 +1668,26 @@ describe('reading a story', () => {
       }
     )
 
+    it('reveals a clipped control when it gets keyboard focus', async () => {
+      const {reader} = await open()
+      const area = reader.renderRoot.querySelector('#words')
+      Object.defineProperty(area, 'clientHeight', {value: 100})
+      Object.defineProperty(area, 'scrollHeight', {value: 200})
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 50})
+      const button = area.querySelector('.time')
+      vi.spyOn(button, 'getBoundingClientRect').mockReturnValue({
+        top: 130,
+        bottom: 182,
+      })
+      area.dispatchEvent(new Event('scroll'))
+      expect(button.hasAttribute('data-clipped')).toBe(true)
+      const reveal = vi.spyOn(button, 'scrollIntoView')
+      button.focus()
+      await settle()
+      expect(button.hasAttribute('data-clipped')).toBe(false)
+      expect(reveal).toHaveBeenCalledWith({block: 'nearest'})
+    })
+
     it('signals more words and conceals only a button cut at the bottom', async () => {
       answers[path] = () => reply({takes: [{...take, can_correct: true}]})
       const {reader} = await open()
@@ -1709,6 +1744,36 @@ describe('reading a story', () => {
 
       const warned = () =>
         !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+
+      it('returns to the first visible paragraph after Go back', async () => {
+        const segments = [
+          ...editable.segments,
+          {start_ms: 5000, end_ms: 6000, text: 'A boat.'},
+        ]
+        answers[path] = () => reply({takes: [{...editable, segments}]})
+        const {reader} = await open()
+        const root = reader.renderRoot
+        const area = root.querySelector('#words')
+        vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 100})
+        vi.spyOn(
+          area.querySelector('.paragraph'),
+          'getBoundingClientRect'
+        ).mockReturnValue({bottom: 160})
+        await click(reader, 'Correct the words')
+        expect(root.activeElement.value).toBe('A little mill.')
+        const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+        try {
+          await click(reader, 'Go back')
+          expect(reveal.mock.contexts).toContain(
+            area.querySelector('.paragraph')
+          )
+          expect(reveal.mock.contexts).not.toContain(
+            area.querySelector('.paragraph:last-of-type')
+          )
+        } finally {
+          reveal.mockRestore()
+        }
+      })
 
       it('opens on the visible paragraph and reveals the leave prompt and return point', async () => {
         const segments = [

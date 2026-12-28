@@ -340,6 +340,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       ${this._features?.transcripts === true &&
       story.takes?.some(take => take.parts !== 0 && take.duration_ms !== 0)
         ? html`<grampsjs-story-words
+            ?interview=${this._features.interview === true}
             .appState=${this.appState}
             .story=${story}
           ></grampsjs-story-words>`
@@ -359,7 +360,10 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderExcerpt({take, start_ms: ms, text}) {
-    const offset = clockStarts(this.story).get(take)
+    const offset = clockStarts(
+      this.story,
+      this._features.interview === true
+    ).get(take)
     const prepare = () => this._listener?.prepare(take)
     return html`<div>
       <p>
