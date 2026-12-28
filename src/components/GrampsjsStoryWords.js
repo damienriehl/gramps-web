@@ -185,9 +185,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         if (take.groups.length || take.can_correct)
           fireEvent(this, 'story-words:prepare', {take: take.take})
       }
-      this._draft = this._takes
-        .map(take => take.can_correct && draftFor(story.id, take.take))
-        .find(Boolean)
+      this._restore()
     } catch {
       if (current()) this._failed = true
     }
@@ -410,14 +408,21 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  _restore() {
+    this._draft = this._takes
+      .map(take => take.can_correct && draftFor(this.story.id, take.take))
+      .find(Boolean)
+  }
+
   _finish(draft) {
     discard(draft)
-    this._draft = null
+    this._restore()
     const index = this._takes.findIndex(take => take.take === draft.take.take)
     this.updateComplete.then(() => {
       const section = this.renderRoot.querySelectorAll('#words section')[index]
       const button =
         section?.querySelector('.correct') ??
+        this.renderRoot.querySelector('textarea') ??
         this.renderRoot.querySelector('button')
       button?.focus()
     })

@@ -1714,6 +1714,46 @@ describe('reading a story', () => {
         }
       )
 
+      it('clears a draft when the account changes away from Stories', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        reader.getRootNode().host.remove()
+        const pages = await mount('grampsjs-recording-pages', {
+          appState: state({path: {page: 'home'}}),
+        })
+        expect(warned()).toBe(true)
+        account += 1
+        pages.appState = state({path: {page: 'home'}})
+        await settle()
+        expect(warned()).toBe(false)
+      })
+
+      it('returns to the other changed take when the first draft ends', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        const other = {...editable, take: 't2'}
+        const both = {
+          ...recorded,
+          takes: [...recorded.takes, {...story.takes[0], take: 't2'}],
+        }
+        answers[path] = () => reply({takes: [take, other]})
+        reader.story = both
+        await settle()
+        await click(reader, 'Correct the words')
+        input(reader, 'A boat.')
+        answers[path] = () => reply({takes: [editable, other]})
+        reader.story = {...both}
+        await settle()
+        expect(draft(reader)).toBe('A blue mill.')
+        await click(reader, 'Go back')
+        await click(reader, 'Leave')
+        expect(warned()).toBe(true)
+        expect(draft(reader)).toBe('A boat.')
+        await click(reader, 'Go back')
+        await click(reader, 'Leave')
+        expect(warned()).toBe(false)
+      })
+
       it('offers correction only by permission', async () => {
         const {reader} = await open()
         expect(words(reader)).not.toContain('Correct the words')
