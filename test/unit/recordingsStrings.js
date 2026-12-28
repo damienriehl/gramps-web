@@ -13,7 +13,7 @@ const files = [
   'src/views/GrampsjsViewStories.js',
 ]
 const notWords =
-  /^(GET|POST|PATCH|PUT|Enter|USD|Content-Type|Authorization|Idempotency-Key|Recordings-Device|Bearer.*|Apple Computer, Inc\.|Recordings: .*|Infinity|\(pointer: coarse\)|timeout|[A-Z]\w+Error)$/
+  /^(GET|POST|PATCH|PUT|Enter|NFKD|USD|Content-Type|Authorization|Idempotency-Key|Recordings-Device|Bearer.*|Apple Computer, Inc\.|Recordings: .*|Infinity|\(pointer: coarse\)|timeout|[A-Z]\w+Error)$/
 
 export function recordingStrings() {
   const found = new Set()

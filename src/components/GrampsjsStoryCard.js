@@ -9,6 +9,7 @@ import {
   storyPath,
 } from '../recordings/api.js'
 import {
+  clock,
   describeSpark,
   findPerson,
   person,
@@ -17,6 +18,8 @@ import {
 } from '../recordings/format.js'
 import {isInterview, startersOf} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
+import {excerptParts} from '../recordings/storySearch.js'
+import {startOf, takeId} from '../recordings/playback.js'
 import {sharedUploader, SENDING} from '../recordings/uploader.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
@@ -63,6 +66,12 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
 
         article > * {
           min-width: 0;
+        }
+
+        mark {
+          background: var(--grampsjs-tonal-color);
+          color: var(--grampsjs-on-tonal-color);
+          text-decoration: underline;
         }
 
         h3 {
@@ -123,6 +132,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       story: {attribute: false},
+      query: {type: String},
       // on this person's own page, their name is not repeated
       page: {type: String},
       // in a list of the reader's own stories, a shared one says so, too
@@ -208,7 +218,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       (isInterview(story) ||
         startersOf(story).length ||
         story?.transcript ||
-        story?.takes?.some(take => take.parts > 0))
+        (story?.transcript === undefined &&
+          story?.takes?.some(take => take.parts > 0)))
     ) {
       recordingsConfig(this.appState.auth).then(config => {
         this._features = config?.features
@@ -277,6 +288,9 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
             : ''}${this._date()}
         </p>
       </div>
+      ${this._features?.transcripts === true && this.query && story.excerpt
+        ? this._renderExcerpt(story.excerpt)
+        : nothing}
       ${isInterview(story) && story.saved_by_itself
         ? html`<p class="note">
             ${this._(
@@ -307,6 +321,33 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       ${this._editing ? this._renderCredits() : this._renderActions()}
     </article>`
+  }
+
+  _renderExcerpt({take, start_ms: ms, text}) {
+    const takes =
+      this.story.takes?.filter(
+        item => item.parts !== 0 && item.duration_ms !== 0
+      ) ?? []
+    const index = takes.findIndex(item => takeId(item) === take)
+    const prepare = () => this._listener?.prepare(take)
+    return html`<div>
+      <p>
+        ${excerptParts(text, this.query).map(part =>
+          part.matched ? html`<mark>${part.text}</mark>` : part.text
+        )}
+      </p>
+      ${index < 0
+        ? nothing
+        : html`<button
+            type="button"
+            class="plain"
+            @pointerenter=${prepare}
+            @focus=${prepare}
+            @click=${() => this._listener?.playFrom(take, ms)}
+          >
+            ${this._('Play from %s', clock(startOf(takes, index) + ms))}
+          </button>`}
+    </div>`
   }
 
   get _listener() {

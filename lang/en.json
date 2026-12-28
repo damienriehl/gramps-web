@@ -1560,5 +1560,12 @@
   "Someone else changed these words while you were writing.": "Someone else changed these words while you were writing.",
   "Save mine": "Save mine",
   "Use theirs": "Use theirs",
-  "Words from %s": "Words from %s"
+  "Words from %s": "Words from %s",
+  "Search stories": "Search stories",
+  "A name, a question, or anything that was said": "A name, a question, or anything that was said",
+  "%s stories found": "%s stories found",
+  "1 story found": "1 story found",
+  "No stories found for “%s”. Try fewer or other words.": "No stories found for “%s”. Try fewer or other words.",
+  "The search didn't work.": "The search didn't work.",
+  "Clear": "Clear"
 }

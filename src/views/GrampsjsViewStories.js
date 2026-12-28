@@ -13,6 +13,7 @@ import {listStories, recordingsConfig} from '../recordings/api.js'
 import {isToldBy, savedWords} from '../recordings/format.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
+import {matchesStory} from '../recordings/storySearch.js'
 import {loadWrittenStories, storyParagraphs} from '../stories.js'
 import '../components/GrampsjsRecordButton.js'
 import '../components/GrampsjsStoryCard.js'
@@ -123,6 +124,29 @@ export class GrampsjsViewStories extends GrampsjsView {
           margin: 16px 0 0;
         }
 
+        form {
+          display: grid;
+          gap: 8px;
+          margin-block: 24px;
+          max-width: 32rem;
+        }
+
+        input {
+          box-sizing: border-box;
+          width: 100%;
+          min-height: 52px;
+          padding: 8px 12px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 8px;
+          font: inherit;
+          color: inherit;
+          background: transparent;
+        }
+
+        form p {
+          margin: 0;
+        }
+
         #failed {
           display: grid;
           gap: 10px;
@@ -144,6 +168,8 @@ export class GrampsjsViewStories extends GrampsjsView {
       _written: {state: true},
       _failed: {state: true},
       _shown: {state: true},
+      _query: {state: true},
+      _search: {state: true},
     }
   }
 
@@ -162,12 +188,17 @@ export class GrampsjsViewStories extends GrampsjsView {
 
   disconnectedCallback() {
     sharedOutbox().removeEventListener('change', this._heard)
+    clearTimeout(this._searchTimer)
+    this._search = null
     super.disconnectedCallback()
   }
 
   _forget() {
     // An answer to an earlier question comes too late.
     this._turn = (this._turn ?? 0) + 1
+    clearTimeout(this._searchTimer)
+    this._search = null
+    this._query = ''
     this._config = undefined
     this._mine = undefined
     this._all = undefined
@@ -296,6 +327,12 @@ export class GrampsjsViewStories extends GrampsjsView {
       return html`${heading}
         <p role="status">${this._('Loading…')}</p>`
     }
+    const search =
+      this._config?.features?.transcripts === true
+        ? this._renderSearch()
+        : nothing
+    if (this._search && search !== nothing)
+      return html`${heading} ${search} ${this._renderResults()}`
     const {linkedPerson: reader} = this.appState
     const {own, family} = sortStories({
       mine: this._mine?.stories,
@@ -312,7 +349,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     const isEmpty = [parts[0], parts[1], parts[3]].every(
       part => part === nothing
     )
-    return html`${heading} ${parts}
+    return html`${heading} ${search} ${parts}
     ${isEmpty && !this._failed
       ? html`<p id="empty">
           ${this._(
@@ -330,6 +367,117 @@ export class GrampsjsViewStories extends GrampsjsView {
       : nothing}`
   }
 
+  _renderSearch() {
+    return html`<form
+      role="search"
+      @submit=${event => {
+        event.preventDefault()
+        this._submitSearch()
+      }}
+    >
+      <label for="query">${this._('Search stories')}</label>
+      <p id="hint" class="quiet">
+        ${this._('A name, a question, or anything that was said')}
+      </p>
+      <input
+        id="query"
+        type="text"
+        maxlength="200"
+        aria-describedby="hint"
+        .value=${this._query}
+        @input=${event => this._type(event.target.value)}
+      />
+      <div class="row">
+        <button type="submit" ?disabled=${!this._query.trim()}>
+          ${this._('Search')}
+        </button>
+        <button
+          type="button"
+          ?disabled=${!this._query}
+          @click=${() => {
+            this._type('')
+            this.renderRoot.querySelector('#query').focus()
+          }}
+        >
+          ${this._('Clear')}
+        </button>
+      </div>
+    </form>`
+  }
+
+  _type(value) {
+    const query = Array.from(value).slice(0, 200).join('')
+    if (query === this._query) return
+    clearTimeout(this._searchTimer)
+    this._search = null
+    this._query = query
+    if (Array.from(this._query.trim()).length >= 2) {
+      this._searchTimer = setTimeout(() => this._submitSearch(), 400)
+    }
+  }
+
+  async _submitSearch() {
+    clearTimeout(this._searchTimer)
+    const q = this._query.trim()
+    if (!q || this._config?.features?.transcripts !== true) return
+    if (this._search?.q === q && !this._search.failed) return
+    const search = {q}
+    this._search = search
+    try {
+      const {stories} = await listStories(this.appState.auth, {q})
+      if (this._search === search) this._search = {q, stories}
+    } catch {
+      if (this._search === search) this._search = {q, failed: true}
+    }
+  }
+
+  _renderResults() {
+    const {q, stories, failed} = this._search
+    if (failed)
+      return html`<div role="alert">
+        <p>${this._("The search didn't work.")}</p>
+        <button type="button" @click=${this._submitSearch}>
+          ${this._('Try again')}
+        </button>
+      </div>`
+    if (!stories) return html`<p role="status">${this._('Loading…')}</p>`
+    const {own, family} = sortStories({
+      all: stories,
+      reader: this.appState.linkedPerson,
+    })
+    const mine = new Set(own)
+    const recordings = [...own, ...family]
+      .filter(story => story.state === 'saved')
+      .sort(newestFirst)
+    const written = (this._written ?? [])
+      .filter(event => {
+        const title = event.description?.trim() || this._('Story')
+        const text = storyParagraphs(event.extended?.notes).join(' ')
+        return matchesStory(`${title} ${text}`, q)
+      })
+      .reverse()
+    const count = recordings.length + written.length
+    let message = this._(
+      'No stories found for “%s”. Try fewer or other words.',
+      q
+    )
+    if (count === 1) message = this._('1 story found')
+    if (count > 1) message = this._('%s stories found', count)
+    return html`
+      <p role="status">${message}</p>
+      <ul @story:changed=${this._changed}>
+        ${repeat(
+          recordings,
+          story => story.id,
+          story => html`<li>${this._renderCard(story, mine.has(story), q)}</li>`
+        )}
+      </ul>
+      <ul class="written">
+        ${written.map(event => this._renderEvent(event))}
+      </ul>
+    `
+  }
+
   _renderSection(id, title, content, isCut) {
     return html`<section aria-labelledby=${id}>
       <h2 id=${id}>${this._(title)}</h2>
@@ -344,10 +492,11 @@ export class GrampsjsViewStories extends GrampsjsView {
     </section>`
   }
 
-  _renderCard(story, isOwn) {
+  _renderCard(story, isOwn, query) {
     return html`<grampsjs-story-card
       .appState=${this.appState}
       .story=${story}
+      .query=${query}
       ?own=${isOwn}
       links
     ></grampsjs-story-card>`
@@ -499,6 +648,8 @@ export class GrampsjsViewStories extends GrampsjsView {
           return story?.state === 'saved' ? [story] : []
         }),
       }
+    if (this._search?.stories)
+      this._search = {...this._search, ...renew(this._search)}
     this._mine = renew(this._mine)
     this._all = renew(this._all)
     if (this._isAdmin)
