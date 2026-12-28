@@ -1353,6 +1353,20 @@ describe('reading a story', () => {
         })
       })
 
+      it('labels only the left-out answer for a reader who can hear it', async () => {
+        const {reader} = await open(interview)
+        const sections = [...reader.renderRoot.querySelectorAll('section')]
+        expect(
+          sections.map(section =>
+            section.textContent.includes('Left out of the story.')
+          )
+        ).toEqual([false, true, false, false])
+        reader.story = {...interview, can: []}
+        await settle()
+        expect(words(reader)).not.toContain('Question 1')
+        expect(words(reader)).not.toContain('Left out of the story.')
+      })
+
       it('uses the clock of the whole playlist or the isolated answer for each target', async () => {
         const {reader, card} = await open({...interview, excerpt})
         card.query = 'mill'

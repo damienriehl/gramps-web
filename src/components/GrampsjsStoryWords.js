@@ -285,11 +285,16 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
               (!index ||
                 take.question_index !== this._takes[index - 1].question_index)
                 ? html`<h4>
-                    ${questionWords(
-                      {index: take.question_index, text: take.question_text},
-                      this._.bind(this)
-                    )}
-                  </h4>`
+                      ${questionWords(
+                        {index: take.question_index, text: take.question_text},
+                        this._.bind(this)
+                      )}
+                    </h4>
+                    ${take.left_out
+                      ? html`<p class="quiet">
+                          ${this._('Left out of the story.')}
+                        </p>`
+                      : nothing}`
                 : nothing}
               ${!common && sources[index]
                 ? html`<p class="quiet">${sources[index]}</p>`
