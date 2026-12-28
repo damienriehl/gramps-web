@@ -1409,6 +1409,57 @@ describe('reading a story', () => {
         ).toBe('Pause')
       })
 
+      it.each(['known', 'unknown'])(
+        'keeps a seek into a cold take with %s duration through the source reset',
+        async duration => {
+          const {player, media, play} = await playerFor([
+            {...story.takes[0], duration_ms: 9000},
+            {...next, duration_ms: 9000},
+            {...next, take: 't3', duration_ms: 12000},
+          ])
+          player.transcripts = false
+          answers['/stories/s1/media?take=t3'] = () =>
+            reply({parts: ['https://b/part']})
+          answers['https://b/part'] = () => new Response('recorded audio')
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          await player.playTake('t1')
+          media.dispatchEvent(new Event('playing'))
+          expect(
+            sent.some(item => item.path === '/stories/s1/media?take=t3')
+          ).toBe(false)
+
+          const range = player.renderRoot.querySelector('input')
+          range.value = '28000'
+          range.dispatchEvent(new Event('input'))
+          await settle()
+          expect(media.src).toMatch(/^blob:/)
+          expect(play).toHaveBeenCalledOnce()
+          media.currentTime = 0
+          media.dispatchEvent(new Event('timeupdate'))
+          Object.defineProperty(media, 'duration', {
+            value: duration === 'unknown' ? Infinity : 12,
+            writable: true,
+          })
+          media.dispatchEvent(new Event('loadedmetadata'))
+          if (duration === 'unknown') {
+            await settle()
+            expect(media.currentTime).toBe(1e10)
+            media.dispatchEvent(new Event('timeupdate'))
+            media.duration = 12
+            media.dispatchEvent(new Event('durationchange'))
+          }
+          await settle()
+          expect(media.currentTime).toBe(10)
+          expect(play).toHaveBeenCalledTimes(2)
+
+          media.currentTime = 11
+          media.dispatchEvent(new Event('timeupdate'))
+          await settle()
+          expect(range.value).toBe('29000')
+        }
+      )
+
       const seekIntoSlowTake = async () => {
         let finish
         answers['/stories/s1/media?take=t2'] = () =>

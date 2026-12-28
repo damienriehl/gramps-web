@@ -138,6 +138,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   _resetPlayback() {
     this._turn = (this._turn ?? 0) + 1
     this._measuring = null
+    this._pendingSeek = null
     this._prompt = false
     this._playlist = this.transcripts && this._takes.map(takeId).join(' ')
     this._wanted = false
@@ -382,19 +383,26 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         this._attach(index, url)
         await this._measured(media, current)
       } else if (this._measuring) await this._measuring
-      if (!current()) return
+      // A pause can cancel the start while the attached take still needs its time.
+      const attached = this._pendingSeek === turn && this._shown === this._index
+      if (!current() && !attached) return
       if (media.currentTime !== this._time) media.currentTime = this._time
+      this._pendingSeek = null
       this._progress = 1
+      if (!current()) return
       if (this._state === LOADING) this._state = LOADED
       if (this._ownsTurn(turn)) await this._start()
     } catch (error) {
       if (current())
         this._fail(error instanceof NotReadyError || this._isUnplayable)
+    } finally {
+      if (this._pendingSeek === turn) this._pendingSeek = null
     }
   }
 
   _attach(index, url) {
     this._measuring = null
+    this._pendingSeek = this._turn
     this._shown = index
     // Loading a new source drops queued media events from the old one.
     this._silencing = false
@@ -476,7 +484,6 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     // A prepared source can be attached and started in the same tap.
     if (this._shown !== this._index && ready?.url && this._state !== FAILED) {
       this._attach(this._index, ready.url)
-      this._media.currentTime = this._time
     }
     // Right after the tap when it is there already: a phone insists on that.
     if (
@@ -484,6 +491,10 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
       this._shown === this._index &&
       this._state !== FAILED
     ) {
+      if (this._pendingSeek !== null) {
+        this._pendingSeek = null
+        this._media.currentTime = this._time
+      }
       this._turn += 1
       if (this._state !== PLAYING) this._state = LOADED
       this._progress = 1
@@ -554,7 +565,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
 
   _moved() {
     if (this._measuring || this._shown !== this._index) return
-    if (this._progress < 1) return
+    if (this._pendingSeek !== null || this._progress < 1) return
     this._position =
       startOf(this._takes, this._index) + this._media.currentTime * 1000
   }
