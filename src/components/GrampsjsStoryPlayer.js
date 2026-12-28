@@ -246,9 +246,9 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         @loadedmetadata=${this._look}
         @resize=${this._look}
         @playing=${() => {
-          if (!this._ownsTurn() || this._shown !== this._index) return
+          if (this._media.paused || this._shown !== this._index) return
+          this._takeTurn()
           clearTimeout(this._startTimer)
-          this._prompt = false
           this._state = PLAYING
           this._report('ok')
         }}
@@ -455,11 +455,15 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     } else this._play()
   }
 
-  async _play() {
+  _takeTurn() {
     if (playing !== this) playing?._pause()
     playing = this
     this._wanted = true
     this._prompt = false
+  }
+
+  async _play() {
+    this._takeTurn()
     const ready = this.transcripts && this._sources.get(this._id)
     // A prepared source can be attached and started in the same tap.
     if (this._shown !== this._index && ready?.url && this._state !== FAILED) {

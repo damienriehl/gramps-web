@@ -1229,7 +1229,8 @@ describe('reading a story', () => {
         })
         const media = player.renderRoot.querySelector('video')
         const play = vi.spyOn(media, 'play').mockResolvedValue()
-        return {player, media, play}
+        const paused = vi.spyOn(media, 'paused', 'get').mockReturnValue(false)
+        return {player, media, play, paused}
       }
       const next = {take: 't2', parts: 1, duration_ms: 5000}
       beforeEach(() => {
@@ -1286,6 +1287,66 @@ describe('reading a story', () => {
           expect(media.currentTime).toBe({tap: 1.8, seek: 2, pause: 0}[action])
         }
       )
+
+      it.each([false, true])(
+        'resumes from media controls after Pause with transcripts %s',
+        async transcripts => {
+          const {player, media, play, paused} = await playerFor([
+            ...story.takes,
+            next,
+          ])
+          player.transcripts = transcripts
+          const other = await playerFor()
+          const stop = vi.spyOn(other.media, 'pause')
+          const button = player.renderRoot.querySelector('.play')
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          await player.playTake('t1')
+          media.dispatchEvent(new Event('playing'))
+          await settle()
+          button.click()
+          paused.mockReturnValue(true)
+          await other.player.playTake('t1')
+          media.dispatchEvent(new Event('playing'))
+          await settle()
+          expect(button.getAttribute('aria-label')).toBe('Play')
+          expect(stop).not.toHaveBeenCalled()
+
+          paused.mockReturnValue(false)
+          media.dispatchEvent(new Event('playing'))
+          await settle()
+          expect(button.getAttribute('aria-label')).toBe('Pause')
+          expect(stop).toHaveBeenCalledOnce()
+          expect(play).toHaveBeenCalledOnce()
+
+          paused.mockReturnValue(true)
+          media.dispatchEvent(new Event('pause'))
+          await settle()
+          expect(button.getAttribute('aria-label')).toBe('Play')
+          paused.mockReturnValue(false)
+          media.dispatchEvent(new Event('playing'))
+          media.dispatchEvent(new Event('ended'))
+          await settle()
+          expect(media.src).toBe('https://b/two')
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          expect(play).toHaveBeenCalledTimes(2)
+        }
+      )
+
+      it('ignores playing from the old take while its replacement loads', async () => {
+        const {player, media} = await playerFor([...story.takes, next])
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        const range = player.renderRoot.querySelector('input')
+        range.value = '67000'
+        range.dispatchEvent(new Event('input'))
+        media.dispatchEvent(new Event('playing'))
+        await settle()
+        expect(
+          player.renderRoot.querySelector('.play').getAttribute('aria-busy')
+        ).toBe('true')
+      })
 
       it('keeps the playing controls during a cross-take seek', async () => {
         const {player, media, play} = await playerFor([...story.takes, next])
@@ -1624,6 +1685,7 @@ describe('reading a story', () => {
       first.click()
       expect(play).toHaveBeenCalledOnce()
       expect(media.currentTime).toBe(1)
+      vi.spyOn(media, 'paused', 'get').mockReturnValue(false)
       media.dispatchEvent(new Event('playing'))
       await settle()
       expect(a.hasAttribute('aria-current')).toBe(true)
