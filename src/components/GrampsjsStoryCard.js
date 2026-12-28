@@ -133,6 +133,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     return {
       story: {attribute: false},
       query: {type: String},
+      excerpt: {attribute: false},
       // on this person's own page, their name is not repeated
       page: {type: String},
       // in a list of the reader's own stories, a shared one says so, too
@@ -258,13 +259,20 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     )
   }
 
+  get _excerpt() {
+    return this.excerpt === undefined ? this.story?.excerpt : this.excerpt
+  }
+
   updated(changed) {
-    const excerpt = this.story?.excerpt
+    const excerpt = this._excerpt
     if (
       this._features?.transcripts === true &&
       this.query &&
       excerpt &&
-      (changed.has('story') || changed.has('_features') || changed.has('query'))
+      (changed.has('story') ||
+        changed.has('_features') ||
+        changed.has('query') ||
+        changed.has('excerpt'))
     ) {
       this._listener?.prepare(excerpt.take)
     }
@@ -315,8 +323,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
             : ''}${this._date()}
         </p>
       </div>
-      ${this._features?.transcripts === true && this.query && story.excerpt
-        ? this._renderExcerpt(story.excerpt)
+      ${this._features?.transcripts === true && this.query && this._excerpt
+        ? this._renderExcerpt(this._excerpt)
         : nothing}
       ${isInterview(story) && story.saved_by_itself
         ? html`<p class="note">

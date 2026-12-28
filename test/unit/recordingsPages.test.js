@@ -1695,6 +1695,25 @@ describe('reading a story', () => {
         expect(words(card)).not.toContain('Aster Finch')
       })
 
+      it.each(['Go back', 'Leave', 'Save', 'Use theirs'])(
+        'returns focus to correction after %s',
+        async action => {
+          const reader = await edit()
+          if (action !== 'Go back') input(reader, 'A blue mill.')
+          if (action === 'Leave') await click(reader, 'Go back')
+          if (action === 'Save') answers[patch] = () => reply(theirs)
+          if (action === 'Use theirs') {
+            answers[patch] = () => reply({error: 'changed'}, 409)
+            await click(reader, 'Save')
+            answers[path] = () => reply({takes: [theirs]})
+          }
+          await click(reader, action)
+          expect(reader.renderRoot.activeElement?.textContent.trim()).toBe(
+            'Correct the words'
+          )
+        }
+      )
+
       it('offers correction only by permission', async () => {
         const {reader} = await open()
         expect(words(reader)).not.toContain('Correct the words')

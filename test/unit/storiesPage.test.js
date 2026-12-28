@@ -151,6 +151,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async url => {
+      if (url.includes('/takes/') && url.endsWith('/transcript'))
+        return answers.correct?.() ?? reply({}, 404)
       if (url.endsWith('/transcript'))
         return answers.transcript?.() ?? reply({}, 404)
       if (url.includes('/media?')) return answers.media?.() ?? reply({}, 404)
@@ -447,6 +449,80 @@ describe('searching the stories', () => {
     expect(draft()?.value).toBe('A blue mill.')
     window.dispatchEvent(new Event('user:loggedout'))
   })
+
+  it('focuses the visible field on Clear from an open search', async () => {
+    const page = await open()
+    await search(page, 'mill')
+    field(page).form.querySelector('button[type=button]').click()
+    await settle()
+    expect(page.renderRoot.activeElement).toBe(field(page))
+  })
+
+  it.each([false, true])(
+    'refreshes a corrected search, retaining the reader (still matches: %s)',
+    async stillMatches => {
+      const recorded = story('a', {
+        transcript: {state: 'ready'},
+        excerpt: {take: 't1', start_ms: 0, text: 'A mill.'},
+      })
+      const take = {
+        take: 't1',
+        state: 'ready',
+        version: 1,
+        can_correct: true,
+        segments: [{start_ms: 0, end_ms: 1500, text: 'A mill.'}],
+      }
+      answers.q = () => list([recorded])
+      answers.transcript = () => reply({takes: [take]})
+      const page = await open()
+      await search(page, 'mill')
+      const [card] = matches(page)
+      const reader = card.renderRoot.querySelector('grampsjs-story-words')
+      const root = reader.renderRoot
+      const click = async label => {
+        ;[...root.querySelectorAll('button')]
+          .find(button => words(button) === label)
+          .click()
+        await settle()
+      }
+      await click('Read along')
+      await click('Correct the words')
+      const text = stillMatches ? 'A blue mill.' : 'A blue house.'
+      const field = root.querySelector('textarea')
+      field.value = text
+      field.dispatchEvent(new Event('input'))
+      answers.correct = () =>
+        reply({...take, version: 2, segments: [{...take.segments[0], text}]})
+      let finish
+      answers.q = () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+      await click('Save')
+      expect(asked.filter(name => name === 'q')).toHaveLength(2)
+      expect(matches(page)[0]).toBe(card)
+      expect(card.renderRoot.querySelector('mark')).toBeNull()
+      finish(
+        list(
+          stillMatches
+            ? [{...recorded, excerpt: {...recorded.excerpt, text}}]
+            : []
+        )
+      )
+      await settle()
+      expect(matches(page)[0]).toBe(card)
+      expect(words(root)).toContain(text)
+      expect(words(root)).toContain('Saved.')
+      expect(root.activeElement?.textContent.trim()).toBe('Correct the words')
+      expect(words(card.renderRoot)).not.toContain('A mill.')
+      expect(status(page)).toContain(
+        stillMatches ? '1 story found' : 'No stories found'
+      )
+      expect(card.renderRoot.querySelector('mark')?.textContent).toBe(
+        stillMatches ? 'mill' : undefined
+      )
+    }
+  )
 
   it('has the usual lists and no search with the switch off', async () => {
     answers.config = () =>

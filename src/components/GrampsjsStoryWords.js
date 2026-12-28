@@ -261,7 +261,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
                 : html`${this._renderTake(take)}
                   ${take.can_correct && !this._draft
                     ? html`<button
-                        class="plain"
+                        class="plain correct"
                         type="button"
                         @click=${() => this._edit(take)}
                       >
@@ -353,8 +353,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           <button
             type="button"
             @click=${() => {
-              discard(draft)
-              this._draft = null
+              this._finish(draft)
             }}
           >
             ${this._('Leave')}
@@ -402,13 +401,26 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
             if (this._dirty) {
               draft.leaving = true
               this.requestUpdate()
-            } else this._draft = null
+            } else this._finish(draft)
           }}
         >
           ${this._('Go back')}
         </button>
       </div>
     `
+  }
+
+  _finish(draft) {
+    discard(draft)
+    this._draft = null
+    const index = this._takes.findIndex(take => take.take === draft.take.take)
+    this.updateComplete.then(() => {
+      const section = this.renderRoot.querySelectorAll('#words section')[index]
+      const button =
+        section?.querySelector('.correct') ??
+        this.renderRoot.querySelector('button')
+      button?.focus()
+    })
   }
 
   async _save(choice) {
@@ -460,9 +472,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
             }
           : item
       )
-      discard(draft)
-      this._draft = null
+      this._finish(draft)
       this._saved = choice !== 'theirs'
+      if (this._saved) fireEvent(this, 'story-words:corrected', {id})
     } catch (error) {
       if (!current()) return
       const changed = error.status === 409 && error.code === 'changed'
