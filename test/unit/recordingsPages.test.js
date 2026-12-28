@@ -1118,6 +1118,14 @@ describe('reading a story', () => {
     return {card, reader}
   }
 
+  it('does not ask for config on a plain story without a transcript field', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {...story, takes: [{...story.takes[0], parts: 1}]},
+    })
+    expect(card.renderRoot.querySelector('grampsjs-story-player')).toBeTruthy()
+    expect(sent.some(({path}) => path === '/config')).toBe(false)
+  })
+
   it('leaves the player alone with the switch off', async () => {
     const card = await mount('grampsjs-story-card', {story: recorded})
     expect(card.renderRoot.querySelector('grampsjs-story-player')).toBeTruthy()
@@ -1314,6 +1322,124 @@ describe('reading a story', () => {
         expect(words(player)).toContain("It's ready. Tap Play.")
         expect(media.currentTime).toBe(1.8)
       })
+    })
+
+    describe('interview playback', () => {
+      const takes = [0, 1, 2, 2].map((index, i) => ({
+        take: 't' + (i + 1),
+        question_index: index,
+        question_text: 'Question ' + index,
+        parts: 1,
+        duration_ms: 5000,
+        left_out: index === 1,
+        processed: true,
+      }))
+      const interview = {...recorded, mode: 'interview', can: ['edit'], takes}
+      const excerpt = {take: 't3', start_ms: 1000, text: 'mill'}
+      beforeEach(() => {
+        answers['/config'] = () =>
+          reply({...on, features: {interview: true, transcripts: true}})
+        answers[path] = () =>
+          reply({
+            takes: takes.map(item => ({
+              ...take,
+              ...item,
+              segments: [{start_ms: 1000, end_ms: 1500, text: 'mill'}],
+            })),
+          })
+        takes.forEach(({take: id}) => {
+          answers['/stories/s1/media?take=' + id] = () =>
+            reply({processed: 'https://b/' + id})
+        })
+      })
+
+      it('uses the clock of the whole playlist or the isolated answer for each target', async () => {
+        const {reader, card} = await open({...interview, excerpt})
+        card.query = 'mill'
+        await settle()
+        const times = [...reader.renderRoot.querySelectorAll('.time')].map(
+          button => button.textContent.trim()
+        )
+        expect(times).toEqual(['0:01', '0:01', '0:06', '0:11'])
+        expect(words(card)).toContain('Play from 0:06')
+        card.story = {...interview, excerpt: {...excerpt, take: 't2'}}
+        await settle()
+        expect(words(card)).toContain('Play from 0:01')
+      })
+
+      it('prepares an isolated answer and starts it in the tap, then returns to the playlist', async () => {
+        const {reader, card} = await open(interview)
+        const answers = card.renderRoot.querySelector(
+          'grampsjs-interview-answers'
+        )
+        const player = () =>
+          answers.renderRoot.querySelector('grampsjs-story-player')
+        const media = () => player().renderRoot.querySelector('video')
+        const times = reader.renderRoot.querySelectorAll('.time')
+        const play = vi
+          .spyOn(HTMLMediaElement.prototype, 'play')
+          .mockResolvedValue()
+        try {
+          expect(sent.some(item => item.path.endsWith('media?take=t2'))).toBe(
+            true
+          )
+          times[1].click()
+          expect(play).toHaveBeenCalledOnce()
+          await settle()
+          expect(media().src).toBe('https://b/t2')
+          expect(words(player())).toContain('0:01 / 0:05')
+          times[2].click()
+          expect(play).toHaveBeenCalledTimes(2)
+          await settle()
+          expect(media().src).toBe('https://b/t3')
+          expect(words(player())).toContain('0:06 / 0:15')
+          expect(
+            sent.filter(item => item.path.includes('/media?'))
+          ).toHaveLength(4)
+        } finally {
+          play.mockRestore()
+        }
+      })
+
+      it('lets the later tap win during an interview playlist switch', async () => {
+        const {reader, card} = await open(interview)
+        const answers = card.renderRoot.querySelector(
+          'grampsjs-interview-answers'
+        )
+        const play = vi
+          .spyOn(HTMLMediaElement.prototype, 'play')
+          .mockResolvedValue()
+        try {
+          const times = reader.renderRoot.querySelectorAll('.time')
+          times[1].click()
+          times[2].click()
+          await settle()
+          const player = answers.renderRoot.querySelector(
+            'grampsjs-story-player'
+          )
+          expect(player.renderRoot.querySelector('video').src).toBe(
+            'https://b/t3'
+          )
+          expect(words(player)).toContain('0:06 / 0:15')
+        } finally {
+          play.mockRestore()
+        }
+      })
+    })
+
+    it('prepares a target with parts before its first tap', async () => {
+      const takes = [story.takes[0], {take: 't2', parts: 1, duration_ms: 5000}]
+      answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
+      answers['/stories/s1/media?take=t2'] = () =>
+        reply({processed: 'https://b/two'})
+      answers[path] = () => reply({takes: [take, {...take, take: 't2'}]})
+      const {card, reader} = await open({...recorded, takes})
+      const player = card.renderRoot.querySelector('grampsjs-story-player')
+      const play = vi
+        .spyOn(player.renderRoot.querySelector('video'), 'play')
+        .mockResolvedValue()
+      reader.renderRoot.querySelectorAll('.time')[1].click()
+      expect(play).toHaveBeenCalledOnce()
     })
 
     it('starts a later processed take on the first tap without waiting for another request', async () => {

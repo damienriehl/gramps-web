@@ -4,7 +4,7 @@ import {mdiPlay} from '@mdi/js'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {clock, person} from '../recordings/format.js'
-import {takeId} from '../recordings/playback.js'
+import {playlistOf, takeId} from '../recordings/playback.js'
 import {answersOf, questionWords} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader} from '../recordings/uploader.js'
@@ -134,41 +134,35 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
     this._busy = false
   }
 
-  // What others hear, or the one answer that was asked for
-  _playlist(answers) {
-    const alone = answers.find(
-      ({index, isOut}) => isOut && index === this._alone
-    )
-    return alone ? [alone] : answers.filter(({isOut}) => !isOut)
-  }
-
   render() {
     if (!this.story) return nothing
     const answers = answersOf(this.story)
-    const chosen = new Set(
-      this._playlist(answers).flatMap(answer => answer.takes)
-    )
-    const takes = (this.story.takes ?? []).filter(take => chosen.has(take))
+    if (!answers.some(answer => answer.isOut && answer.index === this._alone))
+      this._alone = null
+    const takes = playlistOf(this.story, this._alone)
     const take = takes[this._at] ?? takes[0]
     const now = take && answers.find(answer => answer.takes.includes(take))
     return html`
       ${this._renderWho()}
       ${takes.length
         ? html`<p class="now" id="now">
-              ${now ? questionWords(now, this._.bind(this)) : ''}
-            </p>
-            ${keyed(
-              takes.map(takeId).join(' '),
-              html`<grampsjs-story-player
-                .appState=${this.appState}
-                .story=${{...this.story, takes}}
-                ?eager=${this.eager}
-                ?transcripts=${this.transcripts}
-                @story-player:take=${({detail}) => {
-                  this._at = detail.index
-                }}
-              ></grampsjs-story-player>`
-            )}`
+            ${now ? questionWords(now, this._.bind(this)) : ''}
+          </p>`
+        : nothing}
+      ${takes.length || this.transcripts
+        ? keyed(
+            this.transcripts ? this.story.id : takes.map(takeId).join(' '),
+            html`<grampsjs-story-player
+              ?hidden=${!takes.length}
+              .appState=${this.appState}
+              .story=${{...this.story, takes}}
+              ?eager=${this.eager}
+              ?transcripts=${this.transcripts}
+              @story-player:take=${({detail}) => {
+                this._at = detail.index
+              }}
+            ></grampsjs-story-player>`
+          )
         : nothing}
       ${answers.every(({isOut}) => isOut)
         ? html`<p class="note" id="all-out">
@@ -275,25 +269,27 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
   }
 
   prepare(id) {
-    this.renderRoot.querySelector('grampsjs-story-player')?.prepare(id)
+    const takes = answersOf(this.story).flatMap(answer => answer.takes)
+    this.renderRoot.querySelector('grampsjs-story-player')?.prepare(id, takes)
   }
 
-  async playFrom(id, ms) {
-    const {story} = this
-    const answer = answersOf(story).find(({takes}) =>
+  playFrom(id, ms) {
+    const answer = answersOf(this.story).find(({takes}) =>
       takes.some(take => takeId(take) === id)
     )
     if (!answer) return
     const alone = answer.isOut ? answer.index : null
+    const player = this.renderRoot.querySelector('grampsjs-story-player')
     if (this._alone !== alone) {
       this._alone = alone
-      await this.updateComplete
-      if (story !== this.story) return
+      this._at = 0
+      player.setPlaylist(playlistOf(this.story, alone))
     }
-    this.renderRoot.querySelector('grampsjs-story-player')?.playFrom(id, ms)
+    return player.playFrom(id, ms)
   }
 
   async _play({index, isOut, takes}) {
+    if (this.transcripts) return this.playFrom(takeId(takes[0]), 0)
     this._alone = isOut ? index : null
     await this.updateComplete
     this.renderRoot

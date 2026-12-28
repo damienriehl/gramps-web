@@ -19,7 +19,7 @@ import {
 import {isInterview, startersOf} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {excerptParts} from '../recordings/storySearch.js'
-import {startOf, takeId} from '../recordings/playback.js'
+import {clockStarts} from '../recordings/playback.js'
 import {sharedUploader, SENDING} from '../recordings/uploader.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
@@ -232,8 +232,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       (isInterview(story) ||
         startersOf(story).length ||
         story?.transcript ||
-        (story?.transcript === undefined &&
-          story?.takes?.some(take => take.parts > 0)))
+        (this.query && story?.excerpt))
     ) {
       recordingsConfig(this.appState.auth).then(config => {
         if (account === this.appState.auth?.claims?.sub)
@@ -267,8 +266,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       excerpt &&
       (changed.has('story') || changed.has('_features') || changed.has('query'))
     ) {
-      const take = this.story.takes?.find(item => takeId(item) === excerpt.take)
-      if (take?.processed) this._listener?.prepare(excerpt.take)
+      this._listener?.prepare(excerpt.take)
     }
   }
 
@@ -353,11 +351,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderExcerpt({take, start_ms: ms, text}) {
-    const takes =
-      this.story.takes?.filter(
-        item => item.parts !== 0 && item.duration_ms !== 0
-      ) ?? []
-    const index = takes.findIndex(item => takeId(item) === take)
+    const offset = clockStarts(this.story).get(take)
     const prepare = () => this._listener?.prepare(take)
     return html`<div>
       <p>
@@ -365,7 +359,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
           part.matched ? html`<mark>${part.text}</mark>` : part.text
         )}
       </p>
-      ${index < 0
+      ${offset === undefined
         ? nothing
         : html`<button
             type="button"
@@ -374,7 +368,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
             @focus=${prepare}
             @click=${() => this._listener?.playFrom(take, ms)}
           >
-            ${this._('Play from %s', clock(startOf(takes, index) + ms))}
+            ${this._('Play from %s', clock(offset + ms))}
           </button>`}
     </div>`
   }

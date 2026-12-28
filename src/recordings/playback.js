@@ -1,6 +1,7 @@
 // Gets one take ready to play. Until the processed file exists, the parts are
 // joined here: in order, they are the file that the phone recorded.
 import {recordingsRequest, RecordingsError, storyPath} from './api.js'
+import {answersOf, isInterview} from './interview.js'
 
 const AT_ONCE = 4
 
@@ -75,6 +76,40 @@ export async function openTake(
 }
 
 export const takeId = take => take.take ?? take.id
+
+export const playableTakes = story =>
+  story?.takes?.filter(take => take.duration_ms !== 0 && take.parts !== 0) ?? []
+
+// Play the shared answers together, or one left-out answer by itself.
+export function playlistOf(story, alone = null) {
+  if (!isInterview(story)) return playableTakes(story)
+  const chosen = new Set(
+    answersOf(story)
+      .filter(answer =>
+        alone === null ? !answer.isOut : answer.index === alone && answer.isOut
+      )
+      .flatMap(answer => answer.takes)
+  )
+  return story.takes.filter(take => chosen.has(take))
+}
+
+export function clockStarts(story) {
+  const starts = new Map()
+  const add = takes => {
+    let offset = 0
+    for (const take of takes) {
+      starts.set(takeId(take), offset)
+      offset += take.duration_ms ?? 0
+    }
+  }
+  add(playlistOf(story))
+  if (isInterview(story)) {
+    for (const answer of answersOf(story)) {
+      if (answer.isOut) add(answer.takes)
+    }
+  }
+  return starts
+}
 
 // Which take a moment of the story falls in, and how far into it
 export function findMoment(takes, ms) {

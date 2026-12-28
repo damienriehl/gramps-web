@@ -10,7 +10,7 @@ import {
 } from '../recordings/drafts.js'
 import {clock} from '../recordings/format.js'
 import {isInterview, questionWords} from '../recordings/interview.js'
-import {startOf, takeId} from '../recordings/playback.js'
+import {clockStarts, playableTakes, takeId} from '../recordings/playback.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {
   correctedSegments,
@@ -168,21 +168,23 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       )
       if (!current()) return
       const byId = new Map(takes.map(take => [take.take, take]))
-      const ordered = story.takes.filter(
-        take => take.parts !== 0 && take.duration_ms !== 0
-      )
-      this._takes = ordered.flatMap((item, index) => {
+      const starts = clockStarts(story)
+      this._takes = playableTakes(story).flatMap(item => {
         const take = byId.get(takeId(item))
-        if (!take) return []
+        if (!take || !starts.has(take.take)) return []
         return [
           {
             ...take,
-            offset: startOf(ordered, index),
+            offset: starts.get(take.take),
             duration: item.duration_ms ?? 0,
             groups: paragraphs(take.segments ?? []),
           },
         ]
       })
+      for (const take of this._takes) {
+        if (take.groups.length || take.can_correct)
+          fireEvent(this, 'story-words:prepare', {take: take.take})
+      }
       this._draft = this._takes
         .map(take => take.can_correct && draftFor(story.id, take.take))
         .find(Boolean)
