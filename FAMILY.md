@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.35` and can be
+repository root. The image version defaults to `26.12.0-family.36` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -63,6 +63,8 @@ missing from the list.
 `family.35` also carries the activity page and the reading limits for members, both off until an operator
 turns them on, the Review queue with one card for each decision, and the question about people with the
 same name; it needs the companion of the same release.
+
+`family.36` also asks one short route for both lists on Home, and takes the API in which relatives read the day that they typed. It needs the companion that writes version 2 of its list of readers: with an older one, everybody below Editor sees months.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
