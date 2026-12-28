@@ -1212,6 +1212,110 @@ describe('reading a story', () => {
       expect(sent.filter(item => item.path === path)).toHaveLength(5)
     })
 
+    describe('playback while loading', () => {
+      const playerFor = async (takes = story.takes, eager = true) => {
+        const player = await mount('grampsjs-story-player', {
+          story: {...recorded, takes},
+          eager,
+          transcripts: true,
+        })
+        const media = player.renderRoot.querySelector('video')
+        const play = vi.spyOn(media, 'play').mockResolvedValue()
+        return {player, media, play}
+      }
+      const next = {take: 't2', parts: 1, duration_ms: 5000}
+      beforeEach(() => {
+        answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
+        answers['/stories/s1/media?take=t2'] = () =>
+          reply({processed: 'https://b/two'})
+      })
+
+      it.each(['tap', 'seek'])(
+        'keeps a later %s through eager metadata',
+        async action => {
+          const {player, media} = await playerFor()
+          expect(media.src).toBe('https://b/one')
+          if (action === 'tap') player.playFrom('t1', 1800)
+          else {
+            const range = player.renderRoot.querySelector('input')
+            range.value = '2000'
+            range.dispatchEvent(new Event('input'))
+          }
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          expect(media.currentTime).toBe(action === 'tap' ? 1.8 : 2)
+        }
+      )
+
+      it('keeps the last target while an earlier take is still coming', async () => {
+        let finish
+        answers['/stories/s1/media'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        const {player, media, play} = await playerFor([...story.takes, next])
+        player.playFrom('t2', 1800)
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        finish(reply({processed: 'https://b/one'}))
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        expect(media.currentTime).toBe(1.8)
+        expect(play).toHaveBeenCalledOnce()
+      })
+
+      it('does not restart the first card after another card takes over', async () => {
+        const first = await playerFor([...story.takes, next])
+        const second = await playerFor()
+        first.media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await first.player.playFrom('t1', 0)
+        first.media.dispatchEvent(new Event('ended'))
+        await settle()
+        expect(first.media.src).toBe('https://b/two')
+        await second.player.playFrom('t1', 0)
+        first.media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(second.play).toHaveBeenCalledOnce()
+        expect(first.play).toHaveBeenCalledOnce()
+      })
+
+      it('ignores a late play rejection from a previous tap', async () => {
+        const {player, media, play} = await playerFor()
+        let fail
+        play.mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              fail = reject
+            })
+        )
+        player.playFrom('t1', 1000)
+        await player.playFrom('t1', 1800)
+        media.dispatchEvent(new Event('playing'))
+        fail(new DOMException('Blocked', 'NotAllowedError'))
+        await settle()
+        expect(words(player)).not.toContain("It's ready. Tap Play.")
+        expect(
+          player.renderRoot.querySelector('.play').getAttribute('aria-label')
+        ).toBe('Pause')
+      })
+
+      it('says when a cold source needs a new tap', async () => {
+        const {player, media, play} = await playerFor(story.takes, false)
+        play.mockRejectedValueOnce(
+          new DOMException('Blocked', 'NotAllowedError')
+        )
+        player.playFrom('t1', 1800)
+        await settle()
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(words(player)).toContain("It's ready. Tap Play.")
+        expect(media.currentTime).toBe(1.8)
+      })
+    })
+
     it('starts a later processed take on the first tap without waiting for another request', async () => {
       const takes = [
         story.takes[0],
