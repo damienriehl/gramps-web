@@ -710,6 +710,19 @@ describe('searching the stories', () => {
     expect(asked.filter(name => name === 'q')).toHaveLength(2)
   })
 
+  it('reserves a line for the first search before the lists', async () => {
+    answers.all = () => list([story('list')])
+    const page = await open()
+    const line = field(page).form.querySelector('[role=status]')
+    expect(line).not.toBeNull()
+    expect(words(line)).toBe('')
+    expect(getComputedStyle(line).minBlockSize).toBe('1lh')
+    enter(page, 'mi')
+    await page.updateComplete
+    expect(field(page).form.querySelector('[role=status]')).toBe(line)
+    expect(words(line)).toBe('Searching…')
+  })
+
   it('keeps lists and previous matches while typing and waiting for a reply', async () => {
     answers.all = () => list([story('list')])
     const page = await open()

@@ -148,6 +148,10 @@ export class GrampsjsViewStories extends GrampsjsView {
           margin: 0;
         }
 
+        form [role='status'] {
+          min-block-size: 1lh;
+        }
+
         #failed {
           display: grid;
           gap: 10px;
@@ -409,9 +413,11 @@ export class GrampsjsViewStories extends GrampsjsView {
           ${this._('Clear')}
         </button>
       </div>
-      ${this._search?.loading && !this._search.stories
-        ? html`<p role="status">${this._('Searching…')}</p>`
-        : nothing}
+      ${this._search?.stories || this._search?.failed
+        ? nothing
+        : html`<p role="status">
+            ${this._search?.loading ? this._('Searching…') : nothing}
+          </p>`}
     </form>`
   }
 
