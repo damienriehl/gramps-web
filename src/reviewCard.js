@@ -25,6 +25,9 @@ export function introductionSummary({relation, relative}, translate) {
   )
 }
 
+// “in May 1990” and “in 1990”, but “on May 3, 1990”
+const WITHOUT_DAY = /^(?:about |before |after )?(?:\p{L}+ )?\d{4}$/iu
+
 const placeQuestions = {
   'birth.place': 'Was %s born in %s?',
   'death.place': 'Did %s die in %s?',
@@ -73,9 +76,7 @@ function question(item, translate) {
     if (!value || value === 'Nothing recorded' || value === 'Nothing yet')
       return translate('Did %s die?', name)
     return translate(
-      /^(?:about |before |after )?\d{4}$/i.test(value)
-        ? 'Did %s die in %s?'
-        : 'Did %s die on %s?',
+      WITHOUT_DAY.test(value) ? 'Did %s die in %s?' : 'Did %s die on %s?',
       name,
       value
     )
@@ -83,9 +84,7 @@ function question(item, translate) {
   if (!value) return translate('What should change for %s?', name)
   if (item.kind === 'correction' && item.field === 'birth.date')
     return translate(
-      /^(?:about |before |after )?\d{4}$/i.test(value)
-        ? 'Was %s born in %s?'
-        : 'Was %s born on %s?',
+      WITHOUT_DAY.test(value) ? 'Was %s born in %s?' : 'Was %s born on %s?',
       name,
       value
     )

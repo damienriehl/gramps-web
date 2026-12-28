@@ -34,6 +34,21 @@ test.each([
   }
 )
 
+test.each([
+  ['May 1990', 'in'],
+  ['about May 1990', 'in'],
+  ['1990', 'in'],
+  ['May 3, 1990', 'on'],
+  ['3 May 1990', 'on'],
+])('asks about %s with “%s”', (proposed, word) => {
+  expect(
+    card({kind: 'correction', field: 'birth.date', proposed}).question
+  ).toBe(`Was Theodore Reed born ${word} ${proposed}?`)
+  expect(card({kind: 'death', proposed}).question).toBe(
+    `Did Theodore Reed die ${word} ${proposed}?`
+  )
+})
+
 test('a death still hidden from visitors takes priority over an exact match', () => {
   const death = {
     kind: 'death',
