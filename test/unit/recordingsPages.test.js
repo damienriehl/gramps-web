@@ -9,7 +9,7 @@ import {
   reportOutcome,
 } from '../../src/recordings/api.js'
 import {readSpark, savedWords} from '../../src/recordings/format.js'
-import {privacyPolicy} from '../../src/recordings/privacyPolicy.js'
+import {policyDate, privacyPolicy} from '../../src/recordings/privacyPolicy.js'
 import {
   canOpenPage,
   LOADING_STATE_NO_TREE,
@@ -1066,12 +1066,13 @@ describe('the report of how a step went', () => {
 describe('the privacy policy', () => {
   // The version that its owner approved. A new text needs a new approval.
   // Here two approved versions stand together: birth dates, and what the site counts.
+  // The paragraph about reading limits waits for them. The day of a release is no new text.
   const approved =
-    '028cfcd268ad8fdb9d9711324076a8242283e29b60a5f5d69b573d83ed7a345e'
+    '41e0f7a767f012c872cd8c999c45cad5601023dac65c57abfb473023fea2222e'
 
   it('is the approved text', () => {
-    const hash = createHash('sha256').update(privacyPolicy).digest('hex')
-    expect(hash).toBe(approved)
+    const text = privacyPolicy.replace(policyDate, 'THE DAY')
+    expect(createHash('sha256').update(text).digest('hex')).toBe(approved)
   })
 
   it('shows every word, with real headings and lists', async () => {
