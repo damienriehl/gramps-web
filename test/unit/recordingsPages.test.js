@@ -1511,6 +1511,50 @@ describe('reading a story', () => {
       expect(b.hasAttribute('aria-current')).toBe(false)
     })
 
+    it.each([
+      [80, 20],
+      [150, 0],
+    ])(
+      'keeps a marked passage of height %i in view',
+      async (height, offset) => {
+        answers[path] = () => reply({takes: [take]})
+        const {reader} = await open()
+        const area = reader.renderRoot.querySelector('#words')
+        Object.defineProperty(area, 'clientHeight', {value: 100})
+        vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 50})
+        const segment = area.querySelector('.text > span')
+        vi.spyOn(segment, 'getBoundingClientRect').mockReturnValue({
+          top: 200,
+          height,
+        })
+        reader.hear({playing: true, take: 't1', ms: 100})
+        expect(area.scrollTop).toBe(150 - offset)
+      }
+    )
+
+    it('signals more words and conceals only a button cut at the bottom', async () => {
+      answers[path] = () => reply({takes: [{...take, can_correct: true}]})
+      const {reader} = await open()
+      const area = reader.renderRoot.querySelector('#words')
+      Object.defineProperty(area, 'clientHeight', {value: 100})
+      Object.defineProperty(area, 'scrollHeight', {value: 200})
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 50})
+      const button = area.querySelector('.correct')
+      const bounds = vi.spyOn(button, 'getBoundingClientRect')
+      bounds.mockReturnValue({top: 130, bottom: 182})
+      area.dispatchEvent(new Event('scroll'))
+      expect(area.hasAttribute('data-more')).toBe(true)
+      expect(button.hasAttribute('data-clipped')).toBe(true)
+      expect(area.querySelector('.time').hasAttribute('data-clipped')).toBe(
+        false
+      )
+      area.scrollTop = 100
+      bounds.mockReturnValue({top: 80, bottom: 132})
+      area.dispatchEvent(new Event('scroll'))
+      expect(area.hasAttribute('data-more')).toBe(false)
+      expect(button.hasAttribute('data-clipped')).toBe(false)
+    })
+
     describe('correcting', () => {
       const patch = '/stories/s1/takes/t1/transcript'
       const editable = {...take, can_correct: true}
