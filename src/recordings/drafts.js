@@ -3,6 +3,7 @@ import {paragraphText} from './transcript.js'
 // Only the signed-in reader's changed drafts live beyond a card's lifetime.
 const drafts = new Map()
 let account
+let owner
 
 function warn(event) {
   event.preventDefault()
@@ -10,11 +11,12 @@ function warn(event) {
 }
 
 export function draftAccount(auth) {
-  const next = auth?.claims?.sub
-  if (next !== account) {
+  account = auth?.claims?.sub || undefined
+  // A render may see no subject before adoption. A no-argument call ends the session.
+  if (!arguments.length || (account && account !== owner)) {
     drafts.clear()
     window.removeEventListener('beforeunload', warn)
-    account = next
+    owner = account
   }
   return account
 }
@@ -24,6 +26,7 @@ window.addEventListener('user:loggedout', () => draftAccount())
 const key = (story, take) => JSON.stringify([story, take])
 
 export function newDraft(story, take) {
+  if (!account) return undefined
   const id = key(story, take.take)
   if (!drafts.has(id)) {
     const original = take.groups.length ? take.groups.map(paragraphText) : ['']
@@ -54,10 +57,11 @@ export function watchDraft(draft, editor) {
 
 export function draftFor(story, take) {
   const draft = drafts.get(key(story, take))
-  return draft?.dirty ? draft : undefined
+  return account && draft?.dirty ? draft : undefined
 }
 
 export function hasDraft(story) {
+  if (!account) return false
   return [...drafts.values()].some(
     draft => draft.dirty && draft.story === story
   )

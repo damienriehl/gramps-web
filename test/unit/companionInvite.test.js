@@ -181,12 +181,17 @@ class SuggestionTestApp extends GrampsJs {
 
   firstUpdated() {}
 
-  // Exercise the root's real session and render paths with a single child.
+  // Exercise the root's real session and render paths with the affected children.
   renderContent() {
-    return html`<grampsjs-companion-suggest
-      .appState=${this.appState}
-      .person=${{handle: 'synthetic-person'}}
-    ></grampsjs-companion-suggest>`
+    return html`
+      <grampsjs-companion-suggest
+        .appState=${this.appState}
+        .person=${{handle: 'synthetic-person'}}
+      ></grampsjs-companion-suggest>
+      <grampsjs-recording-pages
+        .appState=${this.appState}
+      ></grampsjs-recording-pages>
+    `
   }
 }
 customElements.define('synthetic-suggestion-app', SuggestionTestApp)
@@ -239,6 +244,13 @@ it.each(['same account', 'different account', 'different tree', 'sign-out'])(
     if (change === 'sign-out') localStorage.clear()
     else expect(await apiGetTokens('synthetic-login', password)).toEqual({})
     expect(auth.isSessionCurrent(previous)).toBe(false)
+    app._handleSettings()
+    await app.updateComplete
+    const pages = app.shadowRoot.querySelector('grampsjs-recording-pages')
+    await pages.updateComplete
+    expect(auth.claims?.sub).toBeUndefined()
+    expect(draftFor('story', 'first')).toBeUndefined()
+    expect(canLeave()).toBe(false)
 
     app._handleStorage(
       new StorageEvent('storage', {

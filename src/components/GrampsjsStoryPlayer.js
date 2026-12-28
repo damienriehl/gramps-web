@@ -246,7 +246,11 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         @loadedmetadata=${this._look}
         @resize=${this._look}
         @playing=${() => {
-          if (this._media.paused || this._shown !== this._index) return
+          if (this._media.paused) return
+          if (this._shown !== this._index) {
+            this._media.pause()
+            return
+          }
           this._takeTurn()
           clearTimeout(this._startTimer)
           this._state = PLAYING
@@ -533,6 +537,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _paused() {
+    if (this._shown !== this._index) return
     if (this._state === PLAYING && !this._media.ended) {
       this._state = LOADED
       this._prompt = true

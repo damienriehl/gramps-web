@@ -1221,9 +1221,13 @@ describe('reading a story', () => {
     })
 
     describe('playback while loading', () => {
-      const playerFor = async (takes = story.takes, eager = true) => {
+      const playerFor = async (
+        takes = story.takes,
+        eager = true,
+        id = recorded.id
+      ) => {
         const player = await mount('grampsjs-story-player', {
-          story: {...recorded, takes},
+          story: {...recorded, id, takes},
           eager,
           transcripts: true,
         })
@@ -1334,18 +1338,53 @@ describe('reading a story', () => {
         }
       )
 
-      it('ignores playing from the old take while its replacement loads', async () => {
-        const {player, media} = await playerFor([...story.takes, next])
+      it('pauses a resumed old take without taking playback from another story', async () => {
+        const {player, media, paused} = await playerFor([...story.takes, next])
+        const stop = vi.spyOn(media, 'pause').mockImplementation(() => {
+          paused.mockReturnValue(true)
+          media.dispatchEvent(new Event('pause'))
+        })
+        let finish
+        answers['/stories/s1/media?take=t2'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        answers['/stories/s2/media'] = () =>
+          reply({processed: 'https://b/other'})
+        const other = await playerFor(story.takes, true, 's2')
+        const stopOther = vi.spyOn(other.media, 'pause')
         media.dispatchEvent(new Event('loadedmetadata'))
+        other.media.dispatchEvent(new Event('loadedmetadata'))
         await settle()
+        await player.playTake('t1')
+        media.dispatchEvent(new Event('playing'))
         const range = player.renderRoot.querySelector('input')
         range.value = '67000'
         range.dispatchEvent(new Event('input'))
         media.dispatchEvent(new Event('playing'))
         await settle()
+        expect(media.paused).toBe(true)
         expect(
-          player.renderRoot.querySelector('.play').getAttribute('aria-busy')
-        ).toBe('true')
+          player.renderRoot.querySelector('.play').getAttribute('aria-label')
+        ).toBe('Pause')
+
+        await other.player.playTake('t1')
+        other.media.dispatchEvent(new Event('playing'))
+        stop.mockClear()
+        media.dispatchEvent(new Event('playing'))
+        expect(stop).not.toHaveBeenCalled()
+        paused.mockReturnValue(false)
+        media.dispatchEvent(new Event('playing'))
+        expect(media.paused).toBe(true)
+        expect(stopOther).not.toHaveBeenCalled()
+        expect(other.media.paused).toBe(false)
+        expect(range.value).toBe('67000')
+        finish(reply({processed: 'https://b/two'}))
+        await settle()
+        player.renderRoot.querySelector('.play').click()
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        expect(media.currentTime).toBe(2)
       })
 
       it('keeps the playing controls during a cross-take seek', async () => {
@@ -2054,6 +2093,9 @@ describe('reading a story', () => {
         const pages = await mount('grampsjs-recording-pages', {
           appState: state({path: {page: 'home'}}),
         })
+        expect(warned()).toBe(true)
+        pages.appState = state({auth: {claims: {}}, path: {page: 'home'}})
+        await settle()
         expect(warned()).toBe(true)
         account += 1
         pages.appState = state({path: {page: 'home'}})
