@@ -6,6 +6,13 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/textfield/outlined-text-field.js'
 import {companionRequest, uploadPhoto} from '../companionApi.js'
+import {combineAbortSignals} from '../abortSignals.js'
+import {
+  photoReceiptKey,
+  photoReceipts,
+  readPhotoReceipts,
+  savePhotoReceipts,
+} from '../photoReceipts.js'
 import {companionStyles, photoError, photoResult} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
@@ -16,11 +23,13 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       person: {type: String},
+      grampsId: {type: String},
       _options: {state: true},
       _suggestions: {state: true},
       _rows: {state: true},
       _busy: {state: true},
       _announcement: {state: true},
+      _interrupted: {state: true},
     }
   }
 
@@ -112,7 +121,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
           width: 100%;
           min-width: 0;
         }
-        [role='status'] {
+        dialog [role='status'] {
           position: absolute;
           clip-path: inset(50%);
           width: 1px;
@@ -137,15 +146,22 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     super()
     this._rows = []
     this._suggestions = []
+    this._deferred = []
+    this._resume = () => {
+      if (document.hidden || !this._sheetId) return
+      this._announcement = [...this._announcement, ...this._deferred]
+      this._deferred = []
+      if (this._rows.some(row => row.pending)) this._send()
+    }
     this._refresh = () => this._load()
     this._warn = event => {
-      if (!this._busy) return
+      if (!this._unfinished) return
       event.preventDefault()
       event.returnValue = true
     }
     this._leave = event => {
       if (
-        !this._busy ||
+        !this._unfinished ||
         !event.composedPath().some(node => node.tagName === 'A')
       )
         return
@@ -162,14 +178,17 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         event.stopImmediatePropagation()
         return
       }
-      this._reset()
-      this.renderRoot.querySelector('#add')?.focus()
+      this._finish()
+      event.stopImmediatePropagation()
     }
   }
 
   connectedCallback() {
     super.connectedCallback()
+    this._session = null
+    this.requestUpdate()
     window.addEventListener('db:changed', this._refresh)
+    document.addEventListener('visibilitychange', this._resume)
     window.addEventListener('beforeunload', this._warn)
     window.addEventListener('click', this._leave, true)
     window.addEventListener('popstate', this._onBack, true)
@@ -177,6 +196,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
 
   disconnectedCallback() {
     window.removeEventListener('db:changed', this._refresh)
+    document.removeEventListener('visibilitychange', this._resume)
     window.removeEventListener('beforeunload', this._warn)
     window.removeEventListener('click', this._leave, true)
     window.removeEventListener('popstate', this._onBack, true)
@@ -185,15 +205,23 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate() {
-    const session = this.appState.auth?.session ?? this.appState.auth
+    const {auth, permissions} = this.appState
+    const session = permissions?.canViewPrivate && (auth?.session ?? auth)
     if (session !== this._session || this.person !== this._person) {
       this._reset()
       this._session = session
       this._person = this.person
+      this._completed = []
+      this._journal = session && photoReceiptKey(auth, this.person)
+      this._interrupted = readPhotoReceipts(this._journal)
       this._options = undefined
       this._suggestions = []
       this._load()
     }
+  }
+
+  _record() {
+    savePhotoReceipts(this._journal, this.grampsId, this._rows)
   }
 
   async _load() {
@@ -209,14 +237,17 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       {signal: request.signal}
     ).catch(() => null)
     if (request !== this._request) return
-    this._options = options
+    if (options || !this._options) this._options = options
     if (!options || typeof options.enabled !== 'boolean') return
     const result = await companionRequest(
       auth,
       `/photos?person=${person}&state=suggested`,
       {signal: request.signal}
     ).catch(() => null)
-    if (request === this._request) this._suggestions = result?.photos ?? []
+    if (request === this._request && Array.isArray(result?.photos))
+      this._suggestions = result.photos.filter(photo =>
+        Array.isArray(photo?.people)
+      )
   }
 
   _reset() {
@@ -229,6 +260,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     if (
       !this.isConnected ||
       this.person !== this._person ||
+      !this.appState.permissions?.canViewPrivate ||
       (this.appState.auth?.session ?? this.appState.auth) !== this._session
     ) {
       this._request?.abort()
@@ -237,15 +269,43 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     this._transfer?.abort()
     this._transfer = null
     this._busy = false
-    this._rows.forEach(row => URL.revokeObjectURL(row.url))
+    this._rows.forEach(row => {
+      if (row.url) URL.revokeObjectURL(row.url)
+      if (row.state && !this._completed.some(entry => entry.id === row.id)) {
+        const {id, name, size, modified, state} = row
+        this._completed.push({id, name, size, modified, state})
+      }
+    })
     this._rows = []
     this._announcement = []
+    this._deferred = []
     this.renderRoot?.querySelector('dialog')?.close()
+  }
+
+  get _unfinished() {
+    return (
+      this._busy ||
+      this._rows.some(
+        row =>
+          row.pending ||
+          row.error ||
+          row.saving ||
+          row.detailError ||
+          row.dirty?.size
+      )
+    )
   }
 
   _confirmLeave() {
     return (
-      !this._busy || window.confirm(this._('Stop sending photos and leave?'))
+      !this._unfinished ||
+      window.confirm(
+        this._(
+          this._busy
+            ? 'Stop sending photos and leave?'
+            : 'You have unsaved changes. Leave anyway?'
+        )
+      )
     )
   }
 
@@ -254,12 +314,36 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     if (!this._confirmLeave()) return
     const onTop =
       this._sheetId && window.history.state?.photoSheet === this._sheetId
-    this._reset()
+    this._finish()
     if (onTop) window.history.back()
-    this.renderRoot.querySelector('#add')?.focus()
+  }
+
+  _finish() {
+    const interrupted = this._unfinished ? photoReceipts(this._rows) : []
+    this._reset()
+    if (!interrupted.length) this._record()
+    this._interrupted = interrupted
+    this.updateComplete.then(() =>
+      this.renderRoot.querySelector('#add, #reason')?.focus()
+    )
+  }
+
+  _nativeClose() {
+    if (this._sheetId && !this.renderRoot.querySelector('dialog').open)
+      this._finish()
   }
 
   _open() {
+    this._rows = this._interrupted
+      .filter(row => row.id)
+      .map(row => ({
+        ...row,
+        person: this.person,
+        writes: new Map(),
+        result: row.state ? photoResult(row.state, this._.bind(this)) : null,
+        error: row.state ? null : this._retryMessage(row.uncertain),
+      }))
+    this._interrupted = []
     const dialog = this.renderRoot.querySelector('dialog')
     dialog.showModal()
     this._sheetId = crypto.randomUUID()
@@ -270,30 +354,76 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     this.renderRoot.querySelector('#choose').focus()
   }
 
+  _retryMessage(uncertain) {
+    return this._(
+      uncertain
+        ? 'Check whether your photo arrived.'
+        : 'Choose this photo again.'
+    )
+  }
+
   _choose(files) {
-    const rows = Array.from(files, file => ({
-      file,
-      id: crypto.randomUUID(),
-      url: URL.createObjectURL(file),
-      person: this.person,
-      pending: true,
-      writes: new Map(),
-    }))
-    this._rows = [...this._rows, ...rows]
+    if (!this._sheetId) return
+    for (const file of files) {
+      const matches = row =>
+        row.name === file.name &&
+        row.size === file.size &&
+        row.modified === file.lastModified
+      const existing = this._rows.find(matches)
+      if (existing?.file || existing?.state) continue
+      const completed = this._completed.find(matches)
+      if (completed) {
+        const result = photoResult(completed.state, this._.bind(this))
+        this._rows = [...this._rows, {...completed, result}]
+        this._announce(completed, result)
+        continue
+      }
+      const row = existing ?? {
+        id: crypto.randomUUID(),
+        person: this.person,
+        writes: new Map(),
+        name: file.name,
+        size: file.size,
+        modified: file.lastModified,
+      }
+      row.file = file
+      row.url = URL.createObjectURL(file)
+      row.pending = true
+      if (!existing) this._rows = [...this._rows, row]
+    }
+    this._record()
     this._send()
   }
 
+  _discard(row) {
+    if (row.uncertain || row.sending || row.pending) return
+    if (row.url) URL.revokeObjectURL(row.url)
+    this._rows = this._rows.filter(entry => entry !== row)
+    this._record()
+    this._announce(row, this._('You skipped this photo.'))
+    this.updateComplete.then(() =>
+      this.renderRoot.querySelector('#choose')?.focus()
+    )
+  }
+
   async _send() {
-    if (this._busy) return
+    if (this._busy || document.hidden) return
     this._busy = true
     const controller = this._transfer ?? new AbortController()
     this._transfer = controller
     const {auth} = this.appState
-    while (this._rows.some(row => row.pending)) {
+    while (!document.hidden && this._rows.some(row => row.pending)) {
       const row = this._rows.find(entry => entry.pending)
       row.pending = false
       row.sending = true
       row.error = null
+      const checkFirst = row.uncertain
+      row.uncertain = true
+      this._record()
+      const {signal, cleanup} = combineAbortSignals(
+        controller.signal,
+        AbortSignal.timeout(120000)
+      )
       this.requestUpdate()
       try {
         // eslint-disable-next-line no-await-in-loop
@@ -302,7 +432,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
           row.person,
           row.file,
           row.id,
-          controller.signal
+          signal,
+          checkFirst
         )
         if (controller.signal.aborted) return
         row.photo = photo
@@ -310,22 +441,39 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         row.place = photo.place ?? ''
         row.description = photo.description ?? ''
         const link = photo.people?.find(person => person.handle === row.person)
-        row.result = photoResult(link?.state ?? photo.state, this._.bind(this))
+        row.state = link?.state ?? photo.state
+        row.uncertain = false
+        row.result = photoResult(row.state, this._.bind(this))
         this._hasChanges = true
       } catch (error) {
         if (controller.signal.aborted) return
-        row.error = photoError(error.code, this._.bind(this))
+        row.uncertain =
+          error.code !== 'send_again' &&
+          (checkFirst || !error.code || error.status === 401)
+        row.error =
+          row.uncertain || error.code === 'send_again'
+            ? this._retryMessage(row.uncertain)
+            : photoError(error.code, this._.bind(this))
+      } finally {
+        cleanup?.()
       }
       row.sending = false
-      row.announcement = `${row.file.name}. ${row.result ?? row.error}`
-      this._announcement = [...this._announcement, row.announcement]
-      this.requestUpdate()
+      this._record()
+      this._announce(row, row.result ?? row.error)
       // Let each result reach the live region before the next one.
       // eslint-disable-next-line no-await-in-loop
       await this.updateComplete
+      if (controller.signal.aborted) return
     }
     this._busy = false
     if (this._hasChanges) this._changed()
+  }
+
+  _announce(row, message) {
+    const text = `${row.name}. ${message}`
+    if (document.hidden) this._deferred.push(text)
+    else this._announcement = [...this._announcement, text]
+    this.requestUpdate()
   }
 
   _changed() {
@@ -338,6 +486,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     if (row.saving) return
     row.saving = true
     row.detailError = ''
+    row.saved = ''
     const key = JSON.stringify([method, path, body])
     if (!row.writes.has(key)) row.writes.set(key, crypto.randomUUID())
     this.requestUpdate()
@@ -352,11 +501,19 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
           signal: this._transfer.signal,
         }
       )
+      if (this._transfer?.signal.aborted || !this._rows.includes(row)) return
+      if (!Array.isArray(photo?.people) || !Array.isArray(photo.actions))
+        throw new Error()
       row.writes.delete(key)
       row.photo = photo
+      if (method === 'PATCH')
+        Object.keys(body).forEach(field => row.dirty?.delete(field))
+      row.saved = this._(method === 'PATCH' ? 'Details saved' : 'Done')
+      this._announce(row, row.saved)
       this._changed()
     } catch (error) {
-      row.detailError = photoError(error.code, this._.bind(this))
+      if (this._rows.includes(row))
+        row.detailError = photoError(error.code, this._.bind(this))
     } finally {
       row.saving = false
       this.requestUpdate()
@@ -374,6 +531,10 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       ?disabled=${row.saving}
       @input=${event => {
         row[name] = event.target.value
+        row.dirty ??= new Set()
+        row.dirty.add(name)
+        row.saved = ''
+        this.requestUpdate()
       }}
     ></md-outlined-text-field>`
     return html`<form
@@ -400,6 +561,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
             ?disabled=${row.saving}
             @select-object:changed=${event => {
               const selected = event.detail.objects[0]
+              if (!selected) return
               this._write(row, '/people', {
                 person: selected.handle ?? selected.object.handle,
               })
@@ -467,6 +629,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       ${row.detailError
         ? html`<p role="alert">${row.detailError}</p>`
+        : row.saved
+        ? html`<p>${row.saved}</p>`
         : nothing}
     </form>`
   }
@@ -474,31 +638,40 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   _tile(row) {
     return html`<article>
       <div class="summary">
-        ${row.unreadable
+        ${!row.url
           ? html`<span class="tile"></span>`
           : html` <img
               src=${row.url}
               alt=""
               @error=${() => {
-                row.unreadable = true
+                if (row.url) URL.revokeObjectURL(row.url)
+                row.url = null
                 this.requestUpdate()
               }}
             />`}
         <div>
-          <strong>${row.file.name}</strong>
+          <strong>${row.name}</strong>
           ${row.sending
-            ? html`<progress aria-label=${row.file.name}></progress>`
+            ? html`<progress aria-label=${row.name}></progress>`
             : nothing}
           <p>${row.result ?? row.error ?? this._('Waiting to send')}</p>
-          ${row.error
+          ${row.error && (row.file || row.uncertain)
             ? html`<md-text-button
                 data-retry
                 ?disabled=${this._busy}
                 @click=${() => {
+                  if (this._busy || !row.error) return
                   row.pending = true
                   this._send()
                 }}
                 >${this._('Try again')}</md-text-button
+              >`
+            : nothing}
+          ${row.error && !row.uncertain
+            ? html`<md-text-button
+                data-discard
+                @click=${() => this._discard(row)}
+                >${this._('Skip this photo')}</md-text-button
               >`
             : nothing}
         </div>
@@ -530,14 +703,26 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         ${this._(camera ? 'Take a photo' : 'Choose photos')}
       </md-outlined-button>`
     return html`
-      ${options?.enabled && options.can_add
+      ${this._interrupted.length
+        ? html`<p id="interrupted" role="status">
+            ${this._('Check your photos. Some may still need to be sent.')}
+          </p>`
+        : nothing}
+      ${(options?.enabled && options.can_add) ||
+      this._interrupted.some(row => row.id)
         ? html`<md-outlined-button id="add" @click=${this._open}
             >${label}</md-outlined-button
           >`
         : options?.enabled && options.reason
-        ? html`<p>${photoError(options.reason, this._.bind(this))}</p>`
+        ? html`<p id="reason" tabindex="-1">
+            ${photoError(options.reason, this._.bind(this))}
+          </p>`
         : nothing}
-      <dialog aria-labelledby="title" @cancel=${this._close}>
+      <dialog
+        aria-labelledby="title"
+        @cancel=${this._close}
+        @close=${this._nativeClose}
+      >
         <header>
           <h3 id="title">${label}</h3>
           <md-filled-button id="done" @click=${this._close}

@@ -126,7 +126,9 @@ export function photoNews(photos = [], hidden) {
   const news = []
   for (const photo of photos) {
     if (
-      photo.state !== 'shown' ||
+      photo?.state !== 'shown' ||
+      !Array.isArray(photo.people) ||
+      !photo.author ||
       !photo.handle ||
       seen.has(photo.handle) ||
       hidden?.handles.includes(photo.handle) ||
@@ -149,29 +151,37 @@ export function photoNews(photos = [], hidden) {
 export function visibleHistory(transactions, photos, hidden) {
   if (!hidden && !photos?.length) return transactions
   const managed = new Set([
+    ...(hidden?.managed ?? []),
     ...(hidden?.handles ?? []),
-    ...(photos ?? []).map(photo => photo.handle),
+    ...(photos ?? []).map(photo => photo?.handle),
   ])
-  return transactions.filter(
-    ({changes, photo}) =>
-      !hidden?.handles.includes(photo?.handle) &&
-      !changes?.some(change => {
-        if (change.obj_class === 'Media')
-          return managed.has(change.obj_handle ?? change.new_data?.handle)
-        if (
-          change.obj_class !== 'Person' ||
-          !change.new_data ||
-          !change.old_data
+  return transactions.flatMap(transaction => {
+    const {changes, photo} = transaction
+    if (hidden?.handles.includes(photo?.handle)) return []
+    if (!changes?.length) return [transaction]
+    const visible = changes.filter(change => {
+      if (change.obj_class === 'Media')
+        return !managed.has(
+          change.obj_handle ??
+            change.new_data?.handle ??
+            change.old_data?.handle
         )
-          return false
-        const before = change.old_data.media_list ?? []
-        const after = change.new_data.media_list ?? []
-        return (
-          [...before, ...after].some(ref => managed.has(ref.ref)) &&
-          JSON.stringify(before) !== JSON.stringify(after)
-        )
-      })
-  )
+      if (change.obj_class !== 'Person' || !change.new_data || !change.old_data)
+        return true
+      const before = change.old_data.media_list ?? []
+      const after = change.new_data.media_list ?? []
+      return !(
+        [...before, ...after].some(ref => managed.has(ref.ref)) &&
+        JSON.stringify(before) !== JSON.stringify(after)
+      )
+    })
+    if (!visible.length) return []
+    return [
+      visible.length === changes.length
+        ? transaction
+        : {...transaction, changes: visible},
+    ]
+  })
 }
 
 // The news in the order of the history, newest first: what one author did of one

@@ -12,7 +12,7 @@ export async function loadHiddenPhotos(auth, previous = null) {
   } catch {
     // Older companions and offline readers can still use the tree.
   }
-  return null
+  return previous
 }
 
 export function purgePhotoCaches(hidden) {

@@ -396,30 +396,35 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       const complete = transactions.length >= total || more.length < size
       if (complete && transactions.length < total && total !== Infinity)
         return {error: incompleteListMessage}
-      // Members have no recent endpoint. Resolve service-created Media through
-      // the same per-picture lookup that supplies the page actions.
-      if (hidden) {
+      // Members can read the companion's attribution for managed photos only.
+      if (
+        hidden?.managed?.length &&
+        this.appState.permissions?.canViewPrivate
+      ) {
+        const managed = new Set(hidden.managed)
         const handles = more
-          .filter(
-            row => accounts.has(row.user?.name?.toLowerCase()) || row.applied
-          )
           .flatMap(row =>
             row.changes
-              .filter(
+              .filter(change => change.obj_class === 'Media')
+              .map(
                 change =>
-                  change.obj_class === 'Media' && change.trans_type === 0
+                  change.obj_handle ??
+                  change.new_data?.handle ??
+                  change.old_data?.handle
               )
-              .map(change => change.obj_handle)
           )
           .filter(
             handle =>
-              handle && !photos.has(handle) && !hiddenPhoto(hidden, handle)
+              managed.has(handle) &&
+              !photos.has(handle) &&
+              !hiddenPhoto(hidden, handle)
           )
         for (const handle of new Set(handles)) {
           // eslint-disable-next-line no-await-in-loop
           const media = await companionRequest(
             auth,
-            `/photos/media/${encodeURIComponent(handle)}`
+            `/photos/media/${encodeURIComponent(handle)}`,
+            {signal: AbortSignal.timeout(10000)}
           ).catch(() => null)
           photos.set(handle, media?.photo)
         }

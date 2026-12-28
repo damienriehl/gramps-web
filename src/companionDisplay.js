@@ -62,7 +62,7 @@ export const companionKind = kind => kinds[kind] ?? 'Change'
 export const photoProblems = {
   wrong_person: 'Wrong person',
   wrong_caption: 'Wrong caption',
-  hide: 'Please hide',
+  hide: 'Hide this photo',
 }
 
 export const parentRoles = {father: 'Father', mother: 'Mother'}
@@ -184,11 +184,11 @@ const photoErrors = {
   daily_limit: "You've added all the photos you can today.",
   too_large: 'Choose a photo up to 25 MB.',
   not_a_picture: 'We could not read this picture.',
-  taken_down: 'This photo was taken down. Please talk to a family admin.',
+  taken_down: 'This photo was taken down. Talk to a family admin.',
   cleaner_unavailable: 'We could not prepare this photo right now.',
   upload_conflict: 'Choose this photo again.',
   invalid_input: 'Check the details and try again.',
-  case_changed: 'Someone else has objected. Please review the photo again.',
+  case_changed: 'Somebody else asked for this too. Please look again.',
 }
 
 export function photoError(code, translate) {

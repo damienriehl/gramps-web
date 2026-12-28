@@ -10,23 +10,20 @@ import {getThumbnailUrl} from '../api.js'
 import './GrampsjsCompanionPhotoReport.js'
 
 const removals = {
-  take_back: [
-    'Take back my photo',
-    'Your links to this photo will be removed.',
-  ],
+  take_back: ['Take back my photo', 'You’ll remove your links to this photo.'],
   take_down: [
     'Please take this picture of me down',
-    'The photo will leave the site now and an admin will review it.',
+    'You’ll take this photo down now. An admin will review it.',
   ],
   remove: [
     'Remove this photo',
-    'The photo will leave the site and an admin can restore it later.',
+    'You’ll remove this photo from the site. An admin can restore it later.',
   ],
 }
 const decisions = {
   agree: 'Yes',
   accept: 'Yes',
-  close: 'Close suggestion',
+  close: 'Not this person',
   take_back_agreement: 'Take back my agreement',
   restore: 'Restore',
   keep: 'Keep it down',
@@ -40,12 +37,14 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       suggestion: {attribute: false},
       person: {type: String},
       compact: {type: Boolean},
+      hideNotice: {type: Boolean},
       news: {type: Boolean},
       _media: {state: true},
       _busy: {state: true},
       _error: {state: true},
       _confirm: {state: true},
       _answered: {state: true},
+      _description: {state: true},
     }
   }
 
@@ -99,7 +98,8 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
-    const session = this.appState.auth?.session ?? this.appState.auth
+    const {auth, permissions} = this.appState
+    const session = permissions?.canViewPrivate && (auth?.session ?? auth)
     if (
       session !== this._session ||
       changed.has('handle') ||
@@ -115,6 +115,9 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       this._busy = false
       this._request = null
       this._key = null
+      this._description = ''
+      if (this.item?.type === 'photo_down' && !this.item.photo)
+        this._loadDescription(this.item)
       if (this.handle && !this.item && !this.suggestion) this._load()
     } else if (
       this.handle &&
@@ -126,6 +129,20 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       this._load()
   }
 
+  async _loadDescription(item) {
+    const {apiGet, permissions} = this.appState
+    if (!item.handle || !apiGet || !permissions?.canViewPrivate) return
+    try {
+      const result = await apiGet(
+        `/api/media/${encodeURIComponent(item.handle)}`,
+        {background: true}
+      )
+      if (this.item === item) this._description = result?.data?.desc
+    } catch {
+      // The saved preview and the objections are enough to review the case.
+    }
+  }
+
   async _load() {
     const {auth, permissions} = this.appState
     if (!auth || !permissions?.canViewPrivate) return
@@ -133,9 +150,11 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     this._request = request
     const media = await companionRequest(
       auth,
-      `/photos/media/${encodeURIComponent(this.handle)}`
+      `/photos/media/${encodeURIComponent(this.handle)}`,
+      {signal: AbortSignal.timeout(10000)}
     ).catch(() => null)
     if (this._request !== request) return
+    if (!media && this._media) return
     this._media = media
     fireEvent(this, 'photo:loaded', {handle: this.handle, media})
   }
@@ -147,7 +166,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
   get _link() {
     return this.item
       ? photoLink(this.item)
-      : this.suggestion?.people.find(link => link.handle === this.person)
+      : this.suggestion?.people?.find(link => link.handle === this.person)
   }
 
   get _down() {
@@ -184,6 +203,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
             ${down.preview
               ? html`<img src=${down.preview} alt=${this._('Photo')} />`
               : nothing}
+            ${this._description ? html`<p>${this._description}</p>` : nothing}
             ${down.objections?.map(
               person => html`<p>${person.display_name} ${person.note}</p>`
             )}
@@ -232,10 +252,13 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     if (this._busy) return
     const photo = this._photo
     const link = this._link
-    const handle = encodeURIComponent(this.handle ?? photo?.handle)
+    const handle = encodeURIComponent(
+      this._media?.handle ?? this.item?.handle ?? this.handle ?? photo?.handle
+    )
     let path = `/photos/media/${handle}/removal`
-    let body = {}
+    let body = {action}
     if (link && !this._down) {
+      body = {}
       path = `/photos/${photo.id}/people/${encodeURIComponent(
         link.handle
       )}/${action.replaceAll('_', '-')}`
@@ -258,16 +281,17 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       })
       if (attempt !== this._key) return
       this._key = null
-      this._answered = true
+      this._request = null
       if (this._confirm) this._cancel()
       if (this.handle) this._media = result
-      const state = result.people?.find(
+      const state = result?.people?.find(
         person => person.link_id === link?.link_id
       )?.state
       const message =
         state && state !== 'closed'
           ? photoResult(state, this._.bind(this))
           : this._('Done')
+      this._answered = message
       fireEvent(this, 'photo:answered', {message})
       if (this.handle)
         fireEvent(this, 'photo:loaded', {handle: this.handle, media: result})
@@ -276,7 +300,12 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       if (attempt !== this._key) return
       this._error = photoError(error.code, this._.bind(this))
       if (error.code === 'case_changed') {
-        if (error.down) this._media = {...this.item, down: error.down}
+        if (error.down)
+          this._media = {
+            ...this.item,
+            handle: error.handle ?? this.item?.handle ?? this.handle,
+            down: error.down,
+          }
         else if (this.handle) this._load()
         else fireEvent(this, 'photo:changed')
       }
@@ -286,8 +315,11 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
+    if (!this.appState.permissions?.canViewPrivate) return nothing
     if (this._answered && this.suggestion)
-      return html`<p role="status">${this._('Done')}</p>`
+      return html`<p role="status">
+        ${this._answered === true ? this._('Done') : this._answered}
+      </p>`
     if (this.item || this.suggestion)
       return html`${this._review()}
       ${this._error ? html`<p role="alert">${this._error}</p>` : nothing}`
@@ -320,7 +352,10 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
           ></grampsjs-companion-photo-report>`
         : nothing}
     </div>`
-    return html` ${down && !this.compact
+    return html` ${this._answered && !down
+        ? html`<p role="status">${this._answered}</p>`
+        : nothing}
+      ${down && !this.compact && !this.hideNotice
         ? html`<p>${this._('This photo has been taken down.')}</p>`
         : nothing}
       ${this.compact && (available.length || actions?.includes('report'))

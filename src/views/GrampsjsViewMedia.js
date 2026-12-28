@@ -64,6 +64,7 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
           ${this._('This photo is no longer available.')}
         </p>
         <grampsjs-photo-actions
+          hideNotice
           .handle=${this._data.handle}
           .appState=${this.appState}
           @photo:loaded=${event => {

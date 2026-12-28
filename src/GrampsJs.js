@@ -7,6 +7,7 @@ import {LitElement, css, html} from 'lit'
 import {installMediaQueryWatcher} from 'pwa-helpers/media-query.js'
 import {installRouter} from 'pwa-helpers/router.js'
 import {loadHiddenPhotos, purgePhotoCaches} from './photoVisibility.js'
+import {clearPhotoReceipts, photoRecoveryPages} from './photoReceipts.js'
 import {
   getSettings,
   getTreeConfig,
@@ -744,6 +745,7 @@ export class GrampsJs extends LitElement {
 
           <main>
             ${this._renderGuestBar()} ${this._renderOwnPageBar()}
+            ${this._renderPhotoRecovery()}
             <grampsjs-tab-bar .appState="${this.appState}"></grampsjs-tab-bar>
             <grampsjs-dna-tab-bar
               .appState="${this.appState}"
@@ -839,7 +841,7 @@ export class GrampsJs extends LitElement {
     )
     window.addEventListener('db:changed', () => {
       this._loadDbInfo(false)
-      this._refreshHiddenPhotos()
+      this._refreshHiddenPhotos(true)
     })
     window.addEventListener('history:changed', e =>
       this._handleHistoryChanged(e)
@@ -1390,6 +1392,24 @@ export class GrampsJs extends LitElement {
     return ['open', 'rejected', 'confirmed'].includes(state)
       ? state
       : 'browsing'
+  }
+
+  _renderPhotoRecovery() {
+    const {permissions, auth, path} = this.appState
+    if (!permissions?.canViewPrivate) return ''
+    const pages = photoRecoveryPages(auth).filter(
+      id => path.page !== 'person' || path.pageId !== id
+    )
+    if (!pages.length) return ''
+    return html`<p role="status">
+      ${this._('Check your photos. Some may still need to be sent.')}
+      ${pages.map(
+        id =>
+          html`<a href="/person/${encodeURIComponent(id)}"
+            >${this._('Open the person’s page')} (${id})</a
+          > `
+      )}
+    </p>`
   }
 
   _renderGuestBar() {
@@ -1993,6 +2013,7 @@ export class GrampsJs extends LitElement {
     // After an expired session the same relative goes on with the same words.
     if (!this._sessionExpired) {
       clearAllIdentityDrafts()
+      clearPhotoReceipts()
       forgetTours()
     }
     if (!e?.detail?.redirecting) {
@@ -2182,19 +2203,34 @@ export class GrampsJs extends LitElement {
     this._noteRole()
   }
 
-  async _refreshHiddenPhotos() {
-    if (!this._photoSession) return
-    const request = {}
-    this._photoRequest = request
+  async _refreshHiddenPhotos(changed = false) {
+    if (!this._photoSession || !this.appState.permissions?.canViewPrivate)
+      return
+    const pending = this._photoRequest
+    if (pending?.session === this._photoSession) {
+      if (changed) pending.changed = true
+      return pending.promise
+    }
     const {auth, hiddenPhotos} = this.appState
-    const hidden = await loadHiddenPhotos(auth, hiddenPhotos)
-    if (this._photoRequest !== request || this._photoSession !== auth.session)
+    const request = {
+      session: this._photoSession,
+      promise: loadHiddenPhotos(auth, hiddenPhotos),
+    }
+    this._photoRequest = request
+    const hidden = await request.promise
+    if (this._photoRequest !== request) return
+    this._photoRequest = null
+    if (
+      this._photoSession !== auth.session ||
+      !this.appState.permissions?.canViewPrivate
+    )
       return
     purgePhotoCaches(hidden)
     if (JSON.stringify(hidden) !== JSON.stringify(hiddenPhotos)) {
       this._updateAppState({hiddenPhotos: hidden})
       fireEvent(window, 'photos:visibility', {hidden})
     }
+    if (request.changed) await this._refreshHiddenPhotos()
   }
 
   // Remember on this device that an account is a Guest, to welcome its owner

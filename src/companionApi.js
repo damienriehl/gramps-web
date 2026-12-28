@@ -25,6 +25,7 @@ export class CompanionError extends Error {
       retryRequired,
       account,
       down,
+      handle,
     } = {}
   ) {
     super(message ?? error?.message)
@@ -34,6 +35,7 @@ export class CompanionError extends Error {
     this.item = item
     this.account = account
     this.down = down
+    this.handle = handle
     this.disagreement = disagreement
     this.placement = placement
     this.field = field
@@ -247,7 +249,14 @@ async function request(
 
 // The upload ID belongs to the file, not the attempt. A browser supplies
 // Content-Length for the Blob. Only a 410 asks for the bytes again.
-export async function uploadPhoto(auth, person, file, uploadId, signal) {
+export async function uploadPhoto(
+  auth,
+  person,
+  file,
+  uploadId,
+  signal,
+  checkFirst = false
+) {
   const params = new URLSearchParams({person, upload_id: uploadId, main: '0'})
   const send = () =>
     companionRequest(auth, `/photos?${params}`, {
@@ -255,24 +264,39 @@ export async function uploadPhoto(auth, person, file, uploadId, signal) {
       body: file,
       signal,
     })
-  let result = await send()
+  const check = () =>
+    companionRequest(auth, `/photos/uploads/${uploadId}`, {signal})
+  let result = checkFirst ? {state: 'processing'} : await send()
   let resent = false
   while (result.state === 'processing') {
-    // eslint-disable-next-line no-await-in-loop
-    await new Promise(resolve => setTimeout(resolve, 1000))
+    signal?.throwIfAborted()
+    if (!checkFirst) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
     try {
       // eslint-disable-next-line no-await-in-loop
-      result = await companionRequest(auth, `/photos/uploads/${uploadId}`, {
-        signal,
-      })
+      result = await check()
     } catch (error) {
-      if (resent || error.status !== 410 || error.code !== 'send_again')
+      const missing = checkFirst && error.status === 404
+      if (
+        resent ||
+        (!missing && (error.status !== 410 || error.code !== 'send_again'))
+      )
         throw error
+      if (!file) throw new CompanionError(410, {code: 'send_again'})
       resent = true
       // eslint-disable-next-line no-await-in-loop
       result = await send()
     }
+    checkFirst = false
   }
+  if (
+    !result?.id ||
+    !Array.isArray(result.people) ||
+    !Array.isArray(result.actions)
+  )
+    throw new CompanionError(502)
   return result
 }
 

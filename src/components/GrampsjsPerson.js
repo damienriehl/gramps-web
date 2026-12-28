@@ -36,7 +36,6 @@ import {personProfileName} from '../personName.js'
 import {canOpenPage} from '../routing.js'
 import {displayDate} from '../displayDate.js'
 import {mainPictureIndex} from '../pictures.js'
-import {companionRequest} from '../companionApi.js'
 
 export class GrampsjsPerson extends GrampsjsObject {
   static get styles() {
@@ -185,7 +184,6 @@ export class GrampsjsPerson extends GrampsjsObject {
       companionRetryDisabled: {type: Boolean},
       _showFamilyEvents: {type: Boolean},
       _showRelatedEvents: {type: Boolean},
-      _chosenPicture: {state: true},
     }
   }
 
@@ -205,49 +203,7 @@ export class GrampsjsPerson extends GrampsjsObject {
   }
 
   _pictureIndex() {
-    if (
-      this._chosenPicture &&
-      this._chosenPicture === this.data.media_list?.[0]?.ref
-    )
-      return 0
     return mainPictureIndex(this.data.media_list, this.data.extended?.media)
-  }
-
-  willUpdate(changed) {
-    super.willUpdate?.(changed)
-    if (
-      changed.has('data') ||
-      changed.has('companionEnabled') ||
-      (changed.has('appState') &&
-        changed.get('appState')?.hiddenPhotos !== this.appState.hiddenPhotos)
-    )
-      this._readMainPicture()
-  }
-
-  // The tree puts a chosen portrait first. Ask the companion only when the
-  // usual document heuristic would skip that first link.
-  async _readMainPicture() {
-    const data = this.data
-    this._chosenPicture = null
-    if (
-      !this.companionEnabled ||
-      this.preview ||
-      !this.appState.hiddenPhotos ||
-      !mainPictureIndex(data?.media_list, data?.extended?.media)
-    )
-      return
-    const handle = data.media_list[0].ref
-    const result = await companionRequest(
-      this.appState.auth,
-      `/photos/media/${encodeURIComponent(handle)}`
-    ).catch(() => null)
-    if (
-      this.data === data &&
-      result?.photo?.people.some(
-        link => link.handle === data.handle && link.main
-      )
-    )
-      this._chosenPicture = handle
   }
 
   renderPicture() {
@@ -329,6 +285,7 @@ export class GrampsjsPerson extends GrampsjsObject {
             html`<grampsjs-add-photos
               .appState=${this.appState}
               .person=${this.data.handle}
+              .grampsId=${this.data.gramps_id}
             ></grampsjs-add-photos>`
           )
         : ''}

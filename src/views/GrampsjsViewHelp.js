@@ -74,7 +74,7 @@ export class GrampsjsViewHelp extends GrampsjsView {
               'Add or correct something',
               "Open the person's page and press the button to suggest a change. Relatives and admins check it before the tree changes.",
             ],
-            ['Add a photo', photoHelp],
+            ...(this.appState.hiddenPhotos ? [['Add a photo', photoHelp]] : []),
             ['Why some records have a lock', lockMeaning],
           ]),
       ['Ask for help', 'Contact the relative who invited you.'],
@@ -112,8 +112,10 @@ export class GrampsjsViewHelp extends GrampsjsView {
     if (!this.appState.permissions?.canEdit) return this._renderFamilyHelp()
     const {lang} = this.appState.i18n
     return html`
-      <h3>${this._('Add a photo')}</h3>
-      <p>${this._(photoHelp)}</p>
+      ${this.appState.hiddenPhotos && this.appState.permissions?.canViewPrivate
+        ? html`<h3>${this._('Add a photo')}</h3>
+            <p>${this._(photoHelp)}</p>`
+        : ''}
       <div>
         <h3>${this._('Documentation')}</h3>
         <div class="button-container">

@@ -178,12 +178,14 @@ class GrampsjsWhatsNew extends GrampsjsAppStateMixin(LitElement) {
     const errors = []
     const hidden = this.appState.hiddenPhotos
     const recent =
-      hidden !== undefined
-        ? await companionRequest(auth, '/photos/recent').catch(() => null)
+      hidden !== undefined && this.appState.permissions?.canViewPrivate
+        ? await companionRequest(auth, '/photos/recent', {
+            signal: AbortSignal.timeout(10000),
+          }).catch(() => null)
         : null
     if (this._request !== request || !this.isConnected) return
     this._room = recent?.room
-    const photos = recent?.photos ?? []
+    const photos = Array.isArray(recent?.photos) ? recent.photos : []
     items.push(...photoNews(photos, hidden))
     try {
       const {joins} = await companionRequest(auth, '/activity/joins')

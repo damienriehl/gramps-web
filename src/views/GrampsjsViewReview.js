@@ -5,6 +5,7 @@ import '@material/web/button/filled-button.js'
 import '@material/web/focus/md-focus-ring.js'
 
 import {companionRequest} from '../companionApi.js'
+import {getThumbnailUrl} from '../api.js'
 import {reviewerGuestClaim, verifiedEmail} from '../companionJoin.js'
 import {CompanionStepHistory} from '../companionStepHistory.js'
 import {
@@ -162,6 +163,12 @@ class GrampsjsViewReview extends GrampsjsView {
           padding: 4px 12px 12px;
           border: 1px solid var(--companion-border);
           border-radius: 6px;
+        }
+        .queue-row img {
+          width: 96px;
+          height: 72px;
+          max-width: 100%;
+          object-fit: contain;
         }
         .row-meta {
           font-size: 0.875em;
@@ -797,6 +804,19 @@ class GrampsjsViewReview extends GrampsjsView {
         >
           <md-focus-ring inward></md-focus-ring>
           <strong>${card.question}</strong>
+          ${item.type === 'photo_down' && item.down?.preview
+            ? html`<img alt="" src=${item.down.preview} />`
+            : item.type === 'photo' && item.photo?.handle
+            ? html`<img
+                alt=""
+                src=${getThumbnailUrl(
+                  item.photo.handle,
+                  100,
+                  false,
+                  item.photo.checksum
+                )}
+              />`
+            : nothing}
           ${card.outcome ? html`<span>${card.outcome}</span>` : nothing}
           ${card.saidDifferent.map(line => html`<span>${line}</span>`)}
           ${card.explanation ? html`<span>${card.explanation}</span>` : nothing}
