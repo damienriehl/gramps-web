@@ -82,46 +82,35 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('reads every capped page, shows only month births by name and keeps the full day list', async () => {
+const homeUrl = '/api/anniversaries/home/?date=2026-05-17&locale=en'
+const birthday = (id, name) => ({gramps_id: id, name, date: '1990-05-00'})
+const day = {
+  gramps_id: 'E2',
+  title: 'Birth of Tess',
+  date: '1990-05-17',
+  year: 1990,
+  place: '',
+}
+const home = (birthdays, total = birthdays?.length ?? null, today = [day]) => ({
+  data: {today, birthdays, birthdays_total: total},
+})
+
+async function panel(apiGet, dbInfo = flag) {
   vi.useFakeTimers({toFake: ['Date'], now: new Date(2026, 4, 17)})
-  const full = birth('E2', 'Tess', 17)
-  const pages = [
-    [birth('E1', 'Mira'), full],
-    [
-      {...birth('E3', 'Ada'), type: 'Alternate Birth'},
-      {...birth('E4', 'Gus'), type: 'Death'},
-    ],
-    [
-      birth('E5', 'Bela'),
-      {
-        ...birth('E6', 'Dee'),
-        profile: {
-          ...birth('E6', 'Dee').profile,
-          participants: {
-            people: [
-              {role: 'Primary', person: {name: 'Dee', death: {date: '2012'}}},
-            ],
-          },
-        },
-      },
-    ],
-  ]
-  const apiGet = vi.fn(async url =>
-    url.includes('dates=*/5/*')
-      ? {
-          data: pages[
-            Number(new URLSearchParams(url.split('?')[1]).get('page')) - 1
-          ],
-          total_count: '6',
-        }
-      : {data: [full, pages[0][0]]}
-  )
   const view = mount('grampsjs-view-anniversaries', {
-    appState: {...state, apiGet},
+    appState: {...state, dbInfo, apiGet},
   })
-  await vi.waitFor(() =>
-    expect(view.renderRoot.textContent).toContain('Birthdays this month')
+  await vi.waitFor(() => expect(view.loading).toBe(false))
+  await view.updateComplete
+  expect(apiGet.mock.calls).toEqual([[homeUrl, {background: true}]])
+  return view
+}
+
+it('shows the full day list and only the returned month births in server order', async () => {
+  const apiGet = vi.fn(async () =>
+    home([birthday('E5', 'Bela'), birthday('E1', 'Mira')])
   )
+  const view = await panel(apiGet)
   const lists = view.renderRoot.querySelectorAll('md-list')
   const ids = list =>
     [...list.querySelectorAll('md-list-item')].map(row =>
@@ -129,56 +118,140 @@ it('reads every capped page, shows only month births by name and keeps the full 
     )
   expect(ids(lists[0])).toEqual(['/event/E2'])
   expect(ids(lists[1])).toEqual(['/event/E5', '/event/E1'])
+  expect(lists[1].textContent).toMatch(/Bela[\s\S]*Mira/)
   checkMonth(lists[1].textContent)
   expect(lists[1].querySelector('grampsjs-timedelta, .years')).toBeNull()
-  expect(apiGet).toHaveBeenCalledTimes(4)
-  expect(apiGet.mock.calls[1][0]).toContain('pagesize=100')
 })
 
+const names = total =>
+  Array.from({length: total}, (_, i) =>
+    birthday(`E${i}`, `Name ${String(i).padStart(2, '0')}`)
+  )
+
 it.each([10, 11, 60])('shows ten of %s birthdays, then all', async total => {
-  vi.useFakeTimers({toFake: ['Date'], now: new Date(2026, 4, 17)})
-  const month = Array.from({length: total}, (_, i) =>
-    birth(`E${i}`, `Name ${String(i).padStart(2, '0')}`)
-  )
-  const view = mount('grampsjs-view-anniversaries', {
-    appState: {
-      ...state,
-      apiGet: async url =>
-        url.includes('dates=*/5/*')
-          ? {data: month, total_count: String(total)}
-          : {data: []},
-    },
-  })
+  const month = names(total)
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce(home(month.slice(0, 10), total, []))
+    .mockResolvedValueOnce(home(month, total, []))
+  const view = await panel(apiGet)
   const root = view.renderRoot
-  await vi.waitFor(() =>
-    expect(root.querySelectorAll('md-list-item')).toHaveLength(10)
-  )
+  expect(root.querySelectorAll('md-list-item')).toHaveLength(10)
   const button = root.querySelector('#all-birthdays')
   if (total === 10) {
     expect(button).toBeNull()
     return
   }
   expect(button.textContent.trim()).toBe(`Show all ${total}`)
+  const focus = vi.spyOn(
+    root.querySelector('md-list-item').constructor.prototype,
+    'focus'
+  )
   button.click()
   await vi.waitFor(() =>
     expect(root.querySelectorAll('md-list-item')).toHaveLength(total)
   )
+  expect(apiGet.mock.calls[1]).toEqual([
+    homeUrl + '&birthdays=all',
+    {background: true},
+  ])
   expect(root.querySelector('#all-birthdays')).toBeNull()
+  expect(focus.mock.contexts.at(-1)).toBe(
+    root.querySelectorAll('md-list-item')[10]
+  )
   expect(root.activeElement ?? document.activeElement).toBeTruthy()
 })
 
-it.each([false, undefined])(
-  'uses only the day request when the flag is %s',
+it.each([false, undefined, true])(
+  'hides a null birthday list when the flag is %s',
   async enabled => {
-    const apiGet = vi.fn(async () => ({data: []}))
-    const view = mount('grampsjs-view-anniversaries', {
-      appState: {...state, dbInfo: {living_birth_dates_month: enabled}, apiGet},
-    })
-    await vi.waitFor(() => expect(view.loading).toBe(false))
-    expect(apiGet).toHaveBeenCalledTimes(1)
+    const view = await panel(
+      vi.fn(async () => home(null)),
+      {living_birth_dates_month: enabled}
+    )
     expect(view.renderRoot.textContent).not.toContain('Birthdays this month')
+    expect(view.renderRoot.textContent).toContain('Birth of Tess')
   }
 )
+
+it('blocks a double press, keeps ten on failure and allows retry', async () => {
+  let finish
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce(home(names(10), 11))
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
+    .mockResolvedValueOnce(home(names(11)))
+  const view = await panel(apiGet)
+  const onError = vi.fn()
+  view.addEventListener('grampsjs:error', onError)
+  const button = view.renderRoot.querySelector('#all-birthdays')
+  button.click()
+  button.click()
+  await view.updateComplete
+  expect(button.disabled).toBe(true)
+  expect(apiGet).toHaveBeenCalledTimes(2)
+  finish({error: 'Unavailable', errorDetail: {status: 503}})
+  await vi.waitFor(() => expect(button.disabled).toBe(false))
+  expect(onError.mock.calls[0][0].detail).toEqual({
+    message: 'Unavailable',
+    detail: {status: 503},
+  })
+  expect(
+    view.renderRoot.querySelectorAll('.birthdays md-list-item')
+  ).toHaveLength(10)
+  button.click()
+  await vi.waitFor(() =>
+    expect(
+      view.renderRoot.querySelectorAll('.birthdays md-list-item')
+    ).toHaveLength(11)
+  )
+})
+
+it('reloads both lists when Show all is pressed after midnight', async () => {
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce(home(names(10), 11))
+    .mockResolvedValueOnce(home([], 0, []))
+  const view = await panel(apiGet)
+  vi.setSystemTime(new Date(2026, 4, 18))
+  view.renderRoot.querySelector('#all-birthdays').click()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.querySelectorAll('p')).toHaveLength(2)
+  )
+  expect(apiGet.mock.calls[1]).toEqual([
+    homeUrl.replace('17', '18'),
+    {background: true},
+  ])
+})
+
+it('ignores a late expansion after the day changes', async () => {
+  let finish
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce(home(names(10), 11))
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
+    .mockResolvedValueOnce(home(null, null, []))
+  const view = await panel(apiGet)
+  view.renderRoot.querySelector('#all-birthdays').click()
+  vi.setSystemTime(new Date(2026, 4, 18))
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.waitFor(() => expect(view.renderRoot.textContent).toContain('None.'))
+  finish(home(names(11)))
+  await Promise.resolve()
+  await view.updateComplete
+  expect(view.renderRoot.querySelectorAll('md-list-item')).toHaveLength(0)
+  expect(view.renderRoot.textContent).not.toContain('Birthdays this month')
+})
 
 it.each(['event', 'person'])(
   'asks once for a less exact %s save and repeats the same data',
@@ -539,41 +612,38 @@ it('cancels an acceptance and clears the question on a new revision', async () =
   expect(post).not.toHaveBeenCalled()
 })
 
-it('stops paging when the setting changes during a request', async () => {
+it('drops the old answer when the setting changes during a request', async () => {
   let finish
-  const apiGet = vi.fn(async url =>
-    url.includes('dates=*/5/*')
-      ? new Promise(resolve => {
+  const apiGet = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
           finish = resolve
         })
-      : {data: []}
-  )
+    )
+    .mockResolvedValueOnce(home(null))
   vi.useFakeTimers({toFake: ['Date'], now: new Date(2026, 4, 17)})
   const view = mount('grampsjs-view-anniversaries', {
     appState: {...state, apiGet},
   })
   await vi.waitFor(() => expect(finish).toBeDefined())
   view.appState = {...appState, apiGet}
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain('Birth of Tess')
+  )
+  finish(home([birthday('E1', 'Mira')], 2, []))
+  await Promise.resolve()
   await view.updateComplete
-  finish({data: [birth('E1', 'Mira')], total_count: 2})
-  await vi.waitFor(() => expect(view.loading).toBe(false))
-  expect(apiGet).toHaveBeenCalledTimes(3)
+  expect(apiGet).toHaveBeenCalledTimes(2)
   expect(view.renderRoot.textContent).not.toContain('Birthdays this month')
+  expect(view.renderRoot.textContent).toContain('Birth of Tess')
 })
 
-it('fills the day list even when the first page has only an alternate birth', async () => {
-  vi.useFakeTimers({toFake: ['Date'], now: new Date(2026, 4, 17)})
-  const apiGet = vi.fn(async url => {
-    if (url.includes('dates=*/5/*')) return {data: []}
-    const event = url.endsWith('page=1')
-      ? {...birth('E1', 'Mira', 17), type: 'Alternate Birth'}
-      : birth('E2', 'Luz', 17)
-    return {data: [event], total_count: '2'}
-  })
-  const view = mount('grampsjs-view-anniversaries', {
-    appState: {...state, apiGet},
-  })
-  await vi.waitFor(() => expect(view.loading).toBe(false))
+it('shows the eligible day event when the server skips an earlier alternate birth', async () => {
+  const view = await panel(
+    vi.fn(async () => home([], 0, [{...day, title: 'Birth of Luz'}]))
+  )
   expect(
     view.renderRoot.querySelector('md-list-item')?.getAttribute('href')
   ).toBe('/event/E2')

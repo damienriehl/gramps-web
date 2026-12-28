@@ -1,5 +1,8 @@
 import {defineConfig} from 'vitest/config'
 
+// Dates in the tests are written for UTC. Workers inherit this.
+process.env.TZ = 'UTC'
+
 export default defineConfig({
   test: {
     environment: 'happy-dom',
