@@ -2073,6 +2073,79 @@ describe('reading a story', () => {
         expect(words(reader)).not.toContain('A little mill.')
       })
 
+      it.each([80, 160, 260])(
+        'holds the automatic words toggle in place when closed content is %i px tall',
+        async closedHeight => {
+          answers[path] = () =>
+            reply({takes: [{...theirs, automatic_segments: take.segments}]})
+          const {reader} = await open()
+          const root = reader.renderRoot
+          const area = root.querySelector('#words')
+          const toggle = area.querySelector('[aria-expanded]')
+          const spacer = area.querySelector('[aria-hidden="true"]')
+          const space = () => Number.parseFloat(spacer?.style.height) || 0
+          const height = () =>
+            closedHeight +
+            (toggle.getAttribute('aria-expanded') === 'true' ? 440 : 0) +
+            space()
+          const clientHeight = () => Math.min(height(), 100)
+          const maxScroll = () => height() - clientHeight()
+          let top = 0
+          Object.defineProperties(area, {
+            clientHeight: {get: clientHeight},
+            scrollHeight: {
+              get: () => {
+                top = Math.min(top, maxScroll())
+                return height()
+              },
+            },
+            scrollTop: {
+              get: () => {
+                top = Math.min(top, maxScroll())
+                return top
+              },
+              set: value => {
+                top = Math.min(value, maxScroll())
+              },
+            },
+          })
+          if (spacer)
+            Object.defineProperty(spacer, 'offsetHeight', {get: space})
+
+          toggle.click()
+          await reader.updateComplete
+          area.scrollTop = 120
+          toggle.focus()
+          toggle.click()
+          await reader.updateComplete
+          expect(area.scrollTop).toBe(120)
+          expect(root.activeElement).toBe(toggle)
+          expect(space()).toBe(Math.max(0, 220 - closedHeight))
+
+          const rest = Math.max(0, closedHeight - 100)
+          if (rest < 120) {
+            area.dispatchEvent(new Event('scroll'))
+            area.scrollTop = 119
+            area.dispatchEvent(new Event('scroll'))
+            expect(space()).toBe(220 - closedHeight)
+            area.scrollTop = rest
+            area.dispatchEvent(new Event('scroll'))
+            expect(space()).toBe(0)
+            expect(area.scrollTop).toBe(rest)
+          }
+
+          toggle.click()
+          await reader.updateComplete
+          area.scrollTop = 120
+          toggle.click()
+          await reader.updateComplete
+          toggle.click()
+          await reader.updateComplete
+          expect(space()).toBe(0)
+          expect(area.scrollTop).toBe(120)
+        }
+      )
+
       it('returns to the first visible paragraph after Go back', async () => {
         const segments = [
           ...editable.segments,

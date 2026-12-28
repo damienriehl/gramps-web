@@ -181,6 +181,8 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
+    if (changed.has('story') || changed.has('_takes') || changed.has('_draft'))
+      this._clearWordsSpace()
     if (changed.has('_takes') || changed.has('_draft'))
       this._automatic = new Set()
     if (
@@ -366,6 +368,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
             </section>
           `
         )}
+        <div id="words-space" aria-hidden="true"></div>
       </div>
     `
   }
@@ -393,11 +396,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
               class="plain"
               type="button"
               aria-expanded=${shown}
-              @click=${() => {
-                if (shown) this._automatic.delete(take)
-                else this._automatic.add(take)
-                this.requestUpdate()
-              }}
+              @click=${() => this._toggleAutomatic(take, shown)}
             >
               ${this._(
                 shown ? 'Hide the automatic words' : 'Show the automatic words'
@@ -413,6 +412,25 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
             )}`
         : nothing}
     `
+  }
+
+  _toggleAutomatic(take, shown) {
+    if (shown) {
+      const area = this.renderRoot.querySelector('#words')
+      this._closingWords = {top: area.scrollTop, height: area.clientHeight}
+      this._automatic.delete(take)
+    } else {
+      this._clearWordsSpace()
+      this._automatic.add(take)
+    }
+    this.requestUpdate()
+  }
+
+  _clearWordsSpace() {
+    this._closingWords = null
+    this.renderRoot
+      .querySelector('#words-space')
+      ?.style.removeProperty('height')
   }
 
   _renderTake(take) {
@@ -733,7 +751,17 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
 
   // A scroll event from our own adjustment may arrive after the next tick.
   _scrolled({currentTarget}) {
-    if (currentTarget.scrollTop !== this._scrolledTo) this._following = false
+    const top = currentTarget.scrollTop
+    if (top !== this._scrolledTo) this._following = false
+    const space = currentTarget.querySelector('#words-space')
+    if (space.offsetHeight && top < this._wordsTop) {
+      const end =
+        currentTarget.scrollHeight -
+        space.offsetHeight -
+        currentTarget.clientHeight
+      if (top <= Math.max(0, end)) space.style.removeProperty('height')
+    }
+    this._wordsTop = top
     this._edge()
   }
 
@@ -741,8 +769,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     const area = this.renderRoot.querySelector('#words')
     if (!area) return
     const bottom = area.getBoundingClientRect().top + area.clientHeight
-    const more =
-      !this._draft && area.scrollTop + area.clientHeight < area.scrollHeight - 1
+    const height =
+      area.scrollHeight - area.querySelector('#words-space').offsetHeight
+    const more = !this._draft && area.scrollTop + area.clientHeight < height - 1
     area.toggleAttribute('data-more', more)
     for (const button of area.querySelectorAll('button')) {
       const bounds = more && button.getBoundingClientRect()
@@ -780,6 +809,20 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     }
     this._resize.disconnect()
     const area = this.renderRoot.querySelector('#words')
+    const closing = this._closingWords
+    this._closingWords = null
+    if (area && closing?.top > 0) {
+      // Keep enough height for the old viewport even if the area shrank.
+      const missing = Math.ceil(
+        closing.top + closing.height - area.scrollHeight
+      )
+      if (missing > 0) {
+        const space = area.querySelector('#words-space')
+        space.style.height = `${space.offsetHeight + missing}px`
+        area.scrollTop = closing.top
+        this._scrolledTo = this._wordsTop = area.scrollTop
+      }
+    }
     if (area && !this._draft) this._resize.observe(area)
     this._spans = [...this.renderRoot.querySelectorAll('#words section')].map(
       section => section.querySelectorAll('.text > span')
@@ -819,7 +862,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     if (top < 0 || top + bounds.height > area.clientHeight) {
       const space = Math.max(0, area.clientHeight - bounds.height)
       area.scrollTop += top - Math.min(area.clientHeight / 3, space)
-      this._scrolledTo = area.scrollTop
+      this._scrolledTo = this._wordsTop = area.scrollTop
     }
   }
 }
