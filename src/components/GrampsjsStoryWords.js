@@ -7,7 +7,9 @@ import {
   hasDraft,
   newDraft,
   remember,
+  watchDraft,
 } from '../recordings/drafts.js'
+import {RecordingsError} from '../recordings/api.js'
 import {clock} from '../recordings/format.js'
 import {isInterview, questionWords} from '../recordings/interview.js'
 import {clockStarts, playableTakes, takeId} from '../recordings/playback.js'
@@ -16,7 +18,6 @@ import {
   correctedSegments,
   correctTranscript,
   paragraphs,
-  paragraphText,
   readTranscript,
 } from '../recordings/transcript.js'
 import {storyProblem} from './storyProblem.js'
@@ -31,7 +32,6 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       _failed: {state: true},
       _draft: {state: true},
       _saved: {state: true},
-      _busy: {state: true},
     }
   }
 
@@ -154,6 +154,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   disconnectedCallback() {
+    this._unwatch?.()
     this._resize.disconnect()
     this._request?.abort()
     window.removeEventListener('user:loggedout', this._logout)
@@ -180,7 +181,6 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       this._request?.abort()
       this._takes = null
       this._draft = null
-      this._busy = false
       this._current = null
       this._saved = false
       this._failed = false
@@ -398,7 +398,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
             rows="1"
             aria-label=${this._('Words from %s', clock(take.offset + ms))}
             .value=${value}
-            ?readonly=${this._busy}
+            ?readonly=${draft.busy}
             @input=${event => {
               remember(draft, index, event.target.value)
               this._grow(event.target)
@@ -427,7 +427,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           <button
             type="button"
             @click=${() => {
-              this._finish(draft)
+              discard(draft)
             }}
           >
             ${this._('Leave')}
@@ -437,7 +437,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
             class="main"
             @click=${() => {
               draft.leaving = false
-              this.requestUpdate()
+              draft.editors.forEach(editor => editor())
               this.updateComplete.then(() =>
                 this.renderRoot.querySelector('.actions button')?.focus()
               )
@@ -458,7 +458,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       <div class="row">
         <button
           type="button"
-          ?disabled=${this._busy}
+          ?disabled=${draft.busy}
           class="main"
           @click=${() => this._save(draft.conflict ? 'mine' : 'save')}
         >
@@ -467,7 +467,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         ${draft.conflict
           ? html`<button
               type="button"
-              ?disabled=${this._busy}
+              ?disabled=${draft.busy}
               @click=${() => this._save('theirs')}
             >
               ${this._('Use theirs')}
@@ -475,12 +475,13 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           : nothing}
         <button
           type="button"
-          ?disabled=${this._busy}
+          ?disabled=${draft.busy}
           @click=${() => {
             if (this._dirty) {
               draft.leaving = true
+              draft.editors.forEach(editor => editor())
               this._showPrompt()
-            } else this._finish(draft)
+            } else discard(draft)
           }}
         >
           ${this._('Go back')}
@@ -503,8 +504,19 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       .find(Boolean)
   }
 
-  _finish(draft) {
-    discard(draft)
+  _finish(draft, result) {
+    if (result) {
+      this._takes = this._takes.map(item =>
+        item.take === draft.take.take
+          ? {
+              ...item,
+              outdated: false,
+              ...result,
+              groups: paragraphs(result.segments),
+            }
+          : item
+      )
+    }
     this._restore()
     const index = this._takes.findIndex(take => take.take === draft.take.take)
     this.updateComplete.then(() => {
@@ -528,43 +540,74 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     const {id} = this.story
     const {signal} = this._request
     const draft = this._draft
-    this._busy = true
-    draft.error = ''
-    this.requestUpdate()
     const {take, values} = draft
     const current = () =>
       !signal.aborted &&
       this._draft === draft &&
       this.story.id === id &&
+      draft.account &&
       this.appState.auth?.claims?.sub === draft.account
+    if (!current() || draft.busy) return
+    draft.busy = signal
+    const unlock = () => {
+      if (draft.busy !== signal) return
+      draft.busy = null
+      draft.editors.forEach(editor => editor())
+    }
+    signal.addEventListener('abort', unlock, {once: true})
+    draft.error = ''
+    draft.editors.forEach(editor => editor())
     try {
       let result = take
       if (choice !== 'save') {
-        const {takes} = await readTranscript(auth, id, signal)
+        const {takes} = await readTranscript(auth, id, signal, draft.account)
         if (!current()) return
         result = takes.find(item => item.take === take.take)
         if (!result) throw new Error()
       }
       if (choice !== 'theirs') {
         const segments = correctedSegments(take.groups, values, take.duration)
+        const body = {version: result.version, segments}
+        const attempt = JSON.stringify(body)
+        let sent = false
+        if (!current()) return
         try {
-          result = await correctTranscript(
-            auth,
-            id,
-            take.take,
-            {version: result.version, segments},
-            signal
-          )
+          result = await correctTranscript(auth, id, take.take, body, {
+            signal,
+            account: draft.account,
+            onSend: () => {
+              sent = true
+            },
+          })
         } catch (error) {
-          if (!current() || error.status !== 409 || error.code !== 'changed')
+          if (
+            sent &&
+            draft.busy === signal &&
+            !(error instanceof RecordingsError)
+          )
+            draft.uncertain = attempt
+          if (
+            !current() ||
+            error.status !== 409 ||
+            error.code !== 'changed' ||
+            draft.uncertain !== attempt
+          )
             throw error
-          // The service may have saved the words before the reply was lost.
-          const {takes} = await readTranscript(auth, id, signal)
+          // Only a lost reply to this exact correction can explain a retry.
+          const {takes} = await readTranscript(auth, id, signal, draft.account)
           result = takes.find(item => item.take === take.take)
           if (
             result?.state !== 'ready' ||
             !Array.isArray(result.segments) ||
-            paragraphText(result.segments) !== paragraphText(segments)
+            segments.length !== result.segments.length ||
+            !segments.every((segment, index) => {
+              const actual = result.segments[index]
+              return (
+                actual.start_ms === segment.start_ms &&
+                actual.end_ms === segment.end_ms &&
+                actual.text === segment.text
+              )
+            })
           )
             throw error
         }
@@ -576,17 +619,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         !Array.isArray(result.segments)
       )
         throw new Error()
-      this._takes = this._takes.map(item =>
-        item.take === take.take
-          ? {
-              ...item,
-              outdated: false,
-              ...result,
-              groups: paragraphs(result.segments),
-            }
-          : item
-      )
-      this._finish(draft)
+      discard(draft, result)
       this._saved = choice !== 'theirs' ? take.take : false
       if (this._saved) fireEvent(this, 'story-words:corrected', {id})
     } catch (error) {
@@ -596,7 +629,8 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       draft.conflict = changed || draft.conflict
       draft.error = changed ? '' : storyProblem(error, this._.bind(this))
     } finally {
-      if (!signal.aborted) this._busy = false
+      signal.removeEventListener('abort', unlock)
+      unlock()
     }
   }
 
@@ -648,6 +682,17 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changed) {
+    if (changed.has('_draft')) {
+      this._unwatch?.()
+      const draft = this._draft
+      this._unwatch =
+        draft &&
+        watchDraft(draft, finished => {
+          if (this._draft !== draft) return
+          if (finished) this._finish(draft, finished.result)
+          else this.requestUpdate()
+        })
+    }
     if (changed.has('_draft') || changed.has('_takes')) {
       this.renderRoot
         .querySelectorAll('textarea')

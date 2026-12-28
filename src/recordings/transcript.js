@@ -1,9 +1,15 @@
 import {recordingsRequest, storyPath} from './api.js'
 
-export const readTranscript = (auth, id, signal) =>
-  recordingsRequest(auth, storyPath(id, '/transcript'), {signal})
+export const readTranscript = (auth, id, signal, account) =>
+  recordingsRequest(auth, storyPath(id, '/transcript'), {signal, account})
 
-export const correctTranscript = (auth, id, take, body, signal) =>
+export const correctTranscript = (
+  auth,
+  id,
+  take,
+  body,
+  {signal, account, onSend}
+) =>
   recordingsRequest(
     auth,
     storyPath(id, `/takes/${encodeURIComponent(take)}/transcript`),
@@ -11,6 +17,8 @@ export const correctTranscript = (auth, id, take, body, signal) =>
       method: 'PATCH',
       body,
       signal,
+      account,
+      onSend,
     }
   )
 

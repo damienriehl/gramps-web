@@ -21,35 +21,68 @@ export function draftAccount(auth) {
 
 window.addEventListener('user:loggedout', () => draftAccount())
 
-export function newDraft(story, take) {
-  const original = take.groups.length ? take.groups.map(paragraphText) : ['']
-  return {account, story, take, original, values: [...original]}
-}
-
 const key = (story, take) => JSON.stringify([story, take])
 
+export function newDraft(story, take) {
+  const id = key(story, take.take)
+  if (!drafts.has(id)) {
+    const original = take.groups.length ? take.groups.map(paragraphText) : ['']
+    drafts.set(id, {
+      account,
+      story,
+      take,
+      original,
+      values: [...original],
+      editors: new Set(),
+    })
+  }
+  return drafts.get(id)
+}
+
+// Clean drafts are shared only while an editor is open. Only changes survive
+// navigation or require the unload warning.
+export function watchDraft(draft, editor) {
+  draft.editors.add(editor)
+  return () => {
+    draft.editors.delete(editor)
+    if (!draft.dirty && !draft.editors.size) {
+      const id = key(draft.story, draft.take.take)
+      if (drafts.get(id) === draft) drafts.delete(id)
+    }
+  }
+}
+
 export function draftFor(story, take) {
-  return drafts.get(key(story, take))
+  const draft = drafts.get(key(story, take))
+  return draft?.dirty ? draft : undefined
 }
 
 export function hasDraft(story) {
-  return [...drafts.values()].some(draft => draft.story === story)
+  return [...drafts.values()].some(
+    draft => draft.dirty && draft.story === story
+  )
+}
+
+function warnIfChanged() {
+  if ([...drafts.values()].some(draft => draft.dirty))
+    window.addEventListener('beforeunload', warn)
+  else window.removeEventListener('beforeunload', warn)
 }
 
 export function remember(draft, index, value) {
-  if (draft.account !== account) return
-  draft.values[index] = value
-  if (draft.values.every((word, i) => word === draft.original[i])) {
-    discard(draft)
+  if (draft.account !== account || draft.busy || draft.values[index] === value)
     return
-  }
-  drafts.set(key(draft.story, draft.take.take), draft)
-  window.addEventListener('beforeunload', warn)
+  draft.uncertain = undefined
+  draft.values[index] = value
+  draft.dirty = draft.values.some((word, i) => word !== draft.original[i])
+  warnIfChanged()
+  draft.editors.forEach(editor => editor())
 }
 
-export function discard(draft) {
+export function discard(draft, result) {
   const id = key(draft.story, draft.take.take)
   if (drafts.get(id) !== draft) return
   drafts.delete(id)
-  if (!drafts.size) window.removeEventListener('beforeunload', warn)
+  warnIfChanged()
+  draft.editors.forEach(editor => editor({result}))
 }

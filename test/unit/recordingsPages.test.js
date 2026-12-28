@@ -2036,6 +2036,81 @@ describe('reading a story', () => {
         }
       )
 
+      it.each(['before Save', 'during authorization'])(
+        'does not send a draft after an account change %s',
+        async when => {
+          const reader = await edit()
+          input(reader, 'A blue mill.')
+          if (when === 'before Save') {
+            account += 1
+            reader.appState = state()
+          } else {
+            reader.appState.auth.getValidAccessToken = async () => {
+              account += 1
+              return state().auth.getValidAccessToken()
+            }
+          }
+          await click(reader, 'Save')
+          expect(sent.some(item => item.path === patch)).toBe(false)
+        }
+      )
+
+      it('shares one draft between two already open editors', async () => {
+        const first = await edit()
+        const second = await mount('grampsjs-story-words', {story: recorded})
+        await click(second, 'Read along')
+        await click(second, 'Correct the words')
+        input(first, 'A blue mill.')
+        await settle()
+        expect(draft(second)).toBe('A blue mill.')
+        input(second, 'A blue mill. A boat.')
+        await settle()
+        expect(draft(first)).toBe('A blue mill. A boat.')
+        answers[patch] = () =>
+          reply({
+            ...theirs,
+            segments: [{...theirs.segments[0], text: draft(first)}],
+          })
+        await click(second, 'Save')
+        expect(first.renderRoot.querySelector('textarea')).toBeNull()
+        expect(words(first)).toContain('A blue mill. A boat.')
+        expect(warned()).toBe(false)
+      })
+
+      it.each([
+        'first send',
+        'answered failure',
+        'changed draft',
+        'different timing',
+        'empty automatic take',
+      ])('keeps a conflict on identical words after %s', async reason => {
+        const reader = await edit()
+        const text = reason === 'empty automatic take' ? '' : 'A blue mill.'
+        input(reader, reason === 'changed draft' ? 'A boat.' : text)
+        if (!['first send', 'empty automatic take'].includes(reason)) {
+          answers[patch] = () =>
+            reason === 'answered failure'
+              ? reply({}, 500)
+              : Promise.reject(new TypeError('offline'))
+          await click(reader, 'Save')
+        }
+        if (reason === 'changed draft') input(reader, text)
+        answers[patch] = () => reply({error: 'changed'}, 409)
+        const end = reason === 'different timing' ? 1200 : 1500
+        answers[path] = () =>
+          reply({
+            takes: [
+              {
+                ...theirs,
+                segments: text ? [{start_ms: 0, end_ms: end, text}] : [],
+              },
+            ],
+          })
+        await click(reader, 'Save')
+        expect(words(reader)).toContain('Someone else changed')
+        expect(draft(reader)).toBe(text)
+      })
+
       it('recognizes a lost save reply from the current words of this take', async () => {
         const reader = await edit()
         input(reader, 'A blue mill.')
@@ -2050,10 +2125,7 @@ describe('reading a story', () => {
               {
                 ...theirs,
                 corrected: {name: 'Mira'},
-                segments: [
-                  {start_ms: 0, end_ms: 500, text: 'A blue'},
-                  {start_ms: 500, end_ms: 1500, text: 'mill.'},
-                ],
+                segments: [{start_ms: 0, end_ms: 1500, text: 'A blue mill.'}],
               },
             ],
           })
