@@ -14,6 +14,7 @@ api/util.py
 api/access/db.py
 api/access/policy.py
 api/resources/anniversaries.py
+api/resources/home_anniversaries.py
 api/resources/base.py
 api/resources/events.py
 api/resources/export_media.py
