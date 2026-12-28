@@ -2,6 +2,7 @@ import {afterEach, expect, test, vi} from 'vitest'
 import '../../src/components/GrampsjsAddPhotos.js'
 import {render} from 'lit'
 import {GrampsJs} from '../../src/GrampsJs.js'
+import {getThumbnailUrl} from '../../src/api.js'
 import {uploadPhoto} from '../../src/companionApi.js'
 import {mainPictureIndex} from '../../src/pictures.js'
 import {appState, mount, reply} from './companionFixtures.js'
@@ -20,6 +21,7 @@ const options = {
 const photo = {
   id: 7,
   handle: 'M1',
+  checksum: 'synthetic-checksum',
   state: 'shown',
   actions: ['edit', 'add_person'],
   camera_date: '1982-06-02',
@@ -61,6 +63,103 @@ afterEach(() => {
   sessionStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+function filePicker(root) {
+  const input = root.querySelector('input[multiple]')
+  const liveFiles = []
+  let value = ''
+  Object.defineProperties(input, {
+    files: {get: () => liveFiles},
+    value: {
+      get: () => value,
+      set: next => {
+        value = next
+        if (!next) liveFiles.length = 0
+      },
+    },
+  })
+  return selection => {
+    const next = selection.map(file => file.name).join(',')
+    if (value === next) return
+    value = next
+    liveFiles.splice(0, liveFiles.length, ...selection)
+    input.dispatchEvent(new Event('change'))
+    expect(input.value).toBe('')
+    expect(liveFiles).toHaveLength(0)
+  }
+}
+
+const rowNames = root =>
+  Array.from(root.querySelectorAll('article strong'), name => name.textContent)
+
+test('lists and uploads every file in picker order after the live list is reset', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {root} = await open(send)
+  filePicker(root)(files)
+  await vi.waitFor(() =>
+    expect(rowNames(root)).toEqual(files.map(file => file.name))
+  )
+  await vi.waitFor(() =>
+    expect(send.mock.calls.map(([, init]) => init.body)).toEqual(files)
+  )
+})
+
+test('the reset lets the same file be chosen again without adding a duplicate', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {root, sheet} = await open(send)
+  const choose = vi.spyOn(sheet, '_choose')
+  const pick = filePicker(root)
+  pick([files[0]])
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  pick([files[0]])
+  expect(choose).toHaveBeenCalledTimes(2)
+  await choose.mock.results[1].value
+  expect(rowNames(root)).toEqual(['one.jpg'])
+  expect(send).toHaveBeenCalledOnce()
+})
+
+test('a hashed row appears while the next file is still being hashed', async () => {
+  const {root, sheet} = await open(() => reply(photo))
+  const pending = Promise.withResolvers()
+  const realDigest = crypto.subtle.digest.bind(crypto.subtle)
+  let secondDigest
+  const digest = vi
+    .spyOn(crypto.subtle, 'digest')
+    .mockImplementationOnce(realDigest)
+    .mockImplementationOnce((algorithm, bytes) => {
+      secondDigest = realDigest(algorithm, bytes)
+      return pending.promise
+    })
+  const choosing = sheet._choose(files.slice(0, 2))
+  await vi.waitFor(() => expect(digest).toHaveBeenCalledTimes(2))
+  await vi.waitFor(() => expect(rowNames(root)).toEqual(['one.jpg']))
+  pending.resolve(await secondDigest)
+  await choosing
+  await sheet.updateComplete
+  expect(rowNames(root)).toEqual(['one.jpg', 'two.heic'])
+})
+
+test('overlapping picker selections upload each distinct file once', async () => {
+  const send = vi.fn(() => reply(photo))
+  const {root, sheet} = await open(send)
+  const choose = vi.spyOn(sheet, '_choose')
+  const read = Promise.withResolvers()
+  const bytes = await files[0].arrayBuffer()
+  vi.spyOn(files[0], 'arrayBuffer').mockReturnValueOnce(read.promise)
+  const pick = filePicker(root)
+  pick(files.slice(0, 2))
+  pick([files[0], files[2]])
+  await choose.mock.results[1].value
+  read.resolve(bytes)
+  await choose.mock.results[0].value
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  expect(rowNames(root)).toEqual(['one.jpg', 'three.png', 'two.heic'])
+  expect(send.mock.calls.map(([, init]) => init.body)).toEqual([
+    files[0],
+    files[2],
+    files[1],
+  ])
 })
 
 test('sign-in offers a return to the interrupted page for this account alone and sign-out clears it', async () => {
@@ -177,17 +276,57 @@ test('a double tap on retry cannot requeue the same in-flight row', async () => 
   ).toHaveLength(1)
 })
 
-test('an unreadable preview releases its URL immediately and only once', async () => {
-  const revoke = vi.spyOn(URL, 'revokeObjectURL')
+const thumbnail = () =>
+  getThumbnailUrl(photo.handle, 100, false, photo.checksum)
+
+test.each([true, false])(
+  'replaces an unreadable HEIC preview with the server thumbnail (upload finished first: %s)',
+  async finishedFirst => {
+    const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    const upload = Promise.withResolvers()
+    const {sheet, root} = await open(() => upload.promise)
+    await sheet._choose([files[1]])
+    await sheet.updateComplete
+    const preview = () => root.querySelector('article img')
+    const image = preview()
+    expect(image.src).toMatch(/^blob:/)
+    const finish = async () => {
+      upload.resolve(await reply(photo))
+      await vi.waitFor(() => expect(sheet._busy).toBe(false))
+    }
+    if (finishedFirst) {
+      await finish()
+      expect(preview()).toBe(image)
+      expect(preview().src).toMatch(/^blob:/)
+    }
+    image.dispatchEvent(new Event('error'))
+    await sheet.updateComplete
+    expect(revoke).toHaveBeenCalledWith(image.src)
+    if (!finishedFirst) {
+      expect(root.querySelector('article .tile')).toBeTruthy()
+      await finish()
+    }
+    expect(preview().getAttribute('src')).toBe(thumbnail())
+    expect(preview().alt).toBe('')
+    sheet.remove()
+    expect(revoke).toHaveBeenCalledOnce()
+  }
+)
+
+test('a failed server thumbnail stays gray on subsequent renders', async () => {
   const {sheet, root} = await open(() => reply(photo))
-  sheet._choose([files[0]])
-  await vi.waitFor(() => expect(root.querySelector('article img')).toBeTruthy())
+  await sheet._choose([files[1]])
+  await vi.waitFor(() => expect(sheet._busy).toBe(false))
+  root.querySelector('article img').dispatchEvent(new Event('error'))
+  await sheet.updateComplete
   const image = root.querySelector('article img')
+  expect(image.getAttribute('src')).toBe(thumbnail())
   image.dispatchEvent(new Event('error'))
   await sheet.updateComplete
-  expect(revoke).toHaveBeenCalledWith(image.src)
-  sheet.remove()
-  expect(revoke).toHaveBeenCalledOnce()
+  expect(root.querySelector('article .tile')).toBeTruthy()
+  sheet.requestUpdate()
+  await sheet.updateComplete
+  expect(root.querySelector('article img')).toBeNull()
 })
 
 test('a failed status check never resends the file and keeps the original upload ID', async () => {
@@ -273,9 +412,13 @@ test('the same account can check an interrupted batch after signing in again', a
   expect(restored.root.textContent).toContain('one.jpg')
   expect(restored.root.textContent).toContain('two.heic')
   expect(restored.root.textContent).toContain('Choose this photo again.')
+  expect(restored.root.querySelector('article img')).toBeNull()
   restored.root.querySelector('[data-retry]').click()
   await vi.waitFor(() =>
     expect(restored.root.textContent).toContain('On the page now')
+  )
+  expect(restored.root.querySelector('article img').getAttribute('src')).toBe(
+    thumbnail()
   )
   expect(
     restored.fetch.mock.calls

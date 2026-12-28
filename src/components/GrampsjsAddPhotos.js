@@ -5,6 +5,7 @@ import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/textfield/outlined-text-field.js'
+import {getThumbnailUrl} from '../api.js'
 import {companionRequest, uploadPhoto} from '../companionApi.js'
 import {
   photoReceiptKey,
@@ -373,7 +374,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   async _choose(files) {
     const sheet = this._sheetId
     if (!sheet) return
-    for (const file of files) {
+    for (const file of Array.from(files)) {
       let digest
       try {
         // eslint-disable-next-line no-await-in-loop
@@ -669,9 +670,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   _tile(row) {
     return html`<article>
       <div class="summary">
-        ${!row.url
-          ? html`<span class="tile"></span>`
-          : html` <img
+        ${row.url
+          ? html`<img
               src=${row.url}
               alt=""
               @error=${() => {
@@ -679,7 +679,22 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
                 row.url = null
                 this.requestUpdate()
               }}
-            />`}
+            />`
+          : row.photo?.handle && !row.thumbnailFailed
+          ? html`<img
+              src=${getThumbnailUrl(
+                row.photo.handle,
+                100,
+                false,
+                row.photo.checksum
+              )}
+              alt=""
+              @error=${() => {
+                row.thumbnailFailed = true
+                this.requestUpdate()
+              }}
+            />`
+          : html`<span class="tile"></span>`}
         <div>
           <strong>${row.name}</strong>
           ${row.sending
