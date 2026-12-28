@@ -332,7 +332,11 @@ export class GrampsjsViewStories extends GrampsjsView {
       this._config?.features?.transcripts === true
         ? this._renderSearch()
         : nothing
-    if (this._search && search !== nothing)
+    if (
+      this._search &&
+      search !== nothing &&
+      (this._search.stories || this._search.failed)
+    )
       return html`${heading} ${search} ${this._renderResults()}`
     const {linkedPerson: reader} = this.appState
     const {own, family} = sortStories({
@@ -405,6 +409,9 @@ export class GrampsjsViewStories extends GrampsjsView {
           ${this._('Clear')}
         </button>
       </div>
+      ${this._search?.loading && !this._search.stories
+        ? html`<p role="status">${this._('Searching…')}</p>`
+        : nothing}
     </form>`
   }
 
@@ -412,11 +419,15 @@ export class GrampsjsViewStories extends GrampsjsView {
     const query = Array.from(value).slice(0, 200).join('')
     if (query === this._query) return
     clearTimeout(this._searchTimer)
-    this._search = null
     this._query = query
-    if (Array.from(this._query.trim()).length >= 2) {
-      this._searchTimer = setTimeout(() => this._submitSearch(), 400)
-    }
+    const q = query.trim()
+    const loading = Array.from(q).length >= 2
+    // A new object also invalidates any reply still on its way.
+    this._search =
+      q && (loading || this._search?.stories)
+        ? {...this._search, loading, pending: null, failed: false}
+        : null
+    if (loading) this._searchTimer = setTimeout(() => this._submitSearch(), 400)
   }
 
   _corrected(event) {
@@ -432,9 +443,17 @@ export class GrampsjsViewStories extends GrampsjsView {
     clearTimeout(this._searchTimer)
     const q = this._query.trim()
     if (!q || this._config?.features?.transcripts !== true) return
-    if (!kept && this._search?.q === q && !this._search.failed) return
+    if (
+      !kept &&
+      (this._search?.pending === q ||
+        (this._search?.q === q &&
+          !this._search.loading &&
+          !this._search.failed))
+    )
+      return
     const search = {
-      q,
+      q: this._search?.q,
+      pending: q,
       kept: kept ?? this._search?.kept,
       stories: this._search?.stories,
       loading: true,
@@ -446,7 +465,12 @@ export class GrampsjsViewStories extends GrampsjsView {
         this._search = {q, stories, kept: search.kept}
     } catch {
       if (this._search === search)
-        this._search = {q, failed: true, kept: search.kept, stories: []}
+        this._search = {
+          q: search.q,
+          failed: true,
+          kept: search.kept,
+          stories: search.stories,
+        }
     }
   }
 
@@ -458,8 +482,7 @@ export class GrampsjsViewStories extends GrampsjsView {
         ${this._('Try again')}
       </button>
     </div>`
-    if (failed && !kept) return problem
-    if (!stories) return html`<p role="status">${this._('Loading…')}</p>`
+    if (failed && !stories) return problem
     const {own, family} = sortStories({
       all: stories,
       reader: this.appState.linkedPerson,
@@ -494,7 +517,9 @@ export class GrampsjsViewStories extends GrampsjsView {
     return html`
       ${failed
         ? problem
-        : html`<p role="status">${loading ? this._('Loading…') : message}</p>`}
+        : html`<p role="status">
+            ${loading ? this._('Searching…') : message}
+          </p>`}
       <ul
         @story:changed=${this._changed}
         @story-words:corrected=${this._corrected}
@@ -508,7 +533,9 @@ export class GrampsjsViewStories extends GrampsjsView {
                 story,
                 mine.has(story),
                 q,
-                loading ? null : excerpts.get(story.id) ?? null
+                loading && kept?.has(story.id)
+                  ? null
+                  : excerpts.get(story.id) ?? null
               )}
             </li>`
         )}

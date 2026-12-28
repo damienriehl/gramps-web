@@ -647,6 +647,46 @@ describe('searching the stories', () => {
     expect(asked.filter(name => name === 'q')).toHaveLength(2)
   })
 
+  it('keeps lists and previous matches while typing and waiting for a reply', async () => {
+    answers.all = () => list([story('list')])
+    const page = await open()
+    const [original] = matches(page)
+    let finish
+    answers.q = () =>
+      new Promise(resolve => {
+        finish = resolve
+      })
+    enter(page, 'mi')
+    await page.updateComplete
+    expect(status(page)).toBe('Searching…')
+    expect(matches(page)[0]).toBe(original)
+    await search(page, 'mill')
+    expect(matches(page)[0]).toBe(original)
+    finish(
+      list([
+        story('first', {excerpt: {take: 't1', start_ms: 0, text: 'A mill.'}}),
+      ])
+    )
+    await settle()
+    const [first] = matches(page)
+    enter(page, 'm')
+    await page.updateComplete
+    expect(matches(page)[0]).toBe(first)
+    await search(page, 'millstone')
+    const stale = finish
+    enter(page, 'millstones')
+    stale(list([story('stale')]))
+    await settle()
+    expect(status(page)).toBe('Searching…')
+    expect(matches(page)[0]).toBe(first)
+    expect(first.renderRoot.querySelector('mark').textContent).toBe('mill')
+    await search(page, 'millstones')
+    finish(list([story('new')]))
+    await settle()
+    expect(matches(page).map(card => card.story.id)).toEqual(['new'])
+    expect(status(page)).toBe('1 story found')
+  })
+
   it('ignores an old answer, reports a failure and retries the same query', async () => {
     let finish
     answers.q = () =>
