@@ -1260,6 +1260,152 @@ describe('reading a story', () => {
       expect(b.hasAttribute('aria-current')).toBe(false)
     })
 
+    describe('correcting', () => {
+      const patch = '/stories/s1/takes/t1/transcript'
+      const editable = {...take, can_correct: true}
+      const theirs = {
+        ...editable,
+        version: 2,
+        segments: [{start_ms: 0, end_ms: 1500, text: 'A lake.'}],
+      }
+      const click = async (reader, text) => {
+        const button = [...reader.renderRoot.querySelectorAll('button')].find(
+          b => b.textContent.trim() === text
+        )
+        button.click()
+        await settle()
+      }
+      const edit = async (item = editable) => {
+        answers[path] = () => reply({takes: [item]})
+        const {reader} = await open()
+        await click(
+          reader,
+          item.segments.length ? 'Correct the words' : 'Write it yourself'
+        )
+        return reader
+      }
+      const input = (reader, text) => {
+        const field = reader.renderRoot.querySelector('textarea')
+        field.value = text
+        field.dispatchEvent(new Event('input'))
+      }
+      const draft = reader => reader.renderRoot.querySelector('textarea').value
+
+      it('offers correction only by permission', async () => {
+        const {reader} = await open()
+        expect(words(reader)).not.toContain('Correct the words')
+      })
+
+      it.each(['failed', 'ready'])(
+        'writes a %s take with no segments',
+        async state => {
+          const reader = await edit({...editable, state, segments: []})
+          expect(draft(reader)).toBe('')
+          input(reader, 'A bell.')
+          answers[patch] = () => reply({...theirs, corrected: {name: 'Mira'}})
+          await click(reader, 'Save')
+          expect(sent.find(item => item.path === patch)).toMatchObject({
+            method: 'PATCH',
+            body: {
+              version: 1,
+              segments: [{start_ms: 0, end_ms: 65000, text: 'A bell.'}],
+            },
+          })
+          expect(words(reader)).toContain('Corrected by Mira.')
+          expect(
+            reader.renderRoot.querySelector('[role=status]').textContent.trim()
+          ).toBe('Saved.')
+        }
+      )
+
+      it('keeps a draft when the words are hidden during a save', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        answers[patch] = () => new Promise(() => {})
+        await click(reader, 'Save')
+        expect(reader.renderRoot.querySelector('textarea').readOnly).toBe(true)
+        await click(reader, 'Hide the words')
+        await click(reader, 'Read along')
+        expect(draft(reader)).toBe('A blue mill.')
+        expect(reader.renderRoot.querySelector('textarea').readOnly).toBe(false)
+      })
+
+      it('asks once before leaving and warns on unload only for changes', async () => {
+        const reader = await edit()
+        const warn = () =>
+          !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+        expect(warn()).toBe(false)
+        input(reader, 'A blue mill.')
+        expect(warn()).toBe(true)
+        await click(reader, 'Go back')
+        expect(words(reader)).toContain('Leave without saving?')
+        await click(reader, 'Keep writing')
+        expect(draft(reader)).toBe('A blue mill.')
+        await click(reader, 'Go back')
+        await click(reader, 'Leave')
+        expect(warn()).toBe(false)
+        expect(words(reader)).toContain('A little mill.')
+      })
+
+      it.each([403, 500, 409, 0])(
+        'keeps text on a failed save (%s)',
+        async status => {
+          const reader = await edit()
+          input(reader, 'A blue mill.')
+          answers[patch] = () =>
+            status
+              ? reply({message: 'Please wait.'}, status)
+              : Promise.reject(new TypeError('offline'))
+          await click(reader, 'Save')
+          expect(draft(reader)).toBe('A blue mill.')
+          expect(words(reader)).toContain(
+            status ? 'Please wait.' : 'No connection.'
+          )
+        }
+      )
+
+      it.each(['Save mine', 'Use theirs'])(
+        'keeps the draft until %s succeeds',
+        async choice => {
+          const reader = await edit()
+          input(reader, 'A blue mill.')
+          answers[patch] = () => reply({error: 'changed'}, 409)
+          await click(reader, 'Save')
+          expect(words(reader)).toContain(
+            'Someone else changed these words while you were writing.'
+          )
+          answers[path] = () => reply({}, 500)
+          await click(reader, choice)
+          expect(draft(reader)).toBe('A blue mill.')
+          answers[path] = () => reply({takes: [theirs]})
+          if (choice === 'Save mine') {
+            await click(reader, choice)
+            expect(draft(reader)).toBe('A blue mill.')
+            answers[patch] = () =>
+              reply({
+                ...theirs,
+                version: 3,
+                corrected: {name: 'Mira'},
+                segments: [{...theirs.segments[0], text: 'A blue mill.'}],
+              })
+          }
+          await click(reader, choice)
+          expect(reader.renderRoot.querySelector('textarea')).toBeNull()
+          const writes = sent.filter(item => item.path === patch)
+          if (choice === 'Save mine') {
+            expect(writes.at(-1).body).toEqual({
+              version: 2,
+              segments: [{start_ms: 0, end_ms: 1500, text: 'A blue mill.'}],
+            })
+            expect(words(reader)).toContain('A blue mill.')
+          } else {
+            expect(writes).toHaveLength(1)
+            expect(words(reader)).toContain('A lake.')
+          }
+        }
+      )
+    })
+
     it('loads on demand and ignores an earlier answer', async () => {
       let finish
       answers[path] = () =>

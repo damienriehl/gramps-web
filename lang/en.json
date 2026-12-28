@@ -1551,5 +1551,14 @@
   "This recording couldn't be written down automatically.": "This recording couldn't be written down automatically.",
   "No words were heard here.": "No words were heard here.",
   "More of this recording arrived after it was corrected. Please check that nothing is missing.": "More of this recording arrived after it was corrected. Please check that nothing is missing.",
-  "Play from %s": "Play from %s"
+  "Play from %s": "Play from %s",
+  "Correct the words": "Correct the words",
+  "Write it yourself": "Write it yourself",
+  "Leave without saving?": "Leave without saving?",
+  "Leave": "Leave",
+  "Keep writing": "Keep writing",
+  "Someone else changed these words while you were writing.": "Someone else changed these words while you were writing.",
+  "Save mine": "Save mine",
+  "Use theirs": "Use theirs",
+  "Words from %s": "Words from %s"
 }
