@@ -33,7 +33,8 @@
 # family.32 also carries tours, voices beside stories, contact details for admins, accounts for relatives who share
 #           an email address, and the question about a
 #           newcomer; it needs companion rc3.16.
-# family.33 also carries birthdays by month for living relatives; it needs the companion of the birth date release.
+# family.33 also leaves sounds out of Photos until somebody filters for them; it needs companion rc3.16.
+# family.34 also carries birthdays by month for living relatives; it needs the companion of the birth date release.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -43,13 +44,13 @@
 # 31e5c71: the tree's history is for editors and above; Members read /api/news/, which holds no old or new value
 # 139eecf: the site's blue in e-mails and on the password page
 # aff22d7: reports need the export permission, and the export setting is read strictly
-# 8a1071c: living people's birth dates with month and year for everybody below Editor, except for confirmed relatives
+# cc315b1: living people's birth dates with month and year for everybody below Editor, except for confirmed relatives
 #          (GRAMPSWEB_LIVING_BIRTH_DATES); it needs the companion that publishes the list of confirmed relatives
 # api-overlay.txt lists the API files that this image takes. Run scripts/check-api-overlay.sh before each build.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=8a1071c
+ARG API_PATCH_REV=cc315b1
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -57,7 +58,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=8a1071c13bb320146adf49f1b6c52bc7992d13aa
+ARG API_PATCH_REF=cc315b17ab321864b91772ae260dfa6c34d9ab94
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -85,8 +86,8 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.33
-ARG API_PATCH_REV=8a1071c
+ARG FAMILY_VERSION=26.12.0-family.34
+ARG API_PATCH_REV=cc315b1
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \
