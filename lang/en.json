@@ -1613,6 +1613,9 @@
   "A family admin decides about a living relative's birth date.": "A family admin decides about a living relative's birth date.",
   "Relatives see month and year": "Relatives see month and year",
   "Only you, your parents and the family admins see the day.": "Only you, your parents and the family admins see the day.",
+  "Only you, your parents, your spouse and the family admins see the day.": "Only you, your parents, your spouse and the family admins see the day.",
+  "Only parents, your child, a spouse and the family admins see the day.": "Only parents, your child, a spouse and the family admins see the day.",
+  "Only you two, the parents and the family admins see the day.": "Only you two, the parents and the family admins see the day.",
   "Only parents, your child and the family admins see the day.": "Only parents, your child and the family admins see the day.",
   "Relatives can read this.": "Relatives can read this."
 }

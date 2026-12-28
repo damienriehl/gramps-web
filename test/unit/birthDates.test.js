@@ -313,20 +313,44 @@ it.each([
   [17, 'P1', 'Only you, your parents and the family admins see the day.'],
   [17, 'P2', 'Only parents, your child and the family admins see the day.'],
   [17, 'P3', ''],
+  [17, 'P4', ''],
+  [
+    17,
+    'P1',
+    'Only you, your parents, your spouse and the family admins see the day.',
+    true,
+  ],
+  [
+    17,
+    'P2',
+    'Only parents, your child, a spouse and the family admins see the day.',
+    true,
+  ],
+  [
+    17,
+    'P4',
+    'Only you two, the parents and the family admins see the day.',
+    true,
+  ],
 ])(
-  'uses the returned date and relationship for the note (%s, %s)',
-  (day, handle, note) => {
+  'uses the returned date and relationship for the note (%s, %s, %s)',
+  (day, handle, note, spouses = undefined) => {
     const card = document.createElement('grampsjs-person')
     card.appState = {
       ...state,
       linkedPerson: {handle},
       identity: {verified_link: true},
+      dbInfo: {...state.dbInfo, living_birth_dates_spouses: spouses},
     }
     const event = birth('E1', 'Mira', day)
     card.data = {
       ...person,
       profile: {...person.profile, birth: {date: event.profile.date}},
-      extended: {events: [event], parent_families: [{father_handle: 'P2'}]},
+      extended: {
+        events: [event],
+        parent_families: [{father_handle: 'P2'}],
+        families: [{father_handle: 'P4', mother_handle: 'P1'}],
+      },
     }
     const text = shown(card._renderBirth())
     if (!day) checkMonth(text)

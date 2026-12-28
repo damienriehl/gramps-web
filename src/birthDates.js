@@ -25,17 +25,23 @@ export function birthDateNote(person, state) {
     person.profile.death?.date
   )
     return ''
+  const spouses = state.dbInfo?.living_birth_dates_spouses === true
   if (handle === person.handle)
-    return 'Only you, your parents and the family admins see the day.'
+    return spouses
+      ? 'Only you, your parents, your spouse and the family admins see the day.'
+      : 'Only you, your parents and the family admins see the day.'
   const families = [
     extended.primary_parent_family,
     ...(extended.parent_families ?? []),
   ]
-  return families.some(
-    family =>
-      family?.father_handle === handle || family?.mother_handle === handle
-  )
-    ? 'Only parents, your child and the family admins see the day.'
+  const joins = family =>
+    family?.father_handle === handle || family?.mother_handle === handle
+  if (families.some(joins))
+    return spouses
+      ? 'Only parents, your child, a spouse and the family admins see the day.'
+      : 'Only parents, your child and the family admins see the day.'
+  return spouses && (extended.families ?? []).some(joins)
+    ? 'Only you two, the parents and the family admins see the day.'
     : ''
 }
 
