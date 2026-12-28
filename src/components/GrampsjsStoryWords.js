@@ -16,6 +16,7 @@ import {
   correctedSegments,
   correctTranscript,
   paragraphs,
+  paragraphText,
   readTranscript,
 } from '../recordings/transcript.js'
 import {storyProblem} from './storyProblem.js'
@@ -526,13 +527,27 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       }
       if (choice !== 'theirs') {
         const segments = correctedSegments(take.groups, values, take.duration)
-        result = await correctTranscript(
-          auth,
-          id,
-          take.take,
-          {version: result.version, segments},
-          signal
-        )
+        try {
+          result = await correctTranscript(
+            auth,
+            id,
+            take.take,
+            {version: result.version, segments},
+            signal
+          )
+        } catch (error) {
+          if (!current() || error.status !== 409 || error.code !== 'changed')
+            throw error
+          // The service may have saved the words before the reply was lost.
+          const {takes} = await readTranscript(auth, id, signal)
+          result = takes.find(item => item.take === take.take)
+          if (
+            result?.state !== 'ready' ||
+            !Array.isArray(result.segments) ||
+            paragraphText(result.segments) !== paragraphText(segments)
+          )
+            throw error
+        }
       }
       if (!current()) return
       if (

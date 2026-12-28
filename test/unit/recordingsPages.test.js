@@ -1865,6 +1865,35 @@ describe('reading a story', () => {
         }
       )
 
+      it('recognizes a lost save reply from the current words of this take', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        answers[patch] = () => Promise.reject(new TypeError('offline'))
+        await click(reader, 'Save')
+        expect(draft(reader)).toBe('A blue mill.')
+        answers[patch] = () => reply({error: 'changed'}, 409)
+        answers[path] = () =>
+          reply({
+            takes: [
+              {...theirs, take: 't2'},
+              {
+                ...theirs,
+                corrected: {name: 'Mira'},
+                segments: [
+                  {start_ms: 0, end_ms: 500, text: 'A blue'},
+                  {start_ms: 500, end_ms: 1500, text: 'mill.'},
+                ],
+              },
+            ],
+          })
+        await click(reader, 'Save')
+        expect(reader.renderRoot.querySelector('textarea')).toBeNull()
+        expect(words(reader)).toContain('Saved.')
+        expect(words(reader)).toContain('Corrected by Mira.')
+        expect(words(reader)).not.toContain('Someone else changed')
+        expect(sent.filter(item => item.path === patch)).toHaveLength(2)
+      })
+
       it.each(['Save mine', 'Use theirs'])(
         'keeps the draft until %s succeeds',
         async choice => {
