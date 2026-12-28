@@ -110,6 +110,7 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
       // {index: true} for the questions that were skipped
       skipped: {attribute: false},
       eager: {type: Boolean},
+      transcripts: {type: Boolean},
       // Share is on its way, so nothing may change now
       busy: {type: Boolean},
       // the list stands open
@@ -162,6 +163,7 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
                 .appState=${this.appState}
                 .story=${{...this.story, takes}}
                 ?eager=${this.eager}
+                ?transcripts=${this.transcripts}
                 @story-player:take=${({detail}) => {
                   this._at = detail.index
                 }}
@@ -270,6 +272,23 @@ class GrampsjsInterviewAnswers extends GrampsjsAppStateMixin(LitElement) {
       fireEvent(this, 'story:answer-stored', {id, stored})
       fireEvent(this, 'story:busy', {busy: false})
     }
+  }
+
+  prepare(id) {
+    this.renderRoot.querySelector('grampsjs-story-player')?.prepare(id)
+  }
+
+  async playFrom(id, ms) {
+    const answer = answersOf(this.story).find(({takes}) =>
+      takes.some(take => takeId(take) === id)
+    )
+    if (!answer) return
+    const alone = answer.isOut ? answer.index : null
+    if (this._alone !== alone) {
+      this._alone = alone
+      await this.updateComplete
+    }
+    this.renderRoot.querySelector('grampsjs-story-player')?.playFrom(id, ms)
   }
 
   async _play({index, isOut, takes}) {

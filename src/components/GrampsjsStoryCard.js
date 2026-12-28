@@ -22,6 +22,7 @@ import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
 import './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
+import './GrampsjsStoryWords.js'
 import {
   answerNotice,
   listenChoices,
@@ -204,7 +205,10 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     if (
       changed.has('story') &&
       !this._features &&
-      (isInterview(story) || startersOf(story).length)
+      (isInterview(story) ||
+        startersOf(story).length ||
+        story?.transcript ||
+        story?.takes?.some(take => take.parts > 0))
     ) {
       recordingsConfig(this.appState.auth).then(config => {
         this._features = config?.features
@@ -248,7 +252,14 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     const name = teller?.name
       ? this._('Told by %s', teller.name)
       : this._('Storyteller not named yet')
-    return html`<article aria-label=${name}>
+    return html`<article
+      aria-label=${name}
+      @story-player:position=${({detail}) =>
+        this.renderRoot.querySelector('grampsjs-story-words')?.hear(detail)}
+      @story-words:play=${({detail}) =>
+        this._listener?.playFrom(detail.take, detail.ms)}
+      @story-words:prepare=${({detail}) => this._listener?.prepare(detail.take)}
+    >
       <div>
         ${state ? html`<span class="state">${state}</span>` : nothing}
         ${this._renderHiddenBy()}
@@ -277,6 +288,13 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       ${story.state === 'deleted' && !story.takes?.length
         ? nothing
         : renderListen(this, story, this._features, {busy: this._busy})}
+      ${this._features?.transcripts === true &&
+      story.takes?.some(take => take.parts !== 0 && take.duration_ms !== 0)
+        ? html`<grampsjs-story-words
+            .appState=${this.appState}
+            .story=${story}
+          ></grampsjs-story-words>`
+        : nothing}
       ${story.notice
         ? html`<p class="note" id="notice">${story.notice}</p>`
         : nothing}
@@ -289,6 +307,12 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       ${this._editing ? this._renderCredits() : this._renderActions()}
     </article>`
+  }
+
+  get _listener() {
+    return this.renderRoot.querySelector(
+      'grampsjs-interview-answers, grampsjs-story-player'
+    )
   }
 
   _renderAbout(people) {

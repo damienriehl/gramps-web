@@ -1098,3 +1098,194 @@ describe('the privacy policy', () => {
     expect(canOpenPage(guest, 'privacy')).toBe(true)
   })
 })
+
+describe('reading a story', () => {
+  const path = '/stories/s1/transcript'
+  const recorded = {...story, transcript: {state: 'ready'}}
+  const take = {
+    take: 't1',
+    state: 'ready',
+    automatic: true,
+    version: 1,
+    segments: [{start_ms: 0, end_ms: 1500, text: 'A little mill.'}],
+  }
+  const open = async (value = recorded) => {
+    const card = await mount('grampsjs-story-card', {story: value})
+    const reader = card.renderRoot.querySelector('grampsjs-story-words')
+    expect(sent.some(({path: url}) => url.endsWith('/transcript'))).toBe(false)
+    reader.renderRoot.querySelector('button').click()
+    await settle()
+    return {card, reader}
+  }
+
+  it('leaves the player alone with the switch off', async () => {
+    const card = await mount('grampsjs-story-card', {story: recorded})
+    expect(card.renderRoot.querySelector('grampsjs-story-player')).toBeTruthy()
+    expect(card.renderRoot.querySelector('grampsjs-story-words')).toBeNull()
+    expect(sent.some(({path: url}) => url.endsWith('/transcript'))).toBe(false)
+  })
+
+  describe('with transcripts', () => {
+    beforeEach(() => {
+      answers['/config'] = () => reply({...on, features: {transcripts: true}})
+      answers[path] = () => reply({takes: [take]})
+    })
+
+    it('has no words button without parts', async () => {
+      const card = await mount('grampsjs-story-card', {
+        story: {...recorded, takes: [{...story.takes[0], parts: 0}]},
+      })
+      expect(card.renderRoot.querySelector('grampsjs-story-words')).toBeNull()
+    })
+
+    it('shows the words in playing order, as text, with each answer’s source', async () => {
+      answers['/config'] = () =>
+        reply({...on, features: {interview: true, transcripts: true}})
+      const takes = ['t1', 't2', 't3', 't4'].map((id, index) => ({
+        take: id,
+        parts: 1,
+        duration_ms: 84000,
+        question_index: index,
+        question_text: 'Question ' + index,
+      }))
+      const second = {
+        ...take,
+        take: 't2',
+        automatic: false,
+        corrected: {name: 'Mira'},
+        outdated: true,
+        segments: [
+          {start_ms: 0, end_ms: 500, text: '<b>Lake</b>'},
+          {start_ms: 2000, end_ms: 3000, text: 'Water.'},
+        ],
+      }
+      answers[path] = () =>
+        reply({
+          takes: [
+            {...take, take: 't4', state: 'failed', segments: []},
+            {...take, take: 't3', state: 'waiting', segments: []},
+            {...take, segments: []},
+            second,
+          ].map(item => ({...item, ...takes.find(t => t.take === item.take)})),
+        })
+      const {reader} = await open({...recorded, mode: 'interview', takes})
+      const root = reader.renderRoot
+      const questions = [...root.querySelectorAll('h4')].map(h =>
+        h.textContent.trim()
+      )
+      expect(questions).toEqual(takes.map(t => t.question_text))
+      expect(root.querySelector('b')).toBeNull()
+      expect(words(reader)).toContain('<b>Lake</b>')
+      expect(words(reader)).toContain('Corrected by Mira.')
+      expect(words(reader)).toContain('More of this recording arrived')
+      expect(words(reader)).toContain('No words were heard here.')
+      expect(words(reader)).toContain("The words aren't ready yet.")
+      expect(words(reader)).toContain(
+        "This recording couldn't be written down automatically."
+      )
+      expect(
+        [...root.querySelectorAll('.time')].map(button =>
+          button.getAttribute('aria-label')
+        )
+      ).toEqual(['Play from 1:24', 'Play from 1:26'])
+    })
+
+    it('retries a failed read and refreshes on changes to the same story', async () => {
+      answers[path] = () => reply({}, 500)
+      const {card, reader} = await open()
+      expect(words(reader)).toContain("The words didn't load.")
+      answers[path] = () => reply({takes: [take]})
+      reader.renderRoot.querySelectorAll('button')[1].click()
+      await settle()
+      expect(words(reader)).toContain('Written automatically')
+      for (const change of [
+        {takes: [{...story.takes[0], left_out: true}]},
+        {takes: story.takes},
+        {visibility: 'hidden'},
+      ]) {
+        answers[path] = () => reply({takes: []})
+        card.story = {...card.story, ...change}
+        // eslint-disable-next-line no-await-in-loop
+        await settle()
+        expect(words(reader)).not.toContain('A little mill.')
+      }
+      expect(sent.filter(item => item.path === path)).toHaveLength(5)
+    })
+
+    it('starts from a time in the tap and follows only inside the words', async () => {
+      answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
+      answers[path] = () =>
+        reply({
+          takes: [
+            {
+              ...take,
+              segments: [
+                {start_ms: 1000, end_ms: 2000, text: 'A mill.'},
+                {start_ms: 3500, end_ms: 4500, text: 'A boat.'},
+              ],
+            },
+          ],
+        })
+      const {card, reader} = await open()
+      const player = card.renderRoot.querySelector('grampsjs-story-player')
+      const media = player.renderRoot.querySelector('video')
+      const play = vi.spyOn(media, 'play').mockResolvedValue()
+      const area = reader.renderRoot.querySelector('#words')
+      const [a, b] = area.querySelectorAll('span')
+      const [first, second] = area.querySelectorAll('.time')
+      expect(area.tabIndex).toBe(0)
+      first.click()
+      expect(play).toHaveBeenCalledOnce()
+      expect(media.currentTime).toBe(1)
+      media.dispatchEvent(new Event('playing'))
+      await settle()
+      expect(a.hasAttribute('aria-current')).toBe(true)
+      vi.spyOn(b, 'getBoundingClientRect').mockReturnValue({
+        top: 300,
+        height: 20,
+      })
+      area.scrollTop = 50
+      area.dispatchEvent(new Event('scroll'))
+      media.currentTime = 4
+      media.dispatchEvent(new Event('timeupdate'))
+      await settle()
+      expect(a.hasAttribute('aria-current')).toBe(false)
+      expect(b.hasAttribute('aria-current')).toBe(true)
+      expect(area.scrollTop).toBe(50)
+      second.click()
+      await settle()
+      expect(area.scrollTop).toBeGreaterThan(50)
+      media.dispatchEvent(new Event('pause'))
+      await settle()
+      expect(b.hasAttribute('aria-current')).toBe(false)
+    })
+
+    it('loads on demand and ignores an earlier answer', async () => {
+      let finish
+      answers[path] = () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+      const {card, reader} = await open()
+      expect(words(reader)).toContain('Getting the words…')
+      expect(
+        reader.renderRoot.querySelector('button').getAttribute('aria-expanded')
+      ).toBe('true')
+      answers['/stories/s2/transcript'] = () =>
+        reply({
+          takes: [
+            {...take, segments: [{start_ms: 0, end_ms: 1000, text: 'A boat.'}]},
+          ],
+        })
+      card.story = {...recorded, id: 's2'}
+      await settle()
+      finish(reply({takes: [take]}))
+      await settle()
+      expect(words(reader)).toContain('A boat.')
+      expect(words(reader)).not.toContain('A little mill.')
+      reader.renderRoot.querySelector('button').click()
+      await settle()
+      expect(words(reader)).toBe('Read along')
+    })
+  })
+})

@@ -1540,5 +1540,16 @@
   "Continue the interview": "Continue the interview",
   "Your last interview is waiting on this device.": "Your last interview is waiting on this device.",
   "Your last interview stopped partway.": "Your last interview stopped partway.",
-  "Your last interview stopped right at its start.": "Your last interview stopped right at its start."
+  "Your last interview stopped right at its start.": "Your last interview stopped right at its start.",
+  "Read along": "Read along",
+  "Hide the words": "Hide the words",
+  "Getting the words…": "Getting the words…",
+  "The words didn't load.": "The words didn't load.",
+  "Written automatically, so some words may be wrong.": "Written automatically, so some words may be wrong.",
+  "Corrected by %s.": "Corrected by %s.",
+  "The words aren't ready yet. Please look again later.": "The words aren't ready yet. Please look again later.",
+  "This recording couldn't be written down automatically.": "This recording couldn't be written down automatically.",
+  "No words were heard here.": "No words were heard here.",
+  "More of this recording arrived after it was corrected. Please check that nothing is missing.": "More of this recording arrived after it was corrected. Please check that nothing is missing.",
+  "Play from %s": "Play from %s"
 }

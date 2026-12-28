@@ -1,0 +1,278 @@
+import {css, html, LitElement, nothing} from 'lit'
+import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {clock} from '../recordings/format.js'
+import {isInterview, questionWords} from '../recordings/interview.js'
+import {startOf, takeId} from '../recordings/playback.js'
+import {recordingStyles} from '../recordings/styles.js'
+import {paragraphs, readTranscript} from '../recordings/transcript.js'
+import {fireEvent} from '../util.js'
+
+class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
+  static properties = {
+    story: {attribute: false},
+    _open: {state: true},
+    _takes: {state: true},
+    _failed: {state: true},
+  }
+
+  static styles = [
+    recordingStyles,
+    css`
+      :host {
+        display: block;
+        line-height: 1.6;
+      }
+      #words {
+        max-height: 60vh;
+        overflow: auto;
+        overflow-anchor: none;
+        padding: 0 6px;
+        scroll-behavior: auto;
+      }
+      #words:focus-visible {
+        outline: 3px solid var(--md-sys-color-primary);
+      }
+      p,
+      h4 {
+        margin: 12px 0;
+      }
+      .time {
+        min-height: 44px;
+        min-width: 44px;
+        padding: 4px 8px;
+        font-variant-numeric: tabular-nums;
+        vertical-align: baseline;
+      }
+      [aria-current] {
+        background: var(--grampsjs-tonal-color);
+        color: var(--grampsjs-on-tonal-color);
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+    `,
+  ]
+
+  constructor() {
+    super()
+    this._open = false
+  }
+
+  disconnectedCallback() {
+    this._request?.abort()
+    super.disconnectedCallback()
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    if (this._open) this._load()
+  }
+
+  willUpdate(changed) {
+    if (changed.has('story') || changed.has('_open')) {
+      this._request?.abort()
+      this._takes = null
+      this._current = null
+      if (changed.has('story')) this._position = null
+      this._failed = false
+      this._following = true
+      if (this._open) this._load()
+    }
+  }
+
+  async _load() {
+    this._request?.abort()
+    const request = new AbortController()
+    this._request = request
+    this._failed = false
+    const {story} = this
+    try {
+      const {takes} = await readTranscript(
+        this.appState.auth,
+        story.id,
+        request.signal
+      )
+      if (request.signal.aborted || story !== this.story) return
+      const byId = new Map(takes.map(take => [take.take, take]))
+      const ordered = story.takes.filter(
+        take => take.parts !== 0 && take.duration_ms !== 0
+      )
+      this._takes = ordered.flatMap((item, index) => {
+        const take = byId.get(takeId(item))
+        if (!take) return []
+        return [
+          {
+            ...take,
+            offset: startOf(ordered, index),
+            groups: paragraphs(take.segments ?? []),
+          },
+        ]
+      })
+    } catch {
+      if (!request.signal.aborted && story === this.story) this._failed = true
+    }
+  }
+
+  render() {
+    return html`
+      <button
+        class="plain"
+        type="button"
+        aria-expanded=${this._open}
+        @click=${() => {
+          this._open = !this._open
+          if (this._open) fireEvent(this, 'story-words:prepare', {})
+        }}
+      >
+        ${this._(this._open ? 'Hide the words' : 'Read along')}
+      </button>
+      ${this._open ? this._renderWords() : nothing}
+    `
+  }
+
+  _renderWords() {
+    if (this._failed)
+      return html`
+        <p role="alert">${this._("The words didn't load.")}</p>
+        <button type="button" @click=${this._load}>
+          ${this._('Try again')}
+        </button>
+      `
+    if (!this._takes)
+      return html`<p role="status">${this._('Getting the words…')}</p>`
+    const sources = this._takes.map(take => this._source(take))
+    const common = sources.every(source => source === sources[0])
+    return html`
+      ${common && sources[0]
+        ? html`<p class="quiet">${sources[0]}</p>`
+        : nothing}
+      <div
+        id="words"
+        tabindex="0"
+        role="region"
+        aria-label=${this._('Read along')}
+        @scroll=${this._scrolled}
+      >
+        ${this._takes.map(
+          (take, index) => html`
+            <section>
+              ${isInterview(this.story) &&
+              (!index ||
+                take.question_index !== this._takes[index - 1].question_index)
+                ? html`<h4>
+                    ${questionWords(
+                      {index: take.question_index, text: take.question_text},
+                      this._.bind(this)
+                    )}
+                  </h4>`
+                : nothing}
+              ${!common && sources[index]
+                ? html`<p class="quiet">${sources[index]}</p>`
+                : nothing}
+              ${take.outdated
+                ? html`<p class="note">
+                    ${this._(
+                      'More of this recording arrived after it was corrected. Please check that nothing is missing.'
+                    )}
+                  </p>`
+                : nothing}
+              ${this._renderTake(take)}
+            </section>
+          `
+        )}
+      </div>
+    `
+  }
+
+  _source(take) {
+    if (take.corrected) return this._('Corrected by %s.', take.corrected.name)
+    return take.groups.length
+      ? this._('Written automatically, so some words may be wrong.')
+      : ''
+  }
+
+  _renderTake(take) {
+    if (take.state === 'waiting')
+      return html`<p>
+        ${this._("The words aren't ready yet. Please look again later.")}
+      </p>`
+    if (take.state === 'failed')
+      return html`<p>
+        ${this._("This recording couldn't be written down automatically.")}
+      </p>`
+    if (!take.groups.length)
+      return html`<p>${this._('No words were heard here.')}</p>`
+    return take.groups.map(
+      group => html`<p>
+        ${this._time(take, group[0].start_ms)}
+        ${group.map(
+          (segment, index) =>
+            html`${index ? ' ' : ''}<span>${segment.text}</span>`
+        )}
+      </p>`
+    )
+  }
+
+  _time(take, ms) {
+    const time = clock(take.offset + ms)
+    const detail = {take: take.take, ms}
+    const prepare = () => fireEvent(this, 'story-words:prepare', detail)
+    return html`<button
+      class="time plain"
+      type="button"
+      aria-label=${this._('Play from %s', time)}
+      @pointerenter=${prepare}
+      @focus=${prepare}
+      @click=${() => {
+        this._following = true
+        this._current?.removeAttribute('aria-current')
+        fireEvent(this, 'story-words:play', detail)
+      }}
+    >
+      ${time}
+    </button>`
+  }
+
+  // A scroll event from our own adjustment may arrive after the next tick.
+  _scrolled({currentTarget}) {
+    if (currentTarget.scrollTop !== this._scrolledTo) this._following = false
+  }
+
+  hear(position) {
+    this._position = position
+    this._mark()
+  }
+
+  updated() {
+    this._mark()
+  }
+
+  _mark() {
+    const area = this.renderRoot.querySelector('#words')
+    if (!area) return
+    const {playing, take, ms} = this._position ?? {}
+    const index = playing
+      ? this._takes.findIndex(item => item.take === take)
+      : -1
+    const segments = this._takes[index]?.segments ?? []
+    const at = segments.findIndex(
+      segment => ms >= segment.start_ms && ms < segment.end_ms
+    )
+    const current =
+      at < 0 ? null : area.children[index].querySelectorAll('span')[at]
+    if (current === this._current && current?.hasAttribute('aria-current'))
+      return
+    this._current?.removeAttribute('aria-current')
+    this._current = current
+    if (!current) return
+    current.setAttribute('aria-current', 'true')
+    if (!this._following) return
+    const bounds = current.getBoundingClientRect()
+    const top = bounds.top - area.getBoundingClientRect().top
+    if (top < 0 || top + bounds.height > area.clientHeight) {
+      area.scrollTop += top - area.clientHeight / 3
+      this._scrolledTo = area.scrollTop
+    }
+  }
+}
+
+customElements.define('grampsjs-story-words', GrampsjsStoryWords)

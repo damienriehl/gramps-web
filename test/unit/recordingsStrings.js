@@ -24,7 +24,8 @@ export function recordingStrings() {
     )) {
       const text = single ?? double
       if (
-        (/^[A-Z(]/.test(text) || /^(%s|1) (seconds?|minutes?|of)/.test(text)) &&
+        (/^[A-Z(]/.test(text) ||
+          /^(%s|1) (seconds?|minutes?|of|stor(?:y|ies))/.test(text)) &&
         !notWords.test(text)
       )
         found.add(text)
