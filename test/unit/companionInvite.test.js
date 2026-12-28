@@ -9,6 +9,12 @@ import {
 } from '../../src/routing.js'
 import {__APIHOST__, apiGetTokens} from '../../src/api.js'
 import {getInitialAppState} from '../../src/appState.js'
+import {
+  draftAccount,
+  draftFor,
+  newDraft,
+  remember,
+} from '../../src/recordings/drafts.js'
 import {mount, reply} from './companionFixtures.js'
 
 const AUTH_SESSION_KEY = 'grampsjs_auth_session'
@@ -18,6 +24,7 @@ const password = 'Synthetic-fixture-only'
 const email = 'relative+invite@example.invalid'
 
 afterEach(() => {
+  draftAccount()
   document.body.replaceChildren()
   localStorage.clear()
   vi.unstubAllGlobals()
@@ -174,12 +181,17 @@ class SuggestionTestApp extends GrampsJs {
 
   firstUpdated() {}
 
-  // Exercise the root's real session and render paths with a single child.
+  // Exercise the root's real session and render paths with the affected children.
   renderContent() {
-    return html`<grampsjs-companion-suggest
-      .appState=${this.appState}
-      .person=${{handle: 'synthetic-person'}}
-    ></grampsjs-companion-suggest>`
+    return html`
+      <grampsjs-companion-suggest
+        .appState=${this.appState}
+        .person=${{handle: 'synthetic-person'}}
+      ></grampsjs-companion-suggest>
+      <grampsjs-recording-pages
+        .appState=${this.appState}
+      ></grampsjs-recording-pages>
+    `
   }
 }
 customElements.define('synthetic-suggestion-app', SuggestionTestApp)
@@ -206,10 +218,19 @@ it.each(['same account', 'different account', 'different tree', 'sign-out'])(
     text.value = 'Synthetic correction'
     source.value = 'Synthetic source'
 
+    const {auth} = app.appState
+    draftAccount(auth)
+    const words = newDraft('story', {take: 'first', groups: []})
+    remember(words, 0, 'A blue mill.')
+    const canLeave = () =>
+      window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+    expect(canLeave()).toBe(false)
     const replace = vi
       .spyOn(window.location, 'replace')
-      .mockImplementation(() => {})
-    const {auth} = app.appState
+      .mockImplementation(() => {
+        expect(draftFor('story', 'first')).toBeUndefined()
+        expect(canLeave()).toBe(true)
+      })
     const previous = auth.session
     const next = tokenFor(
       change === 'different account' ? 'other-fixture' : subject,
@@ -223,6 +244,13 @@ it.each(['same account', 'different account', 'different tree', 'sign-out'])(
     if (change === 'sign-out') localStorage.clear()
     else expect(await apiGetTokens('synthetic-login', password)).toEqual({})
     expect(auth.isSessionCurrent(previous)).toBe(false)
+    app._handleSettings()
+    await app.updateComplete
+    const pages = app.shadowRoot.querySelector('grampsjs-recording-pages')
+    await pages.updateComplete
+    expect(auth.claims?.sub).toBeUndefined()
+    expect(draftFor('story', 'first')).toBeUndefined()
+    expect(canLeave()).toBe(false)
 
     app._handleStorage(
       new StorageEvent('storage', {
@@ -235,6 +263,8 @@ it.each(['same account', 'different account', 'different tree', 'sign-out'])(
     expect(previous.signal.aborted).toBe(true)
     if (change === 'same account') {
       expect(replace).not.toHaveBeenCalled()
+      expect(draftFor('story', 'first')).toBe(words)
+      expect(canLeave()).toBe(false)
       expect(suggestion()).toBe(draft)
       expect(draft.shadowRoot.querySelector('[name=firstName]').value).toBe(
         'Synthetic correction'

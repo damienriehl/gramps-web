@@ -2,6 +2,8 @@ import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {clearReadingBlock} from '../../src/api.js'
+import * as pageCounts from '../../src/pageCounts.js'
 import {
   forgetRecordingsConfig,
   loadStories,
@@ -1098,5 +1100,1753 @@ describe('the privacy policy', () => {
     expect(view(LOADING_STATE_READY)).toBe('continue')
     const guest = state({permissions: {}, guest: true})
     expect(canOpenPage(guest, 'privacy')).toBe(true)
+  })
+})
+
+describe('reading a story', () => {
+  const path = '/stories/s1/transcript'
+  const recorded = {...story, transcript: {state: 'ready'}}
+  const take = {
+    take: 't1',
+    state: 'ready',
+    automatic: true,
+    version: 1,
+    segments: [{start_ms: 0, end_ms: 1500, text: 'A little mill.'}],
+  }
+  const open = async (value = recorded) => {
+    const card = await mount('grampsjs-story-card', {story: value})
+    const reader = card.renderRoot.querySelector('grampsjs-story-words')
+    expect(sent.some(({path: url}) => url.endsWith('/transcript'))).toBe(false)
+    reader.renderRoot.querySelector('button').click()
+    await settle()
+    return {card, reader}
+  }
+
+  it('does not ask for config on a plain story without a transcript field', async () => {
+    const card = await mount('grampsjs-story-card', {
+      story: {...story, takes: [{...story.takes[0], parts: 1}]},
+    })
+    expect(card.renderRoot.querySelector('grampsjs-story-player')).toBeTruthy()
+    expect(sent.some(({path}) => path === '/config')).toBe(false)
+  })
+
+  it('leaves the player alone with the switch off', async () => {
+    const card = await mount('grampsjs-story-card', {story: recorded})
+    expect(card.renderRoot.querySelector('grampsjs-story-player')).toBeTruthy()
+    expect(card.renderRoot.querySelector('grampsjs-story-words')).toBeNull()
+    expect(sent.some(({path: url}) => url.endsWith('/transcript'))).toBe(false)
+  })
+
+  describe('with transcripts', () => {
+    beforeEach(() => {
+      answers['/config'] = () => reply({...on, features: {transcripts: true}})
+      answers[path] = () => reply({takes: [take]})
+    })
+
+    it('has no words button without parts', async () => {
+      const card = await mount('grampsjs-story-card', {
+        story: {...recorded, takes: [{...story.takes[0], parts: 0}]},
+      })
+      expect(card.renderRoot.querySelector('grampsjs-story-words')).toBeNull()
+    })
+
+    const changes = [
+      {person: 'p1', name: 'Rowan Finch', at: '2026-12-24T12:00:00Z'},
+      {person: 'p9', name: 'Wren Finch', at: '2026-12-28T12:00:00Z'},
+    ]
+
+    it('names a single other editor on the storyteller’s card before reading', async () => {
+      const own = {...story.storyteller, at: '2026-12-29T12:00:00Z'}
+      const summary = changedBy => ({
+        ...recorded,
+        transcript: {state: 'ready', changed_by: changedBy},
+      })
+      const card = await mount('grampsjs-story-card', {
+        appState: state({linkedPerson: {handle: 'p2'}}),
+        story: summary([changes[1], own]),
+      })
+      expect(words(card)).toContain(
+        'Wren Finch changed the words on December 28, 2026.'
+      )
+      expect(sent.some(item => item.path === path)).toBe(false)
+      card.story = summary([own])
+      await settle()
+      expect(words(card)).not.toContain('changed the words')
+      card.story = summary(changes)
+      card.appState = state()
+      await settle()
+      expect(words(card)).not.toContain('changed the words')
+    })
+
+    it('names every other editor in order and dates their latest change', async () => {
+      const changedBy = [
+        changes[0],
+        {...story.storyteller, at: '2026-12-29T12:00:00Z'},
+        changes[1],
+        {person: 'p3', name: 'Ada Finch', at: '2026-12-26T12:00:00Z'},
+      ]
+      const card = await mount('grampsjs-story-card', {
+        appState: state({linkedPerson: {handle: 'p2'}}),
+        story: {
+          ...recorded,
+          transcript: {state: 'ready', changed_by: changedBy},
+        },
+      })
+      expect(words(card)).toContain(
+        'Rowan Finch, Wren Finch, and Ada Finch changed the words, last on December 28, 2026.'
+      )
+    })
+
+    it.each([
+      [true, 'Written automatically'],
+      [false, 'Corrected by a person'],
+      [undefined, undefined],
+    ])(
+      'labels a search excerpt with automatic set to %s',
+      async (automatic, label) => {
+        const card = await mount('grampsjs-story-card', {
+          story: recorded,
+          query: 'mill',
+          excerpt: {take: 't1', start_ms: 0, text: 'A mill.', automatic},
+        })
+        const excerpt = card.renderRoot.querySelector('mark').closest('p')
+        expect(
+          excerpt.nextElementSibling.querySelector('small')?.textContent.trim()
+        ).toBe(label)
+      }
+    )
+
+    it('lists all editors in order and keeps their names as text', async () => {
+      const changedBy = [...changes, {name: '<b>Mira</b>'}]
+      answers[path] = () =>
+        reply({
+          takes: [{...take, changed_by: changedBy, automatic_segments: null}],
+        })
+      const {reader} = await open()
+      expect(words(reader)).toContain(
+        'Changed by Rowan Finch, Wren Finch, and <b>Mira</b>.'
+      )
+      expect(reader.renderRoot.querySelector('b')).toBeNull()
+      expect(words(reader)).not.toContain('Show the automatic words')
+    })
+
+    it('shows the words in playing order, as text, with each answer’s source', async () => {
+      answers['/config'] = () =>
+        reply({...on, features: {interview: true, transcripts: true}})
+      const takes = ['t1', 't2', 't3', 't4'].map((id, index) => ({
+        take: id,
+        parts: 1,
+        duration_ms: 84000,
+        question_index: index,
+        question_text: 'Question ' + index,
+      }))
+      const second = {
+        ...take,
+        take: 't2',
+        automatic: false,
+        corrected: {name: 'Mira'},
+        outdated: true,
+        segments: [
+          {start_ms: 0, end_ms: 500, text: '<b>Lake</b>'},
+          {start_ms: 2000, end_ms: 3000, text: 'Water.'},
+        ],
+      }
+      answers[path] = () =>
+        reply({
+          takes: [
+            {...take, take: 't4', state: 'failed', segments: []},
+            {...take, take: 't3', state: 'waiting', segments: []},
+            {...take, segments: []},
+            second,
+          ].map(item => ({...item, ...takes.find(t => t.take === item.take)})),
+        })
+      const {reader} = await open({...recorded, mode: 'interview', takes})
+      const root = reader.renderRoot
+      const questions = [...root.querySelectorAll('h4')].map(h =>
+        h.textContent.trim()
+      )
+      expect(questions).toEqual(takes.map(t => t.question_text))
+      expect(root.querySelector('b')).toBeNull()
+      expect(words(reader)).toContain('<b>Lake</b>')
+      expect(words(reader)).toContain('Changed by Mira.')
+      expect(words(reader)).toContain('More of this recording arrived')
+      expect(words(reader)).toContain('No words were heard here.')
+      expect(words(reader)).toContain("The words aren't ready yet.")
+      expect(words(reader)).toContain(
+        "This recording couldn't be written down automatically."
+      )
+      expect(
+        [...root.querySelectorAll('.time')].map(button =>
+          button.getAttribute('aria-label')
+        )
+      ).toEqual(['Play from 1:24', 'Play from 1:26'])
+    })
+
+    it('retries a failed read and refreshes on changes to the same story', async () => {
+      answers[path] = () => reply({}, 500)
+      const {card, reader} = await open()
+      expect(words(reader)).toContain("The words didn't load.")
+      answers[path] = () => reply({takes: [take]})
+      reader.renderRoot.querySelectorAll('button')[1].click()
+      await settle()
+      expect(words(reader)).toContain('Written automatically')
+      for (const change of [
+        {takes: [{...story.takes[0], left_out: true}]},
+        {takes: story.takes},
+        {visibility: 'hidden'},
+      ]) {
+        answers[path] = () => reply({takes: []})
+        card.story = {...card.story, ...change}
+        // eslint-disable-next-line no-await-in-loop
+        await settle()
+        expect(words(reader)).not.toContain('A little mill.')
+      }
+      expect(sent.filter(item => item.path === path)).toHaveLength(5)
+    })
+
+    describe('playback while loading', () => {
+      const playerFor = async (
+        takes = story.takes,
+        eager = true,
+        id = recorded.id
+      ) => {
+        const player = await mount('grampsjs-story-player', {
+          story: {...recorded, id, takes},
+          eager,
+          transcripts: true,
+        })
+        const media = player.renderRoot.querySelector('video')
+        const play = vi.spyOn(media, 'play').mockResolvedValue()
+        const paused = vi.spyOn(media, 'paused', 'get').mockReturnValue(false)
+        return {player, media, play, paused}
+      }
+      const next = {take: 't2', parts: 1, duration_ms: 5000}
+      beforeEach(() => {
+        answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
+        answers['/stories/s1/media?take=t2'] = () =>
+          reply({processed: 'https://b/two'})
+      })
+
+      it('counts explicit plays, including an answer, through seek and continuation', async () => {
+        const count = vi
+          .spyOn(pageCounts, 'countPage')
+          .mockImplementation(() => {})
+        const {player, media} = await playerFor([...story.takes, next])
+        vi.spyOn(media, 'readyState', 'get').mockReturnValue(2)
+        const play = () => player.renderRoot.querySelector('button').click()
+        play()
+        await settle()
+        media.dispatchEvent(new Event('playing'))
+        expect(count).toHaveBeenCalledTimes(1)
+        expect(count).toHaveBeenCalledWith(
+          player.appState,
+          'recording',
+          story.id
+        )
+        const range = player.renderRoot.querySelector('input')
+        range.value = '1000'
+        range.dispatchEvent(new Event('input'))
+        media.dispatchEvent(new Event('ended'))
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        expect(count).toHaveBeenCalledTimes(1)
+        await player.playFrom('t1', 1000)
+        expect(count).toHaveBeenCalledTimes(1)
+        await player.playTake('t2')
+        media.dispatchEvent(new Event('playing'))
+        play()
+        play()
+        expect(count).toHaveBeenCalledTimes(3)
+      })
+
+      it.each(['tap', 'seek'])(
+        'keeps a later %s through eager metadata',
+        async action => {
+          const {player, media} = await playerFor()
+          expect(media.src).toBe('https://b/one')
+          if (action === 'tap') player.playFrom('t1', 1800)
+          else {
+            const range = player.renderRoot.querySelector('input')
+            range.value = '2000'
+            range.dispatchEvent(new Event('input'))
+          }
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          expect(media.currentTime).toBe(action === 'tap' ? 1.8 : 2)
+        }
+      )
+
+      it.each(['tap', 'seek', 'pause'])(
+        'finishes an unknown duration probe after %s',
+        async action => {
+          const {player, media} = await playerFor()
+          Object.defineProperty(media, 'duration', {value: Infinity})
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          expect(media.currentTime).toBe(1e10)
+          // The browser cannot seek until it has measured the recording.
+          let time = media.currentTime
+          let measured = false
+          Object.defineProperty(media, 'currentTime', {
+            get: () => time,
+            set: value => {
+              if (measured) time = value
+            },
+          })
+          if (action === 'tap') player.playFrom('t1', 1800)
+          if (action === 'seek') {
+            const range = player.renderRoot.querySelector('input')
+            range.value = '2000'
+            range.dispatchEvent(new Event('input'))
+          }
+          if (action === 'pause')
+            player.renderRoot.querySelector('.play').click()
+          measured = true
+          media.dispatchEvent(new Event('durationchange'))
+          await settle()
+          expect(media.currentTime).toBe({tap: 1.8, seek: 2, pause: 0}[action])
+        }
+      )
+
+      it.each([false, true])(
+        'resumes from media controls after Pause with transcripts %s',
+        async transcripts => {
+          const {player, media, play, paused} = await playerFor([
+            ...story.takes,
+            next,
+          ])
+          player.transcripts = transcripts
+          const other = await playerFor()
+          const stop = vi.spyOn(other.media, 'pause')
+          const button = player.renderRoot.querySelector('.play')
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          await player.playTake('t1')
+          media.dispatchEvent(new Event('playing'))
+          await settle()
+          button.click()
+          paused.mockReturnValue(true)
+          await other.player.playTake('t1')
+          media.dispatchEvent(new Event('playing'))
+          await settle()
+          expect(button.getAttribute('aria-label')).toBe('Play')
+          expect(stop).not.toHaveBeenCalled()
+
+          paused.mockReturnValue(false)
+          media.dispatchEvent(new Event('playing'))
+          await settle()
+          expect(button.getAttribute('aria-label')).toBe('Pause')
+          expect(stop).toHaveBeenCalledOnce()
+          expect(play).toHaveBeenCalledOnce()
+
+          paused.mockReturnValue(true)
+          media.dispatchEvent(new Event('pause'))
+          await settle()
+          expect(button.getAttribute('aria-label')).toBe('Play')
+          paused.mockReturnValue(false)
+          media.dispatchEvent(new Event('playing'))
+          media.dispatchEvent(new Event('ended'))
+          await settle()
+          expect(media.src).toBe('https://b/two')
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          expect(play).toHaveBeenCalledTimes(2)
+        }
+      )
+
+      it('pauses a resumed old take without taking playback from another story', async () => {
+        const {player, media, paused} = await playerFor([...story.takes, next])
+        const stop = vi.spyOn(media, 'pause').mockImplementation(() => {
+          paused.mockReturnValue(true)
+          media.dispatchEvent(new Event('pause'))
+        })
+        let finish
+        answers['/stories/s1/media?take=t2'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        answers['/stories/s2/media'] = () =>
+          reply({processed: 'https://b/other'})
+        const other = await playerFor(story.takes, true, 's2')
+        const stopOther = vi.spyOn(other.media, 'pause')
+        media.dispatchEvent(new Event('loadedmetadata'))
+        other.media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await player.playTake('t1')
+        media.dispatchEvent(new Event('playing'))
+        const range = player.renderRoot.querySelector('input')
+        range.value = '67000'
+        range.dispatchEvent(new Event('input'))
+        media.dispatchEvent(new Event('playing'))
+        await settle()
+        expect(media.paused).toBe(true)
+        expect(
+          player.renderRoot.querySelector('.play').getAttribute('aria-label')
+        ).toBe('Pause')
+
+        await other.player.playTake('t1')
+        other.media.dispatchEvent(new Event('playing'))
+        stop.mockClear()
+        media.dispatchEvent(new Event('playing'))
+        expect(stop).not.toHaveBeenCalled()
+        paused.mockReturnValue(false)
+        media.dispatchEvent(new Event('playing'))
+        expect(media.paused).toBe(true)
+        expect(stopOther).not.toHaveBeenCalled()
+        expect(other.media.paused).toBe(false)
+        expect(range.value).toBe('67000')
+        finish(reply({processed: 'https://b/two'}))
+        await settle()
+        player.renderRoot.querySelector('.play').click()
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        expect(media.currentTime).toBe(2)
+      })
+
+      it('keeps the playing controls during a cross-take seek', async () => {
+        const {player, media, play} = await playerFor([...story.takes, next])
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await player.playTake('t1')
+        media.dispatchEvent(new Event('playing'))
+        const range = player.renderRoot.querySelector('input')
+        range.value = '67000'
+        range.dispatchEvent(new Event('input'))
+        await settle()
+        expect(
+          player.renderRoot.querySelector('.play').getAttribute('aria-busy')
+        ).toBe('false')
+        play.mockImplementationOnce(() => new Promise(() => {}))
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(words(player)).not.toContain("It's ready. Tap Play.")
+        expect(
+          player.renderRoot.querySelector('.play').getAttribute('aria-label')
+        ).toBe('Pause')
+      })
+
+      it.each(['known', 'unknown'])(
+        'keeps a seek into a cold take with %s duration through the source reset',
+        async duration => {
+          const {player, media, play} = await playerFor([
+            {...story.takes[0], duration_ms: 9000},
+            {...next, duration_ms: 9000},
+            {...next, take: 't3', duration_ms: 12000},
+          ])
+          player.transcripts = false
+          answers['/stories/s1/media?take=t3'] = () =>
+            reply({parts: ['https://b/part']})
+          answers['https://b/part'] = () => new Response('recorded audio')
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          await player.playTake('t1')
+          media.dispatchEvent(new Event('playing'))
+          expect(
+            sent.some(item => item.path === '/stories/s1/media?take=t3')
+          ).toBe(false)
+
+          const range = player.renderRoot.querySelector('input')
+          range.value = '28000'
+          range.dispatchEvent(new Event('input'))
+          await settle()
+          expect(media.src).toMatch(/^blob:/)
+          expect(play).toHaveBeenCalledOnce()
+          media.currentTime = 0
+          media.dispatchEvent(new Event('timeupdate'))
+          Object.defineProperty(media, 'duration', {
+            value: duration === 'unknown' ? Infinity : 12,
+            writable: true,
+          })
+          media.dispatchEvent(new Event('loadedmetadata'))
+          if (duration === 'unknown') {
+            await settle()
+            expect(media.currentTime).toBe(1e10)
+            media.dispatchEvent(new Event('timeupdate'))
+            media.duration = 12
+            media.dispatchEvent(new Event('durationchange'))
+          }
+          await settle()
+          expect(media.currentTime).toBe(10)
+          expect(play).toHaveBeenCalledTimes(2)
+
+          media.currentTime = 11
+          media.dispatchEvent(new Event('timeupdate'))
+          await settle()
+          expect(range.value).toBe('29000')
+        }
+      )
+
+      const seekIntoSlowTake = async () => {
+        let finish
+        answers['/stories/s1/media?take=t2'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        const first = await playerFor([...story.takes, next])
+        const {player, media, paused} = first
+        const button = player.renderRoot.querySelector('.play')
+        vi.spyOn(media, 'pause').mockImplementation(() => {
+          if (media.paused) return
+          paused.mockReturnValue(true)
+          setTimeout(() => media.dispatchEvent(new Event('pause')))
+        })
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await player.playTake('t1')
+        media.dispatchEvent(new Event('playing'))
+        const range = player.renderRoot.querySelector('input')
+        range.value = '67000'
+        range.dispatchEvent(new Event('input'))
+        await settle()
+        expect(media.src).toBe('https://b/one')
+        return {
+          ...first,
+          button,
+          finish: () => finish(reply({processed: 'https://b/two'})),
+        }
+      }
+
+      it('ignores buffering from a stale take after another story starts', async () => {
+        const {media, paused, play, button, finish} = await seekIntoSlowTake()
+        answers['/stories/s2/media'] = () =>
+          reply({processed: 'https://b/other'})
+        const other = await playerFor(story.takes, true, 's2')
+        other.media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await other.player.playTake('t1')
+        other.media.dispatchEvent(new Event('playing'))
+        await settle()
+
+        paused.mockReturnValue(false)
+        media.dispatchEvent(new Event('waiting'))
+        await settle()
+        expect(button.getAttribute('aria-busy')).toBe('false')
+        media.dispatchEvent(new Event('playing'))
+        finish()
+        await settle()
+        expect(media.paused).toBe(true)
+        expect(other.media.paused).toBe(false)
+        expect(button.getAttribute('aria-label')).toBe('Play')
+        expect(play).toHaveBeenCalledOnce()
+      })
+
+      it('shows an external pause during a slow seek and keeps the pending turn', async () => {
+        const {media, paused, play, button, finish} = await seekIntoSlowTake()
+        media.dispatchEvent(new Event('playing'))
+        await settle()
+        expect(media.paused).toBe(true)
+        expect(button.getAttribute('aria-label')).toBe('Pause')
+
+        // The old source resumes and stops again before reaching playing.
+        paused.mockReturnValue(false)
+        media.dispatchEvent(new Event('play'))
+        paused.mockReturnValue(true)
+        media.dispatchEvent(new Event('pause'))
+        await settle()
+        expect(button.getAttribute('aria-label')).toBe('Play')
+
+        finish()
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(play).toHaveBeenCalledTimes(2)
+      })
+
+      it.each(['next take', 'expired link'])(
+        'keeps playing until the new source starts after %s with transcripts off',
+        async action => {
+          const {player, media} = await playerFor([...story.takes, next])
+          player.transcripts = false
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          await player.playTake('t1')
+          media.dispatchEvent(new Event('playing'))
+          media.dispatchEvent(
+            new Event(action === 'next take' ? 'ended' : 'error')
+          )
+          await settle()
+          media.dispatchEvent(new Event('loadedmetadata'))
+          await settle()
+          expect(words(player)).not.toContain("It's ready. Tap Play.")
+          expect(
+            player.renderRoot.querySelector('.play').getAttribute('aria-label')
+          ).toBe('Pause')
+        }
+      )
+
+      it('does not prompt on an eager tap before playing', async () => {
+        const {player, media} = await playerFor()
+        await player.playTake('t1')
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(words(player)).not.toContain("It's ready. Tap Play.")
+      })
+
+      it('ignores an interrupted start', async () => {
+        const {player, media, play} = await playerFor()
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        play.mockRejectedValueOnce(
+          new DOMException('Interrupted', 'AbortError')
+        )
+        await player.playTake('t1')
+        await settle()
+        expect(words(player)).not.toContain("doesn't play")
+      })
+
+      it('uses a single source cache with the words open or closed', async () => {
+        const {card, reader} = await open()
+        const player = card.renderRoot.querySelector('grampsjs-story-player')
+        expect(player._sources.size).toBe(1)
+        reader.renderRoot.querySelector('button').click()
+        await settle()
+        expect(player._ready).toBeUndefined()
+        const plain = await mount('grampsjs-story-player', {story, eager: true})
+        expect(plain._ready).toBeUndefined()
+      })
+
+      it('keeps the last target while an earlier take is still coming', async () => {
+        let finish
+        answers['/stories/s1/media'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        const {player, media, play} = await playerFor([...story.takes, next])
+        player.playFrom('t2', 1800)
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        finish(reply({processed: 'https://b/one'}))
+        await settle()
+        expect(media.src).toBe('https://b/two')
+        expect(media.currentTime).toBe(1.8)
+        expect(play).toHaveBeenCalledOnce()
+      })
+
+      it('does not restart the first card after another card takes over', async () => {
+        const first = await playerFor([...story.takes, next])
+        const second = await playerFor()
+        first.media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        await first.player.playFrom('t1', 0)
+        first.media.dispatchEvent(new Event('ended'))
+        await settle()
+        expect(first.media.src).toBe('https://b/two')
+        await second.player.playFrom('t1', 0)
+        first.media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(second.play).toHaveBeenCalledOnce()
+        expect(first.play).toHaveBeenCalledOnce()
+      })
+
+      it('ignores a late play rejection from a previous tap', async () => {
+        const {player, media, play} = await playerFor()
+        let fail
+        play.mockImplementationOnce(
+          () =>
+            new Promise((_resolve, reject) => {
+              fail = reject
+            })
+        )
+        player.playFrom('t1', 1000)
+        await player.playFrom('t1', 1800)
+        media.dispatchEvent(new Event('playing'))
+        fail(new DOMException('Blocked', 'NotAllowedError'))
+        await settle()
+        expect(words(player)).not.toContain("It's ready. Tap Play.")
+        expect(
+          player.renderRoot.querySelector('.play').getAttribute('aria-label')
+        ).toBe('Pause')
+      })
+
+      it('says when a cold source needs a new tap', async () => {
+        const {player, media, play} = await playerFor(story.takes, false)
+        play.mockRejectedValueOnce(
+          new DOMException('Blocked', 'NotAllowedError')
+        )
+        player.playFrom('t1', 1800)
+        await settle()
+        media.dispatchEvent(new Event('loadedmetadata'))
+        await settle()
+        expect(words(player)).toContain("It's ready. Tap Play.")
+        expect(media.currentTime).toBe(1.8)
+      })
+    })
+
+    describe('interview playback', () => {
+      const takes = [0, 1, 2, 2].map((index, i) => ({
+        take: 't' + (i + 1),
+        question_index: index,
+        question_text: 'Question ' + index,
+        parts: 1,
+        duration_ms: 5000,
+        left_out: index === 1,
+        processed: true,
+      }))
+      const interview = {...recorded, mode: 'interview', can: ['edit'], takes}
+      const excerpt = {take: 't3', start_ms: 1000, text: 'mill'}
+      beforeEach(() => {
+        answers['/config'] = () =>
+          reply({...on, features: {interview: true, transcripts: true}})
+        answers[path] = () =>
+          reply({
+            takes: takes.map(item => ({
+              ...take,
+              ...item,
+              segments: [{start_ms: 1000, end_ms: 1500, text: 'mill'}],
+            })),
+          })
+        takes.forEach(({take: id}) => {
+          answers['/stories/s1/media?take=' + id] = () =>
+            reply({processed: 'https://b/' + id})
+        })
+      })
+
+      it('uses the plain player clock when the interview switch is off', async () => {
+        answers['/config'] = () => reply({...on, features: {transcripts: true}})
+        const {reader, card} = await open({...interview, excerpt})
+        card.query = 'mill'
+        await settle()
+        const player = card.renderRoot.querySelector('grampsjs-story-player')
+        expect(words(player)).toContain('0:00 / 0:20')
+        expect(
+          [...reader.renderRoot.querySelectorAll('.time')].map(button =>
+            button.textContent.trim()
+          )
+        ).toEqual(['0:01', '0:06', '0:11', '0:16'])
+        expect(words(card)).toContain('Play from 0:11')
+      })
+
+      it('labels only the left-out answer for a reader who can hear it', async () => {
+        const {reader} = await open(interview)
+        const sections = [...reader.renderRoot.querySelectorAll('section')]
+        expect(
+          sections.map(section =>
+            section.textContent.includes('Left out of the story.')
+          )
+        ).toEqual([false, true, false, false])
+        reader.story = {...interview, can: []}
+        await settle()
+        expect(words(reader)).not.toContain('Question 1')
+        expect(words(reader)).not.toContain('Left out of the story.')
+      })
+
+      it('uses the clock of the whole playlist or the isolated answer for each target', async () => {
+        const {reader, card} = await open({...interview, excerpt})
+        card.query = 'mill'
+        await settle()
+        const times = [...reader.renderRoot.querySelectorAll('.time')].map(
+          button => button.textContent.trim()
+        )
+        expect(times).toEqual(['0:01', '0:01', '0:06', '0:11'])
+        expect(words(card)).toContain('Play from 0:06')
+        card.story = {...interview, excerpt: {...excerpt, take: 't2'}}
+        await settle()
+        expect(words(card)).toContain('Play from 0:01')
+      })
+
+      it('prepares an isolated answer and starts it in the tap, then returns to the playlist', async () => {
+        const {reader, card} = await open(interview)
+        const answers = card.renderRoot.querySelector(
+          'grampsjs-interview-answers'
+        )
+        const player = () =>
+          answers.renderRoot.querySelector('grampsjs-story-player')
+        const media = () => player().renderRoot.querySelector('video')
+        const times = reader.renderRoot.querySelectorAll('.time')
+        const play = vi
+          .spyOn(HTMLMediaElement.prototype, 'play')
+          .mockResolvedValue()
+        try {
+          expect(sent.some(item => item.path.endsWith('media?take=t2'))).toBe(
+            true
+          )
+          times[1].click()
+          expect(play).toHaveBeenCalledOnce()
+          await settle()
+          expect(media().src).toBe('https://b/t2')
+          expect(words(player())).toContain('0:01 / 0:05')
+          times[2].click()
+          expect(play).toHaveBeenCalledTimes(2)
+          await settle()
+          expect(media().src).toBe('https://b/t3')
+          expect(words(player())).toContain('0:06 / 0:15')
+          expect(
+            sent.filter(item => item.path.includes('/media?'))
+          ).toHaveLength(4)
+        } finally {
+          play.mockRestore()
+        }
+      })
+
+      it('lets the later tap win during an interview playlist switch', async () => {
+        const {reader, card} = await open(interview)
+        const answers = card.renderRoot.querySelector(
+          'grampsjs-interview-answers'
+        )
+        const play = vi
+          .spyOn(HTMLMediaElement.prototype, 'play')
+          .mockResolvedValue()
+        try {
+          const times = reader.renderRoot.querySelectorAll('.time')
+          times[1].click()
+          times[2].click()
+          await settle()
+          const player = answers.renderRoot.querySelector(
+            'grampsjs-story-player'
+          )
+          expect(player.renderRoot.querySelector('video').src).toBe(
+            'https://b/t3'
+          )
+          expect(words(player)).toContain('0:06 / 0:15')
+        } finally {
+          play.mockRestore()
+        }
+      })
+    })
+
+    it('prepares a target with parts before its first tap', async () => {
+      const takes = [story.takes[0], {take: 't2', parts: 1, duration_ms: 5000}]
+      answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
+      answers['/stories/s1/media?take=t2'] = () =>
+        reply({processed: 'https://b/two'})
+      answers[path] = () => reply({takes: [take, {...take, take: 't2'}]})
+      const {card, reader} = await open({...recorded, takes})
+      const player = card.renderRoot.querySelector('grampsjs-story-player')
+      const play = vi
+        .spyOn(player.renderRoot.querySelector('video'), 'play')
+        .mockResolvedValue()
+      reader.renderRoot.querySelectorAll('.time')[1].click()
+      expect(play).toHaveBeenCalledOnce()
+    })
+
+    it('starts a later processed take on the first tap without waiting for another request', async () => {
+      const takes = [
+        story.takes[0],
+        {take: 't2', parts: 1, processed: true, duration_ms: 5000},
+      ]
+      answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
+      answers['/stories/s1/media?take=t2'] = () =>
+        reply({processed: 'https://b/two'})
+      answers[path] = () => reply({takes: [take, {...take, take: 't2'}]})
+      const {card, reader} = await open({...recorded, takes})
+      const player = card.renderRoot.querySelector('grampsjs-story-player')
+      const media = player.renderRoot.querySelector('video')
+      const play = vi.spyOn(media, 'play').mockResolvedValue()
+      reader.renderRoot.querySelectorAll('.time')[1].click()
+      expect(play).toHaveBeenCalledOnce()
+      expect(media.src).toBe('https://b/two')
+      expect(player._position).toBe(65000)
+    })
+
+    it('starts from a time in the tap and follows only inside the words', async () => {
+      answers['/stories/s1/media'] = () => reply({processed: 'https://b/one'})
+      answers[path] = () =>
+        reply({
+          takes: [
+            {
+              ...take,
+              segments: [
+                {start_ms: 1000, end_ms: 2000, text: 'A mill.'},
+                {start_ms: 3500, end_ms: 4500, text: 'A boat.'},
+              ],
+            },
+          ],
+        })
+      const {card, reader} = await open()
+      const player = card.renderRoot.querySelector('grampsjs-story-player')
+      const media = player.renderRoot.querySelector('video')
+      const play = vi.spyOn(media, 'play').mockResolvedValue()
+      const area = reader.renderRoot.querySelector('#words')
+      const [a, b] = area.querySelectorAll('.text > span')
+      const [first, second] = area.querySelectorAll('.time')
+      expect(first.parentElement).toBe(a.closest('.paragraph'))
+      expect(first.nextElementSibling).toBe(a.parentElement)
+      expect(area.tabIndex).toBe(0)
+      first.click()
+      expect(play).toHaveBeenCalledOnce()
+      expect(media.currentTime).toBe(1)
+      vi.spyOn(media, 'paused', 'get').mockReturnValue(false)
+      media.dispatchEvent(new Event('playing'))
+      await settle()
+      expect(a.hasAttribute('aria-current')).toBe(true)
+      vi.spyOn(b, 'getBoundingClientRect').mockReturnValue({
+        top: 300,
+        height: 20,
+      })
+      area.scrollTop = 50
+      area.dispatchEvent(new Event('scroll'))
+      media.currentTime = 4
+      media.dispatchEvent(new Event('timeupdate'))
+      await settle()
+      expect(a.hasAttribute('aria-current')).toBe(false)
+      expect(b.hasAttribute('aria-current')).toBe(true)
+      expect(area.scrollTop).toBe(50)
+      second.click()
+      await settle()
+      expect(area.scrollTop).toBeGreaterThan(50)
+      media.dispatchEvent(new Event('pause'))
+      await settle()
+      expect(b.hasAttribute('aria-current')).toBe(false)
+    })
+
+    it.each([
+      [80, 20],
+      [150, 0],
+    ])(
+      'keeps a marked passage of height %i in view',
+      async (height, offset) => {
+        answers[path] = () => reply({takes: [take]})
+        const {reader} = await open()
+        const area = reader.renderRoot.querySelector('#words')
+        Object.defineProperty(area, 'clientHeight', {value: 100})
+        vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 50})
+        const segment = area.querySelector('.text > span')
+        vi.spyOn(segment, 'getBoundingClientRect').mockReturnValue({
+          top: 200,
+          height,
+        })
+        reader.hear({playing: true, take: 't1', ms: 100})
+        expect(area.scrollTop).toBe(150 - offset)
+      }
+    )
+
+    it('releases kept space when playback scrolls back within the words', async () => {
+      const {card, reader} = await open()
+      card.addEventListener(
+        'story-words:play',
+        event => event.stopPropagation(),
+        {
+          capture: true,
+        }
+      )
+      const area = reader.renderRoot.querySelector('#words')
+      const spacer = area.querySelector('#words-space')
+      spacer.style.height = '50px'
+      const space = () => Number.parseFloat(spacer.style.height) || 0
+      let top = 150
+      Object.defineProperty(spacer, 'offsetHeight', {get: space})
+      Object.defineProperties(area, {
+        clientHeight: {value: 120},
+        scrollHeight: {get: () => 220 + space()},
+        scrollTop: {
+          get: () => Math.min(top, 100 + space()),
+          set: value => {
+            top = value
+          },
+        },
+      })
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 0})
+      vi.spyOn(
+        area.querySelector('.text > span'),
+        'getBoundingClientRect'
+      ).mockReturnValue({top: -10, height: 20})
+      area.dispatchEvent(new Event('scroll'))
+      area.querySelector('.time').click()
+      reader.hear({playing: true, take: 't1', ms: 100})
+      area.dispatchEvent(new Event('scroll'))
+      expect(area.scrollTop).toBe(100)
+      expect(spacer.style.height).toBe('')
+    })
+
+    it('reveals a clipped control when it gets keyboard focus', async () => {
+      const {reader} = await open()
+      const area = reader.renderRoot.querySelector('#words')
+      Object.defineProperty(area, 'clientHeight', {value: 100})
+      Object.defineProperty(area, 'scrollHeight', {value: 200})
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 50})
+      const button = area.querySelector('.time')
+      vi.spyOn(button, 'getBoundingClientRect').mockReturnValue({
+        top: 130,
+        bottom: 182,
+      })
+      area.dispatchEvent(new Event('scroll'))
+      expect(button.hasAttribute('data-clipped')).toBe(true)
+      const reveal = vi.spyOn(button, 'scrollIntoView')
+      button.focus()
+      await settle()
+      expect(button.hasAttribute('data-clipped')).toBe(false)
+      expect(reveal).toHaveBeenCalledWith({block: 'nearest'})
+    })
+
+    it('signals more words and conceals only a button cut at the bottom', async () => {
+      answers[path] = () => reply({takes: [{...take, can_correct: true}]})
+      const {reader} = await open()
+      const area = reader.renderRoot.querySelector('#words')
+      Object.defineProperty(area, 'clientHeight', {value: 100})
+      Object.defineProperty(area, 'scrollHeight', {value: 200})
+      vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 50})
+      const button = area.querySelector('.correct')
+      const bounds = vi.spyOn(button, 'getBoundingClientRect')
+      bounds.mockReturnValue({top: 130, bottom: 182})
+      area.dispatchEvent(new Event('scroll'))
+      expect(area.hasAttribute('data-more')).toBe(true)
+      expect(button.hasAttribute('data-clipped')).toBe(true)
+      expect(area.querySelector('.time').hasAttribute('data-clipped')).toBe(
+        false
+      )
+      area.scrollTop = 100
+      bounds.mockReturnValue({top: 80, bottom: 132})
+      area.dispatchEvent(new Event('scroll'))
+      expect(area.hasAttribute('data-more')).toBe(false)
+      expect(button.hasAttribute('data-clipped')).toBe(false)
+    })
+
+    describe('correcting', () => {
+      const patch = '/stories/s1/takes/t1/transcript'
+      const editable = {...take, can_correct: true}
+      const theirs = {
+        ...editable,
+        version: 2,
+        segments: [{start_ms: 0, end_ms: 1500, text: 'A lake.'}],
+      }
+      const click = async (reader, text) => {
+        const button = [...reader.renderRoot.querySelectorAll('button')].find(
+          b => b.textContent.trim() === text
+        )
+        button.click()
+        await settle()
+      }
+      const edit = async (item = editable) => {
+        answers[path] = () => reply({takes: [item]})
+        const {reader} = await open()
+        await click(
+          reader,
+          item.segments.length ? 'Correct the words' : 'Write it yourself'
+        )
+        return reader
+      }
+      const input = (reader, text) => {
+        const field = reader.renderRoot.querySelector('textarea')
+        field.value = text
+        field.dispatchEvent(new Event('input'))
+      }
+      const draft = reader => reader.renderRoot.querySelector('textarea').value
+
+      const warned = () =>
+        !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+
+      it('reopens the words after a break interrupts the first read', async () => {
+        answers[path] = () => reply({error: 'member_break'}, 429)
+        const {reader} = await open()
+        const {auth} = reader.appState
+        expect(auth.readingBlock?.code).toBe('member_break')
+        expect(words(reader)).not.toContain("The words didn't load.")
+        expect(sent.filter(item => item.path === path)).toHaveLength(1)
+        answers[path] = () => reply({takes: [take]})
+        clearReadingBlock(auth)
+        window.dispatchEvent(
+          new CustomEvent('reading:resumed', {detail: {auth}})
+        )
+        await settle()
+        expect(words(reader)).toContain('A little mill.')
+        expect(sent.filter(item => item.path === path)).toHaveLength(2)
+      })
+
+      it('keeps unsaved words across a blocked save and same-account session change', async () => {
+        const reader = await edit()
+        const {auth} = reader.appState
+        input(reader, 'A blue mill.')
+        answers[patch] = () =>
+          reply(
+            {error: {type: 'member_paused', message: 'Account paused.'}},
+            403
+          )
+        await click(reader, 'Save')
+        expect(auth.readingBlock?.code).toBe('member_paused')
+        expect(words(reader)).not.toContain('Account paused.')
+        expect(draft(reader)).toBe('A blue mill.')
+        clearReadingBlock(auth)
+        window.dispatchEvent(
+          new CustomEvent('reading:resumed', {detail: {auth}})
+        )
+        await settle()
+        expect(sent.filter(item => item.path === patch)).toHaveLength(1)
+
+        auth.session = new AbortController()
+        reader.appState = {...reader.appState}
+        await settle()
+        expect(sent.filter(item => item.path === path)).toHaveLength(2)
+        expect(draft(reader)).toBe('A blue mill.')
+        answers[patch] = () =>
+          reply({
+            ...take,
+            version: 2,
+            segments: [{...take.segments[0], text: 'A blue mill.'}],
+          })
+        await click(reader, 'Save')
+        expect(words(reader)).toContain('Saved.')
+        expect(sent.filter(item => item.path === patch)).toHaveLength(2)
+      })
+
+      it('keeps an in-flight draft when the old session answers after a session change', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        let answer
+        answers[patch] = () =>
+          new Promise(resolve => {
+            answer = resolve
+          })
+        await click(reader, 'Save')
+        expect(reader.renderRoot.querySelector('textarea').readOnly).toBe(true)
+        reader.appState.auth.session = new AbortController()
+        reader.appState = {...reader.appState}
+        await settle()
+        answer(reply({...take, version: 2}))
+        await settle()
+        expect(draft(reader)).toBe('A blue mill.')
+        expect(reader.renderRoot.querySelector('textarea').readOnly).toBe(false)
+        expect(words(reader)).not.toContain('Saved.')
+        expect(sent.filter(item => item.path === patch)).toHaveLength(1)
+      })
+
+      it('shows the first words below the changed ones and closes them for editing', async () => {
+        answers[path] = () =>
+          reply({
+            takes: [
+              {
+                ...theirs,
+                changed_by: changes,
+                corrected: changes[1],
+                automatic_segments: take.segments,
+              },
+            ],
+          })
+        const {reader} = await open()
+        const root = reader.renderRoot
+        const toggle = root.querySelector('#words [aria-expanded]')
+        expect(words(reader)).toContain(
+          'Changed by Rowan Finch and Wren Finch.'
+        )
+        expect(toggle.getAttribute('aria-expanded')).toBe('false')
+        expect(words(reader)).not.toContain('A little mill.')
+        await click(reader, 'Show the automatic words')
+        expect(toggle.getAttribute('aria-expanded')).toBe('true')
+        expect(words(reader)).toContain(
+          'Written automatically, before anyone changed it. A little mill.'
+        )
+        expect(root.querySelector('textarea')).toBeNull()
+        await click(reader, 'Hide the automatic words')
+        expect(words(reader)).not.toContain('A little mill.')
+        await click(reader, 'Show the automatic words')
+        await click(reader, 'Correct the words')
+        expect(draft(reader)).toBe('A lake.')
+        expect(root.querySelector('#words [aria-expanded]')).toBeNull()
+        expect(words(reader)).not.toContain('A little mill.')
+        await click(reader, 'Go back')
+        expect(words(reader)).toContain('Show the automatic words')
+        expect(words(reader)).not.toContain('A little mill.')
+      })
+
+      it.each([80, 160, 260])(
+        'holds the automatic words toggle in place when closed content is %i px tall',
+        async closedHeight => {
+          answers[path] = () =>
+            reply({takes: [{...theirs, automatic_segments: take.segments}]})
+          const {reader} = await open()
+          const root = reader.renderRoot
+          const area = root.querySelector('#words')
+          const toggle = area.querySelector('[aria-expanded]')
+          const spacer = area.querySelector('[aria-hidden="true"]')
+          const space = () => Number.parseFloat(spacer?.style.height) || 0
+          const height = () =>
+            closedHeight +
+            (toggle.getAttribute('aria-expanded') === 'true' ? 440 : 0) +
+            space()
+          const clientHeight = () => Math.min(height(), 100)
+          const maxScroll = () => height() - clientHeight()
+          let top = 0
+          Object.defineProperties(area, {
+            clientHeight: {get: clientHeight},
+            scrollHeight: {
+              get: () => {
+                top = Math.min(top, maxScroll())
+                return height()
+              },
+            },
+            scrollTop: {
+              get: () => {
+                top = Math.min(top, maxScroll())
+                return top
+              },
+              set: value => {
+                top = Math.min(value, maxScroll())
+              },
+            },
+          })
+          if (spacer)
+            Object.defineProperty(spacer, 'offsetHeight', {get: space})
+
+          toggle.click()
+          await reader.updateComplete
+          area.scrollTop = 120
+          toggle.focus()
+          toggle.click()
+          await reader.updateComplete
+          expect(area.scrollTop).toBe(120)
+          expect(root.activeElement).toBe(toggle)
+          expect(space()).toBe(Math.max(0, 220 - closedHeight))
+
+          const rest = Math.max(0, closedHeight - 100)
+          if (rest < 120) {
+            area.dispatchEvent(new Event('scroll'))
+            area.scrollTop = 119
+            area.dispatchEvent(new Event('scroll'))
+            expect(space()).toBe(220 - closedHeight)
+            area.scrollTop = rest
+            area.dispatchEvent(new Event('scroll'))
+            expect(space()).toBe(0)
+            expect(area.scrollTop).toBe(rest)
+          }
+
+          toggle.click()
+          await reader.updateComplete
+          area.scrollTop = 120
+          toggle.click()
+          await reader.updateComplete
+          toggle.click()
+          await reader.updateComplete
+          expect(space()).toBe(0)
+          expect(area.scrollTop).toBe(120)
+        }
+      )
+
+      it('returns to the first visible paragraph after Go back', async () => {
+        const segments = [
+          ...editable.segments,
+          {start_ms: 5000, end_ms: 6000, text: 'A boat.'},
+        ]
+        answers[path] = () => reply({takes: [{...editable, segments}]})
+        const {reader} = await open()
+        const root = reader.renderRoot
+        const area = root.querySelector('#words')
+        vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 100})
+        vi.spyOn(
+          area.querySelector('.paragraph'),
+          'getBoundingClientRect'
+        ).mockReturnValue({bottom: 160})
+        await click(reader, 'Correct the words')
+        expect(root.activeElement.value).toBe('A little mill.')
+        const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+        try {
+          await click(reader, 'Go back')
+          expect(reveal.mock.contexts).toContain(
+            area.querySelector('.paragraph')
+          )
+          expect(reveal.mock.contexts).not.toContain(
+            area.querySelector('.paragraph:last-of-type')
+          )
+        } finally {
+          reveal.mockRestore()
+        }
+      })
+
+      it('opens on the visible paragraph and reveals the leave prompt and return point', async () => {
+        const segments = [
+          ...editable.segments,
+          {start_ms: 5000, end_ms: 6000, text: 'A boat.'},
+        ]
+        answers[path] = () => reply({takes: [{...editable, segments}]})
+        const {reader} = await open()
+        const root = reader.renderRoot
+        const area = root.querySelector('#words')
+        vi.spyOn(area, 'getBoundingClientRect').mockReturnValue({top: 100})
+        const [first, second] = area.querySelectorAll('.paragraph')
+        vi.spyOn(first, 'getBoundingClientRect').mockReturnValue({bottom: 80})
+        vi.spyOn(second, 'getBoundingClientRect').mockReturnValue({bottom: 160})
+        await click(reader, 'Correct the words')
+        expect(area.classList.contains('editing')).toBe(true)
+        expect(root.activeElement.value).toBe('A boat.')
+        expect(
+          root.querySelector('.actions button.main').textContent.trim()
+        ).toBe('Save')
+        input(reader, 'A blue mill.')
+        const actions = root.querySelector('.actions')
+        const reveal = vi.spyOn(actions, 'scrollIntoView')
+        await click(reader, 'Go back')
+        expect(root.activeElement).toBe(actions.querySelector('[role=alert]'))
+        expect(reveal).toHaveBeenCalledWith({block: 'nearest'})
+        expect(actions.querySelector('.main').textContent.trim()).toBe(
+          'Keep writing'
+        )
+        const revealReturn = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+        await click(reader, 'Leave')
+        expect(area.classList.contains('editing')).toBe(false)
+        expect(root.activeElement).toBe(root.querySelector('.correct'))
+        expect(revealReturn.mock.contexts).toContain(
+          area.querySelector('.paragraph:last-of-type')
+        )
+        expect(revealReturn.mock.contexts.at(-1)).toBe(root.activeElement)
+        revealReturn.mockRestore()
+      })
+
+      it('restores the original version after waiting and a fresh story', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        answers[path] = () => reply({takes: [{...take, state: 'waiting'}]})
+        reader.story = {...recorded}
+        await settle()
+        expect(reader.renderRoot.querySelector('textarea')).toBeNull()
+        expect(words(reader)).not.toContain('A blue mill.')
+        expect(warned()).toBe(true)
+        answers[path] = () => reply({takes: [theirs]})
+        reader.story = {...recorded}
+        await settle()
+        expect(draft(reader)).toBe('A blue mill.')
+        answers[patch] = () => reply(theirs)
+        await click(reader, 'Save')
+        expect(sent.find(item => item.path === patch).body).toEqual({
+          version: 1,
+          segments: [{start_ms: 0, end_ms: 1500, text: 'A blue mill.'}],
+        })
+      })
+
+      it('keeps the warning across removal and restores only the right story and take', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        reader.getRootNode().host.remove()
+        expect(warned()).toBe(true)
+        const other = await mount('grampsjs-story-words', {
+          story: {...recorded, id: 's2'},
+        })
+        expect(words(other)).toBe('Read along')
+        const next = await mount('grampsjs-story-words', {story: recorded})
+        expect(draft(next)).toBe('A blue mill.')
+        window.dispatchEvent(new Event('user:loggedout'))
+        await settle()
+        expect(warned()).toBe(false)
+        expect(words(next)).toBe('Read along')
+      })
+
+      it('drops old words and ignores an outstanding read on account change', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        let finish
+        answers[path] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        reader.story = {...recorded}
+        await settle()
+        account += 1
+        reader.appState = state()
+        await settle()
+        finish(reply({takes: [editable]}))
+        await settle()
+        expect(words(reader)).toBe('Read along')
+        expect(warned()).toBe(false)
+        answers[path] = () => reply({takes: [theirs]})
+        await click(reader, 'Read along')
+        expect(words(reader)).toContain('A lake.')
+        expect(words(reader)).not.toContain('A blue mill.')
+      })
+
+      it('reloads New stories and ignores an older queue after changing readers', async () => {
+        const held = {...recorded, visibility: 'held'}
+        answers['/stories'] = () => reply({stories: [held]})
+        answers[path] = () => reply({takes: [editable]})
+        const page = await mount('grampsjs-view-new-stories', {active: true})
+        const card = () => page.renderRoot.querySelector('grampsjs-story-card')
+        const reader = card().renderRoot.querySelector('grampsjs-story-words')
+        await click(reader, 'Read along')
+        await click(reader, 'Correct the words')
+        input(reader, 'A blue mill.')
+        let finish
+        answers['/stories'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        page._load()
+        await settle()
+        account += 1
+        page.appState = state()
+        await settle()
+        expect(card()).toBeNull()
+        expect(warned()).toBe(false)
+        answers['/stories'] = () => reply({stories: [{...held, id: 's2'}]})
+        await page._load()
+        finish(reply({stories: [held]}))
+        await settle()
+        expect(card().story.id).toBe('s2')
+        expect(sent.filter(item => item.path.includes('queue=1'))).toHaveLength(
+          4
+        )
+      })
+
+      it('restores a correction after sharing removes a held card', async () => {
+        const held = {...recorded, visibility: 'held', can: ['share']}
+        answers['/stories'] = () => reply({stories: [held]})
+        answers[path] = () => reply({takes: [editable]})
+        const page = await mount('grampsjs-view-new-stories', {active: true})
+        const card = page.renderRoot.querySelector('grampsjs-story-card')
+        const reader = card.renderRoot.querySelector('grampsjs-story-words')
+        await click(reader, 'Read along')
+        await click(reader, 'Correct the words')
+        input(reader, 'A blue mill.')
+        answers['/stories/s1/share'] = () => reply({})
+        answers['/stories/s1'] = () => reply(recorded)
+        card.renderRoot.querySelector('grampsjs-story-actions').dispatchEvent(
+          new CustomEvent('story:action', {
+            bubbles: true,
+            composed: true,
+            detail: {action: 'share'},
+          })
+        )
+        await settle()
+        expect(page.renderRoot.querySelector('grampsjs-story-card')).toBeNull()
+        expect(warned()).toBe(true)
+        const next = await mount('grampsjs-story-card', {story: recorded})
+        expect(
+          draft(next.renderRoot.querySelector('grampsjs-story-words'))
+        ).toBe('A blue mill.')
+      })
+
+      it('keeps a draft for its take when only a different take is editable', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        const another = {...recorded, takes: [{...story.takes[0], take: 't2'}]}
+        answers[path] = () => reply({takes: [{...editable, take: 't2'}]})
+        reader.story = another
+        await settle()
+        expect(words(reader)).not.toContain('A blue mill.')
+        expect(words(reader)).toContain('Correct the words')
+        reader.story = recorded
+        answers[path] = () => reply({takes: [editable]})
+        await settle()
+        expect(draft(reader)).toBe('A blue mill.')
+      })
+
+      it('ignores a previous reader’s late story details on a reused card', async () => {
+        let finish
+        answers['/stories/s1'] = () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+        const short = {...recorded, takes: undefined}
+        const card = await mount('grampsjs-story-card', {story: short})
+        account += 1
+        card.appState = state()
+        await settle()
+        finish(reply(recorded))
+        await settle()
+        expect(words(card)).not.toContain('Aster Finch')
+      })
+
+      it.each(['Go back', 'Leave', 'Save', 'Use theirs'])(
+        'returns focus to correction after %s',
+        async action => {
+          const reader = await edit()
+          if (action !== 'Go back') input(reader, 'A blue mill.')
+          if (action === 'Leave') await click(reader, 'Go back')
+          if (action === 'Save') answers[patch] = () => reply(theirs)
+          if (action === 'Use theirs') {
+            answers[patch] = () => reply({error: 'changed'}, 409)
+            await click(reader, 'Save')
+            answers[path] = () => reply({takes: [theirs]})
+          }
+          await click(reader, action)
+          expect(reader.renderRoot.activeElement?.textContent.trim()).toBe(
+            'Correct the words'
+          )
+        }
+      )
+
+      it('clears a draft when the account changes away from Stories', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        reader.getRootNode().host.remove()
+        const pages = await mount('grampsjs-recording-pages', {
+          appState: state({path: {page: 'home'}}),
+        })
+        expect(warned()).toBe(true)
+        pages.appState = state({auth: {claims: {}}, path: {page: 'home'}})
+        await settle()
+        expect(warned()).toBe(true)
+        account += 1
+        pages.appState = state({path: {page: 'home'}})
+        await settle()
+        expect(warned()).toBe(false)
+      })
+
+      it('returns to the other changed take when the first draft ends', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        const other = {...editable, take: 't2'}
+        const both = {
+          ...recorded,
+          takes: [...recorded.takes, {...story.takes[0], take: 't2'}],
+        }
+        answers[path] = () => reply({takes: [take, other]})
+        reader.story = both
+        await settle()
+        await click(reader, 'Correct the words')
+        input(reader, 'A boat.')
+        answers[path] = () => reply({takes: [editable, other]})
+        reader.story = {...both}
+        await settle()
+        expect(draft(reader)).toBe('A blue mill.')
+        await click(reader, 'Go back')
+        await click(reader, 'Leave')
+        expect(warned()).toBe(true)
+        expect(draft(reader)).toBe('A boat.')
+        await click(reader, 'Go back')
+        await click(reader, 'Leave')
+        expect(warned()).toBe(false)
+      })
+
+      it('offers correction only by permission', async () => {
+        const {reader} = await open()
+        expect(words(reader)).not.toContain('Correct the words')
+      })
+
+      it.each(['failed', 'ready'])(
+        'writes a %s take with no segments',
+        async state => {
+          const reader = await edit({...editable, state, segments: []})
+          expect(draft(reader)).toBe('')
+          input(reader, 'A bell.')
+          answers[patch] = () => reply({...theirs, corrected: {name: 'Mira'}})
+          await click(reader, 'Save')
+          expect(sent.find(item => item.path === patch)).toMatchObject({
+            method: 'PATCH',
+            body: {
+              version: 1,
+              segments: [{start_ms: 0, end_ms: 65000, text: 'A bell.'}],
+            },
+          })
+          expect(words(reader)).toContain('Changed by Mira.')
+          const saved = reader.renderRoot.querySelectorAll('[role=status]')
+          expect(saved).toHaveLength(1)
+          expect(saved[0].textContent.trim()).toBe('Saved.')
+          expect(saved[0].previousElementSibling).toBe(
+            reader.renderRoot.activeElement
+          )
+        }
+      )
+
+      it('keeps a draft when the words are hidden during a save', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        answers[patch] = () => new Promise(() => {})
+        await click(reader, 'Save')
+        expect(reader.renderRoot.querySelector('textarea').readOnly).toBe(true)
+        await click(reader, 'Hide the words')
+        await click(reader, 'Read along')
+        expect(draft(reader)).toBe('A blue mill.')
+        expect(reader.renderRoot.querySelector('textarea').readOnly).toBe(false)
+      })
+
+      it('asks once before leaving and warns on unload only for changes', async () => {
+        const reader = await edit()
+        const warn = () =>
+          !window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+        expect(warn()).toBe(false)
+        input(reader, 'A blue mill.')
+        expect(warn()).toBe(true)
+        await click(reader, 'Go back')
+        expect(words(reader)).toContain('Leave without saving?')
+        await click(reader, 'Keep writing')
+        expect(draft(reader)).toBe('A blue mill.')
+        await click(reader, 'Go back')
+        await click(reader, 'Leave')
+        expect(warn()).toBe(false)
+        expect(words(reader)).toContain('A little mill.')
+      })
+
+      it.each([403, 500, 409, 0])(
+        'keeps text on a failed save (%s)',
+        async status => {
+          const reader = await edit()
+          input(reader, 'A blue mill.')
+          answers[patch] = () =>
+            status
+              ? reply({message: 'Please wait.'}, status)
+              : Promise.reject(new TypeError('offline'))
+          await click(reader, 'Save')
+          expect(draft(reader)).toBe('A blue mill.')
+          expect(words(reader)).toContain(
+            status ? 'Please wait.' : 'No connection.'
+          )
+        }
+      )
+
+      it.each(['before Save', 'during authorization'])(
+        'does not send a draft after an account change %s',
+        async when => {
+          const reader = await edit()
+          input(reader, 'A blue mill.')
+          if (when === 'before Save') {
+            account += 1
+            reader.appState = state()
+          } else {
+            reader.appState.auth.getValidAccessToken = async () => {
+              account += 1
+              return state().auth.getValidAccessToken()
+            }
+          }
+          await click(reader, 'Save')
+          expect(sent.some(item => item.path === patch)).toBe(false)
+        }
+      )
+
+      it('shares one draft between two already open editors', async () => {
+        const first = await edit()
+        const second = await mount('grampsjs-story-words', {story: recorded})
+        await click(second, 'Read along')
+        await click(second, 'Correct the words')
+        input(first, 'A blue mill.')
+        await settle()
+        expect(draft(second)).toBe('A blue mill.')
+        input(second, 'A blue mill. A boat.')
+        await settle()
+        expect(draft(first)).toBe('A blue mill. A boat.')
+        answers[patch] = () =>
+          reply({
+            ...theirs,
+            segments: [{...theirs.segments[0], text: draft(first)}],
+          })
+        await click(second, 'Save')
+        expect(first.renderRoot.querySelector('textarea')).toBeNull()
+        expect(words(first)).toContain('A blue mill. A boat.')
+        expect(warned()).toBe(false)
+      })
+
+      it.each([
+        'first send',
+        'answered failure',
+        'changed draft',
+        'different timing',
+        'empty automatic take',
+      ])('keeps a conflict on identical words after %s', async reason => {
+        const reader = await edit()
+        const text = reason === 'empty automatic take' ? '' : 'A blue mill.'
+        input(reader, reason === 'changed draft' ? 'A boat.' : text)
+        if (!['first send', 'empty automatic take'].includes(reason)) {
+          answers[patch] = () =>
+            reason === 'answered failure'
+              ? reply({}, 500)
+              : Promise.reject(new TypeError('offline'))
+          await click(reader, 'Save')
+        }
+        if (reason === 'changed draft') input(reader, text)
+        answers[patch] = () => reply({error: 'changed'}, 409)
+        const end = reason === 'different timing' ? 1200 : 1500
+        answers[path] = () =>
+          reply({
+            takes: [
+              {
+                ...theirs,
+                segments: text ? [{start_ms: 0, end_ms: end, text}] : [],
+              },
+            ],
+          })
+        await click(reader, 'Save')
+        expect(words(reader)).toContain('Someone else changed')
+        expect(draft(reader)).toBe(text)
+      })
+
+      it('recognizes a lost save reply from the current words of this take', async () => {
+        const reader = await edit()
+        input(reader, 'A blue mill.')
+        answers[patch] = () => Promise.reject(new TypeError('offline'))
+        await click(reader, 'Save')
+        expect(draft(reader)).toBe('A blue mill.')
+        answers[patch] = () => reply({error: 'changed'}, 409)
+        answers[path] = () =>
+          reply({
+            takes: [
+              {...theirs, take: 't2'},
+              {
+                ...theirs,
+                corrected: {name: 'Mira'},
+                segments: [{start_ms: 0, end_ms: 1500, text: 'A blue mill.'}],
+              },
+            ],
+          })
+        await click(reader, 'Save')
+        expect(reader.renderRoot.querySelector('textarea')).toBeNull()
+        expect(words(reader)).toContain('Saved.')
+        expect(words(reader)).toContain('Changed by Mira.')
+        expect(words(reader)).not.toContain('Someone else changed')
+        expect(sent.filter(item => item.path === patch)).toHaveLength(2)
+      })
+
+      it.each(['Save mine', 'Use theirs'])(
+        'keeps the draft until %s succeeds',
+        async choice => {
+          const reader = await edit()
+          input(reader, 'A blue mill.')
+          answers[patch] = () => reply({error: 'changed'}, 409)
+          await click(reader, 'Save')
+          expect(words(reader)).toContain(
+            'Someone else changed these words while you were writing.'
+          )
+          expect(reader.renderRoot.activeElement).toBe(
+            reader.renderRoot.querySelector('.actions [role=alert]')
+          )
+          expect(
+            reader.renderRoot.querySelector('.actions .main').textContent.trim()
+          ).toBe('Save mine')
+          answers[path] = () => reply({}, 500)
+          await click(reader, choice)
+          expect(draft(reader)).toBe('A blue mill.')
+          answers[path] = () => reply({takes: [theirs]})
+          if (choice === 'Save mine') {
+            await click(reader, choice)
+            expect(draft(reader)).toBe('A blue mill.')
+            answers[patch] = () =>
+              reply({
+                ...theirs,
+                version: 3,
+                corrected: {name: 'Mira'},
+                segments: [{...theirs.segments[0], text: 'A blue mill.'}],
+              })
+          }
+          await click(reader, choice)
+          expect(reader.renderRoot.querySelector('textarea')).toBeNull()
+          const writes = sent.filter(item => item.path === patch)
+          if (choice === 'Save mine') {
+            expect(writes.at(-1).body).toEqual({
+              version: 2,
+              segments: [{start_ms: 0, end_ms: 1500, text: 'A blue mill.'}],
+            })
+            expect(words(reader)).toContain('A blue mill.')
+          } else {
+            expect(writes).toHaveLength(1)
+            expect(words(reader)).toContain('A lake.')
+          }
+        }
+      )
+    })
+
+    it('loads on demand and ignores an earlier answer', async () => {
+      let finish
+      answers[path] = () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+      const {card, reader} = await open()
+      expect(words(reader)).toContain('Getting the words…')
+      expect(
+        reader.renderRoot.querySelector('button').getAttribute('aria-expanded')
+      ).toBe('true')
+      answers['/stories/s2/transcript'] = () =>
+        reply({
+          takes: [
+            {...take, segments: [{start_ms: 0, end_ms: 1000, text: 'A boat.'}]},
+          ],
+        })
+      card.story = {...recorded, id: 's2'}
+      await settle()
+      finish(reply({takes: [take]}))
+      await settle()
+      expect(words(reader)).toContain('A boat.')
+      expect(words(reader)).not.toContain('A little mill.')
+      reader.renderRoot.querySelector('button').click()
+      await settle()
+      expect(words(reader)).toBe('Read along')
+    })
   })
 })

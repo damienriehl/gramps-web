@@ -9,6 +9,7 @@ import {
   storyPath,
 } from '../recordings/api.js'
 import {
+  clock,
   describeSpark,
   findPerson,
   person,
@@ -17,11 +18,14 @@ import {
 } from '../recordings/format.js'
 import {isInterview, startersOf} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
+import {excerptParts} from '../recordings/storySearch.js'
+import {clockStarts} from '../recordings/playback.js'
 import {sharedUploader, SENDING} from '../recordings/uploader.js'
 import {fireEvent, intlLocale} from '../util.js'
 import './GrampsjsImg.js'
 import './GrampsjsStoryActions.js'
 import './GrampsjsStoryCredits.js'
+import './GrampsjsStoryWords.js'
 import {
   answerNotice,
   listenChoices,
@@ -62,6 +66,12 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
 
         article > * {
           min-width: 0;
+        }
+
+        mark {
+          background: var(--grampsjs-tonal-color);
+          color: var(--grampsjs-on-tonal-color);
+          text-decoration: underline;
         }
 
         h3 {
@@ -122,6 +132,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       story: {attribute: false},
+      query: {type: String},
+      excerpt: {attribute: false},
       // on this person's own page, their name is not repeated
       page: {type: String},
       // in a list of the reader's own stories, a shared one says so, too
@@ -201,13 +213,31 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   // A list may leave out the takes.
   willUpdate(changed) {
     const {story} = this
+    const account = this.appState.auth?.claims?.sub
+    if (this._account !== undefined && account !== this._account) {
+      this._features = undefined
+      this._editing = false
+      this._error = ''
+      this._askShare = false
+      this._answerNotice = ''
+      this._busy = false
+      if (!changed.has('story') || story === changed.get('story')) {
+        this.story = null
+        return
+      }
+    }
+    this._account = account
     if (
       changed.has('story') &&
       !this._features &&
-      (isInterview(story) || startersOf(story).length)
+      (isInterview(story) ||
+        startersOf(story).length ||
+        story?.transcript ||
+        (this.query && story?.excerpt))
     ) {
       recordingsConfig(this.appState.auth).then(config => {
-        this._features = config?.features
+        if (account === this.appState.auth?.claims?.sub)
+          this._features = config?.features
       })
     }
     if (!changed.has('story') || !story) return
@@ -222,10 +252,30 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     }
     loadStory(this.appState.auth, story.id).then(
       whole => {
-        if (this.story === story) this.story = {takes: [], ...story, ...whole}
+        if (this.story === story && account === this.appState.auth?.claims?.sub)
+          this.story = {takes: [], ...story, ...whole}
       },
       () => {}
     )
+  }
+
+  get _excerpt() {
+    return this.excerpt === undefined ? this.story?.excerpt : this.excerpt
+  }
+
+  updated(changed) {
+    const excerpt = this._excerpt
+    if (
+      this._features?.transcripts === true &&
+      this.query &&
+      excerpt &&
+      (changed.has('story') ||
+        changed.has('_features') ||
+        changed.has('query') ||
+        changed.has('excerpt'))
+    ) {
+      this._listener?.prepare(excerpt.take)
+    }
   }
 
   render() {
@@ -248,7 +298,14 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     const name = teller?.name
       ? this._('Told by %s', teller.name)
       : this._('Storyteller not named yet')
-    return html`<article aria-label=${name}>
+    return html`<article
+      aria-label=${name}
+      @story-player:position=${({detail}) =>
+        this.renderRoot.querySelector('grampsjs-story-words')?.hear(detail)}
+      @story-words:play=${({detail}) =>
+        this._listener?.playFrom(detail.take, detail.ms)}
+      @story-words:prepare=${({detail}) => this._listener?.prepare(detail.take)}
+    >
       <div>
         ${state ? html`<span class="state">${state}</span>` : nothing}
         ${this._renderHiddenBy()}
@@ -265,7 +322,11 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
             ? `${this._('Recorded by %s', others)}, `
             : ''}${this._date()}
         </p>
+        ${this._renderChange()}
       </div>
+      ${this._features?.transcripts === true && this.query && this._excerpt
+        ? this._renderExcerpt(this._excerpt)
+        : nothing}
       ${isInterview(story) && story.saved_by_itself
         ? html`<p class="note">
             ${this._(
@@ -277,6 +338,14 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       ${story.state === 'deleted' && !story.takes?.length
         ? nothing
         : renderListen(this, story, this._features, {busy: this._busy})}
+      ${this._features?.transcripts === true &&
+      story.takes?.some(take => take.parts !== 0 && take.duration_ms !== 0)
+        ? html`<grampsjs-story-words
+            ?interview=${this._features.interview === true}
+            .appState=${this.appState}
+            .story=${story}
+          ></grampsjs-story-words>`
+        : nothing}
       ${story.notice
         ? html`<p class="note" id="notice">${story.notice}</p>`
         : nothing}
@@ -289,6 +358,47 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       ${this._editing ? this._renderCredits() : this._renderActions()}
     </article>`
+  }
+
+  _renderExcerpt({take, start_ms: ms, text, automatic}) {
+    const offset = clockStarts(
+      this.story,
+      this._features.interview === true
+    ).get(take)
+    const prepare = () => this._listener?.prepare(take)
+    return html`<div>
+      <p>
+        ${excerptParts(text, this.query).map(part =>
+          part.matched ? html`<mark>${part.text}</mark>` : part.text
+        )}
+      </p>
+      ${typeof automatic === 'boolean'
+        ? html`<p class="quiet">
+            <small>
+              ${this._(
+                automatic ? 'Written automatically' : 'Corrected by a person'
+              )}
+            </small>
+          </p>`
+        : nothing}
+      ${offset === undefined
+        ? nothing
+        : html`<button
+            type="button"
+            class="plain"
+            @pointerenter=${prepare}
+            @focus=${prepare}
+            @click=${() => this._listener?.playFrom(take, ms)}
+          >
+            ${this._('Play from %s', clock(offset + ms))}
+          </button>`}
+    </div>`
+  }
+
+  get _listener() {
+    return this.renderRoot.querySelector(
+      'grampsjs-interview-answers, grampsjs-story-player'
+    )
   }
 
   _renderAbout(people) {
@@ -308,13 +418,44 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     )}${after}`
   }
 
-  _date() {
-    const date = new Date(this.story.created_at)
+  _date(at = this.story.created_at) {
+    const date = new Date(at)
     return Number.isNaN(date.getTime())
       ? ''
       : date.toLocaleDateString(intlLocale(this.appState.i18n?.lang), {
           dateStyle: 'long',
         })
+  }
+
+  _renderChange() {
+    const {story} = this
+    if (
+      this._features?.transcripts !== true ||
+      !isToldBy(story, this.appState.linkedPerson)
+    )
+      return nothing
+    const changes = story.transcript?.changed_by?.filter(
+      change => change.person !== story.storyteller.person && change.name
+    )
+    if (!changes?.length) return nothing
+    const latest = changes.reduce((latest, {at}) => {
+      const time = Date.parse(at)
+      return time > latest ? time : latest
+    }, -Infinity)
+    const date = this._date(latest)
+    const list = new Intl.ListFormat(intlLocale(this.appState.i18n?.lang))
+    const names = list.format(changes.map(change => change.name))
+    return date
+      ? html`<p class="quiet">
+          ${this._(
+            changes.length === 1
+              ? '%s changed the words on %s.'
+              : '%s changed the words, last on %s.',
+            names,
+            date
+          )}
+        </p>`
+      : nothing
   }
 
   // Only the service's answer to an admin names somebody here.
@@ -523,22 +664,30 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
   // that is gone for this person leaves the page.
   async _do(step) {
     const {id} = this.story
+    const {auth} = this.appState
+    const account = auth?.claims?.sub
+    const current = () =>
+      this.isConnected &&
+      this.story?.id === id &&
+      account === this.appState.auth?.claims?.sub
     this._busy = true
     this._error = ''
     try {
       await step?.()
-      const story = await loadStory(this.appState.auth, id).catch(error => {
+      if (!current()) return false
+      const story = await loadStory(auth, id).catch(error => {
         if (error.status === 404) return null
         throw error
       })
-      if (story && this.story?.id === id) this.story = story
+      if (!current()) return false
+      if (story) this.story = story
       fireEvent(this, 'story:changed', {id, story})
       return true
     } catch (error) {
-      this._error = storyProblem(error, this._.bind(this))
+      if (current()) this._error = storyProblem(error, this._.bind(this))
       return false
     } finally {
-      this._busy = false
+      if (current()) this._busy = false
     }
   }
 }

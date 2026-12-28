@@ -1,6 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
+import {clearReadingBlock} from '../../src/api.js'
 import {forgetRecordingsConfig} from '../../src/recordings/api.js'
 import {sharedOutbox} from '../../src/recordings/outbox.js'
 import {isGuestPage, PAGE_TITLES} from '../../src/routing.js'
@@ -148,12 +149,20 @@ beforeEach(() => {
     all: () => list([]),
     queue: () => list([]),
   }
-  vi.stubGlobal('fetch', async url => {
-    const [, path, query = ''] = url.match(/api\/(\w+)\??(.*)$/)
-    const name = path === 'stories' ? query.split('=')[0] || 'all' : path
-    asked.push(name)
-    return answers[name]?.() ?? reply({}, 404)
-  })
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async url => {
+      if (url.includes('/takes/') && url.endsWith('/transcript'))
+        return answers.correct?.() ?? reply({}, 404)
+      if (url.endsWith('/transcript'))
+        return answers.transcript?.() ?? reply({}, 404)
+      if (url.includes('/media?')) return answers.media?.() ?? reply({}, 404)
+      const [, path, query = ''] = url.match(/api\/(\w+)\??(.*)$/)
+      const name = path === 'stories' ? query.split('=')[0] || 'all' : path
+      asked.push(name)
+      return answers[name]?.() ?? reply({}, 404)
+    })
+  )
   vi.stubGlobal('indexedDB', fakeIndexedDb())
   vi.stubGlobal('IDBKeyRange', FakeKeyRange)
 })
@@ -374,6 +383,461 @@ describe('the page', () => {
     )
     await settle()
     expect(headings(page)).not.toContain('Told by the family')
+  })
+})
+
+describe('searching the stories', () => {
+  const field = page => page.renderRoot.querySelector('input')
+  const enter = (page, text) => {
+    field(page).value = text
+    field(page).dispatchEvent(new Event('input'))
+  }
+  const search = async (page, text) => {
+    enter(page, text)
+    field(page).form.dispatchEvent(new Event('submit', {cancelable: true}))
+    await settle()
+  }
+  const matches = page => [
+    ...page.renderRoot.querySelectorAll('grampsjs-story-card'),
+  ]
+  const status = page => words(page.renderRoot.querySelector('[role=status]'))
+  beforeEach(() => {
+    answers.config = () => reply({enabled: true, features: {transcripts: true}})
+    answers.q = () => list([])
+  })
+
+  it('reloads the list for a new session and for a different account', async () => {
+    const page = await open()
+    const {auth} = page.appState
+    expect(asked.filter(name => name === 'all')).toHaveLength(1)
+    auth.session = new AbortController()
+    page.appState = {...page.appState}
+    await settle()
+    expect(asked.filter(name => name === 'all')).toHaveLength(2)
+    account += 1
+    page.appState = state({auth: {...state().auth, session: auth.session}})
+    await settle()
+    expect(asked.filter(name => name === 'all')).toHaveLength(3)
+  })
+
+  it.each([
+    [429, 'member_break'],
+    [403, 'member_paused'],
+  ])('resumes a search interrupted by %s (%s)', async (status, code) => {
+    const page = await open()
+    const {auth} = page.appState
+    const blocked = vi.fn()
+    window.addEventListener('reading:blocked', blocked, {once: true})
+    answers.q = () => reply({error: code}, status)
+    await search(page, 'mill')
+    expect(blocked).toHaveBeenCalledWith(
+      expect.objectContaining({detail: {auth, block: auth.readingBlock}})
+    )
+    expect(auth.readingBlock?.code).toBe(code)
+    expect(words(page.renderRoot)).not.toContain("The search didn't work.")
+    await settle()
+    expect(asked.filter(name => name === 'q')).toHaveLength(1)
+    answers.q = () => list([story('mill')])
+    clearReadingBlock(auth)
+    window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+    await settle()
+    expect(asked.filter(name => name === 'q')).toHaveLength(2)
+    expect(field(page).value).toBe('mill')
+    expect(matches(page).map(card => card.story.id)).toEqual(['mill'])
+  })
+
+  it('makes search available when the recordings config was blocked on entry', async () => {
+    const config = answers.config
+    answers.config = () => reply({error: 'member_break'}, 429)
+    const page = await open()
+    const {auth} = page.appState
+    expect(auth.readingBlock?.code).toBe('member_break')
+    expect(field(page)).toBeNull()
+    answers.config = config
+    clearReadingBlock(auth)
+    window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+    await settle()
+    expect(field(page)).not.toBeNull()
+    await search(page, 'mill')
+    expect(asked.filter(name => name === 'q')).toHaveLength(1)
+  })
+
+  it('keeps corrections through search, Clear and navigation', async () => {
+    const recorded = story('a', {transcript: {state: 'ready'}})
+    answers.all = answers.q = () => list([recorded])
+    answers.transcript = () =>
+      reply({
+        takes: [
+          {
+            take: 't1',
+            state: 'ready',
+            version: 1,
+            can_correct: true,
+            segments: [{start_ms: 0, end_ms: 1500, text: 'A mill.'}],
+          },
+        ],
+      })
+    const pages = document.createElement('grampsjs-recording-pages')
+    pages.appState = state()
+    document.body.append(pages)
+    await settle()
+    const page = () => pages.renderRoot.querySelector('grampsjs-view-stories')
+    const reader = () =>
+      matches(page())[0].renderRoot.querySelector('grampsjs-story-words')
+    const draft = () => reader().renderRoot.querySelector('textarea')
+    reader().renderRoot.querySelector('button').click()
+    await settle()
+    reader().renderRoot.querySelector('.correct').click()
+    await settle()
+    draft().value = 'A blue mill.'
+    draft().dispatchEvent(new Event('input'))
+    await search(page(), 'mill')
+    expect(draft()?.value).toBe('A blue mill.')
+    field(page()).form.querySelector('button[type=button]').click()
+    await settle()
+    expect(draft()?.value).toBe('A blue mill.')
+    pages.appState = state({path: {page: 'home'}})
+    await settle()
+    expect(
+      window.dispatchEvent(new Event('beforeunload', {cancelable: true}))
+    ).toBe(false)
+    pages.appState = state()
+    await settle()
+    expect(draft()?.value).toBe('A blue mill.')
+    window.dispatchEvent(new Event('user:loggedout'))
+  })
+
+  it('focuses the visible field on Clear from an open search', async () => {
+    const page = await open()
+    await search(page, 'mill')
+    field(page).form.querySelector('button[type=button]').click()
+    await settle()
+    expect(page.renderRoot.activeElement).toBe(field(page))
+  })
+
+  it.each([false, true])(
+    'refreshes a corrected search, retaining the reader (still matches: %s)',
+    async stillMatches => {
+      const recorded = story('a', {
+        transcript: {state: 'ready'},
+        excerpt: {take: 't1', start_ms: 0, text: 'A mill.'},
+      })
+      const take = {
+        take: 't1',
+        state: 'ready',
+        version: 1,
+        can_correct: true,
+        segments: [{start_ms: 0, end_ms: 1500, text: 'A mill.'}],
+      }
+      answers.q = () => list([recorded])
+      answers.transcript = () => reply({takes: [take]})
+      const page = await open()
+      await search(page, 'mill')
+      const [card] = matches(page)
+      const reader = card.renderRoot.querySelector('grampsjs-story-words')
+      const root = reader.renderRoot
+      const click = async label => {
+        ;[...root.querySelectorAll('button')]
+          .find(button => words(button) === label)
+          .click()
+        await settle()
+      }
+      await click('Read along')
+      await click('Correct the words')
+      const text = stillMatches ? 'A blue mill.' : 'A blue house.'
+      const field = root.querySelector('textarea')
+      field.value = text
+      field.dispatchEvent(new Event('input'))
+      answers.correct = () =>
+        reply({...take, version: 2, segments: [{...take.segments[0], text}]})
+      let finish
+      answers.q = () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+      await click('Save')
+      expect(asked.filter(name => name === 'q')).toHaveLength(2)
+      expect(matches(page)[0]).toBe(card)
+      expect(card.renderRoot.querySelector('mark')).toBeNull()
+      finish(
+        list(
+          stillMatches
+            ? [{...recorded, excerpt: {...recorded.excerpt, text}}]
+            : []
+        )
+      )
+      await settle()
+      expect(matches(page)[0]).toBe(card)
+      expect(words(root)).toContain(text)
+      expect(words(root)).toContain('Saved.')
+      expect(root.activeElement?.textContent.trim()).toBe('Correct the words')
+      expect(words(card.renderRoot)).not.toContain('A mill.')
+      expect(status(page)).toContain(
+        stillMatches ? '1 story found' : 'No stories found'
+      )
+      expect(card.renderRoot.querySelector('mark')?.textContent).toBe(
+        stillMatches ? 'mill' : undefined
+      )
+    }
+  )
+
+  it.each(['own', 'family'])(
+    'invalidates a pending search after a correction on the %s list',
+    async which => {
+      const recorded = (which === 'own' ? mine : story)('a')
+      answers[which === 'own' ? 'mine' : 'all'] = () => list([recorded])
+      const page = await open()
+      let finish
+      answers.q = () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+      await search(page, 'mill')
+      answers.q = () => list([])
+      matches(page)[0].dispatchEvent(
+        new CustomEvent('story-words:corrected', {
+          bubbles: true,
+          composed: true,
+          detail: {id: 'a'},
+        })
+      )
+      await settle()
+      finish(list([recorded]))
+      await settle()
+      expect(asked.filter(name => name === 'q')).toHaveLength(2)
+      expect(matches(page)).toHaveLength(0)
+    }
+  )
+
+  it.each(['failed refresh', 'different search'])(
+    'does not reuse a corrected result after a %s',
+    async action => {
+      const recorded = story('a', {
+        excerpt: {take: 't1', start_ms: 0, text: 'A mill.'},
+      })
+      answers.q = () => list([recorded])
+      const page = await open()
+      await search(page, 'mill')
+      const [card] = matches(page)
+      expect(card.renderRoot.querySelector('mark')).toBeTruthy()
+      answers.q = () =>
+        action === 'failed refresh' ? reply({}, 500) : list([])
+      card.dispatchEvent(
+        new CustomEvent('story-words:corrected', {
+          bubbles: true,
+          composed: true,
+          detail: {id: 'a'},
+        })
+      )
+      await settle()
+      if (action === 'failed refresh') {
+        expect(matches(page)[0]).toBe(card)
+        expect(card.renderRoot.querySelector('mark')).toBeNull()
+        answers.q = () => list([])
+        page.renderRoot.querySelector('[role=alert] button').click()
+        await settle()
+        expect(matches(page)[0]).toBe(card)
+        expect(card.renderRoot.querySelector('mark')).toBeNull()
+      }
+      await search(page, 'boat')
+      expect(matches(page)).toHaveLength(0)
+    }
+  )
+
+  it('has the usual lists and no search with the switch off', async () => {
+    answers.config = () =>
+      reply({enabled: true, features: {transcripts: false}})
+    answers.all = () => list([story('c')])
+    const page = await open()
+    expect(field(page)).toBeNull()
+    expect(cards(page, 'family')).toEqual(['c'])
+    expect(asked).not.toContain('q')
+  })
+
+  it('sends a single bounded query on a button press, even after the pause', async () => {
+    const page = await open()
+    const query = 'a'.repeat(200)
+    enter(page, query + 'extra')
+    await page.updateComplete
+    field(page).form.querySelector('button[type=submit]').click()
+    await settle()
+    await search(page, query)
+    expect(asked.filter(name => name === 'q')).toHaveLength(1)
+    expect(fetch.mock.calls.map(([url]) => url)).toContain(
+      '/recordings/api/stories?q=' + query
+    )
+  })
+
+  it('combines family and own matches without another person’s unshared stories', async () => {
+    answers.q = () =>
+      list([
+        ...['undecided', 'private', 'sent', 'held', 'hidden'].map(visibility =>
+          story(visibility, {visibility})
+        ),
+        mine('a', {visibility: 'private', created_at: day(21)}),
+        story('b', {created_at: day(22)}),
+        story('c', {created_at: day(19)}),
+      ])
+    const page = await open({permissions: admin})
+    await search(page, 'mill')
+    expect(asked.filter(name => name === 'q')).toHaveLength(1)
+    expect(matches(page).map(card => card.story.id)).toEqual(['b', 'a', 'c'])
+    expect(status(page)).toBe('3 stories found')
+    expect(page.renderRoot.querySelector('#queue')).toBeNull()
+    expect(field(page).maxLength).toBe(200)
+    expect(field(page).labels[0].textContent.trim()).toBe('Search stories')
+  })
+
+  it('marks plain text with accents and uses the whole story clock', async () => {
+    const excerpt = {take: 't2', start_ms: 19000, text: '<b>CAFÉ</b> and Café.'}
+    answers.q = () =>
+      list([
+        story('a', {
+          excerpt,
+          takes: [
+            ...story('a').takes,
+            {take: 't2', parts: 1, duration_ms: 30000, processed: true},
+          ],
+        }),
+      ])
+    answers.media = () => reply({processed: 'https://b/two'})
+    const page = await open()
+    await search(page, 'cafe')
+    const root = matches(page)[0].renderRoot
+    expect(root.querySelector('b')).toBeNull()
+    expect([...root.querySelectorAll('mark')].map(words)).toEqual([
+      'CAFÉ',
+      'Café',
+    ])
+    const player = root.querySelector('grampsjs-story-player')
+    const media = player.renderRoot.querySelector('video')
+    const play = vi.spyOn(media, 'play').mockResolvedValue()
+    const button = [...root.querySelectorAll('button')].find(
+      b => words(b) === 'Play from 1:24'
+    )
+    button.click()
+    expect(play).toHaveBeenCalledOnce()
+    expect(media.currentTime).toBe(19)
+    expect(status(page)).toBe('1 story found')
+  })
+
+  it('only looks in the written stories the reader can see and gives a painful one only its title', async () => {
+    events = [
+      tale('e1', 'On the hill', 'A tree.\nA blue boat.', about('p6')),
+      tale('e2', 'The lost boat', 'A voice.', about('p5')),
+      tale('e3', 'The red boat', 'He was murdered.', about('p1')),
+    ]
+    const page = await open()
+    await search(page, 'boa')
+    expect(status(page)).toBe('2 stories found')
+    const result = words(page.renderRoot)
+    expect(result).toContain('On the hill')
+    expect(result).toContain('The red boat')
+    expect(result).not.toContain('murdered')
+    expect(result).not.toContain('The lost boat')
+    await search(page, 'voice')
+    expect(status(page)).toBe(
+      'No stories found for “voice”. Try fewer or other words.'
+    )
+  })
+
+  it('waits 400 ms, cancels on clear and searches a single character on submit', async () => {
+    answers.all = () => list([story('c')])
+    const page = await open()
+    vi.useFakeTimers()
+    try {
+      enter(page, 'a')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(asked).not.toContain('q')
+      enter(page, 'an')
+      await vi.advanceTimersByTimeAsync(399)
+      expect(asked).not.toContain('q')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(asked).toContain('q')
+      enter(page, 'and')
+      await page.updateComplete
+      page.renderRoot.querySelector('form button[type=button]').click()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(asked.filter(name => name === 'q')).toHaveLength(1)
+      expect(cards(page, 'family')).toEqual(['c'])
+    } finally {
+      vi.useRealTimers()
+    }
+    await search(page, 'a')
+    expect(asked.filter(name => name === 'q')).toHaveLength(2)
+  })
+
+  it('reserves a line for the first search before the lists', async () => {
+    answers.all = () => list([story('list')])
+    const page = await open()
+    const line = field(page).form.querySelector('[role=status]')
+    expect(line).not.toBeNull()
+    expect(words(line)).toBe('')
+    expect(getComputedStyle(line).minBlockSize).toBe('1lh')
+    enter(page, 'mi')
+    await page.updateComplete
+    expect(field(page).form.querySelector('[role=status]')).toBe(line)
+    expect(words(line)).toBe('Searching…')
+  })
+
+  it('keeps lists and previous matches while typing and waiting for a reply', async () => {
+    answers.all = () => list([story('list')])
+    const page = await open()
+    const [original] = matches(page)
+    let finish
+    answers.q = () =>
+      new Promise(resolve => {
+        finish = resolve
+      })
+    enter(page, 'mi')
+    await page.updateComplete
+    expect(status(page)).toBe('Searching…')
+    expect(matches(page)[0]).toBe(original)
+    await search(page, 'mill')
+    expect(matches(page)[0]).toBe(original)
+    finish(
+      list([
+        story('first', {excerpt: {take: 't1', start_ms: 0, text: 'A mill.'}}),
+      ])
+    )
+    await settle()
+    const [first] = matches(page)
+    enter(page, 'm')
+    await page.updateComplete
+    expect(matches(page)[0]).toBe(first)
+    await search(page, 'millstone')
+    const stale = finish
+    enter(page, 'millstones')
+    stale(list([story('stale')]))
+    await settle()
+    expect(status(page)).toBe('Searching…')
+    expect(matches(page)[0]).toBe(first)
+    expect(first.renderRoot.querySelector('mark').textContent).toBe('mill')
+    await search(page, 'millstones')
+    finish(list([story('new')]))
+    await settle()
+    expect(matches(page).map(card => card.story.id)).toEqual(['new'])
+    expect(status(page)).toBe('1 story found')
+  })
+
+  it('ignores an old answer, reports a failure and retries the same query', async () => {
+    let finish
+    answers.q = () =>
+      new Promise(resolve => {
+        finish = resolve
+      })
+    const page = await open()
+    await search(page, 'one')
+    answers.q = () => reply({}, 500)
+    await search(page, 'two')
+    expect(words(page.renderRoot)).toContain("The search didn't work.")
+    answers.q = () => list([story('new')])
+    page.renderRoot.querySelector('[role=alert] button').click()
+    await settle()
+    finish(list([story('old')]))
+    await settle()
+    expect(matches(page).map(card => card.story.id)).toEqual(['new'])
+    expect(status(page)).toBe('1 story found')
   })
 })
 

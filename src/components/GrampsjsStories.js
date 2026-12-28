@@ -3,6 +3,7 @@ import {repeat} from 'lit/directives/repeat.js'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {loadStories, recordingsConfig} from '../recordings/api.js'
+import {draftAccount} from '../recordings/drafts.js'
 import {recordingStyles} from '../recordings/styles.js'
 import './GrampsjsRecordButton.js'
 import './GrampsjsStoryCard.js'
@@ -70,7 +71,7 @@ class GrampsjsStories extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
-    const account = this.appState.auth?.claims?.sub
+    const account = draftAccount(this.appState.auth)
     if (
       changed.has('person') ||
       changed.has('spark') ||

@@ -6,6 +6,7 @@ import {
   recordingsConfig,
   recordingsRequest,
 } from '../recordings/api.js'
+import {draftAccount} from '../recordings/drafts.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {formatBytes, intlLocale} from '../util.js'
 import {storyProblem} from '../components/GrampsjsStoryCard.js'
@@ -73,24 +74,41 @@ export class GrampsjsViewNewStories extends GrampsjsView {
 
   willUpdate(changed) {
     super.willUpdate(changed)
-    if (changed.has('active') && this.active) this._load()
+    const account = draftAccount(this.appState.auth)
+    if (account !== this._account || changed.has('active')) {
+      this._account = account
+      this._stories = null
+      this._usage = null
+      this._off = false
+      this._load()
+    }
   }
 
   async _load() {
     const {auth} = this.appState
+    const turn = Symbol('queue')
+    this._turn = turn
+    const current = () =>
+      this._turn === turn && this.appState.auth?.claims?.sub === this._account
     this._problem = ''
-    this._off = !(await recordingsConfig(auth))
+    const config = await recordingsConfig(auth)
+    if (!current()) return
+    this._off = !config
     if (this._off) return
     try {
-      this._stories = await loadStories(auth, {queue: 1})
+      const stories = await loadStories(auth, {queue: 1})
+      if (!current()) return
+      this._stories = stories
     } catch (error) {
+      if (!current()) return
       this._problem =
         error.status === 403
           ? this._('Only admins can see this page')
           : storyProblem(error, this._.bind(this))
       return
     }
-    this._usage = await recordingsRequest(auth, '/usage').catch(() => null)
+    const usage = await recordingsRequest(auth, '/usage').catch(() => null)
+    if (current()) this._usage = usage
   }
 
   renderContent() {

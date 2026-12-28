@@ -11,9 +11,11 @@ import {
   storyExcerpt,
 } from '../personalHome.js'
 import {listStories, recordingsConfig} from '../recordings/api.js'
+import {draftAccount} from '../recordings/drafts.js'
 import {isToldBy, savedWords} from '../recordings/format.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
+import {matchesStory} from '../recordings/storySearch.js'
 import {loadWrittenStories, storyParagraphs} from '../stories.js'
 import '../components/GrampsjsRecordButton.js'
 import '../components/GrampsjsStoryCard.js'
@@ -124,6 +126,33 @@ export class GrampsjsViewStories extends GrampsjsView {
           margin: 16px 0 0;
         }
 
+        form {
+          display: grid;
+          gap: 8px;
+          margin-block: 24px;
+          max-width: 32rem;
+        }
+
+        input {
+          box-sizing: border-box;
+          width: 100%;
+          min-height: 52px;
+          padding: 8px 12px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 8px;
+          font: inherit;
+          color: inherit;
+          background: transparent;
+        }
+
+        form p {
+          margin: 0;
+        }
+
+        form [role='status'] {
+          min-block-size: 1lh;
+        }
+
         #failed {
           display: grid;
           gap: 10px;
@@ -145,6 +174,8 @@ export class GrampsjsViewStories extends GrampsjsView {
       _written: {state: true},
       _failed: {state: true},
       _shown: {state: true},
+      _query: {state: true},
+      _search: {state: true},
     }
   }
 
@@ -152,13 +183,16 @@ export class GrampsjsViewStories extends GrampsjsView {
     super()
     this._forget()
     this._resumeReading = ({detail}) => {
-      if (this.active && detail.auth === this.appState.auth && this._failed) {
+      if (!this.active || detail.auth !== this.appState.auth) return
+      if (this._failed) {
         this._failed = false
         if (!this._written && !this._stalled)
           this._part('_written', this._loadWritten())
-        if (!this._mine || !this._all) this._loadRecordings()
+        if (!this._mine || !this._all)
+          this._loadRecordings({again: !this._config})
         if (this._stalled) this._failed = true
       }
+      if (this._search?.interrupted) this._submitSearch()
     }
     this._heard = ({detail: {key}}) => {
       if (this._device.some(row => row.key === key)) this._readDevice()
@@ -174,12 +208,17 @@ export class GrampsjsViewStories extends GrampsjsView {
   disconnectedCallback() {
     sharedOutbox().removeEventListener('change', this._heard)
     window.removeEventListener('reading:resumed', this._resumeReading)
+    clearTimeout(this._searchTimer)
+    this._search = null
     super.disconnectedCallback()
   }
 
   _forget() {
     // An answer to an earlier question comes too late.
     this._turn = (this._turn ?? 0) + 1
+    clearTimeout(this._searchTimer)
+    this._search = null
+    this._query = ''
     this._config = undefined
     this._mine = undefined
     this._all = undefined
@@ -194,7 +233,7 @@ export class GrampsjsViewStories extends GrampsjsView {
   willUpdate(changed) {
     super.willUpdate(changed)
     const {auth} = this.appState
-    const account = auth?.claims?.sub
+    const account = draftAccount(auth)
     const session = auth?.session
     if (
       !this.active ||
@@ -270,10 +309,10 @@ export class GrampsjsViewStories extends GrampsjsView {
     return stories.filter(event => !isLost(event))
   }
 
-  async _loadRecordings() {
+  async _loadRecordings({again = false} = {}) {
     const {auth} = this.appState
     const {_turn: turn} = this
-    const config = await recordingsConfig(auth)
+    const config = await recordingsConfig(auth, {again})
     if (turn !== this._turn) return
     this._config = config
     if (!config && auth.readingBlock) this._failed = true
@@ -324,6 +363,16 @@ export class GrampsjsViewStories extends GrampsjsView {
       return html`${heading}
         <p role="status">${this._('Loading…')}</p>`
     }
+    const search =
+      this._config?.features?.transcripts === true
+        ? this._renderSearch()
+        : nothing
+    if (
+      this._search &&
+      search !== nothing &&
+      (this._search.stories || this._search.failed)
+    )
+      return html`${heading} ${search} ${this._renderResults()}`
     const {linkedPerson: reader} = this.appState
     const {own, family} = sortStories({
       mine: this._mine?.stories,
@@ -340,7 +389,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     const isEmpty = [parts[0], parts[1], parts[3]].every(
       part => part === nothing
     )
-    return html`${heading} ${parts}
+    return html`${heading} ${search} ${parts}
     ${isEmpty && !this._failed
       ? html`<p id="empty">
           ${this._(
@@ -358,6 +407,207 @@ export class GrampsjsViewStories extends GrampsjsView {
       : nothing}`
   }
 
+  _renderSearch() {
+    return html`<form
+      role="search"
+      @submit=${event => {
+        event.preventDefault()
+        this._submitSearch()
+      }}
+    >
+      <label for="query">${this._('Search stories')}</label>
+      <p id="hint" class="quiet">
+        ${this._('A name, a question, or anything that was said')}
+      </p>
+      <input
+        id="query"
+        type="text"
+        maxlength="200"
+        aria-describedby="hint"
+        .value=${this._query}
+        @input=${event => this._type(event.target.value)}
+      />
+      <div class="row">
+        <button type="submit" ?disabled=${!this._query.trim()}>
+          ${this._('Search')}
+        </button>
+        <button
+          type="button"
+          ?disabled=${!this._query}
+          @click=${() => {
+            this._type('')
+            this.updateComplete.then(() =>
+              this.renderRoot.querySelector('#query')?.focus()
+            )
+          }}
+        >
+          ${this._('Clear')}
+        </button>
+      </div>
+      ${this._search?.stories || this._search?.failed
+        ? nothing
+        : html`<p role="status">
+            ${this._search?.loading ? this._('Searching…') : nothing}
+          </p>`}
+    </form>`
+  }
+
+  _type(value) {
+    const query = Array.from(value).slice(0, 200).join('')
+    if (query === this._query) return
+    clearTimeout(this._searchTimer)
+    this._query = query
+    const q = query.trim()
+    const loading = Array.from(q).length >= 2
+    // A new object also invalidates any reply still on its way.
+    this._search =
+      q && (loading || this._search?.stories)
+        ? {
+            ...this._search,
+            loading,
+            pending: null,
+            failed: false,
+            interrupted: false,
+          }
+        : null
+    if (loading) this._searchTimer = setTimeout(() => this._submitSearch(), 400)
+  }
+
+  _corrected(event) {
+    if (!this._search) return
+    const card = event.target
+    const kept = new Map(this._search.kept)
+    if (this._search.stories) {
+      const index = [...event.currentTarget.children].indexOf(
+        card.parentElement
+      )
+      kept.set(card.story.id, {story: card.story, own: card.own, index})
+      // The displayed results may outlive a failed refresh or a retry.
+      this._search.stories = this._search.stories.map(story =>
+        story.id === card.story.id ? {...story, excerpt: null} : story
+      )
+    }
+    this._submitSearch(kept)
+  }
+
+  async _submitSearch(kept) {
+    clearTimeout(this._searchTimer)
+    const q = this._query.trim()
+    if (!q || this._config?.features?.transcripts !== true) return
+    if (
+      !kept &&
+      (this._search?.pending === q ||
+        (this._search?.q === q &&
+          !this._search.loading &&
+          !this._search.interrupted &&
+          !this._search.failed))
+    )
+      return
+    const search = {
+      q: this._search?.q,
+      pending: q,
+      kept: kept ?? this._search?.kept,
+      stories: this._search?.stories,
+      loading: true,
+    }
+    this._search = search
+    const {auth} = this.appState
+    const {session} = auth
+    const account = auth.claims?.sub
+    const current = () =>
+      this._search === search &&
+      this.appState.auth?.session === session &&
+      this.appState.auth?.claims?.sub === account
+    try {
+      const {stories} = await listStories(auth, {q})
+      if (current())
+        this._search = {
+          q,
+          stories,
+          kept: q === search.q ? search.kept : undefined,
+        }
+    } catch {
+      if (current())
+        this._search = {
+          q: search.q,
+          failed: !auth.readingBlock,
+          interrupted: Boolean(auth.readingBlock),
+          kept: search.kept,
+          stories: search.stories,
+        }
+    }
+  }
+
+  _renderResults() {
+    const {q, stories, failed, loading, kept} = this._search
+    const problem = html`<div role="alert">
+      <p>${this._("The search didn't work.")}</p>
+      <button type="button" @click=${() => this._submitSearch()}>
+        ${this._('Try again')}
+      </button>
+    </div>`
+    if (failed && !stories) return problem
+    const {own, family} = sortStories({
+      all: stories,
+      reader: this.appState.linkedPerson,
+    })
+    const mine = new Set(own)
+    const recordings = [...own, ...family]
+      .filter(story => story.state === 'saved')
+      .sort(newestFirst)
+    const written = (this._written ?? [])
+      .filter(event => {
+        const title = event.description?.trim() || this._('Story')
+        const text = storyParagraphs(event.extended?.notes).join(' ')
+        return matchesStory(`${title} ${text}`, q)
+      })
+      .reverse()
+    const count = recordings.length + written.length
+    const excerpts = new Map(recordings.map(story => [story.id, story.excerpt]))
+    // A correction may remove the match. Keep the open card in its place,
+    // but count only the new matches and never reuse the previous excerpt.
+    kept?.forEach(({story, own: isOwn, index}, id) => {
+      const match = recordings.findIndex(item => item.id === id)
+      if (match >= 0) recordings[match] = story
+      else recordings.splice(index, 0, story)
+      if (isOwn) mine.add(story)
+    })
+    let message = this._(
+      'No stories found for “%s”. Try fewer or other words.',
+      q
+    )
+    if (count === 1) message = this._('1 story found')
+    if (count > 1) message = this._('%s stories found', count)
+    return html`
+      ${failed
+        ? problem
+        : html`<p role="status">
+            ${loading ? this._('Searching…') : message}
+          </p>`}
+      <ul
+        @story:changed=${this._changed}
+        @story-words:corrected=${this._corrected}
+      >
+        ${repeat(
+          recordings,
+          story => story.id,
+          story =>
+            html`<li>
+              ${this._renderCard(
+                story,
+                mine.has(story),
+                q,
+                excerpts.get(story.id) ?? null
+              )}
+            </li>`
+        )}
+      </ul>
+      <ul class="written">
+        ${written.map(event => this._renderEvent(event))}
+      </ul>
+    `
+  }
+
   _renderSection(id, title, content, isCut) {
     return html`<section aria-labelledby=${id}>
       <h2 id=${id}>${this._(title)}</h2>
@@ -372,10 +622,12 @@ export class GrampsjsViewStories extends GrampsjsView {
     </section>`
   }
 
-  _renderCard(story, isOwn) {
+  _renderCard(story, isOwn, query, excerpt) {
     return html`<grampsjs-story-card
       .appState=${this.appState}
       .story=${story}
+      .query=${query}
+      .excerpt=${excerpt}
       ?own=${isOwn}
       links
     ></grampsjs-story-card>`
@@ -400,7 +652,10 @@ export class GrampsjsViewStories extends GrampsjsView {
     return this._renderSection(
       'own',
       'Your stories',
-      html`<ul @story:changed=${this._changed}>
+      html`<ul
+        @story:changed=${this._changed}
+        @story-words:corrected=${this._corrected}
+      >
         ${repeat(
           entries,
           ({key}) => key,
@@ -460,7 +715,10 @@ export class GrampsjsViewStories extends GrampsjsView {
     return this._renderSection(
       'family',
       'Told by the family',
-      html`<ul @story:changed=${this._changed}>
+      html`<ul
+        @story:changed=${this._changed}
+        @story-words:corrected=${this._corrected}
+      >
         ${repeat(
           stories,
           ({id}) => id,
@@ -527,6 +785,11 @@ export class GrampsjsViewStories extends GrampsjsView {
           return story?.state === 'saved' ? [story] : []
         }),
       }
+    if (this._search?.stories) {
+      this._search.kept?.delete(id)
+      this._search.stories = renew(this._search).stories
+      this.requestUpdate()
+    }
     this._mine = renew(this._mine)
     this._all = renew(this._all)
     if (this._isAdmin)
