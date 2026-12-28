@@ -167,6 +167,10 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     return this.renderRoot.querySelector('video')
   }
 
+  get _id() {
+    return takeId(this._takes[this._index] ?? {})
+  }
+
   get _time() {
     return (this._position - startOf(this._takes, this._index)) / 1000
   }
@@ -244,6 +248,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         @playing=${() => {
           if (!this._ownsTurn() || this._shown !== this._index) return
           clearTimeout(this._startTimer)
+          this._prompt = false
           this._state = PLAYING
           this._report('ok')
         }}
@@ -328,21 +333,20 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     return UNPLAYABLE.includes(this._media?.error?.code)
   }
 
-  _source(take) {
-    const id = takeId(take)
+  _source(id) {
     if (!this._sources.has(id)) {
       const source = openTake(this.appState.auth, this.story.id, id, {
         signal: this._abort.signal,
         media: this._media,
         onProgress: share => {
-          if (takeId(this._takes[this._index] ?? {}) === id)
-            this._progress = share
+          if (this._id === id) this._progress = share
         },
       })
       this._sources.set(id, source)
       source.then(
         ready => {
-          if (this._sources.get(id) === source) this._sources.set(id, ready)
+          if (this.transcripts && this._sources.get(id) === source)
+            this._sources.set(id, ready)
         },
         () => {
           if (this._sources.get(id) === source) this._sources.delete(id)
@@ -365,7 +369,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     this._progress = 0
     if (this._state !== PLAYING) this._state = LOADING
     try {
-      const {url} = await this._source(this._takes[index])
+      const {url} = await this._source(this._id)
       if (!current()) return
       const media = this._media
       if (this._shown !== index) {
@@ -373,8 +377,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         await this._measured(media, current)
       } else if (this._measuring) await this._measuring
       if (!current()) return
-      const time = this._time
-      if (media.currentTime !== time) media.currentTime = time
+      if (media.currentTime !== this._time) media.currentTime = this._time
       this._progress = 1
       if (this._state === LOADING) this._state = LOADED
       if (this._ownsTurn(turn)) await this._start()
@@ -432,7 +435,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     takes.forEach((take, index) => {
       const wanted =
         id === undefined ? index === 0 || take.processed : takeId(take) === id
-      if (wanted) this._source(take).catch(() => {})
+      if (wanted) this._source(takeId(take)).catch(() => {})
     })
   }
 
@@ -457,32 +460,27 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     playing = this
     this._wanted = true
     this._prompt = false
-    const ready = this._sources.get(takeId(this._takes[this._index]))
+    const ready = this.transcripts && this._sources.get(this._id)
     // A prepared source can be attached and started in the same tap.
-    if (
-      this.transcripts &&
-      this._shown !== this._index &&
-      ready?.url &&
-      this._state !== FAILED
-    ) {
+    if (this._shown !== this._index && ready?.url && this._state !== FAILED) {
       this._attach(this._index, ready.url)
       this._media.currentTime = this._time
-      this._progress = 1
     }
     // Right after the tap when it is there already: a phone insists on that.
     if (
+      !this._measuring &&
       this._shown === this._index &&
-      this._state !== FAILED &&
-      !this._measuring
+      this._state !== FAILED
     ) {
       this._turn += 1
       if (this._state !== PLAYING) this._state = LOADED
+      this._progress = 1
       await this._start()
       return
     }
     if (this._state === FAILED) {
       this._shown = null
-      this._forgetSource()
+      this._sources.delete(this._id)
     }
     await this._show(this._index)
   }
@@ -498,21 +496,21 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
       this._wanted = false
       media.pause()
       this._shown = null
-      this._forgetSource()
+      this._sources.delete(this._id)
       this._fail(true)
     }, PLAY_PATIENCE)
     try {
       await media.play()
       if (!this._ownsTurn(turn)) return
       if (this._index + 1 < this._takes.length) {
-        this._source(this._takes[this._index + 1]).catch(() => {})
+        this._source(takeId(this._takes[this._index + 1])).catch(() => {})
       }
     } catch (error) {
       // The tap was too long ago for this phone, so it takes another one.
       if (!this._ownsTurn(turn)) return
-      if (error?.name === 'AbortError' || error?.name === 'NotAllowedError')
-        clearTimeout(this._startTimer)
+      if (error?.name === 'AbortError') clearTimeout(this._startTimer)
       if (error?.name === 'NotAllowedError') {
+        clearTimeout(this._startTimer)
         this._prompt = true
         this._state = LOADED
       }
@@ -531,16 +529,15 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _paused() {
-    if (this._state === PLAYING && !this._media.ended) this._state = LOADED
+    if (this._state === PLAYING && !this._media.ended) {
+      this._state = LOADED
+      this._prompt = true
+    }
   }
 
   _moved() {
-    if (
-      this._measuring ||
-      this._shown !== this._index ||
-      this._state === LOADING
-    )
-      return
+    if (this._measuring || this._shown !== this._index) return
+    if (this._progress < 1) return
     this._position =
       startOf(this._takes, this._index) + this._media.currentTime * 1000
   }
@@ -577,17 +574,13 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     await this._show(index)
   }
 
-  _forgetSource() {
-    this._sources.delete(takeId(this._takes[this._index]))
-  }
-
   // The address of a processed file runs out after ten minutes.
   _failed() {
     if (this._shown === null || this._index !== this._shown) return
     const again = this._retriedAt !== this._index
     this._retriedAt = this._index
     this._shown = null
-    this._forgetSource()
+    this._sources.delete(this._id)
     if (again && this._wanted) this._play()
     else this._fail(this._isUnplayable)
   }

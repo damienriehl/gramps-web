@@ -82,7 +82,6 @@ export const playableTakes = story =>
 
 // Play the shared answers together, or one left-out answer by itself.
 export function playlistOf(story, alone = null) {
-  if (!isInterview(story)) return playableTakes(story)
   const chosen = new Set(
     answersOf(story)
       .filter(answer =>
@@ -102,14 +101,12 @@ export function clockStarts(story, interview) {
       offset += take.duration_ms ?? 0
     }
   }
-  if (!interview || !isInterview(story)) {
-    add(playableTakes(story))
-  } else {
+  if (interview && isInterview(story)) {
     add(playlistOf(story))
     for (const answer of answersOf(story)) {
       if (answer.isOut) add(answer.takes)
     }
-  }
+  } else add(playableTakes(story))
   return starts
 }
 
