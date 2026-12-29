@@ -1980,7 +1980,6 @@ export async function apiPutPostDelete(
     requireFresh = false,
     skipAuth = false,
     onUploadProgress = null,
-    recordWrite = false,
     headers: extraHeaders = {},
   } = {}
 ) {
@@ -2033,7 +2032,6 @@ export async function apiPutPostDelete(
         resp.headers.get('Content-Type')?.startsWith('text/')
       responseBody = readAsText ? await resp.text() : await resp.json()
     } catch (error) {
-      if (recordWrite && resp.ok && error instanceof TypeError) throw error
       responseBody = {}
     }
     auth?.assertSession?.(session)

@@ -186,12 +186,13 @@ try {
   await page.mouse.move(0, 0)
   await page.locator('body').click({position: {x: 3, y: 3}})
   await surface.waitFor({state: 'hidden', timeout: 6500})
-  const handle = posts.at(-1).handle
+  const refusedHandle = posts.at(-1).handle
 
   mode = 'lose-after'
   await add.click()
   await shows(unknown)
-  assert.equal(posts.at(-1).handle, handle)
+  const handle = posts.at(-1).handle
+  assert.notEqual(handle, refusedHandle)
   const closeBox = await close.boundingBox()
   const detailsBox = await surface
     .getByRole('button', {name: 'Details'})
@@ -244,6 +245,25 @@ try {
   await add.click()
   await page.waitForURL('**/source/S0002')
   assert.notEqual(posts.at(-1).handle, handle)
+
+  await open('new_source')
+  await title.fill('Another fixture title')
+  mode = 'lose-after'
+  await add.click()
+  await shows(unknown)
+  await page.goBack()
+  await page.waitForURL('**/source/S0002')
+  await shows(unknown)
+  await page.evaluate(() => {
+    const link = document.createElement('a')
+    link.href = '/source/S0003'
+    link.textContent = 'Open stored source'
+    link.style.cssText = 'position: fixed; top: 0; z-index: 10000'
+    document.body.append(link)
+  })
+  await page.getByRole('link', {name: 'Open stored source'}).click()
+  await page.waitForURL('**/source/S0003')
+  await surface.getByText(unknown).waitFor({state: 'hidden'})
 
   await app.evaluate(el =>
     el._showMessage('Long fixture text '.repeat(500), {

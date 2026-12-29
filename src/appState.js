@@ -332,13 +332,12 @@ export function getInitialAppState() {
     const recordWrite =
       !nonRecordPath.test(path) &&
       (recordPath.test(path) || batchPath.test(path))
-    const writeOptions = {...options, recordWrite}
     const result = await apiPutPostDelete(
       auth,
       method,
       endpoint,
       payload,
-      writeOptions
+      options
     )
     if (saving && auth.isSessionCurrent(session)) {
       activeSaveCount = Math.max(0, activeSaveCount - 1)
@@ -351,13 +350,19 @@ export function getInitialAppState() {
     if (
       status === 401 ||
       auth.readingBlock ||
-      (status === 409 && response?.error?.reason === 'less_exact')
+      (status === 409 &&
+        (response?.error?.reason === 'less_exact' ||
+          response?.error?.type === 'task_locked'))
     )
       return result
     const refused = status >= 400 && status < 500
     const strings = this?.i18n?.strings ?? {}
     const message = translate(strings, refused ? saveRefused : saveUnknown)
-    const reason = refused && (response?.error?.message || response?.message)
+    const reason =
+      refused &&
+      (response?.error?.message ||
+        response?.message ||
+        (status === 403 && translate(strings, result.error)))
     const error = reason ? `${message} ${reason}` : message
     return {...result, error, saveOutcome: refused ? 'refused' : 'unknown'}
   }

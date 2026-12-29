@@ -157,7 +157,8 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
     // The message last shown, kept on screen while the surface fades out
     this._shown = null
     this._queue = []
-    this._persistent = new Map()
+    this._persistent = null
+    this._creates = new Map()
     this._timer = null
     this._remaining = 0
     this._timerStarted = 0
@@ -223,14 +224,20 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
     keep = false,
   }) {
     const item = {message, action, timeout, dismissible, keep, saveKey}
-    if (timeout === 0) {
-      if (saveKey && this._persistent.has(saveKey)) return
-      this._persistent.set(saveKey, item)
-      if (!this._current?.timeout && !this._current?.saveKey) this._next()
+    if (saveKey) {
+      if (this._current?.saveKey === saveKey) return
+      this._creates.delete(saveKey)
+      this._creates.set(saveKey, item)
+    } else if (timeout === 0) {
+      this._persistent = item
+      if (!this._current?.timeout && !this._current?.saveKey) {
+        this._next()
+      }
       return
     }
     const isDuplicate = [this._current, ...this._queue].some(
-      queued => queued?.message === message && !queued.action && !action
+      queued =>
+        !saveKey && queued?.message === message && !queued.action && !action
     )
     if (isDuplicate) return
     this._queue.push(item)
@@ -245,17 +252,19 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
 
   /** Hides the current message and shows the next one, if any. */
   dismiss() {
-    if (this._current?.timeout === 0) {
-      this._persistent.delete(this._current.saveKey)
+    if (this._current?.saveKey) {
+      this._creates.delete(this._current.saveKey)
+    } else if (this._current?.timeout === 0) {
+      this._persistent = null
     }
     this._next()
   }
 
   clearCreates(saveKey) {
-    for (const key of this._persistent.keys())
-      if (key && (!saveKey || key === saveKey)) this._persistent.delete(key)
+    if (saveKey) this._creates.delete(saveKey)
+    else this._creates.clear()
     const current = this._current?.saveKey
-    if (current && !this._persistent.has(current)) this._next()
+    if (current && !this._creates.has(current)) this._next()
   }
 
   _handleAction() {
@@ -266,12 +275,17 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
 
   _next() {
     this._clearTimer()
+    this._queue = this._queue.filter(
+      item => !item.saveKey || this._creates.get(item.saveKey) === item
+    )
     // Waiting messages without keep are replaced by the ones after them
     while (this._queue.length > 1 && !this._queue[0].keep) {
       this._queue.shift()
     }
     this._current =
-      this._queue.shift() ?? this._persistent.values().next().value ?? null
+      this._queue.shift() ??
+      [...this._creates.values()].at(-1) ??
+      this._persistent
     if (this._current !== null) {
       this._shown = this._current
       this._startTimer(this._current.timeout)

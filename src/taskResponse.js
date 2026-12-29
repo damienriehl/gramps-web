@@ -26,7 +26,7 @@ export function dispatchErrorMessage(appState, res) {
   const strings = appState.i18n?.strings ?? {}
   if (status === 409 && response?.error?.type === 'task_locked') {
     appState.loadActiveTasks?.()
-    return res.saveOutcome ? res.error : translate(strings, TASK_LOCKED_MESSAGE)
+    return translate(strings, TASK_LOCKED_MESSAGE)
   }
   if (res.saveOutcome) return res.error
   const backendMessage = response?.error?.message || response?.message

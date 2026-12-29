@@ -273,33 +273,50 @@ describe('create save messages', () => {
     expect(shown(snackbar)).toBeNull()
   })
 
-  it.each([false, true])(
-    'retains two creates and the update in either order (update first: %s)',
-    async updateFirst => {
-      const snackbar = await mount()
-      const update = () =>
-        snackbar.show({message: 'Update', timeout: 0, action: details})
-      if (updateFirst) update()
-      showUnknown(snackbar, 'first')
-      showUnknown(snackbar, 'second')
-      if (!updateFirst) update()
-      snackbar.show({message: 'Timed'})
-      expect(shown(snackbar)).toBe('Timed')
-      vi.advanceTimersByTime(5000)
-      if (updateFirst) {
-        expect(shown(snackbar)).toBe('Update')
-        await click(snackbar, 'md-text-button')
-      }
-      expect(snackbar._current.saveKey).toBe('first')
-      vi.advanceTimersByTime(60000)
-      expect(snackbar._current.saveKey).toBe('first')
-      await click(snackbar, 'md-icon-button')
-      expect(snackbar._current.saveKey).toBe('second')
-      await click(snackbar, 'md-text-button')
-      expect(details.handler).toHaveBeenCalledTimes(updateFirst ? 2 : 1)
-      expect(shown(snackbar)).toBe(updateFirst ? null : 'Update')
-    }
-  )
+  it('replaces update and timed notices immediately as on live, then restores the update', async () => {
+    const snackbar = await mount()
+    snackbar.show({message: 'Update', timeout: 0})
+    snackbar.show({message: 'Refused'})
+    expect(shown(snackbar)).toBe('Refused')
+    showUnknown(snackbar, 'first')
+    expect(snackbar._current.saveKey).toBe('first')
+    vi.advanceTimersByTime(60000)
+    expect(snackbar._current.saveKey).toBe('first')
+    await click(snackbar, 'md-icon-button')
+    expect(shown(snackbar)).toBe('Update')
+    showUnknown(snackbar, 'second')
+    expect(snackbar._current.saveKey).toBe('second')
+  })
+
+  it('shows the newest unknown create first and brings a repeated hidden key back', async () => {
+    const snackbar = await mount()
+    showUnknown(snackbar, 'first')
+    showUnknown(snackbar, 'second')
+    expect(snackbar._current.saveKey).toBe('second')
+    const second = snackbar._current
+    showUnknown(snackbar, 'second')
+    expect(snackbar._current).toBe(second)
+    showUnknown(snackbar, 'first')
+    expect(snackbar._current.saveKey).toBe('first')
+    await click(snackbar, 'md-icon-button')
+    expect(snackbar._current).toBe(second)
+    await click(snackbar, 'md-text-button')
+    expect(details.handler).toHaveBeenCalledOnce()
+    expect(shown(snackbar)).toBeNull()
+  })
+
+  it('lets a keep message finish first as on live and shows the latest waiting message', async () => {
+    const snackbar = await mount()
+    snackbar.show({message: 'Update', timeout: 0})
+    snackbar.show({message: 'Undo', keep: true})
+    snackbar.show({message: 'Timed'})
+    showUnknown(snackbar, 'first')
+    expect(shown(snackbar)).toBe('Undo')
+    vi.advanceTimersByTime(SNACKBAR_TIMEOUT)
+    expect(snackbar._current.saveKey).toBe('first')
+    snackbar.dismiss()
+    expect(shown(snackbar)).toBe('Update')
+  })
 
   it('clears settled or signed-out creates without restarting a timed notice', async () => {
     const snackbar = await mount()

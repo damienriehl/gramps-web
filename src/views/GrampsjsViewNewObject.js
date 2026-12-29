@@ -12,14 +12,6 @@ import {saveUnknown} from '../appState.js'
 import {fireEvent, makeHandle, objectTypeToEndpoint} from '../util.js'
 import {GrampsjsNewObjectTagsMixin} from '../mixins/GrampsjsNewObjectTagsMixin.js'
 
-function duplicateHandle({status, response} = {}) {
-  if (status !== 400 && status !== 409) return false
-  const duplicate = /^(Error while adding object|Handle already exists\.)$/
-  return [response?.error?.message, response?.message].some(message =>
-    duplicate.test(message)
-  )
-}
-
 export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
   GrampsjsView
 ) {
@@ -88,7 +80,6 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
   }
 
   async _createRecord(payload) {
-    if (this._adding) return {}
     const {appState} = this
     const session = appState.auth?.session
     const account = JSON.stringify([session?.subject, session?.tree])
@@ -100,6 +91,7 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
       content,
       handle: record.handle || makeHandle(),
     })
+    if (attempt.running) return {}
     const {handle, unknown} = attempt
     if (attempt.content !== content) attempt.content = null
     record.handle = handle
@@ -107,7 +99,7 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
     const current = () =>
       this.appState.auth?.session === session && !session?.signal?.aborted
     const matches = item => item?.handle === handle && item.gramps_id
-    this._adding = true
+    attempt.running = true
     attempt.unknown = true
     try {
       const result = await appState.apiPost(this.postUrl, payload)
@@ -116,29 +108,28 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
       let saved = Array.isArray(data)
         ? data.find(entry => matches(entry?.new))?.new
         : data
-      const recovered =
-        !matches(saved) && (unknown || duplicateHandle(errorDetail))
+      const recovered = !matches(saved) && unknown
       if (recovered) {
         const stored = await appState.apiGet(saveKey, {cache: 'no-store'})
         if (!current()) return {}
         saved = stored.data
       }
-      if (matches(saved)) {
-        delete this._createAttempt
+      const identified = matches(saved)
+      attempt.unknown =
+        !identified &&
+        (unknown || result.saveOutcome === 'unknown' || !('error' in result))
+      const replaced = this._createAttempt !== attempt
+      if (!replaced && !attempt.unknown) delete this._createAttempt
+      if (identified) {
         if (recovered)
           fireEvent(this, 'grampsjs:notification', {
             message: this._('This was already saved. Please check it.'),
           })
         const preserveForm =
-          recovered && attempt.content !== JSON.stringify(this.data)
-        return {
-          data: [{new: {...saved, _class: this.objClass}}],
-          saveKey,
-          preserveForm,
-        }
+          replaced ||
+          (recovered && attempt.content !== JSON.stringify(this.data))
+        return {data: [{new: {...saved, _class: this.objClass}}], preserveForm}
       }
-      attempt.unknown =
-        unknown || result.saveOutcome === 'unknown' || !('error' in result)
       if (!attempt.unknown) return result
       fireEvent(this, 'grampsjs:error', {
         message: this._(saveUnknown),
@@ -146,14 +137,14 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
       })
       return {}
     } finally {
-      this._adding = false
+      attempt.running = false
     }
   }
 
   _submit() {
     return this._createRecord({...this.data}).then(data => {
       if ('data' in data) {
-        this.error = false
+        if (!data.preserveForm) this.error = false
         const grampsId = data.data.filter(
           obj => obj.new._class === this.objClass
         )[0].new.gramps_id
@@ -168,7 +159,7 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
           new CustomEvent('nav', {
             bubbles: true,
             composed: true,
-            detail: {path: this._getItemPath(grampsId), saveKey: data.saveKey},
+            detail: {path: this._getItemPath(grampsId)},
           })
         )
         if (!data.preserveForm) this._reset()

@@ -1,8 +1,15 @@
 import {afterEach, describe, expect, it, vi} from 'vitest'
 import {getInitialAppState, saveUnknown} from '../../src/appState.js'
+import {getDraft, getSettings, saveDraft} from '../../src/api.js'
 import {dispatchErrorMessage} from '../../src/taskResponse.js'
 import {GrampsJs} from '../../src/GrampsJs.js'
+import {GrampsjsViewObjectsBase} from '../../src/views/GrampsjsViewObjectsBase.js'
+import '../../src/views/GrampsjsViewSource.js'
 import '../../src/views/GrampsjsViewNewCitation.js'
+import '../../src/views/GrampsjsViewNewEvent.js'
+import '../../src/views/GrampsjsViewNewFamily.js'
+import '../../src/views/GrampsjsViewNewMedia.js'
+import '../../src/views/GrampsjsViewNewTask.js'
 import '../../src/views/GrampsjsViewNewNote.js'
 import '../../src/views/GrampsjsViewNewPerson.js'
 import '../../src/views/GrampsjsViewNewPlace.js'
@@ -10,6 +17,14 @@ import '../../src/views/GrampsjsViewNewRepository.js'
 import '../../src/views/GrampsjsViewNewSource.js'
 
 const refused = 'Your change was not saved.'
+const taskLocked =
+  'Another task is already running on this tree. Try again once it has finished.'
+const cutOff = status => ({
+  status,
+  ok: true,
+  headers: new Headers(),
+  json: reject,
+})
 const alreadySaved = 'This was already saved. Please check it.'
 const request = (status, body) => Response.json(body, {status})
 const reject = () => {
@@ -41,7 +56,6 @@ describe('tree write failure messages', () => {
   it.each([
     ['no answer', reject],
     ['server failure', () => request(504, {message: 'Fixture timeout'})],
-    ['cut off body', () => ({status: 201, ok: true, json: reject})],
   ])('reports an unknown outcome for %s', async (_, answer) => {
     vi.stubGlobal('fetch', vi.fn(answer))
     const app = getInitialAppState()
@@ -92,16 +106,74 @@ describe('tree write failure messages', () => {
     }
   )
 
-  it('preserves task lock refresh while keeping the save wording', async () => {
+  it('keeps live task-lock guidance and refresh when bulk-editing a list', async () => {
+    const locked = {error: {type: 'task_locked', message: 'Locked'}}
+    const requests = createServer(
+      () => request(409, locked),
+      () => request(409, locked)
+    )
+    const appState = getInitialAppState()
+    appState.loadActiveTasks = vi.fn()
+    const result = await appState.apiPost('/api/objects/delete-by-handle/', [])
+    expect(result).toMatchObject({
+      error: 'Locked',
+      errorDetail: {response: locked},
+    })
+    expect(result).not.toHaveProperty('saveOutcome')
+    expect(dispatchErrorMessage(appState, result)).toBe(taskLocked)
+
+    const progress = {setError: vi.fn()}
+    const view = Object.assign(document.createElement('section'), {
+      appState,
+      _objectsName: 'sources',
+      _openProgress: () => progress,
+    })
+    const onError = vi.fn()
+    view.addEventListener('grampsjs:error', onError)
+    await GrampsjsViewObjectsBase.prototype._editObjects.call(
+      view,
+      ['fixture'],
+      [{op: 'set_private', value: true}]
+    )
+    expect(requests[1]).toMatchObject({
+      method: 'POST',
+      url: '/api/objects/edit-by-handle/',
+    })
+    expect(progress.errorMessage).toBe(taskLocked)
+    expect(onError.mock.calls[0][0].detail.message).toBe(taskLocked)
+    expect(appState.loadActiveTasks).toHaveBeenCalledTimes(2)
+  })
+
+  it('refreshes edits with unreadable 2xx bodies as live does', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn().mockResolvedValue(request(409, {error: {type: 'task_locked'}}))
+      vi.fn(() => cutOff(200))
+    )
+    const changed = vi.fn()
+    window.addEventListener('db:changed', changed, {once: true})
+    try {
+      expect(
+        await getInitialAppState().apiPut('/api/sources/fixture', {})
+      ).toMatchObject({data: {}})
+      expect(changed).toHaveBeenCalledOnce()
+    } finally {
+      window.removeEventListener('db:changed', changed)
+    }
+  })
+
+  it('keeps the translated live authorization reason unless the server provides one', async () => {
+    createServer(
+      () => request(403, {}),
+      () => request(403, {message: 'Server reason.'})
     )
     const app = getInitialAppState()
-    app.loadActiveTasks = vi.fn()
-    const res = await app.apiPost('/api/objects/delete-by-handle/', [])
-    expect(dispatchErrorMessage(app, res)).toBe(refused)
-    expect(app.loadActiveTasks).toHaveBeenCalledOnce()
+    app.i18n.strings = {'Not authorized': 'Access declined'}
+    expect(await app.apiPut('/api/sources/fixture', {})).toMatchObject({
+      error: `${refused} Access declined`,
+    })
+    expect(await app.apiPut('/api/sources/fixture', {})).toMatchObject({
+      error: `${refused} Server reason.`,
+    })
   })
 
   it('leaves successful saves and the database change event alone', async () => {
@@ -144,6 +216,9 @@ function createHarness(type = 'source') {
     seen.paths.push(e.detail.path)
     GrampsJs.prototype._handleNav.call(root, e)
   })
+  host.addEventListener('record:opened', e => {
+    GrampsJs.prototype._handleRecordOpened?.call(root, e)
+  })
   form.appState = appState
   snackbar.appState = appState
   form.renderContent = () => form.renderButtons()
@@ -158,7 +233,23 @@ function createHarness(type = 'source') {
     await submit.mock.results.at(-1).value
     await form.updateComplete
   }
-  return {form, add, seen, snackbar, appState, root}
+  const openSource = async (grampsId, active = true) => {
+    appState.path = {page: 'source', pageId: grampsId}
+    const view = document.createElement('grampsjs-view-source')
+    view.appState = appState
+    view.grampsId = grampsId
+    view.active = active
+    view.renderContent = () => ''
+    shadow.append(view)
+    if (!active) {
+      await view.updateComplete
+      await view._updateData()
+    }
+    await vi.waitFor(() => expect(view._data?.gramps_id).toBe(grampsId))
+    await view.updateComplete
+    return view
+  }
+  return {form, add, seen, snackbar, appState, root, openSource}
 }
 
 function createServer(...answers) {
@@ -266,6 +357,93 @@ describe('create retries', () => {
     }
   )
 
+  it.each(['source', 'person'])(
+    'sends a second %s after Reset while the first is pending and opens both as live does',
+    async type => {
+      localStorage.setItem(
+        'access_token',
+        `fixture.${btoa(
+          JSON.stringify({tree: 'fixture', exp: 9999999999})
+        )}.fixture`
+      )
+      const firstResponse = Promise.withResolvers()
+      const secondResponse = Promise.withResolvers()
+      const requests = createServer(
+        () => firstResponse.promise,
+        () => secondResponse.promise
+      )
+      const {add, appState, form, seen} = createHarness(type)
+      appState.dbInfo = {object_counts: {people: 0}}
+      const refreshSettings = () => {
+        appState.settings = getSettings()
+      }
+      const homePerson = type === 'person' ? 'X0001' : undefined
+      const prefix = `new_${type}::`
+      appState.path = {page: `new_${type}`, pageId: ''}
+      const draftKey = `${prefix}draft`
+      const reset = vi.spyOn(form, '_reset')
+      const first = add()
+      await vi.waitFor(() => expect(requests).toHaveLength(1))
+      form.shadowRoot.querySelector('md-outlined-button').click()
+      form.isFormValid = true
+      saveDraft(draftKey, 'Replacement draft', '')
+      const second = add()
+      const resolve = (response, i) => {
+        const record = requests[i]?.record
+        response.resolve(
+          request(201, [
+            {
+              new: {
+                ...(Array.isArray(record) ? record[0] : record),
+                gramps_id: `X000${i + 1}`,
+              },
+            },
+          ])
+        )
+      }
+      window.addEventListener('settings:changed', refreshSettings)
+      try {
+        await vi.waitFor(() => expect(requests).toHaveLength(2))
+        const handle = ({record}) =>
+          (Array.isArray(record) ? record[0] : record).handle
+        expect(handle(requests[1])).not.toBe(handle(requests[0]))
+        resolve(firstResponse, 0)
+        await first
+        expect(seen.paths).toEqual([`${type}/X0001`])
+        expect(getDraft(draftKey)?.data).toBe('Replacement draft')
+        expect(reset).toHaveBeenCalledOnce()
+        expect(appState.settings.homePerson).toBe(homePerson)
+        await add()
+        expect(requests).toHaveLength(2)
+        resolve(secondResponse, 1)
+        await second
+        expect(seen.paths).toEqual([`${type}/X0001`, `${type}/X0002`])
+        expect(reset).toHaveBeenCalledTimes(2)
+        expect(appState.settings.homePerson).toBe(homePerson)
+      } finally {
+        resolve(firstResponse, 0)
+        resolve(secondResponse, 1)
+        await Promise.all([first, second])
+        window.removeEventListener('settings:changed', refreshSettings)
+      }
+    }
+  )
+
+  it('sets the home person when a retry finds the first person after Reset', async () => {
+    const lookup = Promise.withResolvers()
+    const requests = createServer(reject, duplicate, () => lookup.promise)
+    const {add, appState, form, seen} = createHarness('person')
+    appState.dbInfo = {object_counts: {people: 0}}
+    await add()
+    const retry = add()
+    await vi.waitFor(() => expect(requests).toHaveLength(3))
+    form.shadowRoot.querySelector('md-outlined-button').click()
+    lookup.resolve(request(200, {...requests[0].record[0], gramps_id: 'X0001'}))
+    await retry
+    expect(seen.paths).toEqual(['person/X0001'])
+    expect(getSettings().homePerson).toBe('X0001')
+  })
+
   it('suppresses the pending create result after Reset and a session change', async () => {
     const response = Promise.withResolvers()
     const {add, appState, form, seen} = createHarness()
@@ -281,44 +459,34 @@ describe('create retries', () => {
     expect(seen).toEqual({paths: [], errors: [], notifications: []})
   })
 
-  it.each([400, 409])(
-    'looks up an already stored handle on the first refusal (%i)',
-    async status => {
-      let saved
+  it.each([
+    [
+      400,
+      {error: {message: 'Error while adding object'}},
+      'Error while adding object',
+    ],
+    [409, {message: 'Handle already exists.'}, 'Handle already exists.'],
+  ])(
+    'keeps the draft and retries a first duplicate refusal (%i) with a fresh POST as on live',
+    async (status, body, reason) => {
       const requests = createServer(
-        record => {
-          saved = {handle: record.handle, gramps_id: 'S0001'}
-          return status === 400
-            ? request(400, {error: {message: 'Error while adding object'}})
-            : duplicate()
-        },
-        () => request(200, saved)
+        () => request(status, body),
+        record => request(201, [{new: {...record, gramps_id: 'S0002'}}])
       )
       const {form, add, seen} = createHarness()
       form.data = {...fixture}
       await add()
-      expect(requests[1]).toMatchObject({
-        method: 'GET',
-        url: `/api/sources/${saved.handle}`,
-        cache: 'no-store',
-      })
+      expect(requests.map(r => r.method)).toEqual(['POST'])
       expect(seen).toEqual({
-        errors: [],
-        notifications: [alreadySaved],
-        paths: ['source/S0001'],
+        errors: [`${refused} ${reason}`],
+        notifications: [],
+        paths: [],
       })
-      expect(form.data.title).toBeUndefined()
-    }
-  )
-
-  it.each([403, 404, 410])(
-    'keeps the first duplicate refusal if the only lookup returns %i',
-    async status => {
-      createServer(duplicate, () => request(status, {}))
-      const {add, seen, snackbar} = createHarness()
+      expect(form.data.title).toBe(fixture.title)
       await add()
-      expect(seen.errors).toEqual([`${refused} Handle already exists.`])
-      expect(snackbar._current.timeout).toBe(5000)
+      expect(requests.map(r => r.method)).toEqual(['POST', 'POST'])
+      expect(requests[1].record.handle).not.toBe(requests[0].record.handle)
+      expect(seen.paths).toEqual(['source/S0002'])
     }
   )
 
@@ -359,9 +527,10 @@ describe('create retries', () => {
       },
       () => request(404, {}),
       duplicate,
-      () => request(200, stored)
+      () => request(200, stored),
+      () => request(200, [stored])
     )
-    const {form, add, seen, snackbar} = createHarness()
+    const {form, add, seen, snackbar, openSource} = createHarness()
     form.data = {...fixture}
     await add()
     form.data = {...fixture, title: 'Different fixture label'}
@@ -379,6 +548,7 @@ describe('create retries', () => {
     expect(seen.errors).toEqual([saveUnknown, saveUnknown])
     expect(seen.notifications).toEqual([alreadySaved])
     expect(snackbar._current.message).toBe(alreadySaved)
+    await openSource('S0001')
     snackbar.dismiss()
     expect(snackbar._current).toBeNull()
     expect(form.data.title).toBe(stored.title)
@@ -412,20 +582,48 @@ describe('create retries', () => {
     expect(seen.paths).toEqual(['source/S0001', 'source/S0002'])
   })
 
-  it('clears a persistent message when the same handle receives a successful answer', async () => {
-    const requests = createServer(reject, record =>
-      request(201, [{new: {...record, gramps_id: 'S0001'}}])
+  it('clears the message when normal navigation opens the saved handle by Gramps ID', async () => {
+    let handle
+    const requests = createServer(
+      record => {
+        handle = record.handle
+        return reject()
+      },
+      () => request(200, [{handle: 'other', gramps_id: 'S0002'}]),
+      () => request(200, [{handle, gramps_id: 'S0001'}])
     )
-    const {add, seen, snackbar} = createHarness()
+    const {add, seen, snackbar, openSource} = createHarness()
     await add()
     expect(snackbar._current.timeout).toBe(0)
-    await add()
-    expect(requests.map(r => r.method)).toEqual(['POST', 'POST'])
-    expect(requests[1].record.handle).toBe(requests[0].record.handle)
-    expect(seen.paths).toEqual(['source/S0001'])
-    expect(seen.notifications).toEqual([])
+    await openSource('S0002')
+    expect(snackbar._current.message).toBe(saveUnknown)
+    const view = await openSource('S0001', false)
+    expect(snackbar._current.message).toBe(saveUnknown)
+    view.active = true
+    await view.updateComplete
+    expect(requests.map(r => r.method)).toEqual(['POST', 'GET', 'GET'])
+    expect(seen.paths).toEqual([])
     expect(snackbar._current).toBeNull()
   })
+
+  it.each(['source', 'person', 'place', 'repository', 'citation', 'note'])(
+    'refreshes an unreadable 2xx like live and leaves the %s create unknown',
+    async type => {
+      const changed = vi.fn()
+      window.addEventListener('db:changed', changed, {once: true})
+      createServer(() => cutOff(201))
+      try {
+        const {add, seen, snackbar} = createHarness(type)
+        await add()
+        expect(seen.errors).toEqual([saveUnknown])
+        expect(seen.paths).toEqual([])
+        expect(snackbar._current.timeout).toBe(0)
+        expect(changed).toHaveBeenCalledOnce()
+      } finally {
+        window.removeEventListener('db:changed', changed)
+      }
+    }
+  )
 
   it('clears pending create messages on the sign-out event and retains the update notice', async () => {
     createServer(reject)
@@ -491,3 +689,49 @@ describe('create retries', () => {
     }
   )
 })
+
+it.each(['media', 'event', 'family', 'task'])(
+  'keeps the live Not authorized reason in the %s form after a bare 403',
+  async type => {
+    const requests = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url, {method}) => {
+        requests.push([method, new URL(url).pathname])
+        return request(403, {})
+      })
+    )
+    const {form, add, seen} = createHarness(type)
+    await form.updateComplete
+    const endpoints = {
+      media: '/api/media/',
+      event: '/api/events/',
+      family: '/api/objects/',
+      task: '/api/objects/',
+    }
+    if (type === 'media') {
+      const upload = document.createElement('input')
+      upload.id = 'upload'
+      Object.defineProperty(upload, 'files', {
+        value: [new File(['fixture'], 'fixture.jpg', {type: 'image/jpeg'})],
+      })
+      form.shadowRoot.append(upload)
+    } else if (type === 'family') {
+      for (const id of ['father-slot', 'mother-slot']) {
+        const slot = Object.assign(document.createElement('div'), {
+          id,
+          getData: () => ({handle: id}),
+        })
+        form.shadowRoot.append(slot)
+      }
+      form._childKeys = []
+    } else if (type === 'task') {
+      form._todoTagHandle = 'fixture-tag'
+    }
+    await add()
+    await vi.waitFor(() => expect(seen.errors).toHaveLength(1))
+    expect(seen.errors[0]).toContain(`${refused} Not authorized`)
+    expect(requests).toEqual([['POST', endpoints[type]]])
+    expect(seen.paths).toEqual([])
+  }
+)

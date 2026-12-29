@@ -22,27 +22,25 @@ export class GrampsjsViewNewPerson extends GrampsjsNewPersonMixin(
   }
 
   _submit() {
-    if (this._adding) return
     const processedData = this._processedData()
     // Captured before the POST: the response fires db:changed, which refreshes
     // the object counts. An unset dbInfo fails closed and skips the home person.
     const treeWasEmpty = this.appState.dbInfo?.object_counts?.people === 0
     return this._createRecord(processedData).then(data => {
       if ('data' in data) {
-        this.error = false
+        if (!data.preserveForm) this.error = false
         const grampsId = data.data.filter(obj => obj.new._class === 'Person')[0]
           .new.gramps_id
         // The first person in an empty tree becomes the home person, so the
         // tree charts have a starting point without the user setting one.
-        const homePerson = this.appState.settings?.homePerson
-        if (!data.preserveForm && treeWasEmpty && !homePerson) {
+        if (treeWasEmpty && !this.appState.settings?.homePerson) {
           this.appState.updateSettings({homePerson: grampsId}, true)
         }
         this.dispatchEvent(
           new CustomEvent('nav', {
             bubbles: true,
             composed: true,
-            detail: {path: this._getItemPath(grampsId), saveKey: data.saveKey},
+            detail: {path: this._getItemPath(grampsId)},
           })
         )
         if (!data.preserveForm) this._reset()
