@@ -75,7 +75,15 @@ function onlyExclusions(body) {
 export async function recordingsRequest(
   auth,
   path,
-  {method = 'GET', body, idempotencyKey, signal, timeout = 20000, account} = {}
+  {
+    method = 'GET',
+    body,
+    idempotencyKey,
+    signal,
+    timeout = 20000,
+    account,
+    onSend,
+  } = {}
 ) {
   const session = auth?.session
   const page = combineAbortSignals(session?.signal, signal)
@@ -86,6 +94,7 @@ export async function recordingsRequest(
       token => {
         if (account && accountOf(token) !== account)
           throw new SessionExpiredError()
+        onSend?.()
         return fetch(`${RECORDINGS_API}${path}`, {
           method,
           signal: all.signal,

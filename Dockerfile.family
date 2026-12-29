@@ -38,6 +38,7 @@
 # family.35 also carries the activity page, the reading limits for members, the Review queue and the question about
 #           people with the same name; it needs the companion of the same release.
 # family.36 also asks one short route for Home; it needs the companion that writes version 2 of its list of readers.
+# family.37 also shows the words of a story to the accounts on the list of the recordings service.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -108,7 +109,7 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.36
+ARG FAMILY_VERSION=26.12.0-family.37
 ARG API_PATCH_REV=efcfc56
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \

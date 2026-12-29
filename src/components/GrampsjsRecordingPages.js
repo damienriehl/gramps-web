@@ -1,6 +1,7 @@
 import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
+import {draftAccount} from '../recordings/drafts.js'
 import '../views/GrampsjsViewNewStories.js'
 import '../views/GrampsjsViewPrivacy.js'
 import '../views/GrampsjsViewRecord.js'
@@ -18,6 +19,10 @@ class GrampsjsRecordingPages extends GrampsjsAppStateMixin(LitElement) {
         display: block;
       }
     `
+  }
+
+  willUpdate() {
+    draftAccount(this.appState.auth)
   }
 
   render() {

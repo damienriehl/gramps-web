@@ -23,6 +23,7 @@ export function renderListen(
       .skipped=${skipped}
       ?eager=${eager}
       ?busy=${busy}
+      ?transcripts=${features.transcripts === true}
       ?open=${eager}
     ></grampsjs-interview-answers>`
   }
@@ -34,6 +35,7 @@ export function renderListen(
       : nothing}<grampsjs-story-player
       .appState=${appState}
       .story=${story}
+      ?transcripts=${features?.transcripts === true}
       ?eager=${eager}
     ></grampsjs-story-player>`
 }

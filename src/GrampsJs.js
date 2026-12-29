@@ -48,6 +48,7 @@ import {
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
 import {incompleteListMessage} from './paging.js'
 import {whenRecordingIsOver} from './recordings/busy.js'
+import {draftAccount} from './recordings/drafts.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
 import {isOpenCompanionState} from './companionDisplay.js'
 import {
@@ -2070,6 +2071,7 @@ export class GrampsJs extends LitElement {
     this._photoSession = null
     // Somebody signed out in another tab, perhaps for somebody else.
     forgetTours()
+    draftAccount()
     this.style.display = 'none'
     auth.invalidate()
     this._historyPoller.stop()

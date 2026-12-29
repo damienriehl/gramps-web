@@ -9,6 +9,7 @@ import {
   findMoment,
   NotReadyError,
   openTake,
+  playableTakes,
   startOf,
   takeId,
 } from '../recordings/playback.js'
@@ -103,8 +104,10 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
       story: {attribute: false},
       // gets the first take before anybody taps, so that a phone starts at once
       eager: {type: Boolean},
+      transcripts: {type: Boolean},
       _state: {state: true},
       _progress: {state: true},
+      _prompt: {state: true},
       _position: {state: true},
       _index: {state: true},
       // the file is not for this device
@@ -124,12 +127,22 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     this._abort?.abort()
     this._abort = new AbortController()
     this._sources?.forEach(source =>
-      source.then(
+      Promise.resolve(source).then(
         ({release}) => release(),
         () => {}
       )
     )
     this._sources = new Map()
+    this._resetPlayback()
+  }
+
+  _resetPlayback() {
+    this._turn = (this._turn ?? 0) + 1
+    this._measuring = null
+    this._pendingSeek = null
+    this._prompt = false
+    this._playlist = this.transcripts && this._takes.map(takeId).join(' ')
+    this._wanted = false
     this._index = 0
     this._position = 0
     this._progress = 0
@@ -149,15 +162,19 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
 
   // A take that was cut off at its start has nothing to play.
   get _takes() {
-    return (
-      this.story?.takes?.filter(
-        take => take.duration_ms !== 0 && take.parts !== 0
-      ) ?? []
-    )
+    return playableTakes(this.story)
   }
 
   get _media() {
     return this.renderRoot.querySelector('video')
+  }
+
+  get _id() {
+    return takeId(this._takes[this._index] ?? {})
+  }
+
+  get _time() {
+    return (this._position - startOf(this._takes, this._index)) / 1000
   }
 
   get _length() {
@@ -167,11 +184,40 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   willUpdate(changed) {
     const before = changed.get('story')
     if (changed.has('story') && before && before.id !== this.story?.id) {
+      this._pause()
       this._reset()
+    } else if (this.transcripts && changed.has('story')) {
+      this._checkPlaylist()
     }
   }
 
+  // Change the selection in the tap itself, keeping prepared sources by take.
+  setPlaylist(takes) {
+    this.story = {...this.story, takes}
+    this._checkPlaylist()
+  }
+
+  _checkPlaylist() {
+    if (this._playlist === this._takes.map(takeId).join(' ')) return
+    this._pause()
+    this._resetPlayback()
+  }
+
   updated(changed) {
+    if (
+      this.transcripts &&
+      (changed.has('_position') ||
+        changed.has('_state') ||
+        changed.has('_index'))
+    ) {
+      const take = this._takes[this._index]
+      if (take)
+        fireEvent(this, 'story-player:position', {
+          take: takeId(take),
+          ms: this._position - startOf(this._takes, this._index),
+          playing: this._state === PLAYING,
+        })
+    }
     if (changed.has('_index'))
       fireEvent(this, 'story-player:take', {index: this._index})
     if (
@@ -180,7 +226,7 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
       this._takes.length &&
       this._state === IDLE
     ) {
-      this._show(0, 0).catch(() => {})
+      this._show(0)
     }
   }
 
@@ -202,12 +248,20 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         @loadedmetadata=${this._look}
         @resize=${this._look}
         @playing=${() => {
+          if (this._media.paused) return
+          if (this._shown !== this._index) {
+            this._silencing = true
+            this._media.pause()
+            return
+          }
+          this._takeTurn()
           clearTimeout(this._startTimer)
           this._state = PLAYING
           this._report('ok')
         }}
         @waiting=${() => {
-          if (!this._media.paused) this._state = LOADING
+          if (this._shown === this._index && !this._media.paused)
+            this._state = LOADING
         }}
         @pause=${this._paused}
         @timeupdate=${this._moved}
@@ -258,7 +312,11 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         ? this._('Getting the recording… %s%', Math.round(this._progress * 100))
         : this._('Getting the recording…')
     }
-    if (this._state === LOADED && this._wanted) {
+    if (
+      this._state === LOADED &&
+      this._wanted &&
+      (!this.transcripts || this._prompt)
+    ) {
       return this._("It's ready. Tap Play.")
     }
     if (this._state === FAILED) {
@@ -287,64 +345,78 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     return UNPLAYABLE.includes(this._media?.error?.code)
   }
 
-  _source(index) {
-    if (!this._sources.has(index)) {
-      const source = openTake(
-        this.appState.auth,
-        this.story.id,
-        takeId(this._takes[index]),
-        {
-          signal: this._abort.signal,
-          media: this._media,
-          onProgress: share => {
-            if (index === this._index) this._progress = share
-          },
+  _source(id) {
+    if (!this._sources.has(id)) {
+      const source = openTake(this.appState.auth, this.story.id, id, {
+        signal: this._abort.signal,
+        media: this._media,
+        onProgress: share => {
+          if (this._id === id) this._progress = share
+        },
+      })
+      this._sources.set(id, source)
+      source.then(
+        ready => {
+          if (this.transcripts && this._sources.get(id) === source)
+            this._sources.set(id, ready)
+        },
+        () => {
+          if (this._sources.get(id) === source) this._sources.delete(id)
         }
       )
-      this._sources.set(index, source)
-      source.catch(() => this._sources.delete(index))
     }
-    return this._sources.get(index)
+    return Promise.resolve(this._sources.get(id))
   }
 
-  // Puts a take into the player at `ms`, without starting it. One at a time:
-  // a tap can come while the first take is still on its way.
-  _show(index, ms) {
-    const turn = (this._turn ?? Promise.resolve())
-      .catch(() => {})
-      .then(() => this._put(index, ms))
-    this._turn = turn
-    return turn
+  _ownsTurn(turn = this._turn) {
+    return this._turn === turn && this._wanted && playing === this
   }
 
-  async _put(index, ms) {
+  // Only the newest target can set the source or the time after an await.
+  async _show(index) {
+    const turn = ++this._turn
     const {signal} = this._abort
+    const current = () => !signal.aborted && this._turn === turn
     this._index = index
     this._progress = 0
     if (this._state !== PLAYING) this._state = LOADING
     try {
-      const {url} = await this._source(index)
-      if (signal.aborted || this._index !== index) return false
+      const {url} = await this._source(this._id)
+      if (!current()) return
       const media = this._media
       if (this._shown !== index) {
-        this._shown = index
-        media.src = url
-        await this._measured(media)
-      }
-      if (ms || media.currentTime) media.currentTime = ms / 1000
+        this._attach(index, url)
+        await this._measured(media, current)
+      } else if (this._measuring) await this._measuring
+      // A pause can cancel the start while the attached take still needs its time.
+      const attached = this._pendingSeek === turn && this._shown === this._index
+      if (!current() && !attached) return
+      if (media.currentTime !== this._time) media.currentTime = this._time
+      this._pendingSeek = null
       this._progress = 1
+      if (!current()) return
       if (this._state === LOADING) this._state = LOADED
-      return true
+      if (this._ownsTurn(turn)) await this._start()
     } catch (error) {
-      if (!signal.aborted)
+      if (current())
         this._fail(error instanceof NotReadyError || this._isUnplayable)
-      throw error
+    } finally {
+      if (this._pendingSeek === turn) this._pendingSeek = null
     }
+  }
+
+  _attach(index, url) {
+    this._measuring = null
+    this._pendingSeek = this._turn
+    this._shown = index
+    // Loading a new source drops queued media events from the old one.
+    this._silencing = false
+    this._media.src = url
   }
 
   // A recording straight from a browser does not say how long it is, and then
   // it cannot jump. Going past the end makes the player find out.
-  async _measured(media) {
+  async _measured(media, current) {
     const heard = (name, patience) =>
       new Promise((resolve, reject) => {
         const timer = setTimeout(resolve, patience)
@@ -356,27 +428,47 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
         media.addEventListener('error', end(reject), {once: true})
       })
     if (media.readyState < 1) await heard('loadedmetadata', 15000)
-    if (media.duration === Infinity) {
-      this._measuring = true
+    if (current() && media.duration === Infinity) {
+      // The probe belongs to the attached file, even if a new tap or a
+      // pause supersedes the turn that started it.
       const known = heard('durationchange', 3000)
-      media.currentTime = 1e10
-      await known
-      media.currentTime = 0
-      this._measuring = false
+      this._measuring = known
+      try {
+        media.currentTime = 1e10
+        await known
+      } finally {
+        if (this._measuring === known) {
+          this._measuring = null
+          media.currentTime = this._index === this._shown ? this._time : 0
+        }
+      }
     }
   }
 
   // Plays from the start of a take, and goes on from there
-  async playTake(id) {
+  playTake(id) {
+    return this.playFrom(id, 0, true)
+  }
+
+  prepare(id, takes = this._takes) {
+    // On opening the words, get the first source and the later playable
+    // files. Leave joining the parts of other takes until they are needed.
+    takes.forEach((take, index) => {
+      const wanted =
+        id === undefined ? index === 0 || take.processed : takeId(take) === id
+      if (wanted) this._source(takeId(take)).catch(() => {})
+    })
+  }
+
+  // A timestamp can start a recording or move playback that is already running.
+  async playFrom(id, ms, count = !this._ownsTurn() || this._prompt) {
     const index = this._takes.findIndex(take => takeId(take) === id)
     if (index < 0) return
-    if (this._shown === index) this._media.currentTime = 0
-    else {
-      this._pause()
-      this._index = index
-    }
-    this._position = startOf(this._takes, index)
-    await this._play()
+    if (this._shown !== index) this._pause()
+    else if (!this._measuring) this._media.currentTime = ms / 1000
+    this._index = index
+    this._position = startOf(this._takes, index) + ms
+    await this._play(count)
   }
 
   _toggle() {
@@ -385,60 +477,82 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
     } else this._play()
   }
 
-  async _play() {
-    if (this.isConnected && this._takes.length) {
-      countPage(this.appState, 'recording', this.story.id)
-    }
+  _takeTurn() {
     if (playing !== this) playing?._pause()
     playing = this
     this._wanted = true
+    this._prompt = false
+  }
+
+  async _play(count = true) {
+    if (count && this.isConnected && this._takes.length) {
+      countPage(this.appState, 'recording', this.story.id)
+    }
+    this._takeTurn()
+    const ready = this.transcripts && this._sources.get(this._id)
+    // A prepared source can be attached and started in the same tap.
+    if (this._shown !== this._index && ready?.url && this._state !== FAILED) {
+      this._attach(this._index, ready.url)
+    }
     // Right after the tap when it is there already: a phone insists on that.
-    if (this._shown === this._index && this._state !== FAILED) {
+    if (
+      !this._measuring &&
+      this._shown === this._index &&
+      this._state !== FAILED
+    ) {
+      if (this._pendingSeek !== null) {
+        this._pendingSeek = null
+        this._media.currentTime = this._time
+      }
+      this._turn += 1
+      if (this._state !== PLAYING) this._state = LOADED
+      this._progress = 1
       await this._start()
       return
     }
     if (this._state === FAILED) {
       this._shown = null
-      this._sources.delete(this._index)
+      this._sources.delete(this._id)
     }
-    const from = this._position - startOf(this._takes, this._index)
-    try {
-      if ((await this._show(this._index, from)) && this._wanted) {
-        await this._start()
-      }
-    } catch {
-      // The status line says so.
-    }
+    await this._show(this._index)
   }
 
   async _start() {
+    const turn = this._turn
+    if (!this._ownsTurn(turn)) return
     const media = this._media
     clearTimeout(this._startTimer)
     // Some phones neither play nor say why.
     this._startTimer = setTimeout(() => {
-      if (!this._wanted || media.readyState > 1) return
+      if (!this._ownsTurn(turn) || media.readyState > 1) return
       this._wanted = false
       media.pause()
       this._shown = null
-      this._sources.delete(this._index)
+      this._sources.delete(this._id)
       this._fail(true)
     }, PLAY_PATIENCE)
     try {
       await media.play()
+      if (!this._ownsTurn(turn)) return
       if (this._index + 1 < this._takes.length) {
-        this._source(this._index + 1).catch(() => {})
+        this._source(takeId(this._takes[this._index + 1])).catch(() => {})
       }
     } catch (error) {
       // The tap was too long ago for this phone, so it takes another one.
+      if (!this._ownsTurn(turn)) return
+      if (error?.name === 'AbortError') clearTimeout(this._startTimer)
       if (error?.name === 'NotAllowedError') {
         clearTimeout(this._startTimer)
+        this._prompt = true
         this._state = LOADED
       }
     }
   }
 
   _pause() {
+    this._turn += 1
     this._wanted = false
+    this._prompt = false
     clearTimeout(this._startTimer)
     this._media?.pause()
     if ([PLAYING, LOADING].includes(this._state)) {
@@ -447,17 +561,27 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _paused() {
-    if (this._state === PLAYING && !this._media.ended) this._state = LOADED
+    if (this._silencing) {
+      this._silencing = false
+      return
+    }
+    // A media pause can also come from switching sources. Only update the controls.
+    if (this._state === PLAYING && !this._media.ended) {
+      this._state = LOADED
+      this._prompt = true
+    }
   }
 
   _moved() {
     if (this._measuring || this._shown !== this._index) return
+    if (this._pendingSeek !== null || this._progress < 1) return
     this._position =
       startOf(this._takes, this._index) + this._media.currentTime * 1000
   }
 
   async _ended() {
-    if (this._measuring) return
+    if (this._measuring || !this._ownsTurn() || this._index !== this._shown)
+      return
     if (this._index + 1 >= this._takes.length) {
       this._wanted = false
       this._position = 0
@@ -470,38 +594,30 @@ class GrampsjsStoryPlayer extends GrampsjsAppStateMixin(LitElement) {
       return
     }
     this._position = startOf(this._takes, this._index + 1)
-    try {
-      if (await this._show(this._index + 1, 0)) await this._start()
-    } catch {
-      // The status line says so.
-    }
+    await this._show(this._index + 1)
   }
 
   async _seek(event) {
     const {index, ms} = findMoment(this._takes, Number(event.target.value))
     this._position = startOf(this._takes, index) + ms
-    if (this._shown === index) {
-      this._media.currentTime = ms / 1000
+    if (this._shown === index && this._index === index) {
+      if (!this._measuring) this._media.currentTime = ms / 1000
       return
     }
-    if (this._shown === null && !this._wanted) {
+    if (this._shown === null && !this._wanted && this._state !== LOADING) {
       this._index = index
       return
     }
-    try {
-      if ((await this._show(index, ms)) && this._wanted) await this._start()
-    } catch {
-      // The status line says so.
-    }
+    await this._show(index)
   }
 
   // The address of a processed file runs out after ten minutes.
   _failed() {
-    if (this._shown === null) return
+    if (this._shown === null || this._index !== this._shown) return
     const again = this._retriedAt !== this._index
     this._retriedAt = this._index
     this._shown = null
-    this._sources.delete(this._index)
+    this._sources.delete(this._id)
     if (again && this._wanted) this._play()
     else this._fail(this._isUnplayable)
   }

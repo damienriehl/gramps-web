@@ -13,7 +13,7 @@ const files = [
   'src/views/GrampsjsViewStories.js',
 ]
 const notWords =
-  /^(GET|POST|PATCH|PUT|Enter|USD|Content-Type|Authorization|Idempotency-Key|Recordings-Device|Bearer.*|Apple Computer, Inc\.|Recordings: .*|Infinity|\(pointer: coarse\)|timeout|[A-Z]\w+Error)$/
+  /^(GET|POST|PATCH|PUT|Enter|NFKD|USD|Content-Type|Authorization|Idempotency-Key|Recordings-Device|Bearer.*|Apple Computer, Inc\.|Recordings: .*|Infinity|\(pointer: coarse\)|timeout|[A-Z]\w+Error)$/
 
 export function recordingStrings() {
   const found = new Set()
@@ -24,7 +24,8 @@ export function recordingStrings() {
     )) {
       const text = single ?? double
       if (
-        (/^[A-Z(]/.test(text) || /^(%s|1) (seconds?|minutes?|of)/.test(text)) &&
+        (/^[A-Z(]/.test(text) ||
+          /^(%s|1) (seconds?|minutes?|of|stor(?:y|ies))/.test(text)) &&
         !notWords.test(text)
       )
         found.add(text)
