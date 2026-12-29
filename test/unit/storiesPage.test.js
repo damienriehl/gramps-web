@@ -350,6 +350,80 @@ describe('waiting for recordings', () => {
     expect(shownSections(page).map(sectionName)).toEqual(['family', 'written'])
   })
 
+  it('stops waiting for the outbox at the same deadline and shows its late answer', async () => {
+    events = [tale('e1', 'The kite field', 'They flew kites.')]
+    answers.config = slow(answers.config, 500)
+    answers.all = () => list([story('recorded')])
+    const pending = Promise.withResolvers()
+    const outbox = sharedOutbox()
+    vi.spyOn(outbox, 'stories').mockReturnValue(pending.promise)
+    vi.spyOn(outbox, 'summary').mockResolvedValue({parts: 1})
+    const page = mountStories()
+    await after(29999)
+    expect(shownSections(page).map(sectionName)).toEqual(['family', 'written'])
+    expect(words(loading(page))).toBe('Loading…')
+    await after(1)
+    expect(loading(page)).toBeNull()
+    expect(words(failed(page))).toContain('Try again')
+    pending.resolve([{key: 'local', finished: true}])
+    await after(100)
+    expect(words(page.renderRoot)).toContain('waiting on this device')
+    expect(loading(page)).toBeNull()
+    expect(failed(page)).toBeNull()
+  })
+
+  it.each([
+    ['off', () => reply({enabled: false}), false],
+    ['on', on, true],
+    ['unavailable', () => reply({}, 404), true],
+  ])(
+    'checks config once after warm list 404s (config %s)',
+    async (_label, config, alarm) => {
+      events = [tale('e1', 'The kite field', 'They flew kites.')]
+      answers.config = on
+      const page = mountStories({permissions: admin})
+      await after(100)
+      expect(calls()).toHaveLength(1)
+      expect(recordLinks(page)).toHaveLength(1)
+
+      page.active = false
+      await after(0)
+      answers.mine = answers.queue = () => reply({}, 404)
+      answers.all = () => list([story('answered')])
+      answers.config = slow(config)
+      page.active = true
+      await after(3100)
+      expect(calls()).toHaveLength(2)
+      expect(cards(page, 'family')).toEqual(['answered'])
+      expect(failed(page)).toBeNull()
+      await after(2000)
+      expect(calls()).toHaveLength(2)
+      expect(loading(page)).toBeNull()
+      expect(headings(page)).toContain('Written stories')
+      if (alarm) {
+        expect(words(failed(page))).toContain("Some stories didn't load.")
+        answers.config = () => reply({enabled: false})
+        failed(page).querySelector('button').click()
+        await after(100)
+        expect(calls()).toHaveLength(3)
+      }
+      expect(failed(page)).toBeNull()
+      expect(control(page).hidden).toBe(true)
+      expect(shownSections(page).map(sectionName)).toEqual(['written'])
+    }
+  )
+
+  it.each(['config', 'mine'])(
+    'uses the sign-in words when %s answers 401',
+    async part => {
+      answers[part] = () => reply({}, 401)
+      const page = mountStories()
+      await after(100)
+      expect(words(failed(page))).toContain('Please sign in again.')
+      expect(words(failed(page))).not.toContain("Some stories didn't load.")
+    }
+  )
+
   it('keeps a first 404 quiet and reports UNKNOWN after the service answered', async () => {
     answers.config = () => reply({}, 404)
     const page = mountStories()
@@ -1297,6 +1371,7 @@ describe('searching the stories', () => {
     const {auth} = page.appState
     expect(auth.readingBlock?.code).toBe('member_break')
     expect(field(page)).toBeNull()
+    expect(page.renderRoot.querySelector('#failed')).toBeNull()
     answers.config = config
     clearReadingBlock(auth)
     window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
@@ -1763,6 +1838,31 @@ describe('searching the stories', () => {
     expect(matches(page).map(card => card.story.id)).toEqual(['new'])
     expect(status(page)).toBe('1 story found')
   })
+
+  it.each([404, 403, 401])(
+    'clears earlier search results on %s and submits the same words again',
+    async refusal => {
+      answers.q = () =>
+        list([
+          story('previous', {
+            excerpt: {take: 't1', start_ms: 0, text: 'The first excerpt.'},
+          }),
+        ])
+      const page = await open()
+      await search(page, 'first')
+      expect(matches(page).map(card => card.story.id)).toEqual(['previous'])
+      expect(rendered(page.renderRoot)).toContain('excerpt.')
+      answers.q = () => reply({}, refusal)
+      await search(page, 'second')
+      expect(matches(page)).toEqual([])
+      expect(rendered(page.renderRoot)).not.toContain('excerpt.')
+      const requests = asked.filter(name => name === 'q').length
+      answers.q = () => list([story('new')])
+      await search(page, 'second')
+      expect(asked.filter(name => name === 'q')).toHaveLength(requests + 1)
+      expect(matches(page).map(card => card.story.id)).toEqual(['new'])
+    }
+  )
 })
 
 describe('written stories that could hurt the reader', () => {
@@ -1988,6 +2088,7 @@ it('keeps the written story request in flight when recording lists resume', asyn
   answers.mine = answers.all = () => reply({error: 'member_break'}, 429)
   const page = await open({auth, apiGet: get})
   expect(auth.readingBlock?.code).toBe('member_break')
+  expect(page.renderRoot.querySelector('#failed')).toBeNull()
   answers.mine = answers.all = () => list([mine('recorded')])
   clearReadingBlock(auth)
   window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))

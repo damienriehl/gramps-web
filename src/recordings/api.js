@@ -147,7 +147,7 @@ export function recordingsVisit(next = globalThis.location?.pathname) {
 
 export async function recordingsConfig(
   auth,
-  {patience = CONFIG_PATIENCE, again = false} = {}
+  {patience = CONFIG_PATIENCE, again = false, fresh = false, onError} = {}
 ) {
   const account = auth?.claims?.sub
   if (!account) return null
@@ -156,7 +156,11 @@ export async function recordingsConfig(
   const waitForAnswer = patience >= LONG_PATIENCE
   let entry = configs.get(account)
   if (entry?.session !== session) entry = undefined
-  if (!entry || (entry.provisional && (again || entry.page !== page))) {
+  if (
+    !entry ||
+    (fresh && entry.provisional !== undefined) ||
+    (entry.provisional && (again || entry.page !== page))
+  ) {
     entry = {session, seen: entry?.seen}
     configs.set(account, entry)
     entry.answer = askConfig(auth, entry)
@@ -174,6 +178,7 @@ export async function recordingsConfig(
     return null
   if (answer !== undefined) {
     if (again || waitForAnswer) entry.missedOn = undefined
+    if (entry.error) onError?.(entry.error)
     return answer
   }
   entry.missedOn = page
@@ -215,6 +220,7 @@ async function askConfig(auth, entry) {
     entry.lost = enabled !== true && entry.provisional
     return enabled === true ? {features: {}, ...answer} : null
   } catch (error) {
+    entry.error = error
     entry.provisional = true
     entry.lost = true
     // A server with no recordings service also answers 404.
