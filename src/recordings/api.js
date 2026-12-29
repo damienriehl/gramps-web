@@ -251,13 +251,22 @@ export const loadStory = (auth, id) =>
   recordingsRequest(auth, storyPath(id)).then(answer => answer.story ?? answer)
 
 // `more` says that the service left out the oldest ones.
-export const listStories = (auth, query) =>
-  recordingsRequest(auth, `/stories?${new URLSearchParams(query)}`).then(
-    answer =>
-      Array.isArray(answer)
-        ? {stories: answer, more: false}
-        : {stories: answer.stories ?? [], more: Boolean(answer.more)}
-  )
+export async function listStories(auth, {q, ...filters} = {}) {
+  const params = new URLSearchParams(filters).toString()
+  const answer =
+    q === undefined
+      ? await recordingsRequest(
+          auth,
+          params ? `/stories?${params}` : '/stories'
+        )
+      : await recordingsRequest(auth, '/stories/search', {
+          method: 'POST',
+          body: {q},
+        })
+  return Array.isArray(answer)
+    ? {stories: answer, more: false}
+    : {stories: answer.stories ?? [], more: Boolean(answer.more)}
+}
 
 export const loadStories = (auth, query) =>
   listStories(auth, query).then(({stories}) => stories)

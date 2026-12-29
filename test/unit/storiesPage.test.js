@@ -157,8 +157,10 @@ beforeEach(() => {
       if (url.endsWith('/transcript'))
         return answers.transcript?.() ?? reply({}, 404)
       if (url.includes('/media?')) return answers.media?.() ?? reply({}, 404)
-      const [, path, query = ''] = url.match(/api\/(\w+)\??(.*)$/)
-      const name = path === 'stories' ? query.split('=')[0] || 'all' : path
+      const [, path, query = ''] = url.match(/api\/([\w/]+)\??(.*)$/)
+      let name = path
+      if (path === 'stories/search') name = 'q'
+      if (path === 'stories') name = query.split('=')[0] || 'all'
       asked.push(name)
       return answers[name]?.() ?? reply({}, 404)
     })
@@ -675,8 +677,13 @@ describe('searching the stories', () => {
     expect(asked).not.toContain('q')
   })
 
-  it('sends a single bounded query on a button press, even after the pause', async () => {
+  it('sends one bounded query in JSON and keeps it out of every address', async () => {
     const page = await open()
+    const address = window.location.href
+    expect(fetch).toHaveBeenCalledWith(
+      '/recordings/api/stories',
+      expect.objectContaining({method: 'GET', body: undefined})
+    )
     const query = 'a'.repeat(200)
     enter(page, query + 'extra')
     await page.updateComplete
@@ -684,9 +691,45 @@ describe('searching the stories', () => {
     await settle()
     await search(page, query)
     expect(asked.filter(name => name === 'q')).toHaveLength(1)
-    expect(fetch.mock.calls.map(([url]) => url)).toContain(
-      '/recordings/api/stories?q=' + query
+    expect(fetch).toHaveBeenCalledWith(
+      '/recordings/api/stories/search',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({'Content-Type': 'application/json'}),
+        body: JSON.stringify({q: query}),
+      })
     )
+    for (const [url] of [
+      ...fetch.mock.calls,
+      ...page.appState.apiGet.mock.calls,
+    ])
+      expect(url).not.toContain(query)
+    expect(window.location.href).toBe(address)
+  })
+
+  it('repeats the search with a renewed token after a 401', async () => {
+    const page = await open()
+    vi.spyOn(page.appState.auth, 'getValidAccessToken')
+      .mockResolvedValueOnce('old')
+      .mockResolvedValueOnce('renewed')
+    answers.q = vi
+      .fn(() => list([story('found')]))
+      .mockReturnValueOnce(reply({}, 401))
+    await search(page, 'mill')
+    const requests = fetch.mock.calls.filter(([url]) =>
+      url.endsWith('/stories/search')
+    )
+    expect(
+      requests.map(([, {method, headers, body}]) => ({
+        method,
+        token: headers.Authorization,
+        body,
+      }))
+    ).toEqual([
+      {method: 'POST', token: 'Bearer old', body: '{"q":"mill"}'},
+      {method: 'POST', token: 'Bearer renewed', body: '{"q":"mill"}'},
+    ])
+    expect(matches(page).map(card => card.story.id)).toEqual(['found'])
   })
 
   it('combines family and own matches without another person’s unshared stories', async () => {

@@ -3060,7 +3060,7 @@ describe('reading a story', () => {
         })
 
         it('refreshes the search and drops the old excerpt when the match is gone', async () => {
-          const search = '/stories?q=mill'
+          const search = '/stories/search'
           answers[search] = () =>
             reply({
               stories: [

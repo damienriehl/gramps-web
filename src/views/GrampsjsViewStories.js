@@ -422,6 +422,7 @@ export class GrampsjsViewStories extends GrampsjsView {
       <input
         id="query"
         type="text"
+        autocomplete="off"
         maxlength="200"
         aria-describedby="hint"
         .value=${this._query}
