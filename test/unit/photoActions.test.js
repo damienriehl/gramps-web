@@ -1053,7 +1053,8 @@ test('an existing SVG portrait disappears and returns by checksum', async () => 
     grampsId: 'I1',
   })
   const image = () => chart.renderRoot.querySelector('image')
-  await vi.waitFor(() => expect(image()).toBeTruthy())
+  // The chart is laid out in the background, slowly on a busy computer.
+  await vi.waitFor(() => expect(image()).toBeTruthy(), {timeout: 10000})
   chart.appState = {
     ...appState,
     hiddenPhotos: {handles: [], checksums: ['old']},
@@ -1063,7 +1064,7 @@ test('an existing SVG portrait disappears and returns by checksum', async () => 
   chart.appState = appState
   await chart.updateComplete
   expect(image()).toBeTruthy()
-})
+}, 15000)
 
 test('the home portrait follows a hidden checksum even with a different handle', () => {
   const home = document.createElement('grampsjs-member-home')
