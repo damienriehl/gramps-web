@@ -47,6 +47,7 @@ export class GrampsjsViewNewNote extends GrampsjsNewNoteMixin(
   }
 
   _reset() {
+    delete this._createAttempt
     const text = this.shadowRoot.querySelector('grampsjs-editor')
     text.reset()
     const noteType = this.shadowRoot.getElementById('select-note-type')
