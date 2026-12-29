@@ -43,6 +43,9 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
         :host([suspended]) {
           display: none;
         }
+        #slot-heading {
+          scroll-margin-top: calc(var(--grampsjs-app-bar-height, 64px) + 12px);
+        }
         h3,
         .connection {
           margin: 0;
@@ -384,14 +387,21 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   }
 
   _send(body, options) {
-    const primary = this.person.profile?.primary_parent_family
-    if (
-      !this._outstanding &&
-      body?.kind === 'parent' &&
-      (body.family !== primary?.handle || primary?.[this._parentRole]?.handle)
-    ) {
-      this._reopenParentSlot()
-      return
+    if (!this._outstanding && body?.kind === 'parent') {
+      const {
+        primary_parent_family: primary,
+        other_parent_families: other = [],
+      } = this.person.profile ?? {}
+      const family = body.family
+        ? [primary, ...other].find(family => family?.handle === body.family)
+        : primary
+      if (
+        body.family !== family?.handle ||
+        family?.[this._parentRole]?.handle
+      ) {
+        this._reopenParentSlot()
+        return
+      }
     }
     return super._send(body, options)
   }

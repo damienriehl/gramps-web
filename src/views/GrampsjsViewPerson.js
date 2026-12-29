@@ -11,7 +11,7 @@ import {
   addedRelative,
   halfSiblingSources,
   isFamilySlotItem,
-  readHalfSiblings,
+  readHalfSiblingFamilies,
 } from '../components/GrampsjsFamilyPicture.js'
 import {
   canShowFamilyPicture,
@@ -27,7 +27,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       _timelineData: {type: Array},
       _timelineLoading: {type: Boolean},
       _companionSaved: {state: true},
-      _halfSiblings: {state: true},
+      _halfSiblingFamilies: {state: true},
     }
   }
 
@@ -174,7 +174,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
 
   _clearHalfSiblings() {
     this._halfSiblingRequest = null
-    this._halfSiblings = []
+    this._halfSiblingFamilies = []
   }
 
   _syncHalfSiblings(person, force = false) {
@@ -185,13 +185,13 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       this._halfSiblingPerson?.handle !== person.handle ||
       halfSiblingSources(this._halfSiblingPerson) !== halfSiblingSources(person)
     )
-      this._halfSiblings = []
+      this._halfSiblingFamilies = []
     this._halfSiblingPerson = person
-    const request = person && readHalfSiblings(person, this.appState)
+    const request = person && readHalfSiblingFamilies(person, this.appState)
     this._halfSiblingRequest = request
-    request?.then(({siblings}) => {
+    request?.then(({families}) => {
       if (request === this._halfSiblingRequest && this._hasCurrentGrant())
-        this._halfSiblings = siblings
+        this._halfSiblingFamilies = families
     })
     return request
   }
@@ -280,7 +280,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         slot,
         applied,
         previous,
-        previousHalfSiblings: this._halfSiblings,
+        previousHalfSiblingFamilies: this._halfSiblingFamilies,
       }
       fireEvent(window, 'db:changed')
       await this._refreshPicture(saved)
@@ -344,15 +344,16 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         profileRefresh: null,
         relationshipRefresh: 'loading',
       }
-      const siblings = this._syncHalfSiblings(person, !this._halfSiblingRequest)
-      const relationship = await siblings
+      const families = this._syncHalfSiblings(person, !this._halfSiblingRequest)
+      const relationship = await families
       if (
         !relationship?.success ||
-        siblings !== this._halfSiblingRequest ||
+        families !== this._halfSiblingRequest ||
         !isCurrent()
       )
         throw new Error()
-      const {previous, previousHalfSiblings, ...receipt} = this._companionSaved
+      const {previous, previousHalfSiblingFamilies, ...receipt} =
+        this._companionSaved
       this._companionSaved = {
         ...receipt,
         reversing: false,
@@ -364,8 +365,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
               person,
               previous,
               receipt,
-              relationship.siblings,
-              previousHalfSiblings
+              relationship.families,
+              previousHalfSiblingFamilies
             ),
       }
     } catch {
@@ -412,7 +413,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         .timelineData=${this._timelineData}
         .companionItems=${this._companionItems.items}
         .companionSaved=${this._companionSaved}
-        .halfSiblings=${this._halfSiblings}
+        .halfSiblingFamilies=${this._halfSiblingFamilies}
         @companion:picture-saved=${this._onPictureSaved}
         @companion:retry-picture-refresh=${this._retryPictureRefresh}
         @companion:check-waiting-items=${this._checkWaitingItems}

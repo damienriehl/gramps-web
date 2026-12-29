@@ -38,6 +38,10 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
         p {
           margin: 4px 0;
         }
+        #saved-status,
+        #undo-message {
+          scroll-margin-top: calc(var(--grampsjs-app-bar-height, 64px) + 12px);
+        }
         .controls {
           display: flex;
           flex-wrap: wrap;
@@ -96,7 +100,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
       ${refresh === 'failed'
         ? html`<md-outlined-button
             @click=${() => {
-              this.renderRoot.querySelector('#saved-status')?.focus()
+              focusCompanionMessage(this, '#saved-status')
               fireEvent(this, 'companion:retry-picture-refresh')
             }}
             >${this._('Try again')}</md-outlined-button

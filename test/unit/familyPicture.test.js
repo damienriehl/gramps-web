@@ -127,6 +127,89 @@ test.each([
   }
 )
 
+test.each([
+  ['Birth', 'Adopted', 'Adoptive parents'],
+  ['Stepchild', 'Birth', 'Stepparents'],
+  ['Foster', 'Foster', 'Foster parents'],
+  ['Unknown', 'Birth', 'Other parents'],
+])(
+  'groups parent families using %s and %s child links',
+  async (mrel, frel, heading) => {
+    const birth = {
+      handle: 'BIRTH',
+      mother: {handle: 'IONA', name_given: 'Iona'},
+    }
+    const other = {
+      handle: 'OTHER',
+      father: {handle: 'FELIX', name_given: 'Felix'},
+    }
+    const send = vi.fn((url, options) => {
+      if (options.method !== 'POST') return reply({items: []})
+      if (url.endsWith('/items/validate')) return reply({})
+      return reply(
+        {item: proposal({kind: 'parent', parent_role: 'mother'})},
+        201
+      )
+    })
+    stubCompanion(send)
+    const {picture} = await openPerson({
+      load: () => ({
+        ...nora,
+        profile: {
+          ...nora.profile,
+          primary_parent_family: birth,
+          other_parent_families: [other],
+        },
+        extended: {
+          parent_families: [
+            {
+              handle: other.handle,
+              child_ref_list: [
+                {ref: lucas.handle, frel: 'Birth', mrel: 'Birth'},
+                {ref: nora.handle, frel, mrel},
+              ],
+            },
+            {handle: birth.handle},
+          ],
+        },
+      }),
+    })
+    await picture.updateComplete
+    const parents = picture.shadowRoot.querySelector(
+      'section[aria-label=Parents]'
+    )
+    const groups = parents.querySelectorAll('[role=group]')
+    expect(groups).toHaveLength(2)
+    const [primary, secondary] = groups
+    expect(primary.textContent).toContain('Iona')
+    expect(primary.textContent).toContain('Add Nora’s father')
+    expect(primary.textContent).not.toContain('Felix')
+    expect(secondary.querySelector('h5').textContent).toBe(heading)
+    expect(secondary.textContent).toContain('Felix')
+    expect(secondary.textContent).not.toContain('Iona')
+    secondary.querySelector('[aria-label="Add Nora’s mother"]').click()
+    await picture.updateComplete
+    const form = formIn(picture)
+    await enterName(form, 'Tess Ruiz')
+    await submitSlot(form)
+    await vi.waitFor(() => {
+      const posts = send.mock.calls.filter(
+        ([, options]) => options.method === 'POST'
+      )
+      expect(posts.map(([url]) => url.split('/').at(-1))).toEqual([
+        'validate',
+        'items',
+      ])
+      for (const [, options] of posts)
+        expect(JSON.parse(options.body)).toMatchObject({
+          kind: 'parent',
+          family: other.handle,
+          new_person: {name: {first_name: 'Tess', surname: 'Ruiz'}, gender: 0},
+        })
+    })
+  }
+)
+
 test('shows a waiting parent in the picture and keeps a name correction by its fact', async () => {
   stubCompanion(() =>
     reply({
@@ -194,7 +277,11 @@ test('shows a waiting parent in the picture and keeps a name correction by its f
     )
     expect(generic.textContent).not.toContain('Wren Reed')
   })
-  expect(picture.shadowRoot.querySelectorAll('.couple')).toHaveLength(2)
+  expect(
+    picture.shadowRoot.querySelectorAll(
+      'section[aria-label="Partners and children"] .couple'
+    )
+  ).toHaveLength(2)
 })
 
 test('drops editor items, receipts, and in-flight reads on a same-session downgrade', async () => {
@@ -782,10 +869,19 @@ test.each([true, false])(
   }
 )
 
-test('shows a half sibling from a recorded parent’s other family', async () => {
+test.each([
+  ['mother', 'Same mother'],
+  ['father', 'Same father'],
+])('labels the half sibling who shares a %s', async (role, label) => {
   stubCompanion(() => reply({items: []}))
   const mother = {handle: 'IONA', name_given: 'Iona'}
-  const parentFamily = {handle: 'PARENTS', mother, children: [nora]}
+  const father = {handle: 'MIRO', name_given: 'Miro'}
+  const parentFamily = {
+    handle: 'PARENTS',
+    mother,
+    father,
+    children: [nora, lucas],
+  }
   const halfSibling = {
     handle: 'ASH',
     gramps_id: 'I4',
@@ -793,12 +889,22 @@ test('shows a half sibling from a recorded parent’s other family', async () =>
     name_surname: 'Hart',
   }
   const load = url => {
-    if (url.startsWith('/api/people/IONA?'))
+    if (url.startsWith(`/api/people/${parentFamily[role].handle}?`))
       return {
         profile: {
           families: [
             parentFamily,
-            {handle: 'OTHER_FAMILY', mother, children: [halfSibling]},
+            {
+              handle: 'OTHER_FAMILY',
+              [role]: parentFamily[role],
+              children: [halfSibling],
+            },
+            {
+              handle: 'HIDDEN_PARENT',
+              children: [
+                {...halfSibling, handle: 'UNRELATED', gramps_id: 'I5'},
+              ],
+            },
           ],
         },
       }
@@ -808,13 +914,16 @@ test('shows a half sibling from a recorded parent’s other family', async () =>
     }
   }
   const {picture} = await openPerson({load})
-  await vi.waitFor(() =>
-    expect(
-      picture.shadowRoot.querySelector(
-        'section[aria-label="Brothers and sisters"] [href="/person/I4"]'
-      )?.textContent
-    ).toContain('Ash Hart')
-  )
+  const card = id =>
+    picture.shadowRoot.querySelector(
+      `section[aria-label="Brothers and sisters"] [href="/person/${id}"]`
+    )
+  await vi.waitFor(() => {
+    expect(card('I4')?.textContent).toContain('Ash Hart')
+    expect(card('I4').querySelector('small')?.textContent).toBe(label)
+  })
+  expect(card('I3').querySelector('small')).toBeNull()
+  expect(card('I5')).toBeNull()
 })
 
 const receiptIn = picture =>

@@ -23,6 +23,12 @@ const slotKinds = {
   adoption: 'birth',
   sibling: 'sibling',
 }
+const parentRoles = ['mother', 'father']
+const parentFamilyLabels = new Map([
+  ['Adopted', 'Adoptive parents'],
+  ['Stepchild', 'Stepparents'],
+  ['Foster', 'Foster parents'],
+])
 
 const targetFamily = item => {
   const family =
@@ -54,6 +60,43 @@ const parentGroups = (profile = {}) =>
     ...(profile.other_parent_families ?? []),
   ].filter(family => family && Object.keys(family).length)
 
+function parentFamilyLabel(person, handle) {
+  const family = person.extended?.parent_families?.find(
+    family => family?.handle === handle
+  )
+  const child = family?.child_ref_list?.find(ref => ref.ref === person.handle)
+  const labels = new Set(
+    [child?.mrel, child?.frel]
+      .map(relation => parentFamilyLabels.get(relation))
+      .filter(Boolean)
+  )
+  return labels.size === 1 ? [...labels][0] : 'Other parents'
+}
+
+const parentHandles = family =>
+  parentRoles.map(role => family[role]?.handle).filter(Boolean)
+
+const hasChild = (family, handle) =>
+  family.children?.some(child => child.handle === handle)
+
+function sharedParentLabel(handle, parentFamilies, halfSiblingFamilies) {
+  if (parentFamilies.some(family => hasChild(family, handle))) return ''
+  const siblingParents = new Set(
+    halfSiblingFamilies
+      .filter(family => hasChild(family, handle))
+      .flatMap(parentHandles)
+  )
+  const shared = new Map()
+  for (const family of parentFamilies) {
+    for (const role of parentRoles) {
+      const parent = family[role]?.handle
+      if (siblingParents.has(parent)) shared.set(parent, role)
+    }
+  }
+  if (shared.size !== 1) return ''
+  return [...shared.values()][0] === 'mother' ? 'Same mother' : 'Same father'
+}
+
 export const halfSiblingSources = person =>
   parentGroups(person?.profile)
     .map(family =>
@@ -66,7 +109,7 @@ export const halfSiblingSources = person =>
     .sort()
     .join()
 
-export async function readHalfSiblings(person, {apiGet, i18n}) {
+export async function readHalfSiblingFamilies(person, {apiGet, i18n}) {
   const families = parentGroups(person.profile ?? {})
   const known = new Set(families.map(family => family.handle))
   const parents = uniquePeople(
@@ -82,31 +125,27 @@ export async function readHalfSiblings(person, {apiGet, i18n}) {
         {background: true}
       )
       if (error || !data) throw new Error(error || 'Missing parent profile')
-      return (data?.profile?.families ?? [])
-        .filter(
-          family =>
-            !known.has(family.handle) &&
-            [family.mother?.handle, family.father?.handle].includes(
-              parent.handle
-            )
-        )
-        .flatMap(family => family.children ?? [])
+      return (data.profile?.families ?? []).filter(
+        family =>
+          !known.has(family.handle) &&
+          parentHandles(family).includes(parent.handle)
+      )
     })
   )
   return {
-    siblings: reads.flatMap(read =>
+    families: reads.flatMap(read =>
       read.status === 'fulfilled' ? read.value : []
     ),
     success: reads.every(read => read.status === 'fulfilled'),
   }
 }
 
-function familyGroups(person, halfSiblings = []) {
+function familyGroups(person, halfSiblingFamilies = []) {
   const profile = person.profile ?? {}
   const parentFamilies = parentGroups(profile)
   const families = (profile.families ?? []).filter(family => family.handle)
   const siblings = uniquePeople([
-    ...halfSiblings,
+    ...halfSiblingFamilies.flatMap(family => family.children ?? []),
     ...parentFamilies.flatMap(family => family.children ?? []),
   ]).filter(sibling => sibling.handle !== person.handle)
   const couples = families.filter(family => partnerOf(family, person.handle))
@@ -120,7 +159,11 @@ const relativesIn = (
   person
 ) => {
   if (slot.kind === 'parent')
-    return uniquePeople(parentFamilies.map(family => family[slot.role]))
+    return uniquePeople(
+      parentFamilies
+        .filter(family => !slot.family || family.handle === slot.family)
+        .map(family => family[slot.role])
+    )
   if (slot.kind === 'sibling') return siblings
   if (slot.kind === 'marriage')
     return uniquePeople(couples.map(family => partnerOf(family, person)))
@@ -135,20 +178,20 @@ export function addedRelative(
   person,
   previous,
   saved,
-  halfSiblings,
-  previousHalfSiblings
+  halfSiblingFamilies,
+  previousHalfSiblingFamilies
 ) {
   const {item, result, body, slot} = saved
   const family = body.family ?? slot.family
   const group = {...slot, family: body.parent_alone ? undefined : family}
   const candidates = relativesIn(
-    familyGroups(person, halfSiblings),
+    familyGroups(person, halfSiblingFamilies),
     group,
     person.handle
   )
   const old = new Set(
     relativesIn(
-      familyGroups(previous, previousHalfSiblings),
+      familyGroups(previous, previousHalfSiblingFamilies),
       group,
       person.handle
     ).map(relative => relative.handle)
@@ -198,7 +241,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     return {
       person: {attribute: false},
       items: {attribute: false},
-      halfSiblings: {attribute: false},
+      halfSiblingFamilies: {attribute: false},
       saved: {attribute: false},
       _slot: {state: true},
       _parentSlot: {state: true},
@@ -259,6 +302,9 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
         a.card {
           color: var(--companion-accent);
         }
+        .card small {
+          color: var(--companion-muted);
+        }
         .highlight {
           outline: 2px solid var(--companion-accent);
           outline-offset: -2px;
@@ -297,6 +343,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this.items = []
+    this.halfSiblingFamilies = []
   }
 
   get _name() {
@@ -305,14 +352,6 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
 
   get _pending() {
     return this.items.filter(item => isFamilySlotItem(item, this.person.handle))
-  }
-
-  updated(changed) {
-    if (changed.has('saved') && this.saved?.relative && !this._slot) {
-      this.renderRoot
-        .querySelector('.highlight')
-        ?.scrollIntoView({block: 'nearest', behavior: 'auto'})
-    }
   }
 
   _open(kind, {family, role, field, parentAlone, trigger} = {}) {
@@ -364,7 +403,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
         const family = targetFamily(item)
         return (
           item.kind === 'parent' &&
-          ['mother', 'father'].includes(item.parent_role) &&
+          parentRoles.includes(item.parent_role) &&
           (!family || family === primaryFamily)
         )
       })
@@ -438,7 +477,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       : nothing
   }
 
-  _card(profile, kind, role) {
+  _card(profile, kind, role, subtitle) {
     const name = personProfileName(profile)
     const href = personHref(profile)
     const highlighted =
@@ -453,6 +492,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     )
     const content = html`
       <strong>${name}</strong>
+      ${subtitle ? html`<small>${this._(subtitle)}</small>` : nothing}
       ${highlighted && role
         ? html`<span>${years ? this._('%s, %s', role, years) : role}</span>`
         : years
@@ -571,41 +611,47 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       families.map(family => family.handle).filter(Boolean)
     )
     const groups = families.length ? families : [{}]
-    return html`<section aria-label=${this._('Parents')}>
-      <h4>${this._('Parents')}</h4>
-      ${groups.map(
-        (family, index) => html`<div class="group">
-          ${['mother', 'father'].map(role => {
-            const parent = family[role]
-            return html`
-              ${parent?.handle
-                ? this._card(
-                    parent,
-                    'parent',
-                    this._relationship('parent', parent, role)
-                  )
-                : nothing}
-              ${this._slots(
-                'parent',
-                this._(
-                  role === 'mother' ? 'Add %s’s mother' : 'Add %s’s father',
-                  this._name
-                ),
-                {role, family: family.handle},
-                index === 0 && !parent?.handle,
-                target =>
-                  target === family.handle ||
-                  (index === 0 && !handles.has(target))
-              )}
-            `
-          })}
+    const parents = this._('Parents')
+    return html`<section aria-label=${parents}>
+      <h4>${parents}</h4>
+      ${groups.map((family, index) => {
+        const title = index
+          ? this._(parentFamilyLabel(this.person, family.handle))
+          : parents
+        return html`<div class="couple" role="group" aria-label=${title}>
+          ${index ? html`<h5>${title}</h5>` : nothing}
+          <div class="group">
+            ${parentRoles.map(role => {
+              const parent = family[role]
+              return html`
+                ${parent?.handle
+                  ? this._card(
+                      parent,
+                      'parent',
+                      this._relationship('parent', parent, role)
+                    )
+                  : nothing}
+                ${this._slots(
+                  'parent',
+                  this._(
+                    role === 'mother' ? 'Add %s’s mother' : 'Add %s’s father',
+                    this._name
+                  ),
+                  {role, family: family.handle},
+                  !parent?.handle,
+                  target =>
+                    target === family.handle ||
+                    (index === 0 && !handles.has(target))
+                )}
+              `
+            })}
+          </div>
         </div>`
-      )}
+      })}
       ${this._pending
         .filter(
           item =>
-            item.kind === 'parent' &&
-            !['mother', 'father'].includes(item.parent_role)
+            item.kind === 'parent' && !parentRoles.includes(item.parent_role)
         )
         .map(item => this._pendingSlot(item))}
     </section>`
@@ -716,7 +762,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     if (!this.person) return nothing
     const {parentFamilies, couples, alone, siblings} = familyGroups(
       this.person,
-      this.halfSiblings
+      this.halfSiblingFamilies
     )
     return html`
       ${this._renderSaved()}
@@ -743,7 +789,12 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
               this._card(
                 sibling,
                 'sibling',
-                this._relationship('sibling', sibling)
+                this._relationship('sibling', sibling),
+                sharedParentLabel(
+                  sibling.handle,
+                  parentFamilies,
+                  this.halfSiblingFamilies
+                )
               )
             )}
             ${this._slots(

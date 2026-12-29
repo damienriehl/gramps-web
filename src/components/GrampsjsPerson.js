@@ -184,7 +184,7 @@ export class GrampsjsPerson extends GrampsjsObject {
       timelineData: {type: Array},
       companionItems: {attribute: false},
       companionSaved: {attribute: false},
-      halfSiblings: {attribute: false},
+      halfSiblingFamilies: {attribute: false},
       companionEnabled: {type: Boolean},
       companionUnavailable: {type: Boolean},
       companionRetryDisabled: {type: Boolean},
@@ -431,7 +431,7 @@ export class GrampsjsPerson extends GrampsjsObject {
         .person=${this.data}
         .items=${this.companionItems}
         .saved=${this.companionSaved}
-        .halfSiblings=${this.halfSiblings}
+        .halfSiblingFamilies=${this.halfSiblingFamilies}
       ></grampsjs-family-picture>`
     )
   }
