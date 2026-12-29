@@ -113,6 +113,9 @@ function tree(added) {
       },
       extended: {
         families: own.map(familyRecord),
+        ...(parents.length && {
+          primary_parent_family: familyRecord(parents[0]),
+        }),
         parent_families: parents.map(familyRecord),
       },
       backlinks: {},
@@ -307,7 +310,12 @@ const scenarios = [
   'pending',
   'death-check',
   'switch-off',
+  'tree',
 ]
+const selectedScenarios = process.env.SCENARIO
+  ? scenarios.filter(scenario => scenario === process.env.SCENARIO)
+  : scenarios
+assert(selectedScenarios.length, 'Choose a known SCENARIO.')
 
 async function captureFocusedView(page, target, path) {
   await target.waitFor()
@@ -337,6 +345,68 @@ async function captureFocusedView(page, target, path) {
 }
 
 async function showScenario(page, scenario, viewPath) {
+  if (scenario === 'tree') {
+    const chart = page.locator('grampsjs-tree-chart')
+    const button = chart.getByRole('button', {name: 'Add Nora’s father'})
+    await button.waitFor()
+    assert.equal(await chart.locator('.parent-slot-card').count(), 1)
+    const {bounds, overlap, tabIndex, borderStyle} = await button.evaluate(
+      el => {
+        const card = el.getBoundingClientRect()
+        const svg = el.closest('foreignObject').ownerSVGElement
+        const viewport = svg.getBoundingClientRect()
+        return {
+          bounds: {
+            width: card.width,
+            height: card.height,
+            fits:
+              card.left >= viewport.left &&
+              card.right <= viewport.right &&
+              card.top >= viewport.top &&
+              card.bottom <= viewport.bottom,
+          },
+          overlap: [...svg.querySelectorAll('.person-card')].some(node => {
+            const person = node.getBoundingClientRect()
+            return (
+              person.left < card.right &&
+              person.right > card.left &&
+              person.top < card.bottom &&
+              person.bottom > card.top
+            )
+          }),
+          tabIndex: el.tabIndex,
+          borderStyle: getComputedStyle(el).borderTopStyle,
+        }
+      }
+    )
+    assert(
+      bounds.fits && bounds.width >= 44 && bounds.height >= 44,
+      `Parent box must be visible with a 44 px touch target: ${JSON.stringify(
+        bounds
+      )}`
+    )
+    assert(!overlap, 'The parent box covers a person card')
+    assert.equal(borderStyle, 'dashed')
+    assert.equal(tabIndex, 0, 'Tab can reach the parent box')
+
+    await button.press('Enter')
+    const dialog = page.getByRole('dialog', {name: 'Add Nora’s father'})
+    await dialog.waitFor()
+    const form = page.locator('#parent-slot-dialog grampsjs-slot-form')
+    await form.getByRole('heading', {name: 'New: Nora’s father'}).waitFor()
+    await captureFocusedView(
+      page,
+      form.locator('#slot-heading:focus'),
+      viewPath
+    )
+    await form.getByRole('button', {name: 'Cancel', exact: true}).click()
+    await button.and(chart.locator('button:focus')).waitFor()
+    await button.click()
+    await dialog.waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state: 'hidden'})
+    return
+  }
   const picture = page.locator('grampsjs-family-picture')
   if (scenario === 'switch-off') {
     await page.waitForFunction(
@@ -652,7 +722,11 @@ async function run(browser, scenario, label, viewport, reduced = false) {
     })
     const page = await context.newPage()
     page.on('pageerror', error => problems.push(error.message))
-    await page.goto(`/person/${nora.gramps_id}`)
+    await page.goto(
+      scenario === 'tree'
+        ? `/tree/ancestor/${nora.gramps_id}`
+        : `/person/${nora.gramps_id}`
+    )
     const screenshotBase = `family-picture-${scenario}-${label}`
     await showScenario(
       page,
@@ -722,9 +796,13 @@ try {
       ['phone-big', phone],
       ['wide', wide],
     ].flatMap(([label, viewport]) =>
-      scenarios.map(scenario => () => run(browser, scenario, label, viewport))
+      selectedScenarios.map(
+        scenario => () => run(browser, scenario, label, viewport)
+      )
     ),
-    () => run(browser, 'just-added', 'phone-reduced-motion', phone, true),
+    ...(selectedScenarios.includes('just-added')
+      ? [() => run(browser, 'just-added', 'phone-reduced-motion', phone, true)]
+      : []),
   ]
   const results = new Array(jobs.length)
   let next = 0

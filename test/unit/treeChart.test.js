@@ -6,6 +6,7 @@ import {FamilyGraph} from '../../src/charts/model/FamilyGraph.js'
 import {
   layoutAncestors,
   layoutDescendants,
+  placeParentSlots,
 } from '../../src/charts/layout/treeLayout.js'
 import {chartNameDisplayFormat} from '../../src/util.js'
 import {chartPalette} from '../../src/charts/palette.js'
@@ -87,6 +88,48 @@ const setZoom = (chart, transform) =>
   select(chart.node).call(zoom().transform, transform)
 
 describe('TreeChart', () => {
+  it.each([false, true])(
+    'keeps the selected person’s buttons clear of the chart (vertical: %s)',
+    vertical => {
+      const chart = new TreeChart()
+      const layout = layoutAncestors(graph, 'F', {depth: 3, vertical})
+      const father = {
+        kind: 'parent',
+        person: 'F',
+        family: 'fF',
+        role: 'father',
+        label: 'Add father',
+        spoken: 'Add Finn’s father',
+      }
+      const other = {...father, person: 'FM', role: 'mother'}
+      chart.update(layout, {...size, parentSlots: [father, other]})
+      const cards = chart.node.querySelectorAll('.parent-slot-card')
+      expect(cards).toHaveLength(1)
+      const card = cards[0]
+      const button = card.querySelector('button')
+      expect(button.getAttribute('aria-label')).toBe(father.spoken)
+      expect(button.tabIndex).toBe(0)
+      expect(Number(card.getAttribute('width'))).toBeGreaterThanOrEqual(44)
+      expect(Number(card.getAttribute('height'))).toBeGreaterThanOrEqual(44)
+      const [placed] = placeParentSlots([father], layout.nodes[0], vertical)
+      for (const node of layout.nodes) {
+        expect(
+          Math.abs(placed.x - node.x) >= (placed.width + 190) / 2 ||
+            Math.abs(placed.y - node.y) >= (placed.height + 90) / 2
+        ).toBe(true)
+      }
+      const open = vi.fn()
+      chart.node.addEventListener('pedigree:parent-slot', open)
+      button.click()
+      expect(open.mock.calls[0][0].detail).toMatchObject(father)
+      chart.update(layout, {...size, parentSlots: [father], interactive: false})
+      expect(chart.node.querySelector('.parent-slot-card')).toBeNull()
+      chart.update(layout, {...size, parentSlots: [father]})
+      chart.clear()
+      expect(chart.node.querySelector('.parent-slot-card')).toBeNull()
+    }
+  )
+
   it('draws people without link elements, which the app styles underline', () => {
     const chart = new TreeChart()
     chart.update(layoutAncestors(graph, 'R', {depth: 3}), size)

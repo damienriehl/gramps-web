@@ -1958,6 +1958,8 @@
   "%s is now %s’s %s.": "%s is now %s’s %s.",
   "Add %s’s mother": "Add %s’s mother",
   "Add %s’s father": "Add %s’s father",
+  "Add mother": "Add mother",
+  "Add father": "Add father",
   "Adoptive parents": "Adoptive parents",
   "Stepparents": "Stepparents",
   "Foster parents": "Foster parents",

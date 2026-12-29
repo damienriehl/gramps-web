@@ -14,6 +14,55 @@ export const treeLayoutDefaults = {
   padding: 20, // padding beyond the outermost generations
 }
 
+export function missingParentSlots(person) {
+  if (!person?.handle || !person.extended) return []
+  const {primary_parent_family: family} = person.extended
+  // A reference without an expanded family may point to a private record.
+  if (!family?.handle) {
+    if (
+      person.parent_family_list?.length ||
+      person.profile?.primary_parent_family?.handle
+    )
+      return []
+    if (
+      !Object.hasOwn(person.extended, 'primary_parent_family') &&
+      !Array.isArray(person.parent_family_list)
+    )
+      return []
+  }
+  return ['father', 'mother']
+    .filter(role => {
+      if (person.profile?.primary_parent_family?.[role]?.handle) return false
+      if (!family?.handle) return true
+      const field = `${role}_handle`
+      return family[field] === '' || family[field] === null
+    })
+    .map(role => ({
+      kind: 'parent',
+      person: person.handle,
+      role,
+      family: family?.handle,
+    }))
+}
+
+// Keep the selected person's slots on the axis across generations. That
+// leaves the branches and their chevrons free, including in a narrow view.
+export function placeParentSlots(slots, {x, y}, vertical) {
+  const {boxWidth, boxHeight} = treeLayoutDefaults
+  const width = vertical ? 94 : boxWidth
+  const height = vertical ? boxHeight : 74
+  return slots.map(slot => {
+    const side = slot.role === 'father' ? -1 : 1
+    return {
+      ...slot,
+      x: vertical ? x + side * ((boxWidth + width) / 2 + 10) : x,
+      y: vertical ? y : y + side * ((boxHeight + height) / 2 + 10),
+      width,
+      height,
+    }
+  })
+}
+
 // Lays out a tree from `getTree` or `getDescendantTree` with the root person
 // at the origin. Generations are placed in columns to the right for
 // `direction` 1 and to the left for -1, or with `vertical`, in rows above for

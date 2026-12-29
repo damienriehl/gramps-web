@@ -13,6 +13,41 @@ import {SYMBOL_SETS, SYMBOL_SET_DEFAULT} from '../symbols.js'
 // shown in several cards
 let imagePatternCount = 0
 
+// Use a native button in the SVG so long translations can wrap and the
+// browser provides keyboard activation and the accessible button role.
+export function drawParentSlotCards(layer, slots, activate, reveal) {
+  const cards = layer
+    .selectChildren('.parent-slot-card')
+    .data(slots, ({person, role, family}) =>
+      JSON.stringify([person, role, family])
+    )
+    .join(enter => {
+      const card = enter
+        .append('foreignObject')
+        .attr('class', 'parent-slot-card')
+      card
+        .append('xhtml:button')
+        .attr('type', 'button')
+        .attr('aria-haspopup', 'dialog')
+        .on('click', function (event, slot) {
+          event.stopPropagation()
+          activate(this, slot)
+        })
+        .on('focus', function () {
+          reveal(this)
+        })
+      return card
+    })
+    .attr('x', slot => slot.x - slot.width / 2)
+    .attr('y', slot => slot.y - slot.height / 2)
+    .attr('width', slot => slot.width)
+    .attr('height', slot => slot.height)
+  cards
+    .select('button')
+    .attr('aria-label', slot => slot.spoken)
+    .text(slot => slot.label)
+}
+
 // "Feb 11, 1990" as "Feb 1990"
 const withoutDay = date => date.replace(/ \d{1,2}, (?=\d)/g, ' ')
 

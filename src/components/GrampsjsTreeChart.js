@@ -1,4 +1,4 @@
-import {html} from 'lit'
+import {css, html} from 'lit'
 
 import {TreeChart} from '../charts/TreeChart.js'
 import {
@@ -25,6 +25,32 @@ const layoutProperties = [
 ]
 
 class GrampsjsTreeChart extends GrampsjsChartBase {
+  static get styles() {
+    return [
+      super.styles,
+      css`
+        .parent-slot-card button {
+          box-sizing: border-box;
+          width: 100%;
+          height: 100%;
+          padding: 2px 4px;
+          border: 2px dashed var(--md-sys-color-outline);
+          border-radius: 8px;
+          background: var(--md-sys-color-surface);
+          color: var(--md-sys-color-primary);
+          cursor: pointer;
+          font: 600 0.8125rem/1.05 'Inter var', sans-serif;
+          overflow-wrap: anywhere;
+        }
+        .parent-slot-card button:focus-visible {
+          border-color: var(--md-sys-color-primary);
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: -5px;
+        }
+      `,
+    ]
+  }
+
   static get properties() {
     return {
       grampsId: {type: String},
@@ -37,6 +63,7 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
       expanded: {type: Object},
       nameDisplayFormat: {type: String},
       canEdit: {type: Boolean},
+      parentSlots: {attribute: false},
     }
   }
 
@@ -145,6 +172,7 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
       nameDisplayFormat: this.nameDisplayFormat,
       ...getSymbols(this.appState.settings, s => this._(s)),
       canEdit: this.canEdit,
+      parentSlots: this.parentSlots,
       duration: chartTransitionDuration(),
     }
   }

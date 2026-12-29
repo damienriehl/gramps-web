@@ -33,6 +33,8 @@ import '../components/GrampsjsPillToggle.js'
 import '../components/GrampsjsDownloadButton.js'
 import '../components/GrampsjsTooltip.js'
 import '../components/GrampsjsTreeChartAddPerson.js'
+import '../components/GrampsjsSlotForm.js'
+import '../components/GrampsjsJustAdded.js'
 import {
   chartDataUrl,
   chartDefinitions,
@@ -43,6 +45,12 @@ import {fireEvent, isKeyEventInInput} from '../util.js'
 import {chartTransitionDuration, formatChartName} from '../charts/util.js'
 import {renderPersonAvatar} from '../components/personListUtils.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
+import {
+  canShowFamilyPicture,
+  focusCompanionMessage,
+  isOpenCompanionState,
+} from '../companionDisplay.js'
+import {missingParentSlots} from '../charts/layout/treeLayout.js'
 import {personName} from '../personName.js'
 import '../components/GrampsjsCompanionOverlays.js'
 import {iconButtonColorStyles, listAvatarStyles} from '../SharedStyles.js'
@@ -299,6 +307,8 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       _editMode: {type: Boolean},
       _chartState: {type: Object},
       _defaultPerson: {state: true},
+      _parentDraft: {state: true},
+      _parentSave: {state: true},
     }
   }
 
@@ -337,6 +347,26 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   get definition() {
     return chartDefinitions[this.chart] ?? chartDefinitions.ancestor
+  }
+
+  get _usesParentSlots() {
+    return this.definition.parentSlots && canShowFamilyPicture(this.appState)
+  }
+
+  get _canEditChart() {
+    return this.definition.editable && !this._usesParentSlots
+  }
+
+  _currentParentContext(context) {
+    return (
+      this.active &&
+      this._usesParentSlots &&
+      !this._chartTooLarge &&
+      context?.auth === this.appState.auth &&
+      context?.session === this.appState.auth?.session &&
+      context?.grampsId === this.grampsId &&
+      context?.chart === this.chart
+    )
   }
 
   get settingValues() {
@@ -379,6 +409,14 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     super.willUpdate(changed)
     if (this.active) {
       this._readPath()
+    }
+    if (this._parentDraft && !this._currentParentContext(this._parentDraft))
+      this._parentDraft = null
+    if (this._parentSave && !this._currentParentContext(this._parentSave))
+      this._parentSave = null
+    if (this._editMode && this._usesParentSlots) {
+      this._disableEditMode()
+      fireEvent(this, 'edit-mode:off', {})
     }
     // The history gets each newly shown person. Going back to the previous
     // person removes the last one instead, once that person is shown.
@@ -511,17 +549,22 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (this.grampsId === '') {
       return this._renderNoHomePerson()
     }
-    const {editable} = this.definition
+    const editable = this._canEditChart
     return html`
       <div id="tabs">${this.renderTabs()}</div>
       <div style="position: relative;">
         <div id="controls">${this.renderControls()}</div>
-        <div id="chart" @pedigree:expand-branch=${this._expandBranch}>
+        <div
+          id="chart"
+          @pedigree:expand-branch=${this._expandBranch}
+          @pedigree:parent-slot=${this._openParentSlot}
+        >
           ${this.renderChart()}
         </div>
         ${this.renderSelectedPerson()}
       </div>
-      ${this._renderCompanionItems()}
+      ${this._renderCompanionItems()} ${this._renderParentDialog()}
+      ${this._renderParentReceipt()}
       ${editable && this.appState.permissions.canEdit && !this._editMode
         ? this.renderFab()
         : ''}
@@ -557,7 +600,181 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   _onCompanionItem(event) {
-    this._companionItems.apply(event.detail.item)
+    const {item, undoMessage} = event.detail
+    this._companionItems.apply(item)
+    const saved = this._parentSave
+    if (saved?.item.id === item.id) {
+      this._parentSave = {
+        ...saved,
+        item,
+        undoMessage,
+        applied: ['applied', 'validated'].includes(item.state),
+        undone: item.state === 'reversed',
+      }
+    }
+  }
+
+  _parentSlots(person) {
+    const saved = this._parentSave
+    const waiting = this._companionItems.items
+    return missingParentSlots(person).filter(
+      slot =>
+        !(
+          saved?.applied &&
+          saved.slot.person === slot.person &&
+          saved.slot.role === slot.role
+        ) &&
+        !waiting.some(item => {
+          const family = item.family ?? item.targets?.family
+          return (
+            item.kind === 'parent' &&
+            item.person?.handle === slot.person &&
+            item.parent_role === slot.role &&
+            isOpenCompanionState(item.state) &&
+            (!family || (family.handle ?? family) === slot.family)
+          )
+        })
+    )
+  }
+
+  _openParentSlot(event) {
+    if (!this._usesParentSlots || this._parentDraft || this.error) return
+    const person = this._data.find(p => p.gramps_id === this.grampsId)
+    const offered = event.detail
+    const slot = this._parentSlots(person).find(
+      slot =>
+        slot.person === offered.person &&
+        slot.role === offered.role &&
+        slot.family === offered.family
+    )
+    if (!slot) return
+    this._parentDraft = {
+      auth: this.appState.auth,
+      session: this.appState.auth.session,
+      grampsId: this.grampsId,
+      chart: this.chart,
+      slot,
+      trigger: event.composedPath()[0],
+    }
+  }
+
+  _parentSlotLabel(slot, person) {
+    return this._(
+      slot.role === 'mother' ? 'Add %s’s mother' : 'Add %s’s father',
+      person.profile?.name_given || personName(person)
+    )
+  }
+
+  _renderParentDialog() {
+    const draft = this._parentDraft
+    if (!draft) return nothing
+    const person = this._data.find(p => p.handle === draft.slot.person)
+    if (!person) return nothing
+    const family = person.extended?.primary_parent_family
+    // The tree asks for profile=self. Give the shared form its usual parent
+    // profile shape using the expanded family already in the response.
+    const formPerson = {
+      ...person,
+      profile: {
+        ...person.profile,
+        primary_parent_family: family?.handle
+          ? {
+              handle: family.handle,
+              father: {handle: family.father_handle},
+              mother: {handle: family.mother_handle},
+            }
+          : undefined,
+      },
+    }
+    return html`<md-dialog
+      id="parent-slot-dialog"
+      aria-label=${this._parentSlotLabel(draft.slot, person)}
+      open
+      @opened=${event =>
+        focusCompanionMessage(
+          event.currentTarget.querySelector('grampsjs-slot-form'),
+          '#slot-heading'
+        )}
+      @cancel=${event => {
+        // Escape and backdrop clicks must respect the form's pending save.
+        if (event.currentTarget.querySelector('grampsjs-slot-form')._busy)
+          event.preventDefault()
+      }}
+      @closed=${this._parentDialogClosed}
+    >
+      <grampsjs-slot-form
+        slot="content"
+        .appState=${this.appState}
+        .slot=${draft.slot}
+        .person=${formPerson}
+        @companion:slot-cancelled=${this._closeParentDialog}
+        @companion:slot-saved=${this._parentSlotSaved}
+      ></grampsjs-slot-form>
+    </md-dialog>`
+  }
+
+  _closeParentDialog() {
+    this.renderRoot.querySelector('#parent-slot-dialog')?.close()
+  }
+
+  _parentDialogClosed() {
+    const draft = this._parentDraft
+    this._parentDraft = null
+    if (draft?.trigger.isConnected) draft.trigger.focus()
+  }
+
+  _parentSlotSaved({detail: {result, body, slot}}) {
+    const draft = this._parentDraft
+    if (!this._currentParentContext(draft) || slot !== draft.slot) return
+    const item = {
+      ...result.item,
+      family: slot.family ?? result.item.family,
+      parent_role: slot.role,
+      ...(result.admin_review && {admin_review: true}),
+    }
+    const applied =
+      result.applied || ['applied', 'validated'].includes(item.state)
+    this._companionItems.apply(item)
+    this._parentSave = {...draft, item, applied, body}
+    this._closeParentDialog()
+    if (applied) fireEvent(window, 'db:changed')
+  }
+
+  _renderParentReceipt() {
+    const saved = this._parentSave
+    if (!saved || this._parentDraft) return nothing
+    const {applied, undone, item, body, slot} = saved
+    if (!applied && !undone && !isOpenCompanionState(item.state)) return nothing
+    const name = [
+      body.new_person?.name?.first_name,
+      body.new_person?.name?.surname,
+    ]
+      .filter(Boolean)
+      .join(' ')
+    const message = undone
+      ? this._('The change was undone.')
+      : applied
+      ? this._(
+          '%s is now %s’s %s.',
+          name,
+          item.person?.name || personName(this._selectedPerson),
+          this._(
+            slot.role === 'mother' ? 'Mother' : 'Father'
+          ).toLocaleLowerCase()
+        )
+      : this._(
+          item.admin_review || item.state === 'validated-needs-review'
+            ? 'Waiting for an admin'
+            : 'Waiting for one more relative'
+        )
+    return html`<grampsjs-just-added
+      .appState=${this.appState}
+      .saved=${saved}
+      .message=${message}
+      focusStatus
+      @companion:item-updated=${this._onCompanionItem}
+      @companion:item-conflict=${this._onCompanionItem}
+    ></grampsjs-just-added>`
   }
 
   _handleTabChange(e) {
@@ -609,19 +826,30 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       return html`<p role="alert">${this._(chartLimitMessage)}</p>`
     }
     const {definition} = this
+    const selected =
+      this._usesParentSlots && !this.error
+        ? this._data.find(p => p.gramps_id === this.grampsId)
+        : undefined
     const chart = keyed(
       this.chart,
       definition.render({
         grampsId: this.grampsId,
         values: this.settingValues,
         data: this._data,
-        canEdit: this._editMode,
+        canEdit: this._editMode && this._canEditChart,
         appState: this.appState,
         state: this._chartState,
         expanded: this._expanded,
+        parentSlots:
+          selected &&
+          this._parentSlots(selected).map(slot => ({
+            ...slot,
+            label: this._(slot.role === 'mother' ? 'Add mother' : 'Add father'),
+            spoken: this._parentSlotLabel(slot, selected),
+          })),
       })
     )
-    if (!definition.editable) {
+    if (!this._canEditChart) {
       return chart
     }
     return html`
@@ -933,7 +1161,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   _enableEditMode() {
-    if (!this.definition.editable) {
+    if (!this._canEditChart) {
       return
     }
     this._editMode = true
@@ -950,7 +1178,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   _toggleEditMode() {
     if (
       !this.active ||
-      !this.definition.editable ||
+      !this._canEditChart ||
       !this.appState.permissions.canEdit
     ) {
       return

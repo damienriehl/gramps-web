@@ -6,7 +6,8 @@ import {
 } from './chartButton.js'
 import {ChartCanvas, place} from './ChartCanvas.js'
 import {roundedPath, sameX} from './connectors.js'
-import {treeLayoutDefaults} from './layout/treeLayout.js'
+import {placeParentSlots, treeLayoutDefaults} from './layout/treeLayout.js'
+import {drawParentSlotCards} from './personCard.js'
 
 const {boxWidth, boxHeight} = treeLayoutDefaults
 
@@ -178,6 +179,18 @@ export class TreeChart extends ChartCanvas {
     this._root = layout.nodes.find(node => node.generation === 0)
     // The bounds include the buttons, which lie outside the layout
     const bounds = {...layout.bounds}
+    const slots = options.interactive
+      ? options.parentSlots?.filter(slot => slot.person === this._root.handle)
+      : undefined
+    this._parentSlots = slots?.length
+      ? placeParentSlots(slots, this._root, vertical)
+      : []
+    for (const slot of this._parentSlots) {
+      bounds.xMin = Math.min(bounds.xMin, slot.x - slot.width / 2)
+      bounds.xMax = Math.max(bounds.xMax, slot.x + slot.width / 2)
+      bounds.yMin = Math.min(bounds.yMin, slot.y - slot.height / 2)
+      bounds.yMax = Math.max(bounds.yMax, slot.y + slot.height / 2)
+    }
     for (const node of layout.nodes) {
       for (const {side} of nodeButtons(node, options, vertical)) {
         const [dx, dy] = buttonPosition(side)
@@ -274,6 +287,37 @@ export class TreeChart extends ChartCanvas {
 
   drawExtras(nodes, options) {
     this._updateButtons(nodes, options)
+    if (this._parentSlots.length) {
+      this._slotLayer ??= this._svg.select('#chart-content').append('g')
+      drawParentSlotCards(
+        this._slotLayer,
+        this._parentSlots,
+        (button, slot) => fireEvent(button, 'pedigree:parent-slot', slot),
+        button => this._revealParentSlot(button)
+      )
+    } else {
+      this._clearParentSlots()
+    }
+  }
+
+  clear() {
+    super.clear()
+    this._clearParentSlots()
+  }
+
+  _clearParentSlots() {
+    this._slotLayer?.remove()
+    this._slotLayer = undefined
+  }
+
+  _revealParentSlot(button) {
+    const view = this.node.getBoundingClientRect()
+    const card = button.getBoundingClientRect()
+    const dx =
+      Math.max(0, view.left - card.left) - Math.max(0, card.right - view.right)
+    const dy =
+      Math.max(0, view.top - card.top) - Math.max(0, card.bottom - view.bottom)
+    if (dx || dy) this.viewport.panBy(dx, dy)
   }
 
   // A button is a chevron pointing away from the card
