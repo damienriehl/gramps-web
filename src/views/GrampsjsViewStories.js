@@ -10,7 +10,12 @@ import {
   lostStories,
   storyExcerpt,
 } from '../personalHome.js'
-import {listStories, recordingsConfig} from '../recordings/api.js'
+import {
+  isConfigLost,
+  listStories,
+  LONG_PATIENCE,
+  recordingsConfig,
+} from '../recordings/api.js'
 import {draftAccount} from '../recordings/drafts.js'
 import {isToldBy, savedWords} from '../recordings/format.js'
 import {sharedOutbox} from '../recordings/outbox.js'
@@ -176,6 +181,7 @@ export class GrampsjsViewStories extends GrampsjsView {
       _device: {state: true},
       _written: {state: true},
       _failed: {state: true},
+      _loadingRecordings: {state: true},
       _shown: {state: true},
       _query: {state: true},
       _search: {state: true},
@@ -191,7 +197,10 @@ export class GrampsjsViewStories extends GrampsjsView {
         this._failed = false
         if (!this._written && !this._stalled)
           this._part('_written', this._loadWritten())
-        if (!this._mine || !this._all)
+        if (
+          (!this._mine || !this._all) &&
+          !(this._config === undefined && this._loadingRecordings)
+        )
           this._loadRecordings({again: !this._config})
         if (this._stalled) this._failed = true
       }
@@ -230,7 +239,9 @@ export class GrampsjsViewStories extends GrampsjsView {
     this._written = undefined
     this._stalled = false
     this._failed = false
+    this._loadingRecordings = false
     this._shown = false
+    this._writtenFirst = false
   }
 
   willUpdate(changed) {
@@ -268,22 +279,30 @@ export class GrampsjsViewStories extends GrampsjsView {
     }
   }
 
-  async _load() {
-    this._forget()
+  async _load({again = false} = {}) {
+    if (again) {
+      this._turn += 1
+      this._stalled = false
+      this._failed = false
+    } else this._forget()
     const {_turn: turn} = this
     const parts = Promise.all([
       this._part('_written', this._loadWritten()),
-      this._loadRecordings(),
+      this._loadRecordings({again}),
     ])
+    if (again) return parts
     let timer
-    await Promise.race([
-      parts,
+    const timedOut = await Promise.race([
+      parts.then(() => false),
       new Promise(resolve => {
-        timer = setTimeout(resolve, PATIENCE)
+        timer = setTimeout(resolve, PATIENCE, true)
       }),
     ])
     clearTimeout(timer)
-    if (turn === this._turn) this._shown = true
+    if (turn !== this._turn) return
+    this._writtenFirst =
+      timedOut && this._config === undefined && Boolean(this._written?.length)
+    this._shown = true
   }
 
   // The same rule as on Home: a story with a child of the reader who died does
@@ -314,20 +333,37 @@ export class GrampsjsViewStories extends GrampsjsView {
 
   async _loadRecordings({again = false} = {}) {
     const {auth} = this.appState
-    const {_turn: turn} = this
-    const config = await recordingsConfig(auth, {again})
-    if (turn !== this._turn) return
-    this._config = config
-    if (!config && auth.readingBlock) this._failed = true
-    if (!config) return
-    await Promise.all([
-      this._readDevice(),
-      this._part('_mine', listStories(auth, {mine: 1})),
-      this._part('_all', listStories(auth, {})),
-      this._isAdmin
-        ? this._part('_queue', listStories(auth, {queue: 1}))
-        : null,
-    ])
+    const {_turn: turn, _account: account, _session: session} = this
+    const current = () =>
+      this.isConnected &&
+      turn === this._turn &&
+      auth === this.appState.auth &&
+      session === auth?.session &&
+      !session?.signal?.aborted &&
+      account === auth?.claims?.sub
+    this._loadingRecordings = true
+    try {
+      const config = await recordingsConfig(auth, {
+        again,
+        patience: LONG_PATIENCE,
+      })
+      if (!current()) return
+      this._config = config
+      if (!config) {
+        if (auth?.readingBlock || isConfigLost(auth)) this._failed = true
+        return
+      }
+      await Promise.all([
+        this._readDevice(),
+        this._part('_mine', listStories(auth, {mine: 1})),
+        this._part('_all', listStories(auth, {})),
+        this._isAdmin
+          ? this._part('_queue', listStories(auth, {queue: 1}))
+          : null,
+      ])
+    } finally {
+      if (current()) this._loadingRecordings = false
+    }
   }
 
   // What this device has and the service does not have yet
@@ -362,10 +398,11 @@ export class GrampsjsViewStories extends GrampsjsView {
         label="Record a story"
         ways
       ></grampsjs-record-button>`
-    if (!this._shown) {
-      return html`${heading}
-        <p role="status">${this._('Loading…')}</p>`
-    }
+    const loading =
+      !this._shown || this._loadingRecordings
+        ? html`<p role="status">${this._('Loading…')}</p>`
+        : nothing
+    if (!this._shown) return html`${heading} ${loading}`
     const search =
       this._config?.features?.transcripts === true
         ? this._renderSearch()
@@ -382,18 +419,18 @@ export class GrampsjsViewStories extends GrampsjsView {
       all: this._all?.stories,
       reader,
     })
-    const parts = [
-      this._renderOwn(own),
-      // Until it is known who the reader is, one of theirs could be here.
-      reader === undefined ? nothing : this._renderFamily(family),
-      this._renderQueue(),
-      this._renderWritten(),
-    ]
-    const isEmpty = [parts[0], parts[1], parts[3]].every(
+    const ownStories = this._renderOwn(own)
+    // Until it is known who the reader is, one of theirs could be here.
+    const familyStories =
+      reader === undefined ? nothing : this._renderFamily(family)
+    const written = this._renderWritten()
+    const isEmpty = [ownStories, familyStories, written].every(
       part => part === nothing
     )
-    return html`${heading} ${search} ${parts}
-    ${isEmpty && !this._failed
+    return html`${heading} ${this._writtenFirst ? written : nothing} ${search}
+    ${loading} ${ownStories} ${familyStories} ${this._renderQueue()}
+    ${this._writtenFirst ? nothing : written}
+    ${isEmpty && loading === nothing && !this._failed
       ? html`<p id="empty">
           ${this._(
             'No stories yet. They appear here as soon as somebody tells one.'
@@ -403,7 +440,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     ${this._failed
       ? html`<div id="failed">
           <p role="alert">${this._("Some stories didn't load.")}</p>
-          <button type="button" @click=${this._load}>
+          <button type="button" @click=${() => this._load({again: true})}>
             ${this._('Try again')}
           </button>
         </div>`

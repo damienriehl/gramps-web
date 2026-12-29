@@ -30,6 +30,7 @@ const story = (id, extra = {}) => ({
   can: [],
   ...extra,
 })
+const admin = {canEdit: true, canViewPrivate: true}
 const mine = (id, extra) =>
   story(id, {
     recorder: {person: 'p9', name: 'Rowan Finch', you: true},
@@ -112,7 +113,6 @@ const state = (extra = {}) => ({
   }),
   ...extra,
 })
-const admin = {canEdit: true, canViewPrivate: true}
 
 const settle = async () => {
   for (let turn = 0; turn < 30; turn += 1) {
@@ -122,10 +122,14 @@ const settle = async () => {
     })
   }
 }
-async function open(extra) {
+function mountStories(extra) {
   const page = document.createElement('grampsjs-view-stories')
   Object.assign(page, {active: true, appState: state(extra)})
   document.body.append(page)
+  return page
+}
+async function open(extra) {
+  const page = mountStories(extra)
   await settle()
   return page
 }
@@ -177,8 +181,212 @@ afterEach(() => {
   document.body.replaceChildren()
   window.dispatchEvent(new Event('user:loggedout'))
   forgetRecordingsConfig()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+describe('waiting for recordings', () => {
+  const after = ms => vi.advanceTimersByTimeAsync(ms)
+  const calls = () => asked.filter(name => name === 'config')
+  const on = () => reply({enabled: true, features: {transcripts: true}})
+  const slow =
+    (answer, ms = 5000) =>
+    () =>
+      new Promise(resolve => {
+        setTimeout(() => resolve(answer()), ms)
+      })
+  const loading = page =>
+    [...page.renderRoot.children].find(
+      node => node.getAttribute('role') === 'status'
+    ) ?? null
+  const failed = page => page.renderRoot.querySelector('#failed')
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    window.history.replaceState({}, '', '/stories')
+  })
+  afterEach(() => window.history.replaceState({}, '', '/'))
+
+  it('keeps the ordinary order when written stories arrive before fast settings', async () => {
+    events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+    answers.config = slow(on, 250)
+    answers.mine = () => list([mine('mine')])
+    answers.all = () => list([story('kite')])
+    const page = mountStories({permissions: admin})
+    const {renderRoot} = page
+    await after(100)
+    expect(headings(page)).toEqual(['Stories'])
+    expect(words(loading(page))).toBe('Loading…')
+    expect(renderRoot.querySelector('#empty, #failed, form')).toBeNull()
+
+    await after(200)
+    expect(
+      [
+        ...renderRoot.querySelectorAll(
+          'h1, grampsjs-record-button, form, h2, #queue'
+        ),
+      ].map(node => node.id || node.localName)
+    ).toEqual([
+      'h1',
+      'grampsjs-record-button',
+      'form',
+      'own',
+      'family',
+      'queue',
+      'written',
+    ])
+    expect(loading(page)).toBeNull()
+  })
+
+  it('shows written stories when the timer runs out and adds late recordings below them', async () => {
+    events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+    answers.config = slow(on)
+    answers.all = () => list([story('kite', {transcript: {state: 'ready'}})])
+    const page = mountStories()
+    const {renderRoot} = page
+    await after(2999)
+    expect(headings(page)).toEqual(['Stories'])
+    await after(1)
+    const heading = renderRoot.querySelector('h1')
+    const record = renderRoot.querySelector('grampsjs-record-button')
+    const written = renderRoot.querySelector('[aria-labelledby=written]')
+    const storyLink = written.querySelector('li a')
+    expect(words(written)).toContain('The kite field')
+    expect(heading.nextElementSibling).toBe(record)
+    expect(record.nextElementSibling).toBe(written)
+    expect(written.nextElementSibling).toBe(loading(page))
+    expect(words(loading(page))).toBe('Loading…')
+    expect(renderRoot.querySelector('#empty, form')).toBeNull()
+
+    await after(2100)
+    expect(renderRoot.querySelector('h1')).toBe(heading)
+    expect(heading.nextElementSibling).toBe(record)
+    expect(record.nextElementSibling).toBe(written)
+    expect(written.querySelector('li a')).toBe(storyLink)
+    expect(written.nextElementSibling).toBe(
+      renderRoot.querySelector('form[role=search]')
+    )
+    expect(headings(page)).toEqual([
+      'Stories',
+      'Written stories',
+      'Told by the family',
+    ])
+    expect(loading(page)).toBeNull()
+    const card = renderRoot.querySelector('grampsjs-story-card')
+    const reader = card.renderRoot.querySelector('grampsjs-story-words')
+    expect(words(reader.renderRoot)).toContain('Read along')
+    expect(calls()).toHaveLength(1)
+  })
+
+  it('keeps the ordinary order when the timer runs out before any written stories', async () => {
+    answers.config = slow(on)
+    answers.all = () => list([story('kite')])
+    const page = mountStories()
+    await after(3000)
+    const record = page.renderRoot.querySelector('grampsjs-record-button')
+    expect(record.nextElementSibling).toBe(loading(page))
+    expect(words(loading(page))).toBe('Loading…')
+    expect(page.renderRoot.querySelector('#empty')).toBeNull()
+
+    await after(2100)
+    expect(record.nextElementSibling).toBe(
+      page.renderRoot.querySelector('form[role=search]')
+    )
+    expect(headings(page)).toEqual(['Stories', 'Told by the family'])
+    expect(loading(page)).toBeNull()
+  })
+
+  it('shows a failure at the deadline when the service never answers', async () => {
+    answers.config = () => new Promise(() => {})
+    const page = mountStories()
+    await after(9999)
+    expect(words(loading(page))).toBe('Loading…')
+    expect(page.renderRoot.querySelector('#empty')).toBeNull()
+    await after(1)
+    expect(words(failed(page))).toContain("Some stories didn't load.")
+    expect(loading(page)).toBeNull()
+    expect(calls()).toHaveLength(1)
+  })
+
+  it('asks again after a lost connection when the reader tries again', async () => {
+    events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+    answers.config = async () => {
+      await new Promise(resolve => {
+        setTimeout(resolve, 5000)
+      })
+      throw new TypeError('offline')
+    }
+    const page = mountStories()
+    await after(5100)
+    const written = page.renderRoot.querySelector('[aria-labelledby=written]')
+    expect(calls()).toHaveLength(1)
+    answers.config = slow(on)
+    failed(page).querySelector('button').click()
+    await after(50)
+    expect(written.nextElementSibling).toBe(loading(page))
+    expect(page.renderRoot.querySelector('[aria-labelledby=written]')).toBe(
+      written
+    )
+    await after(5000)
+    expect(calls()).toHaveLength(2)
+    expect(failed(page)).toBeNull()
+    expect(written.nextElementSibling).toBe(
+      page.renderRoot.querySelector('form[role=search]')
+    )
+  })
+
+  it('quietly shows the written stories when a late answer says recording is off', async () => {
+    events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+    answers.config = slow(() => reply({enabled: false}))
+    const page = mountStories()
+    await after(5100)
+    expect(headings(page)).toEqual(['Stories', 'Written stories'])
+    expect(loading(page)).toBeNull()
+    expect(failed(page)).toBeNull()
+    expect(asked).toEqual(['config'])
+  })
+
+  it('ignores a late answer for the account that left', async () => {
+    answers.config = slow(on)
+    const page = mountStories()
+    await after(2500)
+    account += 1
+    answers.config = () => reply({enabled: false})
+    page.appState = state()
+    await after(3000)
+    expect(calls()).toHaveLength(2)
+    expect(asked).toEqual(['config', 'config'])
+    expect(page.renderRoot.querySelector('form')).toBeNull()
+    expect(failed(page)).toBeNull()
+  })
+
+  it.each(['/', '/person/I1'])(
+    'keeps the recording controls hidden on %s after two seconds',
+    async path => {
+      window.history.replaceState({}, '', path)
+      answers.config = slow(on)
+      const page = document.createElement(
+        path === '/' ? 'grampsjs-view-dashboard' : 'grampsjs-stories'
+      )
+      Object.assign(page, {
+        active: true,
+        person: 'p1',
+        appState: state({path: {page: path === '/' ? 'home' : 'person'}}),
+      })
+      document.body.append(page)
+      const control = () =>
+        path === '/'
+          ? page.renderRoot.querySelector('grampsjs-record-button')
+          : page
+      await after(2100)
+      expect(control().hidden).toBe(true)
+      await after(3000)
+      expect(control().hidden).toBe(true)
+      expect(calls()).toHaveLength(1)
+      expect(asked).not.toContain('person')
+    }
+  )
 })
 
 describe('whose story it is', () => {

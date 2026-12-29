@@ -7,6 +7,7 @@ import * as pageCounts from '../../src/pageCounts.js'
 import {
   forgetRecordingsConfig,
   loadStories,
+  LONG_PATIENCE,
   recordingsConfig,
   reportOutcome,
 } from '../../src/recordings/api.js'
@@ -198,6 +199,28 @@ describe('on a slow line', () => {
     expect(await recordingsConfig(auth)).toBe(null)
     go('/b')
     expect(await recordingsConfig(auth)).toEqual(on)
+    expect(asked()).toBe(1)
+  })
+
+  it('uses the answer on the finish page after a short wait missed it', async () => {
+    const appState = state()
+    const config = {...on, features: {transcripts: true}}
+    answers['/config'] = slow(5000, () => reply(config))
+    answers['/stories/s1'] = () => reply(story)
+    go('/record?story=s1')
+    const short = recordingsConfig(appState.auth)
+    const long = recordingsConfig(appState.auth, {patience: LONG_PATIENCE})
+    await after(2100)
+    expect(await short).toBeNull()
+
+    const finish = document.createElement('grampsjs-story-finish')
+    Object.assign(finish, {appState, storyId: story.id})
+    document.body.append(finish)
+    await after(3000)
+    expect(await long).toEqual(config)
+    expect(
+      finish.renderRoot.querySelector('grampsjs-story-player').transcripts
+    ).toBe(true)
     expect(asked()).toBe(1)
   })
 

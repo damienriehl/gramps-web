@@ -8,7 +8,7 @@ import {markStoryRevision, nextStoryRevision} from './storyTranscriptState.js'
 // The only place that names the service's address
 export const RECORDINGS_API = '/recordings/api'
 const CONFIG_PATIENCE = 2000
-// The record page is about nothing else, so it waits for a slow line.
+// The record page and the Stories page are about recordings, so they wait for a slow line.
 export const LONG_PATIENCE = 10000
 
 export class RecordingsError extends Error {
@@ -138,9 +138,8 @@ const configs = new Map()
 const here = () => globalThis.location?.pathname
 
 // Askers at the same time share one request. A timeout or a dead line is not
-// an answer, so the next page asks once more, and the record page also `again`.
-// Whoever got no answer on a page gets none there later either, so that nothing
-// appears under a finger.
+// an answer, so the next page or an explicit retry asks once more. Short
+// waits keep a miss on that page until a long wait gets the answer.
 export async function recordingsConfig(
   auth,
   {patience = CONFIG_PATIENCE, again = false} = {}
@@ -148,27 +147,40 @@ export async function recordingsConfig(
   const account = auth?.claims?.sub
   if (!account) return null
   const session = auth.session
+  const page = here()
+  const waitForAnswer = patience >= LONG_PATIENCE
   let entry = configs.get(account)
   if (entry?.session !== session) entry = undefined
-  if (entry?.missedOn === here() && !again) return null
+  if (entry?.missedOn === page && !again && (!waitForAnswer || entry.isLost))
+    return null
   if (!entry || entry.isLost) {
     entry = {session, isLost: false, missedOn: null}
     configs.set(account, entry)
-    entry.answer = askConfig(auth, entry)
+    entry.answer = askConfig(auth, entry, page)
   }
-  const answer = await within(patience, entry.answer).catch(() => undefined)
-  if (auth.session !== session) return null
+  const answer = waitForAnswer
+    ? await entry.answer
+    : await within(patience, entry.answer).catch(() => undefined)
+  if (
+    auth.session !== session ||
+    session?.signal?.aborted ||
+    auth.claims?.sub !== account
+  )
+    return null
   if (answer !== undefined) {
-    if (again) entry.missedOn = null
+    if (again || (waitForAnswer && entry.missedOn === page))
+      entry.missedOn = null
     return answer
   }
-  entry.missedOn = here()
+  entry.missedOn = page
   return null
 }
 
 // Whether the last question got no answer at all, not even "off"
-export const isConfigLost = auth =>
-  configs.get(auth?.claims?.sub)?.isLost ?? false
+export function isConfigLost(auth) {
+  const entry = configs.get(auth?.claims?.sub)
+  return Boolean(entry?.isLost && entry.session === auth.session)
+}
 
 export const forgetRecordingsConfig = () => configs.clear()
 
@@ -189,13 +201,14 @@ async function within(ms, promise) {
 // The page asks this whether or not the service exists, so a refusal must not
 // renew or end the session: it only means "off". Answers undefined for a
 // timeout or a dead line.
-async function askConfig(auth, entry) {
+async function askConfig(auth, entry, page) {
   try {
     const answer = await within(LONG_PATIENCE, fetchConfig(auth))
     return answer?.enabled === true ? {features: {}, ...answer} : null
   } catch (error) {
     if (error instanceof RecordingsError && !auth.readingBlock) return null
     entry.isLost = true
+    entry.missedOn = page
     return undefined
   }
 }
