@@ -424,12 +424,12 @@ describe('waiting for recordings', () => {
     }
   )
 
-  it('keeps a first 404 quiet and reports UNKNOWN after the service answered', async () => {
+  it('offers Try again on a first config 404 and later provisional answers', async () => {
     answers.config = () => reply({}, 404)
     const page = mountStories()
     await after(100)
-    expect(failed(page)).toBeNull()
-    expect(page.renderRoot.querySelector('#empty')).not.toBeNull()
+    expect(words(failed(page))).toContain('Try again')
+    expect(page.renderRoot.querySelector('#empty')).toBeNull()
     const revisit = async () => {
       window.history.replaceState({}, '', `/stories/${calls().length}`)
       page.active = false
@@ -466,16 +466,69 @@ describe('waiting for recordings', () => {
     expect(words(card().renderRoot)).not.toContain('Read along')
     expect(calls()).toHaveLength(1)
     answers.config = on
-    window.history.replaceState({}, '', '/stories/again')
-    page.active = false
-    await after(0)
-    page.active = true
-    await after(100)
+    const original = card()
+    await after(20000)
+    expect(card()).toBe(original)
     expect(page.renderRoot.querySelector('form')).not.toBeNull()
     expect(
       words(card().renderRoot.querySelector('grampsjs-story-words').renderRoot)
     ).toContain('Read along')
     expect(calls()).toHaveLength(2)
+  })
+
+  it('offers Try again when a usable config still wants a retry after three attempts', async () => {
+    answers.config = () => reply({enabled: true, retry: true})
+    const page = mountStories()
+    await after(139999)
+    expect(failed(page)).toBeNull()
+    await after(1)
+    expect(words(failed(page))).toContain('Try again')
+    expect(recordLinks(page)).toHaveLength(1)
+    await after(180000)
+    expect(calls()).toHaveLength(4)
+    answers.config = on
+    failed(page).querySelector('button').click()
+    await after(100)
+    expect(calls()).toHaveLength(5)
+    expect(failed(page)).toBeNull()
+    expect(page.renderRoot.querySelector('form')).not.toBeNull()
+  })
+
+  it('joins an automatic check when Try again is clicked and loads the lists once', async () => {
+    answers.config = () => reply({enabled: false, retry: true})
+    const page = mountStories()
+    await after(100)
+    answers.config = slow(on)
+    await after(20000)
+    expect(calls()).toHaveLength(2)
+    failed(page).querySelector('button').click()
+    await after(5000)
+    expect(asked).toEqual(['config', 'config', 'mine', 'all'])
+    expect(failed(page)).toBeNull()
+    expect(recordLinks(page)).toHaveLength(1)
+  })
+
+  it('stops loading at 30 seconds while the sign-in refresh still waits', async () => {
+    const {auth} = state()
+    const refresh = Promise.withResolvers()
+    const getToken = auth.getValidAccessToken
+    auth.getValidAccessToken = force =>
+      force ? refresh.promise.then(getToken) : getToken()
+    answers.mine = () => reply({}, 401)
+    answers.all = () => list([story('already here')])
+    const page = mountStories({auth})
+    await after(29999)
+    expect(cards(page, 'family')).toEqual(['already here'])
+    expect(loading(page)).not.toBeNull()
+    expect(failed(page)).toBeNull()
+    await after(1)
+    expect(loading(page)).toBeNull()
+    expect(words(failed(page))).toContain('Try again')
+    answers.mine = () => list([mine('late')])
+    refresh.resolve()
+    await after(100)
+    expect(cards(page, 'own')).toEqual(['late'])
+    expect(failed(page)).toBeNull()
   })
 
   it('restores an emptied section to its place on retry and Clear, then resets on a new visit', async () => {

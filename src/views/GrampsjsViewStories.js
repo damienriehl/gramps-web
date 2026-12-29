@@ -13,6 +13,7 @@ import {
 } from '../personalHome.js'
 import {
   isConfigLost,
+  isConfigRetrying,
   listStories,
   LONG_PATIENCE,
   recordingsConfig,
@@ -30,7 +31,7 @@ import {GrampsjsView} from './GrampsjsView.js'
 
 // How long the first parts wait for the others, so that less moves
 const PATIENCE = 3000
-const STORIES_PATIENCE = 3 * LONG_PATIENCE
+const STORIES_PATIENCE = 30000
 const STORIES_FAILED = "Some stories didn't load."
 const SIGN_IN_AGAIN = 'Please sign in again.'
 const needsSignIn = error =>
@@ -192,9 +193,8 @@ export class GrampsjsViewStories extends GrampsjsView {
       _queue: {state: true},
       _device: {state: true},
       _devicePending: {state: true},
-      _deviceLate: {state: true},
       _written: {state: true},
-      _writtenLate: {state: true},
+      _late: {state: true},
       _reader: {state: true},
       _failed: {state: true},
       _recordingsProblem: {state: true},
@@ -210,7 +210,11 @@ export class GrampsjsViewStories extends GrampsjsView {
     this._forget()
     this._resumeReading = ({detail}) => {
       if (!this.active || detail.auth !== this.appState.auth) return
-      if (this._failed || this._recordingsProblem) {
+      if (
+        this._failed ||
+        this._recordingsProblem ||
+        isConfigLost(detail.auth)
+      ) {
         this._failed = false
         this._recordingsProblem = ''
         if (
@@ -228,6 +232,20 @@ export class GrampsjsViewStories extends GrampsjsView {
       }
       if (this._search?.interrupted) this._submitSearch()
     }
+    this._configChanged = ({detail: {auth, config, error}}) => {
+      if (
+        !this.active ||
+        !this._isCurrent(auth, this._turn) ||
+        this._configPending ||
+        this._config === undefined
+      )
+        return
+      const wasOn = Boolean(this._config)
+      this._configRequest = Promise.resolve(config)
+      this._applyConfig(auth, config)
+      if (needsSignIn(error)) this._recordingsProblem = SIGN_IN_AGAIN
+      if (config && !wasOn) this._loadLists(auth)
+    }
     this._heard = ({detail: {key}}) => {
       if (this._device.some(row => row.key === key)) this._readDevice()
     }
@@ -237,11 +255,14 @@ export class GrampsjsViewStories extends GrampsjsView {
     super.connectedCallback()
     sharedOutbox().addEventListener('change', this._heard)
     window.addEventListener('reading:resumed', this._resumeReading)
+    window.addEventListener('recordings:config', this._configChanged)
   }
 
   disconnectedCallback() {
     sharedOutbox().removeEventListener('change', this._heard)
     window.removeEventListener('reading:resumed', this._resumeReading)
+    window.removeEventListener('recordings:config', this._configChanged)
+    clearTimeout(this._loadTimer)
     clearTimeout(this._searchTimer)
     this._search = null
     super.disconnectedCallback()
@@ -254,6 +275,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     this._search = null
     this._query = ''
     this._config = undefined
+    this._configPending = null
     this._reserveRecordSpace = false
     this._mine = undefined
     this._all = undefined
@@ -261,8 +283,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     this._device = []
     this._written = undefined
     this._reader = undefined
-    this._writtenLate = false
-    this._deviceLate = false
+    this._late = false
     this._devicePending = false
     this._stalled = false
     this._failed = false
@@ -284,7 +305,11 @@ export class GrampsjsViewStories extends GrampsjsView {
     ) {
       this._session = session
       this._account = account
-      this._load()
+      if (this.active) this._load()
+      else {
+        clearTimeout(this._loadTimer)
+        this._forget()
+      }
     }
     const canSearch = this._config?.features?.transcripts === true
     this._showSearchResults =
@@ -326,14 +351,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     const {_turn: turn} = this
     const written = name === '_written'
     const device = name === '_device'
-    const late = written ? '_writtenLate' : device ? '_deviceLate' : null
-    let timer
     if (written) this._writtenPendingTurn = turn
-    if (late) {
-      timer = setTimeout(() => {
-        if (turn === this._turn) this[late] = true
-      }, Math.max(0, this._deadline - Date.now()))
-    }
     if (device) this._devicePending = true
     else this._pending += 1
     try {
@@ -351,9 +369,7 @@ export class GrampsjsViewStories extends GrampsjsView {
         else this._recordingsProblem ||= STORIES_FAILED
       }
     } finally {
-      clearTimeout(timer)
       if (turn === this._turn) {
-        if (late) this[late] = false
         if (written) this._writtenPendingTurn = undefined
         if (device) this._devicePending = false
         else this._pending -= 1
@@ -364,15 +380,17 @@ export class GrampsjsViewStories extends GrampsjsView {
   async _load({again = false} = {}) {
     if (again) {
       this._turn += 1
-      this._writtenLate = false
-      this._deviceLate = false
+      this._late = false
       this._devicePending = false
       this._stalled = false
       this._failed = false
       this._recordingsProblem = ''
       this._pending = 0
     } else this._forget()
-    this._deadline = Date.now() + STORIES_PATIENCE
+    clearTimeout(this._loadTimer)
+    this._loadTimer = setTimeout(() => {
+      this._late = true
+    }, STORIES_PATIENCE)
     const {_turn: turn} = this
     const parts = Promise.all([
       this._part('_written', this._loadWritten()),
@@ -390,7 +408,9 @@ export class GrampsjsViewStories extends GrampsjsView {
     if (turn !== this._turn) return
     this._reserveRecordSpace =
       this._config === undefined ||
-      isConfigLost(this.appState.auth, {quiet404: true})
+      this._config?.retry === true ||
+      isConfigLost(this.appState.auth) ||
+      isConfigRetrying(this.appState.auth)
     this._shown = true
   }
 
@@ -437,30 +457,54 @@ export class GrampsjsViewStories extends GrampsjsView {
     return stories.filter(event => !isLost(event))
   }
 
-  async _loadRecordings({again = false, fresh = false} = {}) {
-    const {auth} = this.appState
-    const {_turn: turn, _account: account, _session: session} = this
-    const current = () =>
+  _isCurrent(auth, turn) {
+    return (
       this.isConnected &&
       turn === this._turn &&
       auth === this.appState.auth &&
-      session === auth?.session &&
-      !session?.signal?.aborted &&
-      account === auth?.claims?.sub
-    const askConfig = fresh => {
-      this._configRequest = recordingsConfig(auth, {
-        again,
-        fresh,
-        patience: LONG_PATIENCE,
-        onError: error => {
-          if (current() && needsSignIn(error))
-            this._recordingsProblem = SIGN_IN_AGAIN
-        },
-      })
-      return this._configRequest
+      this._session === auth?.session &&
+      !this._session?.signal?.aborted &&
+      this._account === auth?.claims?.sub
+    )
+  }
+
+  async _loadRecordings({again = false, fresh = false} = {}) {
+    const {auth} = this.appState
+    const {_turn: turn} = this
+    this._pending += 1
+    const request = recordingsConfig(auth, {
+      again,
+      fresh,
+      patience: LONG_PATIENCE,
+      onError: error => {
+        if (this._isCurrent(auth, turn) && needsSignIn(error))
+          this._recordingsProblem = SIGN_IN_AGAIN
+      },
+    })
+    this._configRequest = this._configPending = request
+    try {
+      const config = await request
+      if (!this._isCurrent(auth, turn)) return
+      this._applyConfig(auth, config)
+      if (config) return this._loadLists(auth)
+      if (auth.readingBlock) this._recordingsProblem ||= STORIES_FAILED
+    } finally {
+      if (this._configPending === request) this._configPending = null
+      if (turn === this._turn) this._pending -= 1
     }
-    const off = () => {
-      this._config = null
+  }
+
+  _applyConfig(auth, config) {
+    this._config = config
+    if (
+      !isConfigLost(auth) &&
+      !isConfigRetrying(auth) &&
+      (!config || config.can_record === false) &&
+      !this._written?.length &&
+      !this._failed
+    )
+      this._reserveRecordSpace = false
+    if (!config && !isConfigLost(auth)) {
       this._mine = undefined
       this._all = undefined
       this._queue = undefined
@@ -468,53 +512,36 @@ export class GrampsjsViewStories extends GrampsjsView {
       this._search = null
       this._recordingsProblem = ''
     }
+  }
+
+  _loadLists(auth) {
+    const {_turn: turn} = this
     let checked
     const read = async filters => {
       try {
         return await listStories(auth, filters)
       } catch (error) {
-        if (error.status === 404 && current()) {
-          checked ??= askConfig(true).then(config => {
-            if (!current() || isConfigLost(auth)) return
-            if (config) this._config = config
-            else {
-              off()
-              this._reserveRecordSpace = false
-            }
+        if (error.status === 404 && this._isCurrent(auth, turn)) {
+          checked ??= recordingsConfig(auth, {
+            fresh: true,
+            patience: LONG_PATIENCE,
+          }).then(config => {
+            if (!this._isCurrent(auth, turn) || isConfigLost(auth)) return
+            this._configRequest = Promise.resolve(config)
+            this._applyConfig(auth, config)
+            if (!config) this._reserveRecordSpace = false
           })
           await checked
         }
         throw error
       }
     }
-    this._pending += 1
-    try {
-      const config = await askConfig(fresh)
-      if (!current()) return
-      this._config = config
-      const lost = isConfigLost(auth, {quiet404: true})
-      if (
-        !lost &&
-        (!config || config.can_record === false) &&
-        !this._written?.length &&
-        !this._failed
-      )
-        this._reserveRecordSpace = false
-      if (!config) {
-        if (auth?.readingBlock || lost)
-          this._recordingsProblem ||= STORIES_FAILED
-        else off()
-        return
-      }
-      return Promise.all([
-        this._devicePending ? null : this._part('_device', this._deviceRows()),
-        this._part('_mine', read({mine: 1})),
-        this._part('_all', read({})),
-        this._isAdmin ? this._part('_queue', read({queue: 1})) : null,
-      ])
-    } finally {
-      if (turn === this._turn) this._pending -= 1
-    }
+    return Promise.all([
+      this._devicePending ? null : this._part('_device', this._deviceRows()),
+      this._part('_mine', read({mine: 1})),
+      this._part('_all', read({})),
+      this._isAdmin ? this._part('_queue', read({queue: 1})) : null,
+    ])
   }
 
   // What this device has and the service does not have yet
@@ -556,18 +583,17 @@ export class GrampsjsViewStories extends GrampsjsView {
         label="Record a story"
         ways
       ></grampsjs-record-button>`
-    const deviceLoading =
-      this._config && this._devicePending && !this._deviceLate
+    const pending = this._pending > 0 || (this._config && this._devicePending)
     const loading =
-      !this._shown || this._pending > Number(this._writtenLate) || deviceLoading
+      !this._shown || (pending && !this._late)
         ? html`<p role="status">${this._('Loading…')}</p>`
         : nothing
     const failure =
       !this.appState.auth?.readingBlock &&
       (this._failed ||
         this._recordingsProblem ||
-        this._writtenLate ||
-        (this._config && this._deviceLate))
+        isConfigLost(this.appState.auth) ||
+        (pending && this._late))
         ? html`<div id="failed">
             <p role="alert">
               ${this._(this._recordingsProblem || STORIES_FAILED)}

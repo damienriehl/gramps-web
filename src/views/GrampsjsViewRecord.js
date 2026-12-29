@@ -598,6 +598,18 @@ export class GrampsjsViewRecord extends GrampsjsView {
       event.preventDefault()
       event.returnValue = ''
     }
+    this._configChanged = ({detail: {auth, config}}) => {
+      if (
+        !this.active ||
+        auth !== this.appState.auth ||
+        auth.claims?.sub !== this._account ||
+        this._config === undefined
+      )
+        return
+      if (config && !this._config) this._arrive({recovered: config})
+      else if (config || !this._recorder?.key) this._config = config
+      this.requestUpdate()
+    }
   }
 
   // The page also has to hear that it is no longer the one on the screen.
@@ -608,10 +620,12 @@ export class GrampsjsViewRecord extends GrampsjsView {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('beforeunload', this._warn)
+    window.addEventListener('recordings:config', this._configChanged)
   }
 
   disconnectedCallback() {
     window.removeEventListener('beforeunload', this._warn)
+    window.removeEventListener('recordings:config', this._configChanged)
     this._leave()
     clearInterval(this._timer)
     this._closeMeter()
@@ -692,7 +706,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._clearQuestions()
   }
 
-  async _arrive({again = false} = {}) {
+  async _arrive({again = false, recovered} = {}) {
     const {auth} = this.appState
     const account = auth?.claims?.sub
     if (!account) return
@@ -712,12 +726,14 @@ export class GrampsjsViewRecord extends GrampsjsView {
         : 'story'
     this._visit = (this._visit ?? 0) + 1
     const visit = this._visit
-    if (!this._config || this._config.retry === true) {
+    if (again || !this._config || this._config.retry === true) {
       this._config = undefined
-      const config = await recordingsConfig(auth, {
-        patience: LONG_PATIENCE + 1000,
-        again,
-      })
+      const config =
+        recovered ??
+        (await recordingsConfig(auth, {
+          patience: LONG_PATIENCE + 1000,
+          again,
+        }))
       // An answer that comes after the person left changes nothing.
       const isHere = this.active && this._visit === visit
       if (!isHere || this._account !== account) return
@@ -738,7 +754,14 @@ export class GrampsjsViewRecord extends GrampsjsView {
   }
 
   async _askAgain() {
-    await this._arrive({again: true})
+    if (this._config) {
+      const {auth} = this.appState
+      const config = await recordingsConfig(auth, {
+        again: true,
+        patience: LONG_PATIENCE,
+      })
+      this._configChanged({detail: {auth, config}})
+    } else await this._arrive({again: true})
     await this.updateComplete
     this.renderRoot.querySelector('#ask-again')?.focus()
   }
@@ -968,15 +991,19 @@ export class GrampsjsViewRecord extends GrampsjsView {
 
   // ---- What the page shows ----
 
+  _renderConfigRetry() {
+    return isConfigLost(this.appState.auth)
+      ? html`<button type="button" id="ask-again" @click=${this._askAgain}>
+          ${this._('Try again')}
+        </button>`
+      : nothing
+  }
+
   renderContent() {
     if (this._config === null) {
       return html`<h1>${this._('Tell a story')}</h1>
         <p>${this._("Recording isn't available right now.")}</p>
-        ${isConfigLost(this.appState.auth)
-          ? html`<button type="button" id="ask-again" @click=${this._askAgain}>
-              ${this._('Try again')}
-            </button>`
-          : nothing}`
+        ${this._renderConfigRetry()}`
     }
     if (!this._config || !this._recorder) {
       return html`<p role="status">${this._('Loading…')}</p>`
@@ -1000,7 +1027,9 @@ export class GrampsjsViewRecord extends GrampsjsView {
     const {state} = this._recorder
     const started = [RECORDING, INTERRUPTED].includes(state)
     const ready = this._able && !this._paused
-    if (this._asks && (ready || started)) return this._renderInterview(started)
+    if (this._asks && (ready || started))
+      return html`${this._renderInterview(started)}
+      ${started ? nothing : this._renderConfigRetry()}`
     return html`
       ${this._renderTop(started, ready)}
       ${ready || started ? this._renderAbout() : this._renderUnable()}
@@ -1016,6 +1045,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
         : ''}
       <p class="hidden-words" role="status">${this._sayState()}</p>
       ${started ? this._renderBar() : this._renderMine()}
+      ${started ? nothing : this._renderConfigRetry()}
     `
   }
 

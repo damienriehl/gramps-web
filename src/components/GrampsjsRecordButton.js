@@ -2,6 +2,7 @@ import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {
+  isConfigRetrying,
   LONG_PATIENCE,
   recordingsConfig,
   recordingsVisit,
@@ -113,6 +114,20 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     // An empty place of the same size
     this._holds = false
     this.hidden = true
+    this._configChanged = ({detail: {auth, config}}) => {
+      if (auth === this.appState.auth && !this.configRequest)
+        this._showConfig(auth, config)
+    }
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('recordings:config', this._configChanged)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('recordings:config', this._configChanged)
+    super.disconnectedCallback()
   }
 
   willUpdate(changed) {
@@ -151,23 +166,32 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     const asking = {}
     this._asking = asking
     const current = () =>
-      asking === this._asking && this.configRequest === request
+      asking === this._asking &&
+      this.isConnected &&
+      this.configRequest === request &&
+      this.appState.auth === auth &&
+      auth?.session === session &&
+      auth?.claims?.sub === account
     if (!sameAccount) this._answer = undefined
     const home = this._home
-    const holds = Boolean(home && account && remembers(account))
+    const holds = Boolean(account && (home ? remembers(account) : !request))
     if (!sameAccount) this._place(false, holds)
     else if (newVisit && this._answer !== undefined)
       this._place(this._answer, holds)
-    let config = await (request ?? recordingsConfig(auth))
+    const config = await (request ??
+      recordingsConfig(auth, {patience: LONG_PATIENCE}))
     if (!current()) return
-    const late = !request && !config
-    if (late) config = await recordingsConfig(auth, {patience: LONG_PATIENCE})
-    if (!current()) return
+    this._showConfig(auth, config)
+  }
+
+  _showConfig(auth, config) {
     // This kind of phone may be paused while everything else works.
     const isOn = Boolean(config) && config.can_record !== false
+    const home = this._home
+    const holds = Boolean(home && this._holds)
     this._answer = isOn
     this._interviews = isOn && config.features?.interview === true
-    if (home) remember(account, isOn)
+    if (home) remember(auth?.claims?.sub, isOn)
     const below =
       this.parentElement?.getBoundingClientRect().top >= window.innerHeight
     const place =
@@ -175,8 +199,12 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
       this.reserveSpace ||
       holds ||
       below ||
-      (home ? home.isOnItsWay : !late)
-    this._place(isOn && place, this._holds && holds)
+      !home ||
+      home.isOnItsWay
+    this._place(
+      isOn && place,
+      holds || (!home && !this.configRequest && isConfigRetrying(auth))
+    )
     // Parts from an earlier visit go out from whatever page comes first.
     if (config) sharedUploader(auth).wake()
   }

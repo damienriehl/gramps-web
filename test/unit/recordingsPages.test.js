@@ -274,6 +274,115 @@ describe('on a slow line', () => {
     expect(asked()).toBe(3)
   })
 
+  it('shares three retries, each timed from the previous answer', async () => {
+    const auth = state().auth
+    answers['/config'] = slow(1000, () => reply({...on, retry: true}))
+    const options = {patience: LONG_PATIENCE}
+    const first = [
+      recordingsConfig(auth, options),
+      recordingsConfig(auth, options),
+    ]
+    await after(1000)
+    await Promise.all(first)
+    expect(asked()).toBe(1)
+    for (const [index, delay] of [20000, 40000, 80000].entries()) {
+      // eslint-disable-next-line no-await-in-loop
+      await after(delay - 1)
+      expect(asked()).toBe(index + 1)
+      // eslint-disable-next-line no-await-in-loop
+      await after(1001)
+      expect(asked()).toBe(index + 2)
+    }
+    await after(180000)
+    expect(asked()).toBe(4)
+  })
+
+  it('stops the schedule if an automatic request fails without a retry answer', async () => {
+    const {auth} = state()
+    answers['/config'] = () => reply({enabled: false, retry: true})
+    await recordingsConfig(auth)
+    answers['/config'] = () => reply({}, 503)
+    await after(180000)
+    expect(asked()).toBe(2)
+    answers['/config'] = () => reply(on)
+    expect(await recordingsConfig(auth, {again: true})).toEqual(on)
+    expect(asked()).toBe(3)
+  })
+
+  it.each(['Try again', 'navigation'])(
+    'joins an in-flight retry on %s and restarts the delay',
+    async action => {
+      const {auth} = state()
+      answers['/config'] = () => reply({enabled: false, retry: true})
+      await recordingsConfig(auth)
+      answers['/config'] = slow(1000, answers['/config'])
+      await after(20000)
+      expect(asked()).toBe(2)
+      if (action === 'navigation') go('/new')
+      const retry = recordingsConfig(auth, {again: action === 'Try again'})
+      await after(1000)
+      expect(await retry).toBeNull()
+      expect(asked()).toBe(2)
+      answers['/config'] = () => reply({enabled: false})
+      await after(19999)
+      expect(asked()).toBe(2)
+      await after(1)
+      expect(asked()).toBe(3)
+      await after(180000)
+      expect(asked()).toBe(3)
+    }
+  )
+
+  it.each(['sign-out', 'account switch', 'reading block', 'session abort'])(
+    'cancels automatic config requests on %s',
+    async stop => {
+      const {auth} = state()
+      const session = new AbortController()
+      auth.session = {signal: session.signal}
+      answers['/config'] = () => reply({enabled: false, retry: true})
+      await recordingsConfig(auth)
+      let expected = 1
+      if (stop === 'sign-out') window.dispatchEvent(new Event('user:loggedout'))
+      if (stop === 'account switch') {
+        account += 1
+        answers['/config'] = () => reply(on)
+        await recordingsConfig(state().auth)
+        expected += 1
+      }
+      if (stop === 'reading block') {
+        auth.readingBlock = {code: 'member_break'}
+        window.dispatchEvent(
+          new CustomEvent('reading:blocked', {detail: {auth}})
+        )
+        clearReadingBlock(auth)
+      }
+      if (stop === 'session abort') session.abort()
+      await after(180000)
+      expect(asked()).toBe(expected)
+    }
+  )
+
+  it('reveals a waiting Record button and page from one automatic answer', async () => {
+    const appState = state()
+    answers['/config'] = () => reply({enabled: false, retry: true})
+    const button = document.createElement('grampsjs-record-button')
+    button.appState = appState
+    const page = document.createElement('grampsjs-view-record')
+    Object.assign(page, {appState, active: true})
+    document.body.append(button, page)
+    await after(100)
+    const placeholder = button.renderRoot.querySelector('a')
+    expect(placeholder.hasAttribute('href')).toBe(false)
+    expect(page.renderRoot.querySelector('#ask-again')).not.toBeNull()
+    answers['/config'] = () => reply(on)
+    await after(20000)
+    expect(button.renderRoot.querySelector('a[href]')).toBe(placeholder)
+    expect(words(page)).not.toContain("Recording isn't available right now.")
+    expect(page.renderRoot.querySelector('#ask-again')).toBeNull()
+    await after(180000)
+    expect(asked()).toBe(2)
+  })
+
   it('uses a late config on the next visit to a person page', async () => {
     answers['/config'] = slow(3000, () => reply(on))
     go('/person/I1')
@@ -307,6 +416,26 @@ describe('on a slow line', () => {
     expect(button.hidden).toBe(false)
     expect(asked()).toBe(2)
   })
+
+  it.each([true, false])(
+    'reserves a standalone button while config is slow (enabled: %s)',
+    async enabled => {
+      answers['/config'] = slow(3000, () => reply({enabled}))
+      const button = document.createElement('grampsjs-record-button')
+      button.appState = state()
+      document.body.append(button)
+      await after(1)
+      const placeholder = button.renderRoot.querySelector('a')
+      expect(button.hidden).toBe(false)
+      expect(placeholder.hasAttribute('href')).toBe(false)
+      await after(3000)
+      expect(button.hidden).toBe(!enabled)
+      expect(button.renderRoot.querySelector('a[href]')).toBe(
+        enabled ? placeholder : null
+      )
+      expect(asked()).toBe(1)
+    }
+  )
 
   it('skips a config send if its token arrives after the retry', async () => {
     const {auth} = state()
@@ -343,7 +472,9 @@ describe('on a slow line', () => {
       parent.append(button)
       document.body.append(parent)
       await after(3100)
-      expect(button.hidden).toBe(!below)
+      expect(button.renderRoot.querySelector('a')?.getAttribute('href')).toBe(
+        '/record'
+      )
       go('/next')
       button.appState = {...button.appState, path: {page: 'next'}}
       await after(100)

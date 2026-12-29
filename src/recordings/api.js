@@ -133,8 +133,9 @@ export async function recordingsRequest(
   }
 }
 
-// Keep definitive answers for the session and provisional ones for the visit.
-const configs = new Map()
+// One config and one retry schedule for the signed-in session.
+const CONFIG_RETRY_DELAYS = [20000, 40000, 80000]
+let configEntry
 let path
 let visit = 0
 export function recordingsVisit(next = globalThis.location?.pathname) {
@@ -145,37 +146,58 @@ export function recordingsVisit(next = globalThis.location?.pathname) {
   return visit
 }
 
+const sameSession = (auth, entry) =>
+  entry &&
+  entry.account === auth?.claims?.sub &&
+  entry.session === auth?.session &&
+  !entry.session?.signal?.aborted
+
+export function forgetRecordingsConfig() {
+  clearTimeout(configEntry?.timer)
+  configEntry?.controller.abort()
+  configEntry = undefined
+}
+
+window.addEventListener('user:loggedout', forgetRecordingsConfig)
+window.addEventListener('reading:blocked', ({detail: {auth}}) => {
+  if (sameSession(auth, configEntry)) clearTimeout(configEntry.timer)
+})
+
 export async function recordingsConfig(
   auth,
   {patience = CONFIG_PATIENCE, again = false, fresh = false, onError} = {}
 ) {
   const account = auth?.claims?.sub
-  if (!account) return null
+  if (!account || auth.session?.signal?.aborted) return null
   const session = auth.session
   const page = recordingsVisit()
   const waitForAnswer = patience >= LONG_PATIENCE
-  let entry = configs.get(account)
-  if (entry?.session !== session) entry = undefined
-  if (
-    !entry ||
-    (fresh && entry.provisional !== undefined) ||
-    (entry.provisional && (again || entry.page !== page))
-  ) {
-    entry = {session, seen: entry?.seen}
-    configs.set(account, entry)
-    entry.answer = askConfig(auth, entry)
+  if (!sameSession(auth, configEntry)) {
+    forgetRecordingsConfig()
+    const controller = new AbortController()
+    configEntry = {account, session, controller}
+    session?.signal?.addEventListener('abort', forgetRecordingsConfig, {
+      once: true,
+      signal: controller.signal,
+    })
+  }
+  const entry = configEntry
+  const restart =
+    (fresh || (entry.provisional && (again || entry.page !== page))) &&
+    !auth.readingBlock
+  if (!entry.answer || restart) {
+    clearTimeout(entry.timer)
+    entry.retries = 0
+    entry.missedOn = undefined
+    entry.lost = false
+    if (!entry.pending) startConfig(auth, entry)
   }
   entry.page = page
   if (!again && !waitForAnswer && entry.missedOn === page) return null
   const answer = waitForAnswer
     ? await entry.answer
     : await within(patience, entry.answer).catch(() => undefined)
-  if (
-    auth.session !== session ||
-    session?.signal?.aborted ||
-    auth.claims?.sub !== account
-  )
-    return null
+  if (entry !== configEntry || !sameSession(auth, entry)) return null
   if (answer !== undefined) {
     if (again || waitForAnswer) entry.missedOn = undefined
     if (entry.error) onError?.(entry.error)
@@ -185,16 +207,16 @@ export async function recordingsConfig(
   return null
 }
 
-export function isConfigLost(auth, {quiet404 = false} = {}) {
-  const entry = configs.get(auth?.claims?.sub)
-  return Boolean(
-    entry?.lost &&
-      entry.session === auth.session &&
-      !(quiet404 && entry.missing)
-  )
-}
+export const isConfigLost = auth =>
+  Boolean(sameSession(auth, configEntry) && configEntry.lost)
 
-export const forgetRecordingsConfig = () => configs.clear()
+export const isConfigRetrying = auth =>
+  Boolean(sameSession(auth, configEntry) && configEntry.retrying)
+
+function startConfig(auth, entry, automatic = false) {
+  entry.pending = true
+  entry.answer = askConfig(auth, entry, automatic)
+}
 
 async function within(ms, promise) {
   let timer
@@ -210,39 +232,72 @@ async function within(ms, promise) {
   }
 }
 
-async function askConfig(auth, entry) {
+async function askConfig(auth, entry, automatic) {
+  const announce = automatic || entry.retrying
+  const generation = auth.readingGeneration
+  const request = new AbortController()
+  const signal = combineAbortSignals(entry.controller.signal, request.signal)
+  let answer
+  let error
   try {
-    const answer = await within(LONG_PATIENCE, fetchConfig(auth, entry))
-    const {enabled, retry} = answer
-    const known = typeof enabled === 'boolean'
-    entry.seen ||= known
-    entry.provisional = !known || retry === true
-    entry.lost = enabled !== true && entry.provisional
-    return enabled === true ? {features: {}, ...answer} : null
-  } catch (error) {
-    entry.error = error
-    entry.provisional = true
-    entry.lost = true
-    // A server with no recordings service also answers 404.
-    entry.missing = error?.status === 404 && !entry.seen
-    return null
+    answer = await within(
+      LONG_PATIENCE,
+      fetchConfig(auth, entry, generation, signal.signal, automatic)
+    )
+  } catch (failure) {
+    error = failure
+  } finally {
+    request.abort()
+    signal.cleanup?.()
   }
+  entry.pending = false
+  if (entry !== configEntry || !sameSession(auth, entry)) return null
+  const {enabled, retry} = answer ?? {}
+  entry.error = error
+  entry.provisional = typeof enabled !== 'boolean' || retry === true
+  const delay = CONFIG_RETRY_DELAYS[entry.retries]
+  entry.retrying = retry === true && delay !== undefined && !auth.readingBlock
+  entry.lost = entry.provisional && (enabled !== true || !entry.retrying)
+  if (entry.retrying) {
+    entry.timer = setTimeout(() => {
+      if (
+        entry !== configEntry ||
+        !sameSession(auth, entry) ||
+        auth.readingBlock
+      )
+        return
+      entry.retries += 1
+      startConfig(auth, entry, true)
+    }, delay)
+  }
+  if (!(automatic && error))
+    entry.value = enabled === true ? {features: {}, ...answer} : null
+  const config = entry.value
+  if (announce) {
+    window.dispatchEvent(
+      new CustomEvent('recordings:config', {detail: {auth, config, error}})
+    )
+  }
+  return config
 }
 
-async function fetchConfig(auth, entry) {
-  const session = auth.session
-  const generation = auth.readingGeneration
+async function fetchConfig(auth, entry, generation, signal, automatic) {
   const token = auth.getValidAccessToken
     ? await auth.getValidAccessToken()
     : auth.accessToken
+  signal.throwIfAborted()
+  if (!sameSession(auth, entry)) throw new SessionExpiredError()
+  const {session} = entry
   auth.assertSession?.(session)
-  if (entry.lost) return null
+  if (automatic && (auth.readingBlock || generation !== auth.readingGeneration))
+    throw new SessionExpiredError()
   const response = await fetch(`${RECORDINGS_API}/config`, {
     headers: headersFor(token),
-    signal: AbortSignal.timeout(LONG_PATIENCE),
+    signal,
     redirect: 'error',
     cache: 'no-store',
   })
+  signal.throwIfAborted()
   return readAnswer(response, auth, session, generation)
 }
 
