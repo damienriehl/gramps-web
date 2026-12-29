@@ -306,6 +306,23 @@ function answerCompanion(path, request, scenario, state) {
       json: applied ? {outcome: 'applied'} : {outcome: 'votes', needed: 1},
     }
   }
+  if (
+    scenario === 'several-children' &&
+    method === 'POST' &&
+    /^\/items\/[^/]+\/reverse$/.test(path)
+  ) {
+    const key = path.split('/')[2]
+    const child = state.batchSaved.get(key)
+    assert(child)
+    state.batchSaved.delete(key)
+    if (child === mary) state.added = false
+    else state.extra = []
+    return {
+      json: {
+        item: {...savedItem(true), id: key, state: 'reversed', actions: []},
+      },
+    }
+  }
   if (method === 'POST' && ['/items/validate', '/items'].includes(path)) {
     if (scenario === 'several-children') {
       const body = request.postDataJSON()
@@ -329,11 +346,17 @@ function answerCompanion(path, request, scenario, state) {
       assert(key && !state.keys.has(key))
       state.keys.add(key)
       state.saves++
+      const child = first === 'Mary Ann' ? mary : wren
+      state.batchSaved.set(key, child)
       if (first === 'Mary Ann') state.added = true
       else state.extra = [wren]
       return {
         status: 201,
-        json: {item: {...savedItem(true), id: key}, applied: true},
+        json: {
+          item: {...savedItem(true), id: key},
+          applied: true,
+          created: child.handle,
+        },
       }
     }
     if (scenario === 'admin-details') {
@@ -659,22 +682,45 @@ async function showScenario(page, scenario, viewPath) {
       .getByText('Mary Ann Van Dyke was added.', {exact: true})
       .waitFor()
     await rows.nth(2).getByText('Wren Reed was added.', {exact: true}).waitFor()
-    await rows
-      .nth(1)
+    const question = rows.nth(1).getByRole('status', {name: 'Child 2'})
+    await question
       .getByText('Is this the same person?', {exact: true})
       .waitFor()
-    await captureWalkState(page, viewPath)
+    await question.and(page.locator(':focus')).waitFor()
+    if (page.viewportSize().width === phone.width) await checkPhone(page)
+    await captureFocusedView(page, question, viewPath)
     await rows
       .nth(1)
       .getByRole('button', {name: 'Leave this child out'})
       .click()
     await several.getByRole('button', {name: 'Done', exact: true}).click()
-    await coupleGroup.getByRole('link', {name: 'Mary Ann Van Dyke'}).waitFor()
-    await coupleGroup.getByRole('link', {name: 'Wren Reed'}).waitFor()
+    for (const child of [mary, wren]) {
+      const card = coupleGroup.locator(
+        `a.card[href="/person/${child.gramps_id}"]`
+      )
+      await card.getByText('Just added', {exact: true}).waitFor()
+      const receipt = picture.locator('grampsjs-just-added').filter({
+        hasText: `${child.name_given} is now Nora and Mateo’s child.`,
+      })
+      await receipt.getByRole('button', {name: 'Undo', exact: true}).waitFor()
+    }
     assert.equal(
       await coupleGroup.getByRole('link', {name: 'Lucas Reed'}).count(),
       1
     )
+    for (const child of [mary, wren]) {
+      const receipt = picture.locator('grampsjs-just-added').filter({
+        hasText: `${child.name_given} is now Nora and Mateo’s child.`,
+      })
+      await receipt.getByRole('button', {name: 'Undo', exact: true}).click()
+      const dialog = picture.getByRole('dialog')
+      await dialog.getByRole('button', {name: 'Undo', exact: true}).click()
+      await coupleGroup
+        .locator(`a.card[href="/person/${child.gramps_id}"]`)
+        .waitFor({
+          state: 'detached',
+        })
+    }
     return
   }
   assert.equal(
@@ -990,7 +1036,12 @@ async function run(browser, scenario, label, viewport, reduced = false) {
     ...(reduced && {reducedMotion: 'reduce'}),
   })
   context.setDefaultTimeout(WAIT)
-  const state = {validations: 0, saves: 0, keys: new Set()}
+  const state = {
+    validations: 0,
+    saves: 0,
+    keys: new Set(),
+    batchSaved: new Map(),
+  }
   const problems = []
   try {
     await context.addInitScript(
@@ -1105,6 +1156,7 @@ async function run(browser, scenario, label, viewport, reduced = false) {
       'Unexpected number of child validations'
     )
     assert.equal(state.saves, saves, 'Unexpected number of child saves')
+    if (scenario === 'several-children') assert.equal(state.batchSaved.size, 0)
     if (scenario === 'gap-question') assert.equal(state.skipped, true)
     if (scenario === 'kin-confirmation') assert.equal(state.agreed, true)
     if (scenario === 'dictation') {

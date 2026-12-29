@@ -1484,6 +1484,157 @@ test('opens the offered relative’s preset place form and stays quiet for a wai
   expect(fetch.mock.calls[0][0]).toBe('/companion/api/people/NORA/gap')
 })
 
+test.each(['parent', 'death', 'changed offer', 'retry'])(
+  'keeps a gap form closed when eligibility changes (%s)',
+  async scenario => {
+    const offered = {person: 'MATEO', fact: 'birth_place', label: 'Where?'}
+    let gap = offered
+    const fetch = vi.fn(() => reply({gap}))
+    stubCompanion(fetch)
+    const read = Promise.withResolvers()
+    const apiGet = vi.fn(() => read.promise)
+    const picture = mount('grampsjs-family-picture', {
+      appState: {
+        ...appState,
+        companionFeatures: {picture: true, gaps: true},
+        apiGet,
+      },
+      person: nora,
+      saved: {
+        item: proposal({id: 'saved-for-gap', kind: 'birth', state: 'applied'}),
+        body: {family: 'F1'},
+        slot: {kind: 'birth', person: 'NORA', family: 'F1'},
+        applied: true,
+      },
+    })
+    const receipt = () =>
+      picture.shadowRoot.querySelector('grampsjs-just-added')?.shadowRoot
+    await vi.waitFor(() =>
+      expect(receipt()?.querySelector('#gap-question')).toBeTruthy()
+    )
+    receipt().querySelector('#gap-question md-outlined-button').click()
+    await vi.waitFor(() => expect(apiGet).toHaveBeenCalledOnce())
+    if (scenario === 'retry') {
+      read.resolve({error: 'Unavailable'})
+      await vi.waitFor(() =>
+        expect(picture.shadowRoot.querySelector('[role="alert"]')).toBeTruthy()
+      )
+    }
+    if (scenario === 'changed offer') gap = {...offered, fact: 'birth_year'}
+    else {
+      picture.items = [
+        proposal(
+          scenario === 'death'
+            ? {kind: 'death', state: 'applied', awaiting_confirmation: true}
+            : {kind: 'parent', parent_role: 'father'}
+        ),
+      ]
+    }
+    await picture.updateComplete
+    if (scenario === 'retry') {
+      expect(picture.shadowRoot.querySelector('[role="alert"]')).toBeNull()
+      expect(apiGet).toHaveBeenCalledOnce()
+    } else {
+      read.resolve({data: {handle: 'MATEO', profile: mateo}})
+      if (scenario === 'changed offer')
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    }
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(picture.shadowRoot.querySelector('grampsjs-slot-form')).toBeNull()
+  }
+)
+
+test('keeps both batch child receipts and their own Undo actions after Done', async () => {
+  const wren = {...lucas, name_given: 'Wren', handle: 'WREN', gramps_id: 'I4'}
+  const children = new Map()
+  const byId = new Map()
+  const fetch = vi.fn((url, options) => {
+    if (url.endsWith('/items/validate')) return reply({})
+    if (url.endsWith('/reverse')) {
+      const id = url.split('/').at(-2)
+      children.delete(id)
+      return reply({item: {...byId.get(id), state: 'reversed', actions: []}})
+    }
+    if (url === '/companion/api/items') {
+      const body = JSON.parse(options.body)
+      const child = body.new_person.name.first_name === 'Lucas' ? lucas : wren
+      const item = proposal({
+        id: child.handle,
+        kind: 'birth',
+        state: 'applied',
+        actions: ['undo'],
+      })
+      children.set(item.id, child)
+      byId.set(item.id, item)
+      return reply({item, applied: true, created: child.handle}, 201)
+    }
+    return reply({items: []})
+  })
+  stubCompanion(fetch)
+  const {picture} = await openPerson({
+    features: {picture: true, several: true},
+    load: () => ({
+      ...nora,
+      profile: {
+        ...nora.profile,
+        families: [{...couple, children: [...children.values()]}],
+      },
+    }),
+  })
+  const root = picture.shadowRoot
+  root
+    .querySelector('[aria-label="Add several children of Nora and Mateo"]')
+    .click()
+  await picture.updateComplete
+  const batch = root.querySelector('grampsjs-several-children')
+  await batch.updateComplete
+  batch.shadowRoot.querySelector('#add-row').click()
+  await batch.updateComplete
+  const rows = [...batch.shadowRoot.querySelectorAll('grampsjs-slot-form')]
+  for (const [index, row] of rows.entries()) {
+    await row.updateComplete
+    const field = row.shadowRoot.querySelector('[name="fullName"]')
+    field.value = index ? 'Wren Ruiz' : 'Lucas Ruiz'
+    field.dispatchEvent(new Event('input', {bubbles: true, composed: true}))
+  }
+  batch.shadowRoot.querySelector('[data-source="I was there"]').click()
+  await batch.updateComplete
+  batch.shadowRoot.querySelector('#save-children').click()
+  await vi.waitFor(() =>
+    expect(rows[1].shadowRoot.textContent).toContain('Wren Ruiz was added.')
+  )
+  const done = [...batch.shadowRoot.querySelectorAll('md-text-button')].find(
+    button => button.textContent.trim() === 'Done'
+  )
+  await vi.waitFor(() => expect(done.disabled).toBe(false))
+  done.click()
+  const receipts = () => [...root.querySelectorAll('grampsjs-just-added')]
+  await vi.waitFor(() => {
+    expect(receipts()).toHaveLength(2)
+    for (const child of [lucas, wren]) {
+      expect(
+        root.querySelector(`.card[href="/person/${child.gramps_id}"]`)
+          ?.textContent
+      ).toContain('Just added')
+      expect(
+        receipts().find(receipt => receipt.name === child.name_given)
+          ?.shadowRoot.textContent
+      ).toContain(`${child.name_given} is now Nora and Mateo’s son.`)
+    }
+  })
+  await undoReceipt(receipts()[0].shadowRoot)
+  await vi.waitFor(() => {
+    expect(root.querySelector('.card[href="/person/I3"]')).toBeNull()
+    expect(
+      root.querySelector('.card[href="/person/I4"]')?.textContent
+    ).toContain('Just added')
+  })
+  await undoReceipt(receipts()[1].shadowRoot)
+  await vi.waitFor(() =>
+    expect(root.querySelector('.card[href="/person/I4"]')).toBeNull()
+  )
+})
+
 test('keeps the gap request off for a guest even with both switches enabled', async () => {
   const fetch = vi.fn()
   stubCompanion(fetch)

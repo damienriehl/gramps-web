@@ -27,6 +27,7 @@ const pictureState = {...appState, companionFeatures: {picture: true}}
 
 afterEach(() => {
   document.body.replaceChildren()
+  sessionStorage.clear()
   vi.unstubAllGlobals()
 })
 
@@ -616,9 +617,36 @@ test.each([16, 32])(
   }
 )
 
+const batchState = {
+  ...pictureState,
+  auth: {...pictureState.auth, claims: {sub: 'nora', tree: 'synthetic'}},
+  companionFeatures: {picture: true, several: true},
+}
+
+async function openBatch(names, state = batchState) {
+  const batch = mount('grampsjs-several-children', {
+    appState: state,
+    person,
+    slot: {kind: 'birth', person: 'NORA', family: 'COUPLE'},
+  })
+  await batch.updateComplete
+  for (let index = 1; index < names.length; index++) {
+    await click(batch, '#add-row')
+  }
+  const rows = [...batch.shadowRoot.querySelectorAll('grampsjs-slot-form')]
+  await Promise.all(rows.map(row => row.updateComplete))
+  for (const [index, name] of names.entries()) {
+    await type(rows[index], 'fullName', name)
+    await type(rows[index], 'date', String(2012 + index))
+  }
+  await click(batch, '[data-source="Family story"]')
+  return {batch, rows}
+}
+
 test('saves several children in one family and retries only the failed row', async () => {
   const names = ['Lark Reed', 'Finch Reed', 'Wren Reed']
   const writes = []
+  const lastRow = Promise.withResolvers()
   const {validate, send} = mockSave((body, options) => {
     const name = body.new_person.name.first_name
     const key = options.headers['Idempotency-Key']
@@ -627,7 +655,7 @@ test('saves several children in one family and retries only the failed row', asy
       name === 'Wren' &&
       writes.filter(write => write.name === name).length === 1
     )
-      return reply({}, 503)
+      return lastRow.promise
     return reply({item: item({id: name, state: 'applied'}), applied: true}, 201)
   })
   validate.mockImplementation(body =>
@@ -637,26 +665,14 @@ test('saves several children in one family and retries only the failed row', asy
         : {}
     )
   )
-  const batch = mount('grampsjs-several-children', {
-    appState: {
-      ...pictureState,
-      auth: {...pictureState.auth, claims: {sub: 'nora', tree: 'synthetic'}},
-      companionFeatures: {picture: true, several: true},
-    },
-    person,
-    slot: {kind: 'birth', person: 'NORA', family: 'COUPLE'},
-  })
-  await batch.updateComplete
-  await click(batch, '#add-row')
-  await click(batch, '#add-row')
-  const rows = [...batch.shadowRoot.querySelectorAll('grampsjs-slot-form')]
-  await Promise.all(rows.map(row => row.updateComplete))
-  for (let index = 0; index < rows.length; index++) {
-    await type(rows[index], 'fullName', names[index])
-    await type(rows[index], 'date', String(2012 + index))
-  }
-  await click(batch, '[data-source="Family story"]')
+  const {batch, rows} = await openBatch(names)
   await click(batch, '#save-children')
+  await vi.waitFor(() =>
+    expect(writes.map(write => write.name)).toEqual(['Lark', 'Wren'])
+  )
+  expect(query(batch, '.rows').hasAttribute('inert')).toBe(true)
+  expect(query(rows[1], '#namesake-question')).toBeTruthy()
+  lastRow.resolve(await reply({}, 503))
   await vi.waitFor(() => {
     expect(batch.shadowRoot.querySelector('#save-children').disabled).toBe(
       false
@@ -668,6 +684,11 @@ test('saves several children in one family and retries only the failed row', asy
       'Check if it was saved'
     )
   })
+  expect(batch.shadowRoot.activeElement).toBe(rows[1])
+  expect(rows[1].shadowRoot.activeElement.id).toBe('namesake-question')
+  expect(query(rows[1], '#namesake-question').getAttribute('aria-label')).toBe(
+    'Child 2'
+  )
   expect(writes.map(write => write.name)).toEqual(['Lark', 'Wren'])
   await click(rows[1], '#leave-child-out')
   await click(rows[2], '#edit-draft')
@@ -684,6 +705,129 @@ test('saves several children in one family and retries only the failed row', asy
   await batch.updateComplete
   expect(batch.shadowRoot.querySelector('grampsjs-slot-form')).toBeNull()
 })
+
+test('recovers a committed row on reopening, before another namesake check', async () => {
+  const committed = new Map()
+  const bodyByKey = new Map()
+  const {validate, send} = mockSave((body, options) => {
+    const key = options.headers['Idempotency-Key']
+    if (committed.has(key)) {
+      expect(body).toEqual(bodyByKey.get(key))
+      return reply({item: committed.get(key), applied: true}, 201)
+    }
+    const saved = item({id: String(committed.size + 1), state: 'applied'})
+    bodyByKey.set(key, body)
+    committed.set(key, saved)
+    if (committed.size === 1) return Promise.reject(new TypeError('Lost reply'))
+    return reply({item: saved, applied: true}, 201)
+  })
+  validate.mockImplementation(() =>
+    reply({namesakes: [{handle: 'LARK', name: 'Lark Reed', role: 'child'}]})
+  )
+  const first = await openBatch(['Lark Reed'])
+  await click(first.batch, '#save-children')
+  const row = first.rows[0]
+  await vi.waitFor(() => expect(query(row, '#namesake-question')).toBeTruthy())
+  query(row, '#different-person').click()
+  await vi.waitFor(() =>
+    expect(query(row, '#edit-draft').textContent).toContain(
+      'Check if it was saved'
+    )
+  )
+  expect(sessionStorage.length).toBe(1)
+  first.batch.remove()
+
+  const reopened = await openBatch(['Lark Reed'])
+  await click(reopened.batch, '#save-children')
+  await vi.waitFor(() =>
+    expect(reopened.rows[0].shadowRoot.textContent).toContain(
+      'Lark Reed was added.'
+    )
+  )
+  expect(validate).toHaveBeenCalledOnce()
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(committed.size).toBe(1)
+})
+
+test('gives identical drafts in separate rows separate keys', async () => {
+  const {send} = mockSave(() => reply({item: item({state: 'applied'})}, 201))
+  const {batch, rows} = await openBatch(['Lark Reed', 'Lark Reed'])
+  await type(rows[1], 'date', '2012')
+  await click(batch, '#save-children')
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  expect(send.mock.calls[0][0]).toEqual(send.mock.calls[1][0])
+  expect(send.mock.calls[0][1].headers['Idempotency-Key']).not.toBe(
+    send.mock.calls[1][1].headers['Idempotency-Key']
+  )
+})
+
+test.each([
+  'several',
+  'picture',
+  'permission',
+  'session',
+  'slot',
+  'disconnect',
+])('cancels a pending row validation on loss of %s', async reason => {
+  const deferred = Promise.withResolvers()
+  const fetchValidation = vi.fn(() => deferred.promise)
+  const send = vi.fn(() => reply({item: item()}, 201))
+  stubCompanion((url, options) =>
+    url.endsWith('/items/validate') ? fetchValidation(options) : send()
+  )
+  const {batch} = await openBatch(['Lark Reed'])
+  await click(batch, '#save-children')
+  await vi.waitFor(() => expect(fetchValidation).toHaveBeenCalledOnce())
+  if (reason === 'disconnect') batch.remove()
+  else if (reason === 'permission') {
+    batch.appState = {...batchState, permissions: {canViewPrivate: false}}
+  } else if (reason === 'session') {
+    batch.appState = {...batchState, auth: {...batchState.auth, session: {}}}
+  } else if (reason === 'slot') {
+    batch.slot = {...batch.slot, family: 'OTHER'}
+  } else {
+    batch.appState = {
+      ...batchState,
+      companionFeatures: {...batchState.companionFeatures, [reason]: false},
+    }
+  }
+  await batch.updateComplete
+  deferred.resolve(await reply({}))
+  await vi.waitFor(() =>
+    expect(fetchValidation.mock.calls[0][0].signal?.aborted).toBe(true)
+  )
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(send).not.toHaveBeenCalled()
+})
+
+test.each([
+  ['birth', undefined, 'Lucas Daniel died May 3, 2012', '', true],
+  ['birth', undefined, 'Lucas Daniel married May 3, 2012', '', true],
+  ['birth', undefined, 'Lucas Daniel was born May 3, 2012', '2012', true],
+  ['correction', 'birth.date', 'Lucas Daniel died May 3, 2012', '', false],
+  ['correction', 'death.date', 'Lucas Daniel was born May 3, 2012', '', false],
+  ['correction', 'death.date', 'May 3, 2012', 'May 3, 2012', false],
+])(
+  'dictation for %s %s reads %s as %s',
+  async (kind, field, text, date, batch) => {
+    mockSave()
+    const form = await open(kind, {
+      appState: {
+        ...batchState,
+        companionFeatures: {...batchState.companionFeatures, speaking: true},
+      },
+      slot: {kind, person: 'NORA', field},
+      ...(batch && {batchRow: 1}),
+    })
+    const microphone = query(form, 'grampsjs-dictation')
+    microphone.dispatchEvent(new CustomEvent('companion:dictation-start'))
+    microphone.dispatchEvent(
+      new CustomEvent('companion:dictated', {detail: {text}})
+    )
+    await form.updateComplete
+    expect(query(form, '[name="date"]').value).toBe(date)
+  }
+)
 
 test.each([true, false])(
   'checks a typed birthday without blocking save (%s)',

@@ -1,7 +1,11 @@
 import {css, html, LitElement, nothing} from 'lit'
 import {repeat} from 'lit/directives/repeat.js'
 
-import {companionStyles, focusCompanionMessage} from '../companionDisplay.js'
+import {
+  canShowFamilyPicture,
+  companionStyles,
+  focusCompanionMessage,
+} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import {sourceSentences} from './slotFormTemplates.js'
@@ -69,29 +73,60 @@ class GrampsjsSeveralChildren extends GrampsjsAppStateMixin(LitElement) {
     focusCompanionMessage(this, '#several-heading')
   }
 
+  willUpdate() {
+    if (this._batchRun && !this._batchRun()) this._batchRun = null
+  }
+
+  disconnectedCallback() {
+    this._batchRun = null
+    super.disconnectedCallback()
+  }
+
   async _saveChildren() {
-    if (this._saving || this._rowBusy || !this._source) return
+    if (this._saving || this._rowBusy || !this._source || !this._canSave) return
+    const {auth} = this.appState
+    const session = auth.session
+    const {slot} = this
+    const current = () =>
+      this._batchRun === current &&
+      this._canSave &&
+      this.slot === slot &&
+      this.appState.auth === auth &&
+      auth.session === session
+    this._batchRun = current
     this._saving = true
     await this.updateComplete
     try {
-      for (const row of this.renderRoot.querySelectorAll(
-        'grampsjs-slot-form'
-      )) {
-        if (
-          !this.isConnected ||
-          this.appState.companionFeatures?.several !== true
-        )
-          break
+      for (const row of this._rows) {
+        if (!current()) break
         await row.saveChildRow()
       }
     } finally {
       this._saving = false
     }
+    await this.updateComplete
+    if (current()) {
+      await Promise.all(this._rows.map(row => row.updateComplete))
+      if (current()) this._rows.some(row => row.focusRowAttention())
+    }
+    if (this._batchRun === current) this._batchRun = null
+  }
+
+  get _rows() {
+    return [...this.renderRoot.querySelectorAll('grampsjs-slot-form')]
+  }
+
+  get _canSave() {
+    return (
+      this.isConnected &&
+      this.slot &&
+      canShowFamilyPicture(this.appState) &&
+      this.appState.companionFeatures?.several === true
+    )
   }
 
   render() {
-    if (this.appState.companionFeatures?.several !== true || !this.slot)
-      return nothing
+    if (!this._canSave) return nothing
     const busy = this._saving || this._rowBusy
     return html`
       <h3 id="several-heading" tabindex="-1">
@@ -119,9 +154,7 @@ class GrampsjsSeveralChildren extends GrampsjsAppStateMixin(LitElement) {
         class="rows"
         ?inert=${this._saving}
         @companion:row-busy=${() => {
-          this._rowBusy = [
-            ...this.renderRoot.querySelectorAll('grampsjs-slot-form'),
-          ].some(row => row.rowBusy)
+          this._rowBusy = this._rows.some(row => row.rowBusy)
         }}
       >
         ${repeat(

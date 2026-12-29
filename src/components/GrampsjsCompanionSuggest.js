@@ -540,8 +540,16 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
           ${this._renderDraftFields()}
         </div>
         ${this._error
-          ? html`<p id="suggestion-error" role="alert" tabindex="-1">
-              ${this._error}
+          ? html`<p
+              id="suggestion-error"
+              role="alert"
+              aria-label=${this._attentionLabel ?? nothing}
+              aria-describedby=${this._attentionLabel
+                ? 'suggestion-error-text'
+                : nothing}
+              tabindex="-1"
+            >
+              <span id="suggestion-error-text">${this._error}</span>
             </p>`
           : ''}
         ${this._placement
@@ -717,16 +725,26 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         id="namesake-question"
         role="status"
         aria-atomic="true"
+        aria-label=${this._attentionLabel ?? nothing}
+        aria-describedby=${this._attentionLabel
+          ? [
+              changed && 'namesake-change',
+              'namesake-prompt',
+              !other && 'namesake-context',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : nothing}
         tabindex="-1"
       >
         ${changed
-          ? html`<p>
+          ? html`<p id="namesake-change">
               ${translate(
                 'Somebody changed this family just now. Please look again.'
               )}
             </p>`
           : nothing}
-        <p class="lead">
+        <p class="lead" id="namesake-prompt">
           ${other
             ? translate(
                 'Is this the same %s?',
@@ -736,7 +754,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         </p>
         ${other
           ? nothing
-          : html`<p>
+          : html`<p id="namesake-context">
               ${multiple
                 ? translate(
                     namedRelatives[first.role],
@@ -1423,7 +1441,11 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   _showMissing(selector, message) {
     this._invalid = selector
     this._error = this._(message)
-    focusCompanionMessage(this, '#suggestion-error')
+    this._focusSaveAttention('#suggestion-error')
+  }
+
+  _focusSaveAttention(selector) {
+    return focusCompanionMessage(this, selector)
   }
 
   _confirmFamily(event) {
@@ -1549,26 +1571,37 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
     return body
   }
 
+  async _submissionEntry(input, sub) {
+    // Fingerprint the draft so a tab can recover without storing its fields.
+    // On an insecure connection, Web Crypto hashing may be unavailable.
+    if (!crypto.subtle || !sub) return null
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(input)
+    )
+    const fingerprint = [...new Uint8Array(digest)]
+      .map(byte => byte.toString(16).padStart(2, '0'))
+      .join('')
+    return `grampsjs:submission:${fingerprint}`
+  }
+
   async _submissionKey(body, {sub, tree} = {}) {
     const input = JSON.stringify([tree, sub, body])
-    // Keep a tab's outstanding key across reloads without storing the draft.
-    // On an insecure connection, Web Crypto hashing may be unavailable.
-    if (crypto.subtle && sub) {
-      const digest = await crypto.subtle.digest(
-        'SHA-256',
-        new TextEncoder().encode(input)
-      )
-      const fingerprint = [...new Uint8Array(digest)]
-        .map(byte => byte.toString(16).padStart(2, '0'))
-        .join('')
-      const entry = `grampsjs:submission:${fingerprint}`
+    const entry = await this._submissionEntry(input, sub)
+    if (entry) {
       const key = sessionStorage.getItem(entry) ?? makeHandle()
-      sessionStorage.setItem(entry, key)
-      return {key, confirm: () => sessionStorage.removeItem(entry)}
+      return {
+        key,
+        remember: () => sessionStorage.setItem(entry, key),
+        confirm: () => sessionStorage.removeItem(entry),
+      }
     }
     const key = this._pendingSubmissions.get(input) ?? makeHandle()
-    this._pendingSubmissions.set(input, key)
-    return {key, confirm: () => this._pendingSubmissions.delete(input)}
+    return {
+      key,
+      remember: () => this._pendingSubmissions.set(input, key),
+      confirm: () => this._pendingSubmissions.delete(input),
+    }
   }
 
   _submit(event) {
@@ -1591,7 +1624,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       people: people.length ? people : parents,
       next: people.length ? parents : [],
     }
-    focusCompanionMessage(this, '#namesake-question')
+    this._focusSaveAttention('#namesake-question')
   }
 
   _answerQuestion(people, useParent) {
@@ -1621,7 +1654,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
     focusCompanionMessage(this, '[name="given"], [name="fullName"]')
   }
 
-  async _send(body, {placementToken, answers} = {}) {
+  async _send(body, {placementToken, answers} = {}, lifecycle) {
     if (this._busy) return
     const {auth} = this.appState
     const {sub, tree} = auth?.claims ?? {}
@@ -1644,9 +1677,15 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       ...(body.kind !== 'sibling' && {ask_namesakes: true}),
       ...(placementToken && {placement_token: placementToken}),
     }
+    const isCurrent = () => !lifecycle || lifecycle.isCurrent()
     try {
+      const submission =
+        pending?.submission ?? (await this._submissionKey(payload, {sub, tree}))
+      if (!isCurrent()) return
+      const recovery = pending || submission.recovery
+      if (!pending && recovery) answers = recovery.answers
       if (
-        !pending &&
+        !recovery &&
         !answers &&
         (body.kind === 'parent' ||
           (body.family && ['birth', 'adoption'].includes(body.kind)))
@@ -1654,16 +1693,17 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         const validation = await companionRequest(auth, '/items/validate', {
           method: 'POST',
           body: payload,
+          signal: lifecycle?.controller.signal,
         })
+        if (!isCurrent()) return
         if (validation?.namesakes?.length) {
           this._askNamesakes({body, placementToken}, validation.namesakes)
           return
         }
         if (validation?.admin_review) this._outcome = 'admin'
       }
-      const submission =
-        pending?.submission ?? (await this._submissionKey(payload, {sub, tree}))
       auth.assertSession?.(session)
+      submission.remember(answers)
       // Hold the exact POST in memory until the service confirms or refuses it.
       this._outstanding = pending ?? {
         sub,
@@ -1673,13 +1713,20 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         answers,
         submission,
         request: {...payload, ...answers},
+        needsRecovery: Boolean(recovery),
       }
       let result = await companionRequest(auth, '/items', {
         method: 'POST',
         body: this._outstanding.request,
         idempotencyKey: submission.key,
+        signal: lifecycle?.controller.signal,
       })
       auth.assertSession?.(session)
+      if (!isCurrent()) {
+        if (this._outstanding)
+          this._outstanding = {...this._outstanding, needsRecovery: true}
+        return
+      }
       if (!result.item) throw new CompanionError(0)
       submission.confirm()
       this._outstanding = null
@@ -1716,8 +1763,10 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       focusCompanionMessage(this, '#suggestion-confirmation')
     } catch (error) {
       const uncertain =
+        !isCurrent() ||
         error.status === 408 ||
-        (pending && [401, 403, 429].includes(error.status))
+        (this._outstanding?.needsRecovery &&
+          [401, 403, 429].includes(error.status))
       if (
         error.status >= 400 &&
         error.status < 500 &&
@@ -1731,6 +1780,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       } else if (this._outstanding) {
         this._outstanding = {...this._outstanding, needsRecovery: true}
       }
+      if (!isCurrent()) return
       if (error.status === 409 && error.code === 'namesake_question') {
         if (error.namesakes?.length)
           this._askNamesakes(
@@ -1743,7 +1793,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
           this._error = this._(
             'Somebody changed this family just now. Please look again.'
           )
-          focusCompanionMessage(this, '#suggestion-error')
+          this._focusSaveAttention('#suggestion-error')
         }
         return
       }
@@ -1765,14 +1815,14 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         if (error.message === monthAlreadyKnown) {
           this._invalid = '[name="date"]'
           this._dateError = monthAlreadyKnown
-          focusCompanionMessage(this, this._invalid)
+          this._focusSaveAttention(this._invalid)
           return
         }
         this._error =
           body.kind === 'parent' && error.status === 422 && error.message
             ? error.message
             : companionErrorMessage(error, this._.bind(this))
-        focusCompanionMessage(this, '#suggestion-error')
+        this._focusSaveAttention('#suggestion-error')
       }
     } finally {
       this._busy = false

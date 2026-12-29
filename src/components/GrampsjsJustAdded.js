@@ -20,6 +20,16 @@ export const gapSlots = {
   death_date: {kind: 'correction', field: 'death.date'},
 }
 
+export const canAskGap = (appState, saved) =>
+  canShowFamilyPicture(appState) &&
+  appState.companionFeatures?.gaps === true &&
+  saved?.applied &&
+  !saved.undone &&
+  !saved.reversing &&
+  !saved.profileRefresh &&
+  !saved.relationshipRefresh &&
+  ['birth', 'sibling', 'marriage', 'parent'].includes(saved.slot.kind)
+
 export const renderJustAddedBadge = translate => html`
   <span class="just-added">
     <grampsjs-icon path=${mdiCheck} aria-hidden="true"></grampsjs-icon>
@@ -77,7 +87,8 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
       focusCompanionMessage(this, '#undo-message')
     else if (
       previous?.item.id !== this.saved.item.id ||
-      (this.saved.reversing && !previous?.reversing)
+      (this.saved.reversing && !previous?.reversing) ||
+      (this.saved.undone && !previous?.undone)
     )
       focusCompanionMessage(
         this,
@@ -92,18 +103,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
   }
 
   get _canAskGap() {
-    const saved = this.saved
-    return (
-      this.offerGap &&
-      canShowFamilyPicture(this.appState) &&
-      this.appState.companionFeatures?.gaps === true &&
-      saved?.applied &&
-      !saved.undone &&
-      !saved.reversing &&
-      !saved.profileRefresh &&
-      !saved.relationshipRefresh &&
-      ['birth', 'sibling', 'marriage', 'parent'].includes(saved.slot.kind)
-    )
+    return this.offerGap && canAskGap(this.appState, this.saved)
   }
 
   async _syncGap() {
@@ -141,6 +141,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _answerGap() {
+    if (this._gapBusy || !this._canAskGap || !this._gap) return
     this._answeredGap = this.saved.item.id
     const gap = this._gap
     this._gap = undefined

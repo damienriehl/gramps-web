@@ -166,12 +166,16 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       linkedPerson.handle !== handle &&
       identity?.verified_link === true &&
       canShowFamilyPicture(this.appState) &&
+      !this._companionItems.retryDisabled &&
+      !this._companionItems.error &&
       this._companionItems.items.some(invitesKinConfirmation)
     const previous = this._kinCheck
     if (
       eligible &&
       previous?.person === this._data &&
-      previous?.grant === this._grant
+      previous?.grant === this._grant &&
+      previous?.identity === identity &&
+      previous?.items === this._companionItems.items
     )
       return
     previous?.controller.abort()
@@ -179,7 +183,13 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     this._kinConfirmation = false
     if (!eligible) return
     const controller = new AbortController()
-    const request = {person: this._data, grant: this._grant, controller}
+    const request = {
+      person: this._data,
+      grant: this._grant,
+      identity,
+      items: this._companionItems.items,
+      controller,
+    }
     this._kinCheck = request
     try {
       const {person_confirmed: confirmed} = await companionRequest(
@@ -195,9 +205,16 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       )
       if (
         related &&
+        this.active &&
         this.isConnected &&
         this._kinCheck === request &&
-        this._hasCurrentGrant()
+        this._hasCurrentGrant() &&
+        this._data === request.person &&
+        this.appState.identity === identity &&
+        canShowFamilyPicture(this.appState) &&
+        !this._companionItems.retryDisabled &&
+        !this._companionItems.error &&
+        this._companionItems.items === request.items
       )
         this._kinConfirmation = true
     } catch {

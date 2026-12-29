@@ -1435,6 +1435,62 @@ test('keeps the legacy suggestion draft when only Use Chat changes', async () =>
   expect(state.apiGet).toHaveBeenCalledTimes(before)
 })
 
+test('withdraws the close-kin wording on an open page when confirmation is revoked', async () => {
+  const waiting = item({
+    kind: 'death',
+    field: 'died',
+    state: 'applied',
+    awaiting_confirmation: true,
+    actions: ['agree'],
+  })
+  const refreshedItems = Promise.withResolvers()
+  const refreshedConfirmation = Promise.withResolvers()
+  const confirmations = vi
+    .fn()
+    .mockImplementationOnce(() => reply({person_confirmed: true}))
+    .mockImplementation(() => refreshedConfirmation.promise)
+  const items = vi
+    .fn()
+    .mockImplementationOnce(() => reply({items: [waiting]}))
+    .mockImplementation(() => refreshedItems.promise)
+  stubCompanion(url => {
+    if (url.endsWith('/me/confirmations')) return confirmations()
+    if (url.endsWith('/items')) return items()
+    return reply({item: waiting})
+  })
+  const {root} = await openPerson(false, {
+    ...personState(false),
+    companionFeatures: {picture: true},
+    identity: {verified_link: true},
+    linkedPerson: {handle: 'KIN'},
+    apiGet: async () => ({
+      data: [
+        {
+          ...person,
+          extended: {families: [{father_handle: 'P1', mother_handle: 'KIN'}]},
+        },
+      ],
+    }),
+  })
+  const wording = () =>
+    root
+      .querySelector('[data-fact=death]')
+      ?.shadowRoot.querySelector('grampsjs-companion-actions')
+      ?.shadowRoot.querySelector('[data-action=agree]')
+      ?.textContent.trim()
+  await vi.waitFor(() => expect(wording()).toBe('Yes, that’s right'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.waitFor(() => {
+    expect(items).toHaveBeenCalledTimes(2)
+    expect(wording()).toBe('Agree')
+  })
+  refreshedItems.resolve(await reply({items: [waiting]}))
+  await vi.waitFor(() => expect(confirmations).toHaveBeenCalledTimes(2))
+  expect(wording()).toBe('Agree')
+  refreshedConfirmation.resolve(await reply({person_confirmed: false}))
+  expect(wording()).toBe('Agree')
+})
+
 test.each([
   {reader: 'KIN', confirmed: true, picture: true, invitation: true},
   {reader: 'KIN', confirmed: false, picture: true, invitation: false},

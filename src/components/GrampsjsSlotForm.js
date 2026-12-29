@@ -2,7 +2,11 @@ import {css, html, nothing} from 'lit'
 
 import {renderSaveQuestion} from '../lessExactSave.js'
 import {monthBirthDates} from '../birthDates.js'
-import {companionPlacement, focusCompanionMessage} from '../companionDisplay.js'
+import {
+  canShowFamilyPicture,
+  companionPlacement,
+  focusCompanionMessage,
+} from '../companionDisplay.js'
 import {dictationFields} from '../dictation.js'
 import {readFamilyDate} from '../familyDates.js'
 import {splitName} from '../nameSplit.js'
@@ -55,6 +59,10 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
         #slot-heading {
           scroll-margin-top: calc(var(--grampsjs-app-bar-height, 64px) + 12px);
         }
+        #namesake-question,
+        #suggestion-error {
+          scroll-margin-top: calc(var(--grampsjs-app-bar-height, 64px) + 12px);
+        }
         h3,
         .connection {
           margin: 0;
@@ -90,8 +98,11 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
 
   willUpdate(changed) {
     super.willUpdate(changed)
+    if (this._slotSend && !this._slotSend.isCurrent())
+      this._slotSend.controller.abort()
     if (!changed.has('slot') || !this.slot) return
     this._clearDraft()
+    this._batchKey = null
     this._kind = this.slot.kind
     this._parentRole = this.slot.role
     this._family = this.slot.parentAlone ? ONE_PARENT : this.slot.family
@@ -132,6 +143,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   }
 
   disconnectedCallback() {
+    this._slotSend?.controller.abort()
     clearTimeout(this._searchTimer)
     this._searchKey = null
     super.disconnectedCallback()
@@ -184,7 +196,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   }
 
   render() {
-    if (!this.slot || !this.person?.handle || !this._canSend) return ''
+    if (!this._hasSlotGrant) return ''
     if (this.batchRow) return this._renderChildRow()
     if (this._deathCheck || this._livingDeath) return this._renderDeathCheck()
     return html`
@@ -205,7 +217,6 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   }
 
   _renderChildRow() {
-    if (this.appState.companionFeatures?.several !== true) return ''
     const row = this._batchResult
     const undo = row?.item?.actions?.find(action =>
       ['undo', 'reverse', 'withdraw'].includes(action)
@@ -239,7 +250,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
       this._batchResult ||
       this._busy ||
       this._question ||
-      this.appState.companionFeatures?.several !== true
+      !this._hasSlotGrant
     )
       return
     if (this._outstanding) return this._send()
@@ -274,19 +285,33 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
       : ''}`
   }
 
-  _submissionKey(body, account) {
+  async _submissionKey(body, account) {
     if (!this.batchRow) return super._submissionKey(body, account)
-    const draft = JSON.stringify(body)
-    if (this._batchSubmission?.draft === draft) return this._batchSubmission
-    const submission = {
-      draft,
-      key: makeHandle(),
+    const {sub, tree} = account
+    const entry = await this._submissionEntry(
+      JSON.stringify([tree, sub, body, this.batchRow]),
+      sub
+    )
+    const saved = entry && sessionStorage.getItem(entry)
+    const recovery = saved && JSON.parse(saved)
+    const previous = this._batchKey
+    const key =
+      recovery?.key ??
+      (previous && previous.sub === sub && previous.tree === tree
+        ? previous.key
+        : makeHandle())
+    this._batchKey = {sub, tree, key}
+    return {
+      key,
+      recovery,
+      remember: answers => {
+        // The companion compares the entire request on replay, including answers.
+        if (entry) sessionStorage.setItem(entry, JSON.stringify({key, answers}))
+      },
       confirm: () => {
-        if (this._batchSubmission === submission) this._batchSubmission = null
+        if (entry) sessionStorage.removeItem(entry)
       },
     }
-    this._batchSubmission = submission
-    return submission
   }
 
   _renderDeathCheck() {
@@ -407,6 +432,14 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
         name,
         item
       )
+      if (applied)
+        fireEvent(this, 'companion:batch-row-saved', {
+          result,
+          body,
+          slot: this.slot,
+          item,
+          applied,
+        })
       fireEvent(this, 'companion:item-updated', {item})
       if (applied) fireEvent(window, 'db:changed')
       return true
@@ -512,6 +545,24 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     return this._busy
   }
 
+  get _attentionLabel() {
+    return this.batchRow ? this._('Child %s', this.batchRow) : undefined
+  }
+
+  _focusSaveAttention(selector) {
+    if (!this.closest('[inert]')) return super._focusSaveAttention(selector)
+  }
+
+  focusRowAttention() {
+    const selector = [
+      '#namesake-question',
+      '#suggestion-error',
+      this._invalid,
+    ].find(selector => selector && this.renderRoot.querySelector(selector))
+    if (selector) this._focusSaveAttention(selector)
+    return Boolean(selector)
+  }
+
   _reopenParentSlot() {
     this._draftChanged()
     this._error = this._(
@@ -520,8 +571,22 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     focusCompanionMessage(this, '#suggestion-error')
   }
 
-  _send(body, options) {
-    if (this.batchRow && this.batchLocked) return
+  get _hasSlotGrant() {
+    const {companionFeatures: features} = this.appState
+    return (
+      this.isConnected &&
+      !!this.slot &&
+      !!this.person?.handle &&
+      (!this.slot.person || this.slot.person === this.person.handle) &&
+      canShowFamilyPicture(this.appState) &&
+      (!this.batchRow || features.several === true) &&
+      (!this.slot.gap || features.gaps === true)
+    )
+  }
+
+  async _send(body, options) {
+    if (this._busy || !this._hasSlotGrant || this.suspended || this.batchLocked)
+      return
     if (!this._outstanding && body?.kind === 'parent') {
       const {
         primary_parent_family: primary,
@@ -538,7 +603,31 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
         return
       }
     }
-    return super._send(body, options)
+    const {auth} = this.appState
+    const session = auth.session
+    const {sub, tree} = auth.claims ?? {}
+    const {slot, batchRow, person} = this
+    const controller = new AbortController()
+    const lifecycle = {
+      controller,
+      isCurrent: () =>
+        !controller.signal.aborted &&
+        this._hasSlotGrant &&
+        !this.suspended &&
+        this.slot === slot &&
+        this.batchRow === batchRow &&
+        this.person.handle === person.handle &&
+        this.appState.auth === auth &&
+        auth.session === session &&
+        auth.claims?.sub === sub &&
+        auth.claims?.tree === tree,
+    }
+    this._slotSend = lifecycle
+    try {
+      return await super._send(body, options, lifecycle)
+    } finally {
+      this._slotSend = null
+    }
   }
 
   _renderDraftFields() {
@@ -587,6 +676,18 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     )
       return
     const {fullName, fact, date, place} = dictationFields(text)
+    const spoken = {
+      'was born': 'birth',
+      born: 'birth',
+      died: 'death',
+      married: 'marriage',
+    }[fact]
+    const destination =
+      this._kind === 'correction'
+        ? this._target.split('.')[0]
+        : ['adoption', 'sibling'].includes(this._kind)
+        ? 'birth'
+        : this._kind
     const write = (field, value) => {
       if (
         !value ||
@@ -600,11 +701,12 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
       write('firstName', name.first_name)
       write('surname', name.surname)
     } else if (this._kind === 'correction' && this._target.endsWith('.place')) {
-      write('place', place && {text: place})
+      if (!spoken || spoken === destination)
+        write('place', place && {text: place})
     } else if (this._kind === 'correction' || this._kind === 'death') {
       const reading = readFamilyDate(date)
       const isYear = this.slot.gap === 'birth_year'
-      if (reading.status === 'ok')
+      if ((!spoken || spoken === destination) && reading.status === 'ok')
         write('date', isYear ? String(reading.dateval[2]) : date)
     } else {
       if (this._kept('fullNameEdited')) {
@@ -612,7 +714,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
         write('given', name.first_name)
         write('surname', name.surname)
       } else write('fullName', fullName)
-      if (fact && this._kind !== 'parent') {
+      if (spoken && spoken === destination) {
         const reading = readFamilyDate(date)
         if (reading.status === 'ok')
           write('date', this.batchRow ? String(reading.dateval[2]) : date)

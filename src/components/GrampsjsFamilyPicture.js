@@ -2,6 +2,7 @@ import {css, html, LitElement, nothing} from 'lit'
 import {keyed} from 'lit/directives/keyed.js'
 import {repeat} from 'lit/directives/repeat.js'
 
+import {companionRequest} from '../companionApi.js'
 import {
   canShowFamilyPicture,
   companionStyles,
@@ -12,7 +13,7 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {personProfileName} from '../personName.js'
 import {namesakeYears} from '../reviewCard.js'
 import {fireEvent} from '../util.js'
-import {gapSlots, renderJustAddedBadge} from './GrampsjsJustAdded.js'
+import {canAskGap, gapSlots, renderJustAddedBadge} from './GrampsjsJustAdded.js'
 import './GrampsjsCompanionOverlays.js'
 import './GrampsjsSlotForm.js'
 import './GrampsjsSeveralChildren.js'
@@ -252,6 +253,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       _returning: {state: true},
       _gapError: {state: true},
       _gapSaved: {state: true},
+      _batchSaved: {state: true},
     }
   }
 
@@ -349,16 +351,45 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     super()
     this.items = []
     this.halfSiblingFamilies = []
+    this._batchSaved = []
   }
 
-  willUpdate() {
+  willUpdate(changed) {
     const features = this.appState.companionFeatures
-    if (this._slot?.several && features?.several !== true) this._slot = null
+    const former = changed.get('appState')
+    if (
+      features?.several !== true ||
+      !canShowFamilyPicture(this.appState) ||
+      (former && former.auth !== this.appState.auth) ||
+      (changed.has('person') &&
+        changed.get('person')?.handle !== this.person?.handle)
+    ) {
+      if (this._slot?.several) this._slot = null
+      if (this._batchSaved.length) this._batchSaved = []
+    }
     if (features?.gaps !== true) {
       if (this._slot?.gap) this._slot = null
       this._gapSaved = null
+    }
+    if (
+      !this._offerGap ||
+      (changed.has('saved') &&
+        changed.get('saved')?.item.id !== this.saved?.item.id) ||
+      (former && former.auth !== this.appState.auth)
+    ) {
       this._gapError = null
     }
+    if (this._gapOpening && !this._gapOpening.isCurrent()) this._cancelGapOpen()
+  }
+
+  disconnectedCallback() {
+    this._cancelGapOpen()
+    super.disconnectedCallback()
+  }
+
+  _cancelGapOpen() {
+    this._gapOpening?.controller.abort()
+    this._gapOpening = null
   }
 
   get _name() {
@@ -438,6 +469,21 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     this._returning = false
   }
 
+  _keepBatchReceipt({detail}) {
+    if (!this._slot?.several || this._slot !== detail.slot) return
+    if (this._batchSaved.some(saved => saved.item.id === detail.item.id)) return
+    this._batchSaved = [...this._batchSaved, {...detail, previous: this.person}]
+  }
+
+  _updateBatchReceipt({detail: {item, undoMessage}}) {
+    if (!this._batchSaved.some(saved => saved.item.id === item.id)) return
+    this._batchSaved = this._batchSaved.map(saved =>
+      saved.item.id === item.id
+        ? {...saved, item, undoMessage, undone: item.state === 'reversed'}
+        : saved
+    )
+  }
+
   _renderForm(slot, suspended) {
     if (!slot) return nothing
     if (slot.several)
@@ -448,6 +494,9 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
           .person=${this.person}
           .slot=${slot}
           @companion:slot-cancelled=${this._close}
+          @companion:batch-row-saved=${this._keepBatchReceipt}
+          @companion:item-updated=${this._updateBatchReceipt}
+          @companion:item-conflict=${this._updateBatchReceipt}
         ></grampsjs-several-children>`
       )
     const primaryFamily = parentGroups(this.person.profile)[0]?.handle
@@ -531,12 +580,13 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       : nothing
   }
 
-  _card(profile, kind, role, subtitle) {
+  _card(profile, kind, role, subtitle, batchRelatives) {
     const name = personProfileName(profile)
     const href = personHref(profile)
     const highlighted =
-      this.saved?.relative?.handle === profile.handle &&
-      this.saved.slot.kind === kind
+      (this.saved?.relative?.handle === profile.handle &&
+        this.saved.slot.kind === kind) ||
+      batchRelatives?.has(profile.handle)
     const years = namesakeYears(
       {
         birth_year: yearOf(profile, 'birth'),
@@ -595,9 +645,9 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       : this._('Thank you. The tree has been updated.')
   }
 
-  _renderSaved() {
-    if (!this.saved) return nothing
-    const {item, slot, relative, body, applied, undone} = this.saved
+  _renderSaved(saved = this.saved, batch = false) {
+    if (!saved) return nothing
+    const {item, slot, relative, body, applied, undone} = saved
     const proposed = (body.proposed?.sibling ?? body.new_person)?.name
     const linkedPartner =
       slot.kind === 'marriage' && typeof body.value === 'string'
@@ -650,40 +700,60 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       : this._savedFact(slot)
     return html`<grampsjs-just-added
       .appState=${this.appState}
-      .saved=${this.saved}
+      .saved=${saved}
       .message=${message}
       .name=${name}
       .href=${personHref(relative)}
-      .offerAnother=${!this._slot}
-      .focusStatus=${!this._slot || this._returning}
-      .offerGap=${!this._slot &&
+      .offerAnother=${!batch && !this._slot}
+      .focusStatus=${batch
+        ? Boolean(undone || saved.undoMessage)
+        : !this._slot || this._returning}
+      .offerGap=${!batch && this._offerGap}
+      @companion:add-another=${() => this._open(repeatSlot.kind, repeatSlot)}
+      @companion:answer-gap=${event => this._openGap(event.detail)}
+      @companion:item-updated=${batch ? this._updateBatchReceipt : nothing}
+      @companion:item-conflict=${batch ? this._updateBatchReceipt : nothing}
+    ></grampsjs-just-added>`
+  }
+
+  get _offerGap() {
+    return (
+      !this._slot &&
+      canAskGap(this.appState, this.saved) &&
       !this.items.some(
         item =>
           item.person?.handle === this.person.handle &&
           ['death', 'parent'].includes(item.kind) &&
           (isOpenCompanionState(item.state) || item.awaiting_confirmation)
-      )}
-      @companion:add-another=${() => this._open(repeatSlot.kind, repeatSlot)}
-      @companion:answer-gap=${event => this._openGap(event.detail)}
-    ></grampsjs-just-added>`
+      )
+    )
   }
 
   async _openGap(gap) {
+    if (
+      !Object.hasOwn(gapSlots, gap?.fact) ||
+      !this._offerGap ||
+      this._gapOpening
+    )
+      return
     const choice = gapSlots[gap.fact]
-    if (!choice || this._slot || this._openingGap) return
     const {auth, apiGet, i18n} = this.appState
     const session = auth.session
     const savedId = this.saved.item.id
-    const current = () =>
+    const person = this.person.handle
+    const path = `/people/${encodeURIComponent(this.saved.slot.person)}/gap`
+    const controller = new AbortController()
+    const isCurrent = () =>
+      !controller.signal.aborted &&
       this.isConnected &&
-      !this._slot &&
+      this._offerGap &&
       this.appState.auth === auth &&
-      this.appState.companionFeatures?.gaps === true &&
+      auth.session === session &&
       this.saved?.item.id === savedId &&
-      !this.saved.undone &&
-      !this.saved.reversing
+      this.person.handle === person
     let subject = this.person
-    this._openingGap = true
+    const opening = {controller, isCurrent}
+    this._gapOpening = opening
     this._gapError = null
     try {
       if (gap.person !== subject.handle) {
@@ -697,8 +767,15 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
         subject = data
         if (subject?.handle !== gap.person) throw new Error()
       }
-      auth.assertSession?.(session)
-      if (current())
+      if (!isCurrent()) return
+      const {gap: offered} = await companionRequest(auth, path, {
+        signal: controller.signal,
+      })
+      if (
+        isCurrent() &&
+        offered?.person === gap.person &&
+        offered.fact === gap.fact
+      )
         this._open(choice.kind, {
           ...choice,
           subject,
@@ -709,9 +786,9 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
               : undefined,
         })
     } catch {
-      if (current()) this._gapError = gap
+      if (isCurrent()) this._gapError = gap
     } finally {
-      this._openingGap = false
+      if (this._gapOpening === opening) this._gapOpening = null
     }
   }
 
@@ -767,11 +844,17 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     </section>`
   }
 
-  _renderChildren(familyList) {
+  _renderChildren(familyList, batchRelatives) {
     return uniquePeople(
       familyList.flatMap(family => family.children ?? [])
     ).map(child =>
-      this._card(child, 'birth', this._relationship('birth', child))
+      this._card(
+        child,
+        'birth',
+        this._relationship('birth', child),
+        undefined,
+        batchRelatives
+      )
     )
   }
 
@@ -790,7 +873,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     >`
   }
 
-  _renderCouples(couples, alone) {
+  _renderCouples(couples, alone, batchRelatives) {
     const knownCouples = new Set(couples.map(family => family.handle))
     return html`<section aria-label=${this._('Partners and children')}>
       <h4>${this._('Partners and children')}</h4>
@@ -805,7 +888,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
               'marriage',
               this._relationship('marriage', partner)
             )}
-            ${this._renderChildren([family])}
+            ${this._renderChildren([family], batchRelatives)}
             ${this._slots('birth', this._('Add their child'), {
               family: family.handle,
               spoken: this._(
@@ -842,7 +925,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
           true,
           () => true
         )}
-        ${this._renderChildren(alone)}
+        ${this._renderChildren(alone, batchRelatives)}
         ${this._slots(
           'birth',
           this._('Add %s’s child', this._name),
@@ -910,6 +993,15 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       this.person,
       this.halfSiblingFamilies
     )
+    const batchReceipts = this._batchSaved.map(saved => ({
+      ...saved,
+      relative: saved.undone
+        ? null
+        : addedRelative(this.person, saved.previous, saved),
+    }))
+    const batchRelatives = new Set(
+      batchReceipts.map(saved => saved.relative?.handle).filter(Boolean)
+    )
     return html`
       ${this._gapSaved
         ? html`<grampsjs-just-added
@@ -929,6 +1021,13 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
             }}
           ></grampsjs-just-added>`
         : this._renderSaved()}
+      ${!this._slot
+        ? repeat(
+            batchReceipts,
+            saved => saved.item.id,
+            saved => this._renderSaved(saved, true)
+          )
+        : nothing}
       ${this._gapError
         ? html`<p role="alert">${this._('Could not open the form.')}</p>
             <md-text-button @click=${() => this._openGap(this._gapError)}
@@ -950,7 +1049,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       <div class="picture" ?inert=${!!(this._slot || this._refreshing)}>
         ${this._renderParents(parentFamilies)}
-        ${this._renderCouples(couples, alone)}
+        ${this._renderCouples(couples, alone, batchRelatives)}
         <section aria-label=${this._('Brothers and sisters')}>
           <h4>${this._('Brothers and sisters')}</h4>
           <div class="group">
