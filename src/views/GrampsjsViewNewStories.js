@@ -158,6 +158,7 @@ export class GrampsjsViewNewStories extends GrampsjsView {
       backup,
       storage,
       rehearsal,
+      transcripts,
     } = this._usage
     const locale = intlLocale(this.appState.i18n?.lang)
     return html`<p class="quiet" id="usage">
@@ -173,6 +174,14 @@ export class GrampsjsViewNewStories extends GrampsjsView {
             )
           : ''}
       </p>
+      ${this.appState.permissions?.canEdit &&
+      transcripts?.blocked === 'missing_removals'
+        ? html`<p class="quiet">
+            ${this._(
+              "Transcripts are hidden for now. The service is checking which words were removed. This ends by itself once Damien's home computer answers."
+            )}
+          </p>`
+        : nothing}
       ${[storage?.warning, backup?.warning, rehearsal?.warning]
         .filter(Boolean)
         .map(warning => html`<p class="note" role="status">${warning}</p>`)}`

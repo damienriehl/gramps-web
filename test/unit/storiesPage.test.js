@@ -462,6 +462,27 @@ describe('searching the stories', () => {
     expect(asked.filter(name => name === 'q')).toHaveLength(1)
   })
 
+  it('uses transcript-enabled config on entry during a break and resumes search in place', async () => {
+    const {auth} = state()
+    auth.readingBlock = {code: 'member_break'}
+    const recorded = story('mill', {transcript: {state: 'ready'}})
+    answers.q = () => list([recorded])
+    const page = await open({auth})
+    expect(field(page)).not.toBeNull()
+    await search(page, 'mill')
+    expect(asked).not.toContain('q')
+
+    clearReadingBlock(auth)
+    window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+    await settle()
+    expect(field(page).value).toBe('mill')
+    expect(asked.filter(name => name === 'config')).toHaveLength(1)
+    expect(asked.filter(name => name === 'q')).toHaveLength(1)
+    const [card] = matches(page)
+    const reader = card.renderRoot.querySelector('grampsjs-story-words')
+    expect(words(reader.renderRoot)).toContain('Read along')
+  })
+
   it('keeps corrections through search, Clear and navigation', async () => {
     const recorded = story('a', {transcript: {state: 'ready'}})
     answers.all = answers.q = () => list([recorded])
