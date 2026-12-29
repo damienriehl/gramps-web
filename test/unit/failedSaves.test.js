@@ -461,16 +461,87 @@ describe('create retries', () => {
 
   it.each([
     [
+      'source',
       400,
+      'sources',
+      'S0001',
       {error: {message: 'Error while adding object'}},
-      'Error while adding object',
     ],
-    [409, {message: 'Handle already exists.'}, 'Handle already exists.'],
+    ['person', 400, 'people', 'I0001', {message: 'Error while adding object'}],
+    ['source', 409, 'sources', 'S0001', {message: 'Handle already exists.'}],
   ])(
-    'keeps the draft and retries a first duplicate refusal (%i) with a fresh POST as on live',
-    async (status, body, reason) => {
+    'recovers a %s stored before the browser replay received a %i duplicate',
+    async (type, status, endpoint, grampsId, body) => {
+      const stored = new Map()
+      const sends = []
+      const send = payload => {
+        const [record] = Array.isArray(payload) ? payload : [payload]
+        sends.push(record)
+        if (stored.has(record.handle)) return request(status, body)
+        const saved = {...record, gramps_id: grampsId}
+        stored.set(record.handle, saved)
+        return request(201, [{new: saved}])
+      }
       const requests = createServer(
-        () => request(status, body),
+        payload => {
+          // The browser loses the first answer and resends the same POST.
+          send(payload)
+          return send(payload)
+        },
+        send,
+        () => request(200, stored.get(sends[0].handle))
+      )
+      const {form, add, seen, snackbar} = createHarness(type)
+      const draft =
+        type === 'person'
+          ? {...form.data, primary_name: {first_name: 'Fixture given name'}}
+          : {...fixture}
+      form.data = draft
+      await add()
+
+      const {handle} = sends[0]
+      expect(handle).toEqual(expect.any(String))
+      expect(sends).toEqual([sends[0], sends[0]])
+      expect(requests.map(r => r.method)).toEqual(['POST'])
+      expect(Array.isArray(requests[0].record)).toBe(type === 'person')
+      expect(sends[0]).toMatchObject(draft)
+      expect(form.data).toEqual(draft)
+      expect(seen).toEqual({
+        errors: [saveUnknown],
+        notifications: [],
+        paths: [],
+      })
+      expect(snackbar._current).toMatchObject({
+        message: saveUnknown,
+        timeout: 0,
+      })
+
+      await add()
+      expect(requests.map(r => r.method)).toEqual(['POST', 'POST', 'GET'])
+      expect(requests[2]).toMatchObject({
+        url: `/api/${endpoint}/${handle}`,
+        cache: 'no-store',
+      })
+      expect(sends).toEqual([sends[0], sends[0], sends[0]])
+      expect(stored.size).toBe(1)
+      expect(seen.paths).toEqual([`${type}/${grampsId}`])
+      expect(seen.errors).toEqual([saveUnknown])
+      expect(seen.notifications).toEqual([alreadySaved])
+      expect(snackbar._current.message).toBe(alreadySaved)
+    }
+  )
+
+  it.each([
+    [400, 'Invalid field.'],
+    [400, 'Error while adding object.'],
+    [409, 'Different conflict.'],
+    [403, 'Handle already exists.'],
+    [422, 'Error while adding object'],
+  ])(
+    'reports an ordinary first refusal (%i, %s) and uses a fresh handle',
+    async (status, reason) => {
+      const requests = createServer(
+        () => request(status, {message: reason}),
         record => request(201, [{new: {...record, gramps_id: 'S0002'}}])
       )
       const {form, add, seen} = createHarness()

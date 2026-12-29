@@ -12,6 +12,8 @@ const recovered = 'This was already saved. Please check it.'
 const update = 'A new version of the app is available.'
 const records = new Map()
 const posts = []
+const handleReads = []
+const duplicate = [400, {error: {message: 'Error while adding object'}}]
 let mode = 'refuse'
 
 function saveSource(record) {
@@ -20,11 +22,11 @@ function saveSource(record) {
     return [403, {message: 'Fixture refusal.'}]
   const stored = records.get(record.handle)
   if (mode === 'lose-before') return null
-  if (stored && mode !== 'lose-after')
-    return [400, {error: {message: 'Error while adding object'}}]
+  if (stored && mode !== 'lose-after') return duplicate
   const {_class, ...fields} = record
   const next = stored ?? {...fields, gramps_id: `S000${records.size + 1}`}
   records.set(next.handle, next)
+  if (mode === 'store-then-duplicate') return duplicate
   return mode === 'lose-after' ? null : [201, [{new: {...next, _class}}]]
 }
 
@@ -60,8 +62,14 @@ if (process.argv.includes('--fixture-only')) {
       private: true,
     },
   ])
+  const replayed = {...input, handle: 'replayed'}
+  mode = 'store-then-duplicate'
+  assert.deepEqual(saveSource(replayed), duplicate)
+  assert.equal(readSource(replayed.handle)[1].gramps_id, 'S0002')
+  assert.deepEqual(saveSource(replayed), duplicate)
+  assert.equal(records.size, 2)
   console.log(
-    'Fixture passed: refusal, dropped answers, private lookup, duplicate, and classless read'
+    'Fixture passed: refusal, dropped answers, private lookup, duplicate, classless read, and replay'
   )
   process.exit(0)
 }
@@ -109,8 +117,11 @@ const server = createServer(async (req, res) => {
       [...records.values()].filter(row => !id || row.gramps_id === id)
     )
   }
-  if (pathname.startsWith('/api/sources/'))
-    return json(...readSource(pathname.split('/')[3]))
+  if (pathname.startsWith('/api/sources/')) {
+    const handle = pathname.split('/')[3]
+    handleReads.push(handle)
+    return json(...readSource(handle))
+  }
   if (pathname.startsWith('/api/')) return json(200, [])
   const ext = extname(pathname)
   const mime = {
@@ -265,6 +276,34 @@ try {
   await page.waitForURL('**/source/S0003')
   await surface.getByText(unknown).waitFor({state: 'hidden'})
 
+  await open('new_source')
+  await form.getByRole('button', {name: 'Reset', exact: true}).click()
+  await title.fill('Replayed fixture title')
+  mode = 'store-then-duplicate'
+  const firstPost = posts.length
+  const beforeReplay = records.size
+  await add.click()
+  await shows(unknown)
+  assert.equal(posts.length, firstPost + 1)
+  const replayHandle = posts[firstPost].handle
+  assert.equal(handleReads.includes(replayHandle), false)
+  assert.equal(await title.inputValue(), 'Replayed fixture title')
+  const replayedSource = records.get(replayHandle)
+  assert.equal(replayedSource.title, 'Replayed fixture title')
+  assert.equal(records.size, beforeReplay + 1)
+
+  mode = 'duplicate'
+  await add.click()
+  await page.waitForURL(`**/source/${replayedSource.gramps_id}`)
+  await shows(recovered)
+  assert.deepEqual(
+    posts.slice(firstPost).map(post => post.handle),
+    [replayHandle, replayHandle]
+  )
+  assert.ok(handleReads.includes(replayHandle))
+  assert.equal(records.size, beforeReplay + 1)
+  await surface.getByText(recovered).waitFor({state: 'hidden'})
+
   await app.evaluate(el =>
     el._showMessage('Long fixture text '.repeat(500), {
       action: {label: 'Details', handler: () => {}},
@@ -285,7 +324,7 @@ try {
     '0px'
   )
   console.log(
-    'Browser passed: refusal, persistent retry, private lookup, retained form, and snackbar layout'
+    'Browser passed: refusal, persistent retry, private lookup, retained form, replay, and snackbar layout'
   )
 } finally {
   await context?.close()

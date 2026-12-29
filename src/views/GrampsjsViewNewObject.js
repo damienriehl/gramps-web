@@ -12,6 +12,15 @@ import {saveUnknown} from '../appState.js'
 import {fireEvent, makeHandle, objectTypeToEndpoint} from '../util.js'
 import {GrampsjsNewObjectTagsMixin} from '../mixins/GrampsjsNewObjectTagsMixin.js'
 
+function duplicateHandle({status, response} = {}) {
+  // The server also uses this error for duplicate Gramps IDs, which these six forms never send.
+  const message = response?.error?.message ?? response?.message
+  return (
+    (status === 400 && message === 'Error while adding object') ||
+    (status === 409 && message === 'Handle already exists.')
+  )
+}
+
 export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
   GrampsjsView
 ) {
@@ -117,7 +126,10 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
       const identified = matches(saved)
       attempt.unknown =
         !identified &&
-        (unknown || result.saveOutcome === 'unknown' || !('error' in result))
+        (unknown ||
+          result.saveOutcome === 'unknown' ||
+          !('error' in result) ||
+          duplicateHandle(errorDetail))
       const replaced = this._createAttempt !== attempt
       if (!replaced && !attempt.unknown) delete this._createAttempt
       if (identified) {
