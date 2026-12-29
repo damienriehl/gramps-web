@@ -2,13 +2,15 @@ import {readFileSync} from 'node:fs'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 
 import {clearReadingBlock} from '../../src/api.js'
-import {forgetRecordingsConfig} from '../../src/recordings/api.js'
+import {forgetRecordingsConfig, listStories} from '../../src/recordings/api.js'
 import {sharedOutbox} from '../../src/recordings/outbox.js'
 import {isGuestPage, PAGE_TITLES} from '../../src/routing.js'
 import {loadWrittenStories} from '../../src/stories.js'
 import '../../src/components/GrampsjsMainMenu.js'
 import '../../src/components/GrampsjsRecordingPages.js'
+import '../../src/components/GrampsjsStories.js'
 import '../../src/views/GrampsjsViewDashboard.js'
+import '../../src/views/GrampsjsViewNewStories.js'
 import {sortStories} from '../../src/views/GrampsjsViewStories.js'
 import {fakeIndexedDb, FakeKeyRange} from './fakeIndexedDb.js'
 
@@ -152,13 +154,17 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async url => {
+      if (/\/transcript\/remove-(name|earlier)$/.test(url))
+        return answers.remove()
       if (url.includes('/takes/') && url.endsWith('/transcript'))
         return answers.correct?.() ?? reply({}, 404)
       if (url.endsWith('/transcript'))
         return answers.transcript?.() ?? reply({}, 404)
       if (url.includes('/media?')) return answers.media?.() ?? reply({}, 404)
-      const [, path, query = ''] = url.match(/api\/(\w+)\??(.*)$/)
-      const name = path === 'stories' ? query.split('=')[0] || 'all' : path
+      const [, path, query = ''] = url.match(/api\/([\w/]+)\??(.*)$/)
+      let name = path
+      if (path === 'stories/search') name = 'q'
+      if (path === 'stories') name = query.split('=')[0] || 'all'
       asked.push(name)
       return answers[name]?.() ?? reply({}, 404)
     })
@@ -169,6 +175,7 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren()
+  window.dispatchEvent(new Event('user:loggedout'))
   forgetRecordingsConfig()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -406,6 +413,332 @@ describe('searching the stories', () => {
     answers.q = () => list([])
   })
 
+  const click = async (root, label) => {
+    ;[...root.querySelectorAll('button')]
+      .find(button => words(button) === label)
+      .click()
+    await settle()
+  }
+  const rendered = root =>
+    [
+      words(root),
+      ...[...root.querySelectorAll('*')].flatMap(node => [
+        ...[...node.attributes].map(({value}) => value),
+        ...(node.shadowRoot ? [rendered(node.shadowRoot)] : []),
+      ]),
+    ].join(' ')
+
+  describe.each(['name', 'earlier'])('removing %s from a story', kind => {
+    const writer = {name: 'Bea Finch', user_id: 'bea', at: day(21)}
+    const earlier = 'The old mill.'
+    const segments = [{start_ms: 0, end_ms: 1000, text: 'The new mill.'}]
+    const take = {
+      take: 't1',
+      state: 'ready',
+      version: 1,
+      corrected: writer,
+      changed_by: [writer],
+      segments,
+      automatic_segments: [{...segments[0], text: earlier}],
+      removals: [],
+    }
+    const recorded = mine('a', {
+      storyteller: {person: 'p9', name: 'Rowan Finch'},
+      transcript: {state: 'ready', changed_by: [writer]},
+      excerpt: {take: 't1', start_ms: 0, text: `${earlier} ${writer.name}`},
+    })
+    const removal = {kind, user_id: writer.user_id, at: day(22)}
+    const removed = {
+      ...take,
+      version: 2,
+      corrected: null,
+      changed_by: [],
+      automatic_segments: null,
+      removals: [removal],
+    }
+    const fresh = {
+      ...recorded,
+      transcript: {
+        ...recorded.transcript,
+        changed_by: [],
+        removals: [{kind, day: '2026-12-22'}],
+      },
+      excerpt: {...recorded.excerpt, text: segments[0].text},
+    }
+    const offline = () => reply({}, 503)
+    const retryMessage =
+      'No connection. Please check again whether it was removed.'
+    const reader = card =>
+      card.renderRoot.querySelector('grampsjs-story-words').renderRoot
+    const checkHidden = page => {
+      expect(matches(page)).toHaveLength(1)
+      const output = rendered(matches(page)[0].renderRoot)
+      expect(output).not.toContain(writer.name)
+      expect(output).not.toContain(earlier)
+    }
+    const clear = page => click(field(page).form, 'Clear')
+    const beginRemoval = async (card, transcriptAfterRemoval) => {
+      const root = reader(card)
+      await click(root, 'Read along')
+      await click(root, 'Remove something…')
+      await click(
+        root,
+        kind === 'name' ? `Name: ${writer.name}` : 'Earlier words'
+      )
+      if (transcriptAfterRemoval) answers.transcript = transcriptAfterRemoval
+      await click(
+        root,
+        kind === 'name' ? 'Remove name' : 'Remove earlier words'
+      )
+    }
+
+    beforeEach(() => {
+      answers.mine = answers.all = answers.q = () => list([recorded])
+      answers.transcript = () => reply({takes: [take], can_correct: true})
+    })
+
+    it.each(['known', 'unknown', 'removed', 'not removed', 'summary failed'])(
+      'keeps Search and Clear consistent when the outcome is %s',
+      async outcome => {
+        const page = await open({permissions: admin})
+        const known = ['known', 'summary failed'].includes(outcome)
+        const [card] = matches(page)
+        expect(rendered(card.renderRoot)).toContain(writer.name)
+        const flight = Promise.withResolvers()
+        answers.remove = known
+          ? () => reply(removed)
+          : outcome === 'unknown'
+          ? () => flight.promise
+          : offline
+        answers['stories/a'] =
+          outcome === 'known' ? () => reply(fresh) : offline
+        if (outcome === 'known') answers.q = () => list([fresh])
+        if (outcome === 'summary failed')
+          answers.q = () => list([{...fresh, transcript: undefined}])
+        await beginRemoval(
+          card,
+          known ? () => reply({takes: [removed]}) : offline
+        )
+        checkHidden(page)
+        await search(page, 'mill')
+        checkHidden(page)
+        if (outcome === 'known')
+          expect(words(matches(page)[0].renderRoot.querySelector('mark'))).toBe(
+            'mill'
+          )
+        await clear(page)
+        checkHidden(page)
+        expect(matches(page)[0]).not.toBe(card)
+        if (outcome === 'known')
+          expect(rendered(matches(page)[0].renderRoot)).toContain(
+            `An admin removed ${kind === 'name' ? 'a name' : 'earlier words'}`
+          )
+        if (known) return
+
+        // A list reload also replaces the card while the check is unanswered.
+        if (outcome === 'unknown') flight.resolve(reply({}, 503))
+        await page._load()
+        await settle()
+        checkHidden(page)
+        const root = reader(matches(page)[0])
+        await click(root, 'Read along')
+        expect(words(root.querySelector('[role=alert]'))).toBe(retryMessage)
+        checkHidden(page)
+        if (outcome === 'unknown') return
+
+        const result = outcome === 'removed' ? fresh : recorded
+        answers.transcript = () =>
+          reply({takes: [outcome === 'removed' ? removed : take]})
+        answers['stories/a'] = () => reply(result)
+        answers.q = () => list([result])
+        await click(root, 'Try again')
+        const checkResult = () => {
+          if (outcome === 'removed') checkHidden(page)
+          else
+            expect(rendered(matches(page)[0].renderRoot)).toContain(writer.name)
+        }
+        checkResult()
+        await search(page, 'mill')
+        checkResult()
+        await clear(page)
+        checkResult()
+      }
+    )
+
+    it('shares the check with another open card and isolates a different account', async () => {
+      const page = await open({permissions: admin})
+      const previous = page.appState
+      const person = document.createElement('grampsjs-stories')
+      answers.person = () => list([recorded])
+      Object.assign(person, {appState: previous, person: 'p9'})
+      document.body.append(person)
+      await settle()
+      const [otherCard] = matches(person)
+      await click(reader(otherCard), 'Read along')
+      expect(rendered(otherCard.renderRoot)).toContain(writer.name)
+
+      answers.remove = offline
+      await beginRemoval(matches(page)[0], offline)
+      checkHidden(page)
+      checkHidden(person)
+      expect(words(reader(otherCard))).toContain(retryMessage)
+
+      answers.queue = () => list([recorded])
+      const queue = document.createElement('grampsjs-view-new-stories')
+      Object.assign(queue, {appState: previous, active: true})
+      document.body.append(queue)
+      await settle()
+      checkHidden(queue)
+      await click(reader(matches(queue)[0]), 'Read along')
+      expect(words(reader(matches(queue)[0]))).toContain(retryMessage)
+
+      previous.auth.session = new AbortController()
+      page.appState = {...previous}
+      await settle()
+      checkHidden(page)
+      await click(reader(matches(page)[0]), 'Read along')
+      expect(words(reader(matches(page)[0]))).toContain(retryMessage)
+
+      account += 1
+      answers.transcript = () => reply({takes: [take]})
+      page.appState = state({permissions: admin})
+      await settle()
+      await click(reader(matches(page)[0]), 'Read along')
+      expect(rendered(matches(page)[0].renderRoot)).toContain(writer.name)
+      expect(words(reader(matches(page)[0]))).not.toContain(retryMessage)
+
+      window.dispatchEvent(new Event('user:loggedout'))
+      account -= 1
+      page.appState = {
+        ...previous,
+        auth: {...previous.auth, session: new AbortController()},
+      }
+      await settle()
+      await click(reader(matches(page)[0]), 'Read along')
+      expect(words(reader(matches(page)[0]))).not.toContain(retryMessage)
+    })
+
+    it('updates an unsearched list after correction', async () => {
+      const page = await open({permissions: admin})
+      const root = reader(matches(page)[0])
+      await click(root, 'Read along')
+      await click(root, 'Correct the words')
+      const editor = root.querySelector('textarea')
+      editor.value = 'The blue mill.'
+      editor.dispatchEvent(new Event('input'))
+      answers.correct = () => reply({...removed, removals: [], segments})
+      const corrected = {
+        ...fresh,
+        transcript: {
+          state: 'ready',
+          changed_by: [{...writer, name: 'Cora Finch'}],
+        },
+      }
+      answers['stories/a'] = () => reply(corrected)
+      answers.q = () => list([corrected])
+      await click(root, 'Save')
+      checkHidden(page)
+      expect(rendered(matches(page)[0].renderRoot)).toContain('Cora Finch')
+      await search(page, 'mill')
+      checkHidden(page)
+      await clear(page)
+      checkHidden(page)
+      expect(rendered(matches(page)[0].renderRoot)).toContain('Cora Finch')
+    })
+
+    it.each(['another removal', 'another correction'])(
+      'uses a summary loaded after %s',
+      async change => {
+        const other = {...writer, name: 'Cora Finch', user_id: 'cora'}
+        answers.mine = answers.all = () =>
+          list([
+            {
+              ...recorded,
+              transcript: {state: 'ready', changed_by: [writer, other]},
+            },
+          ])
+        const page = await open({permissions: admin})
+        answers.remove = () => reply(removed)
+        answers['stories/a'] = () =>
+          reply({
+            ...fresh,
+            transcript: {...fresh.transcript, changed_by: [other]},
+          })
+        await beginRemoval(matches(page)[0], () => reply({takes: [removed]}))
+        expect(rendered(matches(page)[0].renderRoot)).toContain(other.name)
+
+        const corrected = {...writer, name: 'Drew Finch', user_id: 'drew'}
+        answers.mine = () =>
+          list([
+            {
+              ...fresh,
+              transcript: {
+                ...fresh.transcript,
+                changed_by: change === 'another correction' ? [corrected] : [],
+              },
+            },
+          ])
+        await page._part('_mine', listStories(page.appState.auth, {mine: 1}))
+        await settle()
+        checkHidden(page)
+        const output = rendered(matches(page)[0].renderRoot)
+        expect(output).not.toContain(other.name)
+        expect(output.includes(corrected.name)).toBe(
+          change === 'another correction'
+        )
+      }
+    )
+
+    it('keeps a delayed list and search excerpt from before a removal hidden', async () => {
+      const page = await open({permissions: admin})
+      const other = await open()
+      const searchReply = Promise.withResolvers()
+      const listReply = Promise.withResolvers()
+      answers.q = () => searchReply.promise
+      answers.person = () => listReply.promise
+      const person = document.createElement('grampsjs-stories')
+      Object.assign(person, {appState: page.appState, person: 'p9'})
+      document.body.append(person)
+      await search(other, 'mill')
+      expect(asked).toContain('person')
+      expect(asked).toContain('q')
+
+      answers.remove = () => reply(removed)
+      answers['stories/a'] = offline
+      await beginRemoval(matches(page)[0], () => reply({takes: [removed]}))
+      // Loading takes afterward cannot make the older search excerpt fresh.
+      answers['stories/a'] = () => reply({...fresh, excerpt: undefined})
+      searchReply.resolve(list([{...recorded, takes: undefined}]))
+      listReply.resolve(list([recorded]))
+      await settle()
+      checkHidden(other)
+      checkHidden(person)
+      expect(matches(other)[0].renderRoot.querySelector('mark')).toBeNull()
+
+      answers.q = () => list([fresh])
+      await search(other, 'new')
+      expect(words(matches(other)[0].renderRoot.querySelector('mark'))).toBe(
+        'new'
+      )
+    })
+
+    it('unmasks the name and excerpt after the service refuses removal', async () => {
+      const page = await open({permissions: admin})
+      await search(page, 'mill')
+      const [card] = matches(page)
+      const removal = Promise.withResolvers()
+      answers.remove = () => removal.promise
+      await beginRemoval(card)
+      checkHidden(page)
+      expect(card.renderRoot.querySelector('mark')).toBeNull()
+      removal.resolve(reply({message: 'Only admins can do this.'}, 403))
+      await settle()
+      expect(rendered(card.renderRoot)).toContain(writer.name)
+      expect(rendered(card.renderRoot)).toContain(earlier)
+      expect(card.renderRoot.querySelector('mark')?.textContent).toBe('mill')
+    })
+  })
+
   it('reloads the list for a new session and for a different account', async () => {
     const page = await open()
     const {auth} = page.appState
@@ -460,6 +793,27 @@ describe('searching the stories', () => {
     expect(field(page)).not.toBeNull()
     await search(page, 'mill')
     expect(asked.filter(name => name === 'q')).toHaveLength(1)
+  })
+
+  it('uses transcript-enabled config on entry during a break and resumes search in place', async () => {
+    const {auth} = state()
+    auth.readingBlock = {code: 'member_break'}
+    const recorded = story('mill', {transcript: {state: 'ready'}})
+    answers.q = () => list([recorded])
+    const page = await open({auth})
+    expect(field(page)).not.toBeNull()
+    await search(page, 'mill')
+    expect(asked).not.toContain('q')
+
+    clearReadingBlock(auth)
+    window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+    await settle()
+    expect(field(page).value).toBe('mill')
+    expect(asked.filter(name => name === 'config')).toHaveLength(1)
+    expect(asked.filter(name => name === 'q')).toHaveLength(1)
+    const [card] = matches(page)
+    const reader = card.renderRoot.querySelector('grampsjs-story-words')
+    expect(words(reader.renderRoot)).toContain('Read along')
   })
 
   it('keeps corrections through search, Clear and navigation', async () => {
@@ -654,8 +1008,13 @@ describe('searching the stories', () => {
     expect(asked).not.toContain('q')
   })
 
-  it('sends a single bounded query on a button press, even after the pause', async () => {
+  it('sends one bounded query in JSON and keeps it out of every address', async () => {
     const page = await open()
+    const address = window.location.href
+    expect(fetch).toHaveBeenCalledWith(
+      '/recordings/api/stories',
+      expect.objectContaining({method: 'GET', body: undefined})
+    )
     const query = 'a'.repeat(200)
     enter(page, query + 'extra')
     await page.updateComplete
@@ -663,9 +1022,45 @@ describe('searching the stories', () => {
     await settle()
     await search(page, query)
     expect(asked.filter(name => name === 'q')).toHaveLength(1)
-    expect(fetch.mock.calls.map(([url]) => url)).toContain(
-      '/recordings/api/stories?q=' + query
+    expect(fetch).toHaveBeenCalledWith(
+      '/recordings/api/stories/search',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({'Content-Type': 'application/json'}),
+        body: JSON.stringify({q: query}),
+      })
     )
+    for (const [url] of [
+      ...fetch.mock.calls,
+      ...page.appState.apiGet.mock.calls,
+    ])
+      expect(url).not.toContain(query)
+    expect(window.location.href).toBe(address)
+  })
+
+  it('repeats the search with a renewed token after a 401', async () => {
+    const page = await open()
+    vi.spyOn(page.appState.auth, 'getValidAccessToken')
+      .mockResolvedValueOnce('old')
+      .mockResolvedValueOnce('renewed')
+    answers.q = vi
+      .fn(() => list([story('found')]))
+      .mockReturnValueOnce(reply({}, 401))
+    await search(page, 'mill')
+    const requests = fetch.mock.calls.filter(([url]) =>
+      url.endsWith('/stories/search')
+    )
+    expect(
+      requests.map(([, {method, headers, body}]) => ({
+        method,
+        token: headers.Authorization,
+        body,
+      }))
+    ).toEqual([
+      {method: 'POST', token: 'Bearer old', body: '{"q":"mill"}'},
+      {method: 'POST', token: 'Bearer renewed', body: '{"q":"mill"}'},
+    ])
+    expect(matches(page).map(card => card.story.id)).toEqual(['found'])
   })
 
   it('combines family and own matches without another person’s unshared stories', async () => {
