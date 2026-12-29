@@ -1434,3 +1434,118 @@ test('keeps the legacy suggestion draft when only Use Chat changes', async () =>
   expect(draft.querySelector('[name=source]').value).toBe('Family register')
   expect(state.apiGet).toHaveBeenCalledTimes(before)
 })
+
+test.each([
+  {reader: 'KIN', confirmed: true, picture: true, invitation: true},
+  {reader: 'KIN', confirmed: false, picture: true, invitation: false},
+  {reader: 'P1', confirmed: true, picture: true, invitation: false},
+  {reader: 'OUTSIDE', confirmed: true, picture: true, invitation: false},
+  {reader: 'KIN', confirmed: true, picture: false, invitation: false},
+])(
+  'uses the invitation only for a confirmed relative with the picture on ($reader, $confirmed, $picture)',
+  async ({reader, confirmed, picture, invitation}) => {
+    const waiting = item({
+      kind: 'death',
+      field: 'died',
+      state: 'applied',
+      awaiting_confirmation: true,
+      actions: ['agree'],
+      open_disagreements: 0,
+    })
+    const withPartner = {
+      ...person,
+      extended: {
+        families: [
+          {
+            handle: 'F1',
+            father_handle: 'P1',
+            mother_handle: 'KIN',
+          },
+        ],
+      },
+    }
+    const fetch = vi.fn((url, options) => {
+      if (url.endsWith('/me/confirmations'))
+        return reply({confirmed: true, person_confirmed: confirmed})
+      if (url.endsWith('/items/synthetic'))
+        return reply({
+          item: waiting,
+          disagreements: [],
+          discussion: {can_post: true},
+        })
+      if (url.endsWith('/agree'))
+        return reply({
+          item: {...waiting, actions: [], awaiting_confirmation: false},
+        })
+      if (url.endsWith('/disagreements'))
+        return reply({
+          item: waiting,
+          disagreement: {
+            id: 1,
+            state: 'open',
+            mine: true,
+            reason: 'I spoke with Aster yesterday.',
+            created_at: '2026-12-18T18:00:00Z',
+          },
+        })
+      return reply({items: [waiting]})
+    })
+    stubCompanion(fetch)
+    const {root} = await openPerson(false, {
+      ...personState(false),
+      companionFeatures: {picture},
+      identity: {verified_link: true},
+      linkedPerson: {handle: reader},
+      apiGet: vi.fn(async url => ({
+        data: url.startsWith('/api/people/?')
+          ? [withPartner]
+          : {handle: reader, extended: {}},
+      })),
+    })
+    const actions = () =>
+      root
+        .querySelector('[data-fact=death]')
+        ?.shadowRoot.querySelector('grampsjs-companion-actions')
+    const agree = () =>
+      actions()?.shadowRoot.querySelector('[data-action=agree]')
+    await vi.waitFor(() =>
+      expect(agree()?.textContent.trim()).toBe(
+        invitation ? 'Yes, that’s right' : 'Agree'
+      )
+    )
+    if (!invitation) {
+      if (picture && reader === 'KIN')
+        await vi.waitFor(() =>
+          expect(fetch).toHaveBeenCalledWith(
+            '/companion/api/me/confirmations',
+            expect.anything()
+          )
+        )
+      expect(agree().textContent.trim()).toBe('Agree')
+      return
+    }
+    const thread = actions().shadowRoot.querySelector(
+      'grampsjs-companion-disagreements'
+    )
+    expect(
+      thread.shadowRoot.querySelector('#disagree').textContent.trim()
+    ).toBe('That’s not right')
+    thread.shadowRoot.querySelector('#disagree').click()
+    await vi.waitFor(() =>
+      expect(thread.shadowRoot.querySelector('textarea')).toBeTruthy()
+    )
+    const field = thread.shadowRoot.querySelector('textarea')
+    field.value = 'I spoke with Aster yesterday.'
+    field.dispatchEvent(new Event('input', {bubbles: true}))
+    thread.shadowRoot.querySelector('form').requestSubmit()
+    await vi.waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        '/companion/api/items/synthetic/disagreements',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({reason: 'I spoke with Aster yesterday.'}),
+        })
+      )
+    )
+  }
+)

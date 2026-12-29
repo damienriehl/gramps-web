@@ -6,6 +6,8 @@ import {fireEvent} from '../util.js'
 import {personName} from '../personName.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
+import {companionRequest} from '../companionApi.js'
+import {invitesKinConfirmation, isCloseKin} from '../companionKin.js'
 import '../components/GrampsjsPerson.js'
 import {
   addedRelative,
@@ -28,6 +30,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       _timelineLoading: {type: Boolean},
       _companionSaved: {state: true},
       _halfSiblingFamilies: {state: true},
+      _kinConfirmation: {state: true},
     }
   }
 
@@ -56,6 +59,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
   }
 
   disconnectedCallback() {
+    this._kinCheck?.controller.abort()
+    this._kinCheck = null
     document.removeEventListener('visibilitychange', this._onVisibilityChange)
     this._clearCompanionSave()
     this._syncHalfSiblings(null)
@@ -150,6 +155,54 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     this._syncHalfSiblings(
       handle && canShowFamilyPicture(this.appState) ? this._data : null
     )
+    this._syncKinConfirmation(handle)
+  }
+
+  async _syncKinConfirmation(handle) {
+    const {auth, identity, linkedPerson} = this.appState
+    const eligible =
+      handle &&
+      linkedPerson?.handle &&
+      linkedPerson.handle !== handle &&
+      identity?.verified_link === true &&
+      canShowFamilyPicture(this.appState) &&
+      this._companionItems.items.some(invitesKinConfirmation)
+    const previous = this._kinCheck
+    if (
+      eligible &&
+      previous?.person === this._data &&
+      previous?.grant === this._grant
+    )
+      return
+    previous?.controller.abort()
+    this._kinCheck = null
+    this._kinConfirmation = false
+    if (!eligible) return
+    const controller = new AbortController()
+    const request = {person: this._data, grant: this._grant, controller}
+    this._kinCheck = request
+    try {
+      const {person_confirmed: confirmed} = await companionRequest(
+        auth,
+        '/me/confirmations',
+        {signal: controller.signal}
+      )
+      if (confirmed !== true || controller.signal.aborted) return
+      const related = await isCloseKin(
+        request.person,
+        linkedPerson.handle,
+        this.appState
+      )
+      if (
+        related &&
+        this.isConnected &&
+        this._kinCheck === request &&
+        this._hasCurrentGrant()
+      )
+        this._kinConfirmation = true
+    } catch {
+      // The companion's usual vote controls remain available.
+    }
   }
 
   _hasCurrentGrant() {
@@ -402,6 +455,12 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       : ''
   }
 
+  renderFab() {
+    return this._companionAuth && canShowFamilyPicture(this.appState)
+      ? ''
+      : super.renderFab()
+  }
+
   renderElement() {
     return html`
       <grampsjs-person
@@ -412,9 +471,14 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         .homePersonDetails=${this.homePersonDetails}
         .timelineData=${this._timelineData}
         .companionItems=${this._companionItems.items}
+        .kinConfirmation=${this._kinConfirmation ? this._data.handle : ''}
         .companionSaved=${this._companionSaved}
         .halfSiblingFamilies=${this._halfSiblingFamilies}
         @companion:picture-saved=${this._onPictureSaved}
+        @companion:person-editor=${() => {
+          if (this.canEdit && canShowFamilyPicture(this.appState))
+            this._activateEditMode()
+        }}
         @companion:retry-picture-refresh=${this._retryPictureRefresh}
         @companion:check-waiting-items=${this._checkWaitingItems}
         .companionUnavailable=${!!this._companionItems.error}

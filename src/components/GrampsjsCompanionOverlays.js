@@ -4,6 +4,7 @@ import '@material/web/dialog/dialog.js'
 import '@material/web/button/text-button.js'
 
 import {
+  canShowFamilyPicture,
   companionAuthorName,
   companionKind,
   companionParentProposal,
@@ -14,6 +15,7 @@ import {
   renderAwaitingNotice,
   renderCompanionState,
 } from '../companionDisplay.js'
+import {invitesKinConfirmation} from '../companionKin.js'
 import {deciding, decidesOwnBirth} from '../birthDateReview.js'
 import {monthBirthDates} from '../birthDates.js'
 import {readFamilyDate} from '../familyDates.js'
@@ -58,6 +60,7 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
       items: {attribute: false},
       slotSummary: {type: Boolean, attribute: 'slot-summary', reflect: true},
       livingBirthday: {type: Boolean},
+      kinConfirmation: {type: String},
       _reviewId: {state: true},
       _conflict: {state: true},
       _feedback: {state: true},
@@ -219,6 +222,11 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
     const needsDateDetails = birthday && !date
     const voteActions = needsDateDetails ? ['take_back'] : voting
     const canVote = item.actions.some(action => voteActions.includes(action))
+    const confirmation =
+      this.kinConfirmation &&
+      this.kinConfirmation === item.person?.handle &&
+      canShowFamilyPicture(this.appState) &&
+      invitesKinConfirmation(item)
     const label = ['parent', 'partner'].includes(item.kind)
       ? companionKind(item.kind)
       : factLabels[companionFact(item)]
@@ -246,7 +254,16 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
               </p>
             `}
         ${renderCompanionParentImpact(item, translate)}
-        ${renderAwaitingNotice(item, translate)}
+        ${confirmation
+          ? html`<p>
+              ${this._(
+                item.kind === 'death'
+                  ? 'Can you confirm that %s has died?'
+                  : 'Can you confirm this parent for %s?',
+                item.person.name
+              )}
+            </p>`
+          : renderAwaitingNotice(item, translate)}
         ${canVote &&
         !birthday &&
         item.source &&
@@ -272,6 +289,7 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
                     ? [...voteActions, ...deciding]
                     : voteActions}
                   .discussion=${true}
+                  .kinConfirmation=${confirmation}
                   .externalSuccess=${true}
                   .appState=${this.appState}
                   @companion:item-updated=${this._showFeedback}

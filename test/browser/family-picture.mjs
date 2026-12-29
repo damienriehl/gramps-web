@@ -35,6 +35,7 @@ const iris = person(1006, 'iris', 'Iris', 'Reed', 0, 2012)
 const lucas = person(1007, 'lucas', 'Lucas', 'Reed', 1, 2015)
 const ash = person(1008, 'ash', 'Ash', 'Hart', 2, 1992)
 const mary = person(1009, 'mary', 'Mary Ann', 'Van Dyke', 2)
+const wren = person(1010, 'wren', 'Wren', 'Reed', 2, 2017)
 
 const family = (id, key, mother, father, children) => ({
   handle: `walk-family-${key}`,
@@ -64,15 +65,19 @@ const familyRecord = ({
   father_handle: father?.handle ?? null,
   mother_handle: mother?.handle ?? null,
   child_ref_list,
+  profile: {father, mother, children},
   extended: {father, mother, children},
 })
 
-function tree(added) {
+function tree(added, extra = []) {
   const families = [
     primary,
     otherParents,
     half,
-    {...couple, children: [...couple.children, ...(added ? [mary] : [])]},
+    {
+      ...couple,
+      children: [...couple.children, ...(added ? [mary] : []), ...extra],
+    },
   ]
   const people = [
     nora,
@@ -84,6 +89,7 @@ function tree(added) {
     lucas,
     ash,
     ...(added ? [mary] : []),
+    ...extra,
   ].map(profile => {
     const {handle, gramps_id, gender, name_given, name_surname} = profile
     const own = families.filter(f =>
@@ -121,14 +127,15 @@ function tree(added) {
   return {people, families: families.map(familyRecord)}
 }
 
-const token = `fixture.${Buffer.from(
-  JSON.stringify({
-    sub: 'nora',
-    tree: 'synthetic-tree',
-    exp: 9999999999,
-    permissions: ['ViewPrivate'],
-  })
-).toString('base64url')}.fixture`
+const token = admin =>
+  `fixture.${Buffer.from(
+    JSON.stringify({
+      sub: 'nora',
+      tree: 'synthetic-tree',
+      exp: 9999999999,
+      permissions: ['ViewPrivate', ...(admin ? ['EditObject'] : [])],
+    })
+  ).toString('base64url')}.fixture`
 
 const types = {
   '.js': 'text/javascript',
@@ -187,6 +194,17 @@ const savedItem = applied => ({
   mine: true,
   actions: applied ? ['undo'] : [],
 })
+const waitingDeath = {
+  ...savedItem(true),
+  id: 'walk-death',
+  kind: 'death',
+  field: 'died',
+  proposed: 'February 1950',
+  mine: false,
+  awaiting_confirmation: true,
+  open_disagreements: 0,
+  actions: ['agree'],
+}
 
 function answerCompanion(path, request, scenario, state) {
   const method = request.method()
@@ -198,23 +216,156 @@ function answerCompanion(path, request, scenario, state) {
       return {
         json: {
           ...identity,
-          person_handle: nora.handle,
-          features: {picture: scenario !== 'switch-off'},
+          person_handle:
+            scenario === 'kin-confirmation' ? mateo.handle : nora.handle,
+          features: {
+            picture: scenario !== 'switch-off',
+            several: scenario === 'several-children',
+            checks: scenario === 'gentle-checks',
+            gaps: scenario === 'gap-question',
+            speaking: scenario === 'dictation',
+          },
         },
       }
     }
     if (path === '/me/identity') return {json: identity}
+    if (scenario === 'kin-confirmation') {
+      if (path === '/me/confirmations')
+        return {json: {confirmed: true, person_confirmed: true}}
+      if (path === '/items/walk-death')
+        return {
+          json: {
+            item: waitingDeath,
+            disagreements: [],
+            discussion: {can_post: true},
+          },
+        }
+      if (path === `/people/${nora.handle}/items`)
+        return {json: {items: state.agreed ? [] : [waitingDeath]}}
+    }
+    if (scenario === 'gap-question' && path === `/people/${nora.handle}/gap`)
+      return {
+        json: {
+          gap: state.skipped
+            ? null
+            : {
+                person: nora.handle,
+                fact: 'birth_year',
+                label: 'What year was Nora born?',
+              },
+        },
+      }
     if (path === `/people/${nora.handle}/items`)
       return {json: {items: state.pending ? [state.pending] : []}}
     if (path === `/people/${nora.handle}/claims`) return {json: {claims: []}}
   }
+  if (
+    scenario === 'kin-confirmation' &&
+    method === 'POST' &&
+    path === '/items/walk-death/agree'
+  ) {
+    assert.equal(request.postDataJSON().revision, waitingDeath.revision)
+    state.agreed = true
+    return {
+      json: {
+        item: {...waitingDeath, actions: [], awaiting_confirmation: false},
+      },
+    }
+  }
+  if (
+    scenario === 'gap-question' &&
+    method === 'POST' &&
+    path === `/people/${nora.handle}/gap/skip`
+  ) {
+    assert.deepEqual(request.postDataJSON(), {
+      person: nora.handle,
+      fact: 'birth_year',
+    })
+    state.skipped = true
+    return {status: 204}
+  }
   if (method === 'POST' && path === '/items/outcome') {
+    const preview = request.postDataJSON()
+    if (scenario === 'gentle-checks' && preview.value === '1953') {
+      assert.equal(preview.family, couple.handle)
+      return {
+        json: {
+          outcome: 'applied',
+          checks: [
+            {
+              code: 'birth_after_mothers_death',
+              status: 'warning',
+              message: 'The child’s birth is dated after the mother’s death.',
+              fix: 'Check the child’s birth date and the mother’s death date.',
+            },
+          ],
+        },
+      }
+    }
     return {
       json: applied ? {outcome: 'applied'} : {outcome: 'votes', needed: 1},
     }
   }
   if (method === 'POST' && ['/items/validate', '/items'].includes(path)) {
-    assert.deepEqual(request.postDataJSON(), childDraft, `${path}: child draft`)
+    if (scenario === 'several-children') {
+      const body = request.postDataJSON()
+      assert.equal(body.family, couple.handle)
+      const first = body.new_person.name.first_name
+      if (path === '/items/validate') {
+        state.validations++
+        return {
+          json:
+            first === 'Lucas'
+              ? {
+                  namesakes: [
+                    {handle: lucas.handle, name: 'Lucas Reed', role: 'child'},
+                  ],
+                }
+              : {},
+        }
+      }
+      assert(['Mary Ann', 'Wren'].includes(first))
+      const key = request.headers()['idempotency-key']
+      assert(key && !state.keys.has(key))
+      state.keys.add(key)
+      state.saves++
+      if (first === 'Mary Ann') state.added = true
+      else state.extra = [wren]
+      return {
+        status: 201,
+        json: {item: {...savedItem(true), id: key}, applied: true},
+      }
+    }
+    if (scenario === 'admin-details') {
+      const draft = request.postDataJSON()
+      assert.equal(draft.kind, 'parent')
+      assert.equal(draft.person, nora.handle)
+      assert.equal(draft.family, primary.handle)
+      assert.deepEqual(draft.new_person.name, {
+        first_name: 'Aster',
+        surname: 'Reed',
+      })
+      if (path === '/items/validate') {
+        state.validations++
+        return {json: {}}
+      }
+      state.saves++
+      assert(request.headers()['idempotency-key'])
+      return {
+        status: 201,
+        json: {
+          item: {...savedItem(true), kind: 'parent', proposed: 'Aster Reed'},
+          applied: true,
+        },
+      }
+    }
+    assert.deepEqual(
+      request.postDataJSON(),
+      scenario === 'gentle-checks'
+        ? {...childDraft, value: {date: '1953'}}
+        : childDraft,
+      `${path}: child draft`
+    )
     if (path === '/items/validate') {
       state.validations++
       return {json: {}}
@@ -238,6 +389,29 @@ function answerCompanion(path, request, scenario, state) {
 
 function answer(url, request, scenario, state) {
   const {pathname, searchParams} = url
+  if (
+    scenario === 'dictation' &&
+    pathname.startsWith('/recordings/api/dictations')
+  ) {
+    const method = request.method()
+    assert(request.headers().authorization?.startsWith('Bearer '))
+    if (method === 'POST') {
+      assert.equal(pathname, '/recordings/api/dictations')
+      assert.equal(request.headers()['content-type'], 'audio/webm;codecs=opus')
+      assert.equal(request.postDataBuffer().toString(), 'synthetic clip')
+      state.recorded = true
+      return {status: 201, json: {id: 'walk-dictation'}}
+    }
+    assert.equal(pathname, '/recordings/api/dictations/walk-dictation')
+    if (method === 'DELETE') {
+      state.deletedClip = true
+      return {status: 204}
+    }
+    assert.equal(method, 'GET')
+    return {
+      json: {state: 'done', text: 'My son Lucas Daniel, born May 3, 2012.'},
+    }
+  }
   if (pathname.startsWith('/companion/api/'))
     return answerCompanion(
       pathname.slice('/companion/api'.length),
@@ -246,8 +420,9 @@ function answer(url, request, scenario, state) {
       state
     )
 
-  const {people, families} = tree(state.added)
-  if (pathname === '/api/token/refresh/') return {json: {access_token: token}}
+  const {people, families} = tree(state.added, state.extra)
+  if (pathname === '/api/token/refresh/')
+    return {json: {access_token: token(scenario === 'admin-details')}}
   if (pathname === '/api/metadata/') {
     return {
       json: {
@@ -270,7 +445,8 @@ function answer(url, request, scenario, state) {
         name: 'nora',
         full_name: 'Nora Ruiz',
         role: 3,
-        person_handle: nora.handle,
+        person_handle:
+          scenario === 'kin-confirmation' ? mateo.handle : nora.handle,
       },
     }
   }
@@ -307,6 +483,12 @@ const scenarios = [
   'pending',
   'death-check',
   'switch-off',
+  'admin-details',
+  'several-children',
+  'gentle-checks',
+  'gap-question',
+  'kin-confirmation',
+  'dictation',
 ]
 
 async function captureFocusedView(page, target, path) {
@@ -333,6 +515,11 @@ async function captureFocusedView(page, target, path) {
     bottom <= viewportBottom,
     'The whole focused target fits in the viewport'
   )
+  await page.screenshot({path})
+}
+
+async function captureWalkState(page, path) {
+  if (page.viewportSize().width === phone.width) await checkPhone(page)
   await page.screenshot({path})
 }
 
@@ -377,6 +564,123 @@ async function showScenario(page, scenario, viewPath) {
   const coupleGroup = picture.getByRole('group', {name: 'Nora and Mateo'})
   const siblings = picture.getByRole('region', {name: 'Brothers and sisters'})
   await siblings.getByText('Ash Hart', {exact: true}).waitFor()
+  if (scenario === 'kin-confirmation') {
+    const death = page.locator('grampsjs-companion-overlays[data-fact="death"]')
+    await death
+      .getByText('Can you confirm that Nora Ruiz has died?', {exact: true})
+      .waitFor()
+    const agree = death.getByRole('button', {
+      name: 'Yes, that’s right',
+      exact: true,
+    })
+    await agree.waitFor()
+    assert.equal(
+      await death.getByRole('button', {name: 'Agree', exact: true}).count(),
+      0
+    )
+    await death
+      .getByRole('button', {name: 'That’s not right', exact: true})
+      .click()
+    await death.getByRole('textbox', {name: 'What looks wrong?'}).waitFor()
+    await captureWalkState(page, viewPath)
+    await death.getByRole('button', {name: 'Cancel', exact: true}).click()
+    await agree.click()
+    await agree.waitFor({state: 'detached'})
+    return
+  }
+
+  if (scenario === 'admin-details') {
+    const familyDetails = coupleGroup.getByRole('link', {
+      name: 'More details for Nora and Mateo',
+    })
+    assert.equal(
+      await familyDetails.getAttribute('href'),
+      `/family/${couple.gramps_id}/edit`
+    )
+    await picture.getByRole('button', {name: 'Add Nora’s father'}).click()
+    await form.locator('[name="fullName"] input').fill('Aster Reed')
+    await form.getByRole('button', {name: 'Family story', exact: true}).click()
+    await form
+      .getByRole('button', {name: 'Save to the tree', exact: true})
+      .click()
+    await receipt.getByRole('button', {name: 'Undo', exact: true}).waitFor()
+    const more = picture.getByRole('button', {name: 'More details about Nora'})
+    await more.waitFor()
+    await captureWalkState(page, viewPath)
+    await more.click()
+    await page.locator('grampsjs-relationships[edit]').waitFor()
+    await page.goto(`/family/${couple.gramps_id}/edit`)
+    const editor = page.locator('grampsjs-family[edit]')
+    await editor.waitFor()
+    const editorButtons = await editor
+      .locator('.parent-actions.picture-editor md-icon-button')
+      .all()
+    const labels = await Promise.all(
+      editorButtons.map(button => button.getAttribute('aria-label'))
+    )
+    assert.equal(labels.length, 6)
+    assert.equal(new Set(labels).size, labels.length)
+    await page.goto(`/person/${nora.gramps_id}`)
+    await picture
+      .getByRole('button', {name: 'More details about Nora'})
+      .waitFor()
+    return
+  }
+  assert.equal(
+    await picture.getByText('More details', {exact: true}).count(),
+    0
+  )
+  if (scenario === 'several-children') {
+    await coupleGroup
+      .getByRole('button', {
+        name: 'Add several children of Nora and Mateo',
+      })
+      .click()
+    const several = picture.locator('grampsjs-several-children')
+    await several.getByRole('button', {name: 'Add a row', exact: true}).click()
+    await several.getByRole('button', {name: 'Add a row', exact: true}).click()
+    const rows = several.locator('grampsjs-slot-form')
+    for (const [index, name, year] of [
+      [0, 'Mary Ann Van Dyke', '2016'],
+      [1, 'Lucas Reed', '2015'],
+      [2, 'Wren Reed', '2017'],
+    ]) {
+      await rows.nth(index).locator('[name="fullName"] input').fill(name)
+      await rows.nth(index).locator('[name="date"] input').fill(year)
+    }
+    await several
+      .getByRole('button', {name: 'Family story', exact: true})
+      .click()
+    await several
+      .getByRole('button', {name: 'Save children', exact: true})
+      .click()
+    await rows
+      .nth(0)
+      .getByText('Mary Ann Van Dyke was added.', {exact: true})
+      .waitFor()
+    await rows.nth(2).getByText('Wren Reed was added.', {exact: true}).waitFor()
+    await rows
+      .nth(1)
+      .getByText('Is this the same person?', {exact: true})
+      .waitFor()
+    await captureWalkState(page, viewPath)
+    await rows
+      .nth(1)
+      .getByRole('button', {name: 'Leave this child out'})
+      .click()
+    await several.getByRole('button', {name: 'Done', exact: true}).click()
+    await coupleGroup.getByRole('link', {name: 'Mary Ann Van Dyke'}).waitFor()
+    await coupleGroup.getByRole('link', {name: 'Wren Reed'}).waitFor()
+    assert.equal(
+      await coupleGroup.getByRole('link', {name: 'Lucas Reed'}).count(),
+      1
+    )
+    return
+  }
+  assert.equal(
+    await picture.getByText('Add several children', {exact: true}).count(),
+    0
+  )
 
   if (scenario === 'picture') {
     const parents = picture.getByRole('region', {name: 'Parents'})
@@ -468,6 +772,48 @@ async function showScenario(page, scenario, viewPath) {
   await form
     .getByRole('heading', {name: 'New child of Nora and Mateo'})
     .waitFor()
+  if (scenario === 'dictation') {
+    const microphone = form.locator('grampsjs-dictation')
+    await microphone
+      .getByText(
+        "When you speak instead of typing, Damien's home computer turns your words into text. The sound is never stored and is gone within a minute.",
+        {exact: true}
+      )
+      .waitFor()
+    await microphone
+      .getByRole('button', {name: 'Speak instead of typing', exact: true})
+      .click()
+    await microphone
+      .getByRole('button', {name: 'Stop listening', exact: true})
+      .click()
+    await microphone
+      .getByText('Check the words before saving.', {exact: true})
+      .waitFor()
+    assert.equal(
+      await form.locator('[name="fullName"] input').inputValue(),
+      'Lucas Daniel'
+    )
+    assert.equal(
+      await form.locator('[name="date"] input').inputValue(),
+      'May 3, 2012'
+    )
+    await form.locator('[name="fullName"] input').fill('Lucas Finch')
+    await form
+      .getByText('First name: Lucas · Last name: Finch', {exact: true})
+      .waitFor()
+    await microphone.scrollIntoViewIfNeeded()
+    await captureWalkState(page, viewPath)
+    assert.equal(
+      await page.evaluate(() =>
+        [...Object.values(localStorage), ...Object.values(sessionStorage)].some(
+          value => /Lucas Daniel|synthetic clip|walk-dictation/.test(value)
+        )
+      ),
+      false
+    )
+    return
+  }
+  assert.equal(await form.locator('grampsjs-dictation').count(), 0)
   await form
     .locator('md-outlined-text-field[name="fullName"] input')
     .fill('Mary Ann Van Dyke')
@@ -481,6 +827,28 @@ async function showScenario(page, scenario, viewPath) {
   await form
     .getByRole('button', {name: 'Family story', pressed: true, exact: true})
     .waitFor()
+  if (scenario === 'gentle-checks') {
+    await form.locator('[name="date"] input').fill('1953')
+    const checks = form.locator('#gentle-checks')
+    await checks
+      .getByText('The child’s birth is dated after the mother’s death.', {
+        exact: false,
+      })
+      .waitFor()
+    await checks
+      .getByText('Check the child’s birth date and the mother’s death date.', {
+        exact: false,
+      })
+      .waitFor()
+    await checks.scrollIntoViewIfNeeded()
+    await captureWalkState(page, viewPath)
+    await form
+      .getByRole('button', {name: 'Save as written', exact: true})
+      .click()
+    await receipt.getByRole('button', {name: 'Undo', exact: true}).waitFor()
+    return
+  }
+  assert.equal(await form.locator('#gentle-checks').count(), 0)
   const submit = form.getByRole('button', {
     name: scenario === 'pending' ? 'Send suggestion' : 'Save to the tree',
     exact: true,
@@ -489,7 +857,16 @@ async function showScenario(page, scenario, viewPath) {
   if (scenario === 'child-form') return
 
   await submit.click()
-  const status = receipt.getByRole('status')
+  if (scenario === 'gap-question') {
+    const gap = receipt.getByRole('region', {name: 'What year was Nora born?'})
+    await gap.waitFor()
+    await gap.scrollIntoViewIfNeeded()
+    await captureWalkState(page, viewPath)
+    await gap.getByRole('button', {name: 'Skip', exact: true}).click()
+    await gap.waitFor({state: 'detached'})
+    return
+  }
+  const status = receipt.locator('#saved-status')
   if (scenario === 'pending') {
     const pending = coupleGroup.locator('.pending')
     await pending.getByText('Mary Ann Van Dyke', {exact: true}).waitFor()
@@ -559,9 +936,13 @@ async function checkPhone(page) {
   // Measure them once at the host, alongside any native controls.
   const material =
     'md-filled-button, md-outlined-button, md-text-button, md-icon-button, md-filled-tonal-button, md-elevated-button, md-filter-chip'
-  const controls = picture.locator(
-    `button, a[href], [role="button"], [role="link"], .slot, ${material}`
-  )
+  const controls = page
+    .locator(
+      'grampsjs-family-picture, grampsjs-companion-overlays[data-fact="death"]'
+    )
+    .locator(
+      `button, a[href], [role="button"], [role="link"], .slot, ${material}`
+    )
   problems.push(
     ...(await controls.and(page.locator(':visible')).evaluateAll(
       (elements, material) =>
@@ -609,11 +990,11 @@ async function run(browser, scenario, label, viewport, reduced = false) {
     ...(reduced && {reducedMotion: 'reduce'}),
   })
   context.setDefaultTimeout(WAIT)
-  const state = {validations: 0, saves: 0}
+  const state = {validations: 0, saves: 0, keys: new Set()}
   const problems = []
   try {
     await context.addInitScript(
-      ({bearer, big}) => {
+      ({bearer, big, dictation}) => {
         localStorage.setItem(
           'grampsjs_auth_session',
           JSON.stringify({id: 'one', accessToken: bearer, refreshToken: bearer})
@@ -626,14 +1007,50 @@ async function run(browser, scenario, label, viewport, reduced = false) {
           else
             document.addEventListener('DOMContentLoaded', enlarge, {once: true})
         }
+        if (dictation) {
+          Object.defineProperty(navigator, 'mediaDevices', {
+            value: {
+              getUserMedia: async () => ({getTracks: () => [{stop() {}}]}),
+            },
+          })
+          window.MediaRecorder = class extends EventTarget {
+            static isTypeSupported(type) {
+              return type === 'audio/webm;codecs=opus'
+            }
+            constructor(_stream, {mimeType}) {
+              super()
+              this.mimeType = mimeType
+            }
+            start() {
+              this.state = 'recording'
+            }
+            stop() {
+              this.state = 'inactive'
+              this.dispatchEvent(
+                new BlobEvent('dataavailable', {
+                  data: new Blob(['synthetic clip'], {type: this.mimeType}),
+                })
+              )
+              this.dispatchEvent(new Event('stop'))
+            }
+          }
+        }
       },
-      {bearer: token, big: label === 'phone-big'}
+      {
+        bearer: token(scenario === 'admin-details'),
+        big: label === 'phone-big',
+        dictation: scenario === 'dictation',
+      }
     )
     await context.route('**/*', async route => {
       const request = route.request()
       const url = new URL(request.url())
       if (url.origin !== origin) return route.abort()
-      if (!/^\/(?:api|companion\/api)\//.test(url.pathname))
+      if (
+        !/^\/(?:api|companion\/api|recordings\/api\/dictations(?:\/|$))/.test(
+          url.pathname
+        )
+      )
         return route.continue()
       try {
         const {json, status = 200} = answer(url, request, scenario, state)
@@ -670,13 +1087,30 @@ async function run(browser, scenario, label, viewport, reduced = false) {
     const screenshot = `${screenshotBase}.png`
     await page.screenshot({path: join(folder, screenshot), fullPage: true})
     assert(state.profileRead, 'The companion supplied the picture switch')
-    const saves = Number(scenario === 'just-added' || scenario === 'pending')
+    const saves =
+      scenario === 'several-children'
+        ? 2
+        : Number(
+            [
+              'just-added',
+              'pending',
+              'admin-details',
+              'gentle-checks',
+              'gap-question',
+            ].includes(scenario)
+          )
     assert.equal(
       state.validations,
-      saves,
+      scenario === 'several-children' ? 3 : saves,
       'Unexpected number of child validations'
     )
     assert.equal(state.saves, saves, 'Unexpected number of child saves')
+    if (scenario === 'gap-question') assert.equal(state.skipped, true)
+    if (scenario === 'kin-confirmation') assert.equal(state.agreed, true)
+    if (scenario === 'dictation') {
+      assert.equal(state.recorded, true)
+      assert.equal(state.deletedClip, true)
+    }
     if (reduced) {
       const {prefersReduce, animations} = await page.evaluate(() => ({
         prefersReduce: matchMedia('(prefers-reduced-motion: reduce)').matches,

@@ -2,6 +2,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {afterEach, expect, test, vi} from 'vitest'
 
 import '../../src/components/GrampsjsSlotForm.js'
+import '../../src/components/GrampsjsSeveralChildren.js'
 import {
   appState,
   item,
@@ -614,3 +615,148 @@ test.each([16, 32])(
     expect(choice.getAttribute('aria-pressed')).toBe('true')
   }
 )
+
+test('saves several children in one family and retries only the failed row', async () => {
+  const names = ['Lark Reed', 'Finch Reed', 'Wren Reed']
+  const writes = []
+  const {validate, send} = mockSave((body, options) => {
+    const name = body.new_person.name.first_name
+    const key = options.headers['Idempotency-Key']
+    writes.push({name, key, family: body.family})
+    if (
+      name === 'Wren' &&
+      writes.filter(write => write.name === name).length === 1
+    )
+      return reply({}, 503)
+    return reply({item: item({id: name, state: 'applied'}), applied: true}, 201)
+  })
+  validate.mockImplementation(body =>
+    reply(
+      body.new_person.name.first_name === 'Finch'
+        ? {namesakes: [{handle: 'FINCH', name: 'Finch Reed', role: 'child'}]}
+        : {}
+    )
+  )
+  const batch = mount('grampsjs-several-children', {
+    appState: {
+      ...pictureState,
+      auth: {...pictureState.auth, claims: {sub: 'nora', tree: 'synthetic'}},
+      companionFeatures: {picture: true, several: true},
+    },
+    person,
+    slot: {kind: 'birth', person: 'NORA', family: 'COUPLE'},
+  })
+  await batch.updateComplete
+  await click(batch, '#add-row')
+  await click(batch, '#add-row')
+  const rows = [...batch.shadowRoot.querySelectorAll('grampsjs-slot-form')]
+  await Promise.all(rows.map(row => row.updateComplete))
+  for (let index = 0; index < rows.length; index++) {
+    await type(rows[index], 'fullName', names[index])
+    await type(rows[index], 'date', String(2012 + index))
+  }
+  await click(batch, '[data-source="Family story"]')
+  await click(batch, '#save-children')
+  await vi.waitFor(() => {
+    expect(batch.shadowRoot.querySelector('#save-children').disabled).toBe(
+      false
+    )
+    expect(query(rows[1], '#namesake-question').textContent).toContain(
+      'Is this the same person?'
+    )
+    expect(query(rows[2], '#edit-draft').textContent).toContain(
+      'Check if it was saved'
+    )
+  })
+  expect(writes.map(write => write.name)).toEqual(['Lark', 'Wren'])
+  await click(rows[1], '#leave-child-out')
+  await click(rows[2], '#edit-draft')
+  await vi.waitFor(() =>
+    expect(rows[2].shadowRoot.textContent).toContain('Wren Reed was added.')
+  )
+  expect(rows[1].shadowRoot.textContent).toContain('Finch Reed was skipped.')
+  expect(writes.map(write => write.name)).toEqual(['Lark', 'Wren', 'Wren'])
+  expect(writes.every(write => write.family === 'COUPLE')).toBe(true)
+  expect(writes[0].key).not.toBe(writes[1].key)
+  expect(writes[1].key).toBe(writes[2].key)
+  expect(send).toHaveBeenCalledTimes(3)
+  batch.appState = pictureState
+  await batch.updateComplete
+  expect(batch.shadowRoot.querySelector('grampsjs-slot-form')).toBeNull()
+})
+
+test.each([true, false])(
+  'checks a typed birthday without blocking save (%s)',
+  async checks => {
+    const message = 'The child’s birth is dated after the mother’s death.'
+    const fix = 'Check the child’s birth date and the mother’s death date.'
+    const outcome = vi.fn(() => ({
+      outcome: 'applied',
+      checks: [
+        {code: 'birth_after_mothers_death', status: 'warning', message, fix},
+        {code: 'unknown', status: 'information', message: 'Missing date'},
+      ],
+    }))
+    const {send} = mockSave(undefined, outcome)
+    const form = await open('birth', {
+      appState: {...pictureState, companionFeatures: {picture: true, checks}},
+      slot: {kind: 'birth', person: 'NORA', family: 'COUPLE'},
+    })
+    await type(form, 'fullName', 'Lark Reed')
+    await type(form, 'date', '1953')
+    await choose(form, 'source', 'Family story')
+    if (checks) {
+      await vi.waitFor(() =>
+        expect(query(form, '#gentle-checks')?.textContent).toContain(message)
+      )
+      expect(query(form, '#gentle-checks').textContent).toContain(fix)
+      expect(query(form, '#gentle-checks').textContent).not.toContain(
+        'Missing date'
+      )
+      expect(outcome).toHaveBeenCalledWith(
+        expect.objectContaining({value: '1953', family: 'COUPLE'})
+      )
+      expect(
+        query(form, 'md-filled-button[type="submit"]').textContent
+      ).toContain('Save as written')
+    } else {
+      expect(query(form, '#gentle-checks')).toBeNull()
+      expect(
+        outcome.mock.calls.every(([draft]) => !Object.hasOwn(draft, 'value'))
+      ).toBe(true)
+    }
+    submit(form)
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+    expect(send.mock.calls[0][0].value).toEqual({date: '1953'})
+  }
+)
+
+test('uses the shared parent slot for an admin and reports an instant save', async () => {
+  const applied = item({kind: 'parent', state: 'applied', actions: ['undo']})
+  const {send} = mockSave(() => reply({item: applied, applied: true}, 201))
+  const form = await open('parent', {
+    appState: {
+      ...pictureState,
+      permissions: {canEdit: true, canViewPrivate: true},
+    },
+    slot: {kind: 'parent', person: 'NORA', role: 'mother'},
+  })
+  await type(form, 'fullName', 'Lark Reed')
+  await choose(form, 'source', 'Family story')
+  const saved = vi.fn()
+  form.addEventListener('companion:slot-saved', saved)
+  expect(query(form, '[type="submit"]').textContent).toContain(
+    'Save to the tree'
+  )
+  submit(form)
+  await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  expect(send.mock.calls[0][0]).toMatchObject({
+    kind: 'parent',
+    person: 'NORA',
+    new_person: {name: {first_name: 'Lark', surname: 'Reed'}},
+  })
+  expect(saved.mock.calls[0][0].detail.result).toEqual({
+    item: applied,
+    applied: true,
+  })
+})

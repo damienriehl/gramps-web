@@ -1,11 +1,24 @@
 import {css, html, LitElement, nothing} from 'lit'
 import {mdiCheck} from '@mdi/js'
 
-import {companionStyles, focusCompanionMessage} from '../companionDisplay.js'
+import {companionRequest} from '../companionApi.js'
+import {
+  canShowFamilyPicture,
+  companionStyles,
+  focusCompanionMessage,
+} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsIcon.js'
+
+export const gapSlots = {
+  mother: {kind: 'parent', role: 'mother'},
+  father: {kind: 'parent', role: 'father'},
+  birth_year: {kind: 'correction', field: 'birth.date'},
+  birth_place: {kind: 'correction', field: 'birth.place'},
+  death_date: {kind: 'correction', field: 'death.date'},
+}
 
 export const renderJustAddedBadge = translate => html`
   <span class="just-added">
@@ -23,6 +36,10 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
       href: {type: String},
       offerAnother: {type: Boolean},
       focusStatus: {type: Boolean},
+      offerGap: {type: Boolean},
+      _gap: {state: true},
+      _gapBusy: {state: true},
+      _gapError: {state: true},
     }
   }
 
@@ -53,6 +70,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changed) {
+    this._syncGap()
     if (!this.focusStatus || !changed.has('saved') || !this.saved) return
     const previous = changed.get('saved')
     if (this.saved.undoMessage && previous?.item !== this.saved.item)
@@ -65,6 +83,120 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
         this,
         this.saved.undoMessage ? '#undo-message' : '#saved-status'
       )
+  }
+
+  disconnectedCallback() {
+    this._gapRequest?.controller.abort()
+    this._gapRequest = null
+    super.disconnectedCallback()
+  }
+
+  get _canAskGap() {
+    const saved = this.saved
+    return (
+      this.offerGap &&
+      canShowFamilyPicture(this.appState) &&
+      this.appState.companionFeatures?.gaps === true &&
+      saved?.applied &&
+      !saved.undone &&
+      !saved.reversing &&
+      !saved.profileRefresh &&
+      !saved.relationshipRefresh &&
+      ['birth', 'sibling', 'marriage', 'parent'].includes(saved.slot.kind)
+    )
+  }
+
+  async _syncGap() {
+    const {auth} = this.appState
+    const id = this.saved?.item.id
+    const previous = this._gapRequest
+    if (this._canAskGap && previous?.id === id && previous.auth === auth) return
+    previous?.controller.abort()
+    this._gapRequest = null
+    this._gap = undefined
+    this._gapBusy = false
+    this._gapError = false
+    if (!this._canAskGap || this._answeredGap === id) return
+    const controller = new AbortController()
+    const path = `/people/${encodeURIComponent(this.saved.slot.person)}/gap`
+    const request = {id, auth, path, controller}
+    this._gapRequest = request
+    try {
+      const {gap} = await companionRequest(auth, path, {
+        signal: controller.signal,
+      })
+      if (
+        this._gapRequest === request &&
+        this._canAskGap &&
+        typeof gap?.person === 'string' &&
+        gap.person &&
+        Object.hasOwn(gapSlots, gap.fact) &&
+        typeof gap.label === 'string' &&
+        gap.label.trim()
+      )
+        this._gap = gap
+    } catch {
+      // A question is optional. A failed read leaves the receipt available.
+    }
+  }
+
+  _answerGap() {
+    this._answeredGap = this.saved.item.id
+    const gap = this._gap
+    this._gap = undefined
+    fireEvent(this, 'companion:answer-gap', gap)
+  }
+
+  async _skipGap() {
+    if (this._gapBusy || !this._canAskGap || !this._gap) return
+    const {auth, id, path, controller} = this._gapRequest
+    const {person, fact} = this._gap
+    this._gapBusy = true
+    this._gapError = false
+    try {
+      await companionRequest(auth, `${path}/skip`, {
+        method: 'POST',
+        body: {person, fact},
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+      this._answeredGap = id
+      this._gap = undefined
+      focusCompanionMessage(this, '#saved-status')
+    } catch {
+      if (!controller.signal.aborted) this._gapError = true
+    } finally {
+      if (!controller.signal.aborted) this._gapBusy = false
+    }
+  }
+
+  _renderGap() {
+    if (
+      !this._canAskGap ||
+      !this._gap ||
+      this._gapRequest?.id !== this.saved.item.id ||
+      this._gapRequest?.auth !== this.appState.auth
+    )
+      return nothing
+    return html`<section id="gap-question" aria-labelledby="gap-label">
+      <p id="gap-label" role="status">${this._(this._gap.label)}</p>
+      <div class="controls">
+        <md-outlined-button @click=${this._answerGap} ?disabled=${this._gapBusy}
+          >${this._('I can answer')}</md-outlined-button
+        >
+        <md-text-button
+          id="skip-gap"
+          @click=${this._skipGap}
+          ?disabled=${this._gapBusy}
+          >${this._('Skip')}</md-text-button
+        >
+      </div>
+      ${this._gapError
+        ? html`<p role="alert">
+            ${this._('Could not save your skip. Try again.')}
+          </p>`
+        : nothing}
+    </section>`
   }
 
   render() {
@@ -145,6 +277,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
             </div>
           `
         : nothing}
+      ${this._renderGap()}
     `
   }
 }

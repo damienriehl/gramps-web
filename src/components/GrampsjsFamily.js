@@ -6,6 +6,7 @@ import {mdiLinkOff, mdiLinkPlus, mdiPencil, mdiPlus} from '@mdi/js'
 
 import {fireEvent, objectIconPath} from '../util.js'
 import {familyProfileName, personProfileName} from '../personName.js'
+import {canShowFamilyPicture} from '../companionDisplay.js'
 import './GrampsjsIcon.js'
 import './GrampsjsObjectLink.js'
 import './GrampsjsFormEditFamily.js'
@@ -40,6 +41,11 @@ export class GrampsjsFamily extends GrampsjsObject {
             display: flex;
             align-items: center;
             flex-shrink: 0;
+          }
+
+          .picture-editor md-icon-button {
+            min-inline-size: 44px;
+            min-block-size: 44px;
           }
         }
       `,
@@ -146,6 +152,14 @@ export class GrampsjsFamily extends GrampsjsObject {
   }
 
   _renderParent(parent, label) {
+    const picture = canShowFamilyPicture(this.appState)
+    const remove = picture ? this._('Remove (%s)', label) : this._('Remove')
+    const select = picture
+      ? this._('Select an existing person (%s)', label)
+      : this._('Select an existing person')
+    const add = picture
+      ? this._('Add a new person (%s)', label)
+      : this._('Add a new person')
     const profile = this.data?.profile[parent]
     const hasProfile = Object.keys(profile ?? {}).length > 0
     const birthDate = displayDate(profile?.birth?.date) || ''
@@ -184,13 +198,15 @@ export class GrampsjsFamily extends GrampsjsObject {
             </div>
             ${this.edit
               ? html`
-                  <div class="parent-actions">
+                  <div
+                    class="parent-actions ${picture ? 'picture-editor' : ''}"
+                  >
                     ${hasProfile
                       ? html`
                           <md-icon-button
                             class="edit"
-                            title="${this._('Remove')}"
-                            aria-label="${this._('Remove')}"
+                            title="${remove}"
+                            aria-label="${remove}"
                             @click="${e =>
                               this._handleParentChanged(e, parent)}"
                           >
@@ -203,8 +219,8 @@ export class GrampsjsFamily extends GrampsjsObject {
                       : ''}
                     <md-icon-button
                       class="edit"
-                      title="${this._('Select an existing person')}"
-                      aria-label="${this._('Select an existing person')}"
+                      title="${select}"
+                      aria-label="${select}"
                       @click="${() => this._handleParentShare(parent)}"
                     >
                       <grampsjs-icon
@@ -214,8 +230,8 @@ export class GrampsjsFamily extends GrampsjsObject {
                     </md-icon-button>
                     <md-icon-button
                       class="edit"
-                      title="${this._('Add a new person')}"
-                      aria-label="${this._('Add a new person')}"
+                      title="${add}"
+                      aria-label="${add}"
                       @click="${() => this._handleAddNewParent(parent)}"
                     >
                       <grampsjs-icon

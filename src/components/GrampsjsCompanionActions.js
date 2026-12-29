@@ -91,6 +91,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       allowed: {attribute: false},
       undoOnly: {type: Boolean},
       discussion: {type: Boolean},
+      kinConfirmation: {type: Boolean},
       discussionCapabilities: {attribute: false},
       disagreements: {attribute: false},
       parentPlacement: {attribute: false},
@@ -239,7 +240,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         (!this.allowed || this.allowed.includes(action))
     )
     const discussion =
-      this.discussion && Number.isInteger(this.item?.open_disagreements)
+      this.discussion &&
+      (this.kinConfirmation || Number.isInteger(this.item?.open_disagreements))
     // An admin can decide without a vote.
     const reason = this.item?.vote_refusal
     const refusal =
@@ -293,6 +295,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
           .capabilities=${this.discussionCapabilities}
           .disagreements=${this.disagreements}
           .review=${Boolean(review)}
+          .kinConfirmation=${this.kinConfirmation}
           ?hide-disagree=${review && !this._more}
         ></grampsjs-companion-disagreements>`
       : ''
@@ -390,7 +393,9 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
 
   _button(action, card, first, otherParent) {
     const label =
-      this.undoOnly && action === 'reverse'
+      this.kinConfirmation && action === 'agree'
+        ? 'Yes, that’s right'
+        : this.undoOnly && action === 'reverse'
         ? 'Undo'
         : card
         ? {

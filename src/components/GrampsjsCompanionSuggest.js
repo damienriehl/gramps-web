@@ -368,8 +368,13 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         ? this._outcomeDraft()
         : null
     const key = draft && JSON.stringify(draft)
-    if (key === this._outcomeKey) return
+    const {auth} = this.appState
+    if (key === this._outcomeKey && auth === this._outcomeAuth) return
     this._outcomeKey = key
+    this._outcomeAuth = auth
+    const request = {}
+    this._outcomeRequest = request
+    this._receiveOutcome()
     this._outcome = 'unknown'
     if (!draft) return
     try {
@@ -377,11 +382,18 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         outcome,
         needed,
         admin_review: adminReview,
-      } = await companionRequest(this.appState.auth, '/items/outcome', {
+        checks,
+      } = await companionRequest(auth, '/items/outcome', {
         method: 'POST',
         body: draft,
       })
-      if (key !== this._outcomeKey) return
+      if (
+        !this.isConnected ||
+        request !== this._outcomeRequest ||
+        auth !== this.appState.auth
+      )
+        return
+      this._receiveOutcome(checks)
       this._votesNeeded = needed ?? 1
       if (adminReview) this._outcome = 'admin'
       else if (
@@ -396,6 +408,12 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
     } catch {
       // The general sentence stays. Sending does not depend on this answer.
     }
+  }
+
+  _receiveOutcome() {}
+
+  _renderOutcomeDetails() {
+    return nothing
   }
 
   _outcomeDraft() {
@@ -548,6 +566,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
                 : ''}
             </p>`
           : nothing}
+        ${this._renderOutcomeDetails()}
         ${this._question && !recovering
           ? keyed(this._question.people, this._renderQuestion())
           : html`<div class="controls">
@@ -581,12 +600,14 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
                         )
                       : this._(this._saveLabel)}</md-filled-button
                   >`}
-              <md-text-button
-                type="button"
-                ?disabled=${this._busy}
-                @click=${this._close}
-                >${this._('Cancel')}</md-text-button
-              >
+              ${this._showCancel
+                ? html`<md-text-button
+                    type="button"
+                    ?disabled=${this._busy}
+                    @click=${this._close}
+                    >${this._('Cancel')}</md-text-button
+                  >`
+                : nothing}
             </div>`}
         ${renderCompanionPlacementGuidance(
           this._placement?.placement,
@@ -601,6 +622,10 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   }
 
   get _showOutcome() {
+    return true
+  }
+
+  get _showCancel() {
     return true
   }
 

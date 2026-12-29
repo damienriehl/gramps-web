@@ -25,7 +25,9 @@ const isDisguisedIpad = ({userAgent = '', maxTouchPoints = 0} = {}) =>
   /Macintosh/.test(userAgent) && maxTouchPoints > 1
 
 const headersFor = (token, body, idempotencyKey) => ({
-  ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
+  ...(body !== undefined
+    ? {'Content-Type': body instanceof Blob ? body.type : 'application/json'}
+    : {}),
   ...(token ? {Authorization: `Bearer ${token}`} : {}),
   ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
   ...(isDisguisedIpad(globalThis.navigator)
@@ -99,7 +101,7 @@ export async function recordingsRequest(
           method,
           signal: all.signal,
           headers: headersFor(token, body, idempotencyKey),
-          body: JSON.stringify(body),
+          body: body instanceof Blob ? body : JSON.stringify(body),
           redirect: 'error',
           cache: 'no-store',
           referrerPolicy: 'no-referrer',

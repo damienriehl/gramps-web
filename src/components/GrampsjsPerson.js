@@ -183,6 +183,7 @@ export class GrampsjsPerson extends GrampsjsObject {
       homePersonDetails: {type: Object},
       timelineData: {type: Array},
       companionItems: {attribute: false},
+      kinConfirmation: {type: String},
       companionSaved: {attribute: false},
       halfSiblingFamilies: {attribute: false},
       companionEnabled: {type: Boolean},
@@ -430,6 +431,7 @@ export class GrampsjsPerson extends GrampsjsObject {
         .appState=${this.appState}
         .person=${this.data}
         .items=${this.companionItems}
+        .kinConfirmation=${this.kinConfirmation}
         .saved=${this.companionSaved}
         .halfSiblingFamilies=${this.halfSiblingFamilies}
       ></grampsjs-family-picture>`
@@ -452,6 +454,7 @@ export class GrampsjsPerson extends GrampsjsObject {
         !this.data.profile?.death?.date}
         .appState=${this.appState}
         .items=${items}
+        .kinConfirmation=${this.kinConfirmation}
       ></grampsjs-companion-overlays>`
     )
   }

@@ -18,6 +18,7 @@ export const correctionLabels = {
   name: 'Fix %s’s name',
   'birth.date': 'Fix %s’s birthday',
   'birth.place': 'Fix where %s was born',
+  'death.date': 'When did %s die?',
 }
 
 function fullName(form, other = false) {
@@ -61,6 +62,12 @@ function fullName(form, other = false) {
         >${form._('Change')}</md-text-button
       >
     </div>
+  `
+}
+
+export function renderChildRow(form) {
+  return html`
+    ${fullName(form)} ${form._textField('date', 'Birth year (if you know)')}
   `
 }
 
@@ -182,6 +189,8 @@ function partner(form) {
 }
 
 function correction(form) {
+  if (form.slot.gap === 'birth_year')
+    return form._renderDate(true, 'Birth year')
   if (form._target === 'birth.date') return form._renderDate(true, 'Birthday')
   return form._renderCorrectionValue()
 }

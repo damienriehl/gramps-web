@@ -2,6 +2,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {afterEach, expect, test, vi} from 'vitest'
 
 import '../../src/views/GrampsjsViewPerson.js'
+import '../../src/views/GrampsjsViewFamily.js'
 import {
   appState,
   item,
@@ -26,6 +27,7 @@ const lucas = {
 }
 const couple = {
   handle: 'F1',
+  gramps_id: 'F1',
   father: mateo,
   mother: {handle: 'NORA', gramps_id: 'I1'},
   children: [],
@@ -96,7 +98,13 @@ test.each([true, false])(
     await picture.updateComplete
     expect(root.querySelector('grampsjs-relationships')).toBeNull()
     expect(root.querySelector('grampsjs-companion-suggest')).toBeNull()
-    expect(Boolean(view.shadowRoot.querySelector('md-fab'))).toBe(canEdit)
+    expect(view.shadowRoot.querySelector('md-fab')).toBeNull()
+    const more = picture.shadowRoot.querySelector('#person-more-details')
+    expect(Boolean(more)).toBe(canEdit)
+    const familyEditor = picture.shadowRoot.querySelector(
+      'md-text-button[href="/family/F1/edit"]'
+    )
+    expect(Boolean(familyEditor)).toBe(canEdit)
     const slots = [...picture.shadowRoot.querySelectorAll('.slot')]
     expect(slots.map(slot => slot.getAttribute('aria-label'))).toEqual([
       'Add Nora’s mother',
@@ -107,6 +115,11 @@ test.each([true, false])(
       'Add a brother or sister for Nora',
     ])
     expect(slots.every(slot => slot.textContent.trim().length > 1)).toBe(true)
+    if (more) {
+      more.click()
+      await view.updateComplete
+      expect(view.edit).toBe(true)
+    }
   }
 )
 
@@ -1361,3 +1374,166 @@ test.each([
     }
   }
 )
+
+test.each([true, false])(
+  'asks one gap after a save and honors a skip (%s)',
+  async gaps => {
+    let skipped = false
+    const fetch = vi.fn((url, options) => {
+      if (url.endsWith('/gap/skip')) {
+        expect(options.method).toBe('POST')
+        expect(JSON.parse(options.body)).toEqual({
+          person: 'NORA',
+          fact: 'birth_year',
+        })
+        skipped = true
+        return new Response(null, {status: 204})
+      }
+      return reply({
+        gap: skipped
+          ? null
+          : {
+              person: 'NORA',
+              fact: 'birth_year',
+              label: 'What year was Nora born?',
+            },
+      })
+    })
+    stubCompanion(fetch)
+    const saved = {
+      item: proposal({id: 'saved-child', kind: 'birth', state: 'applied'}),
+      slot: {kind: 'birth', person: 'NORA'},
+      applied: true,
+    }
+    const receipt = mount('grampsjs-just-added', {
+      appState: {...appState, companionFeatures: {picture: true, gaps}},
+      saved,
+      offerGap: true,
+    })
+    await receipt.updateComplete
+    if (!gaps) {
+      expect(fetch).not.toHaveBeenCalled()
+      expect(receipt.shadowRoot.querySelector('#gap-question')).toBeNull()
+      return
+    }
+    await vi.waitFor(() =>
+      expect(
+        receipt.shadowRoot.querySelector('#gap-question')?.textContent
+      ).toContain('What year was Nora born?')
+    )
+    receipt.shadowRoot.querySelector('#skip-gap').click()
+    await vi.waitFor(() =>
+      expect(receipt.shadowRoot.querySelector('#gap-question')).toBeNull()
+    )
+    receipt.saved = {...saved, item: {...saved.item, id: 'another-child'}}
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(receipt.shadowRoot.querySelector('#gap-question')).toBeNull()
+  }
+)
+
+test('opens the offered relative’s preset place form and stays quiet for a waiting parent', async () => {
+  const fetch = vi.fn(() =>
+    reply({
+      gap: {
+        person: 'MATEO',
+        fact: 'birth_place',
+        label: 'Where was Mateo born?',
+      },
+    })
+  )
+  stubCompanion(fetch)
+  const picture = mount('grampsjs-family-picture', {
+    appState: {
+      ...appState,
+      companionFeatures: {picture: true, gaps: true},
+      apiGet: vi.fn(async () => ({
+        data: {
+          handle: 'MATEO',
+          profile: mateo,
+          primary_name: {
+            first_name: 'Mateo',
+            surname_list: [{surname: 'Reed'}],
+          },
+        },
+      })),
+    },
+    person: nora,
+    items: [proposal({kind: 'parent', parent_role: 'father'})],
+    saved: {
+      item: proposal({id: 'saved-for-gap', kind: 'birth', state: 'applied'}),
+      body: {family: 'F1'},
+      slot: {kind: 'birth', person: 'NORA', family: 'F1'},
+      applied: true,
+    },
+  })
+  await picture.updateComplete
+  expect(fetch).not.toHaveBeenCalled()
+  picture.items = []
+  const receipt = picture.shadowRoot.querySelector('grampsjs-just-added')
+  await vi.waitFor(() =>
+    expect(receipt.shadowRoot.querySelector('#gap-question')).toBeTruthy()
+  )
+  receipt.shadowRoot.querySelector('#gap-question md-outlined-button').click()
+  await vi.waitFor(() => {
+    const slot = picture.shadowRoot.querySelector('grampsjs-slot-form')
+    expect(slot?.shadowRoot?.querySelector('h3')?.textContent).toContain(
+      'Fix where Mateo was born'
+    )
+    expect(slot?.slot).toMatchObject({person: 'MATEO', field: 'birth.place'})
+  })
+  expect(fetch.mock.calls[0][0]).toBe('/companion/api/people/NORA/gap')
+})
+
+test('keeps the gap request off for a guest even with both switches enabled', async () => {
+  const fetch = vi.fn()
+  stubCompanion(fetch)
+  const receipt = mount('grampsjs-just-added', {
+    appState: {
+      ...appState,
+      permissions: {canViewPrivate: false},
+      companionFeatures: {picture: true, gaps: true},
+    },
+    saved: {
+      item: proposal({kind: 'birth', state: 'applied'}),
+      slot: {kind: 'birth', person: 'NORA'},
+      applied: true,
+    },
+    offerGap: true,
+  })
+  await receipt.updateComplete
+  expect(fetch).not.toHaveBeenCalled()
+  expect(receipt.shadowRoot.querySelector('#gap-question')).toBeNull()
+})
+
+test('gives the two parents different spoken actions in the full family editor', async () => {
+  const family = mount('grampsjs-family', {
+    appState: {
+      ...appState,
+      companionFeatures: {picture: true},
+      permissions: {canEdit: true, canViewPrivate: true},
+    },
+    data: {
+      gramps_id: 'F1',
+      profile: {
+        father: {...mateo, sex: 'M'},
+        mother: {...nora.profile, sex: 'F'},
+      },
+    },
+    edit: true,
+  })
+  await family.updateComplete
+  expect(
+    [
+      ...family.shadowRoot.querySelectorAll(
+        '.parent-actions.picture-editor md-icon-button'
+      ),
+    ].map(button => button.getAttribute('aria-label'))
+  ).toEqual([
+    'Remove (Father)',
+    'Select an existing person (Father)',
+    'Add a new person (Father)',
+    'Remove (Mother)',
+    'Select an existing person (Mother)',
+    'Add a new person (Mother)',
+  ])
+})
