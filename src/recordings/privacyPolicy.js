@@ -4,7 +4,7 @@
 // it with the approved version, so a change here needs a new approval first.
 // The last commit of a release sets the date, here and in the server's docs/privacy-policy.md.
 // ============================================================================
-export const policyDate = 'December 28, 2026'
+export const policyDate = 'December 29, 2026'
 export const privacyPolicy = `# Privacy on our family site
 
 Last updated ${policyDate}
@@ -33,6 +33,7 @@ Only family admins can see living relatives' contact details. We cover details t
 - **After it's shared,** confirmed relatives can hear it too. That means people we invited or whom an admin or our reviewer has confirmed. If you don't choose, an admin may share it.
 - **We save as you talk,** so a lost connection doesn't lose your story. Parts are saved before you tap Stop.
 - **We keep** the video or sound, who told it, who it's about, and what you were looking at when you tapped Record. In an interview, we also keep the questions, and anyone who can hear an answer can see its question.
+- We turn recordings into text on Damien's home computer. We keep the text on the server we rent for this site, with a copy at his home. Anyone who can hear a recording can read its text once it's ready. The person who recorded it, the storyteller, and admins can usually correct it and see the first version. The names of people who changed a text stay with it until the story is erased, unless an admin removes a name or the first version earlier.
 - **Other people nearby** may be recorded too. Please tell them first.
 - **In an interview,** you can leave out any answer. The family won't hear it, but you, the storyteller, and family admins still can.
 
