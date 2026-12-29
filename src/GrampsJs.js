@@ -258,7 +258,7 @@ export class GrampsJs extends LitElement {
         }
 
         main {
-          padding: 0;
+          padding-bottom: var(--snackbar-room, 0px);
         }
 
         .page {
@@ -340,6 +340,7 @@ export class GrampsJs extends LitElement {
           :host {
             height: auto !important;
             overflow: visible !important;
+            --snackbar-room: 0px;
           }
 
           .shell {
@@ -350,6 +351,7 @@ export class GrampsJs extends LitElement {
           grampsjs-nav-drawer,
           grampsjs-app-bar,
           grampsjs-tab-bar,
+          grampsjs-snackbar,
           grampsjs-dna-tab-bar {
             display: none !important;
           }
@@ -967,6 +969,7 @@ export class GrampsJs extends LitElement {
     this.addEventListener('photos:read-visibility', event => {
       event.detail(this.appState.hiddenPhotos)
     })
+    this.addEventListener('record:opened', this._handleRecordOpened.bind(this))
     this.addEventListener('page-title:changed', event => {
       this._pageTitle = event.detail
       this._updateTitle()
@@ -1785,7 +1788,9 @@ export class GrampsJs extends LitElement {
     if (guestBreaks.includes(message)) {
       this._showMessage(this._(message), {dismissible: true})
     } else if (!silent) {
-      this._showMessage(`${this._('Error')}: ${message}`, {
+      const {saveKey} = detail
+      this._showMessage(saveKey ? message : `${this._('Error')}: ${message}`, {
+        saveKey,
         action: {
           label: this._('Details'),
           handler: () => fireEvent(this, 'nav', {path: 'notifications'}),
@@ -2003,7 +2008,12 @@ export class GrampsJs extends LitElement {
     snackbar?.show({message, ...options})
   }
 
+  _handleRecordOpened({detail: key}) {
+    this.shadowRoot?.getElementById('app-snackbar')?.clearCreates(key)
+  }
+
   _handleLogout(e) {
+    this.shadowRoot?.getElementById('app-snackbar')?.clearCreates()
     clearReadingBlock(this.appState.auth)
     this._historyPoller.stop()
     this.appState.clearSessionState?.()

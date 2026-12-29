@@ -4,7 +4,7 @@ Short messages at the bottom of the screen, shown one at a time
 A new message replaces the current one, unless the current one was shown with
 keep: then the new one waits until it is gone. A message with timeout 0 stays
 until it is dismissed or acted on; it gives way to timed messages and returns
-once they are done. There is at most one such message.
+once they are done.
 */
 
 import {css, html, LitElement} from 'lit'
@@ -32,6 +32,8 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
           margin: 0 auto;
           width: fit-content;
           max-width: min(600px, calc(100vw - 32px));
+          max-height: 50vh;
+          max-height: 50dvh;
           box-sizing: border-box;
           align-items: center;
           gap: 4px;
@@ -91,9 +93,18 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
           }
         }
 
+        .offset {
+          position: fixed;
+          width: 0;
+          height: calc(16px + var(--recording-bar-height, 0px));
+        }
+
         @media (min-width: 600px) {
           .surface {
             inset: auto 24px calc(24px + var(--recording-bar-height, 0px)) 24px;
+          }
+          .offset {
+            height: calc(24px + var(--recording-bar-height, 0px));
           }
         }
 
@@ -106,6 +117,8 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
         }
 
         .label {
+          align-self: stretch;
+          overflow-y: auto;
           flex: 1;
           min-width: 0;
           padding: 10px 8px 10px 0;
@@ -124,8 +137,8 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
         md-icon-button {
           --grampsjs-icon-button-color: var(--md-sys-color-inverse-on-surface);
           --md-icon-button-icon-size: 18px;
-          --md-icon-button-state-layer-width: 36px;
-          --md-icon-button-state-layer-height: 36px;
+          --md-icon-button-state-layer-width: 48px;
+          --md-icon-button-state-layer-height: 48px;
           flex-shrink: 0;
         }
       `,
@@ -145,6 +158,7 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
     this._shown = null
     this._queue = []
     this._persistent = null
+    this._creates = new Map()
     this._timer = null
     this._remaining = 0
     this._timerStarted = 0
@@ -155,6 +169,7 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
     const item = this._current ?? this._shown
     const hasButtons = !!(item?.action || item?.dismissible)
     return html`
+      <div class="offset" aria-hidden="true"></div>
       <div
         class="surface ${hasButtons ? '' : 'no-buttons'}"
         popover="manual"
@@ -203,20 +218,26 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
   show({
     message,
     action = null,
-    timeout = SNACKBAR_TIMEOUT,
+    saveKey,
+    timeout = saveKey ? 0 : SNACKBAR_TIMEOUT,
     dismissible = false,
     keep = false,
   }) {
-    const item = {message, action, timeout, dismissible, keep}
-    if (timeout === 0) {
+    const item = {message, action, timeout, dismissible, keep, saveKey}
+    if (saveKey) {
+      if (this._current?.saveKey === saveKey) return
+      this._creates.delete(saveKey)
+      this._creates.set(saveKey, item)
+    } else if (timeout === 0) {
       this._persistent = item
-      if (this._current === null || this._current.timeout === 0) {
+      if (!this._current?.timeout && !this._current?.saveKey) {
         this._next()
       }
       return
     }
     const isDuplicate = [this._current, ...this._queue].some(
-      queued => queued?.message === message && !queued.action && !action
+      queued =>
+        !saveKey && queued?.message === message && !queued.action && !action
     )
     if (isDuplicate) return
     this._queue.push(item)
@@ -231,10 +252,19 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
 
   /** Hides the current message and shows the next one, if any. */
   dismiss() {
-    if (this._current?.timeout === 0) {
+    if (this._current?.saveKey) {
+      this._creates.delete(this._current.saveKey)
+    } else if (this._current?.timeout === 0) {
       this._persistent = null
     }
     this._next()
+  }
+
+  clearCreates(saveKey) {
+    if (saveKey) this._creates.delete(saveKey)
+    else this._creates.clear()
+    const current = this._current?.saveKey
+    if (current && !this._creates.has(current)) this._next()
   }
 
   _handleAction() {
@@ -245,11 +275,17 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
 
   _next() {
     this._clearTimer()
+    this._queue = this._queue.filter(
+      item => !item.saveKey || this._creates.get(item.saveKey) === item
+    )
     // Waiting messages without keep are replaced by the ones after them
     while (this._queue.length > 1 && !this._queue[0].keep) {
       this._queue.shift()
     }
-    this._current = this._queue.shift() ?? this._persistent ?? null
+    this._current =
+      this._queue.shift() ??
+      [...this._creates.values()].at(-1) ??
+      this._persistent
     if (this._current !== null) {
       this._shown = this._current
       this._startTimer(this._current.timeout)
@@ -349,6 +385,8 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
       surface.style.transform = ''
       surface.style.opacity = ''
     }
+    if (!this._current)
+      document.documentElement.style.removeProperty('--snackbar-room')
     if (typeof surface?.showPopover !== 'function') return
     // Showing again moves the surface to the top of the top layer, above
     // dialogs opened after the previous message
@@ -356,8 +394,23 @@ class GrampsjsSnackbar extends GrampsjsAppStateMixin(LitElement) {
     if (this._current !== null) surface.showPopover()
   }
 
+  firstUpdated() {
+    const surface = this.renderRoot.querySelector('.surface')
+    const offset = this.renderRoot.querySelector('.offset')
+    this._roomObserver = new ResizeObserver(() => {
+      if (!this._current) return
+      const room = surface.offsetHeight + offset.offsetHeight + 8
+      document.documentElement.style.setProperty('--snackbar-room', `${room}px`)
+    })
+    this._roomObserver.observe(surface)
+    // Recording can move the snackbar without resizing its surface.
+    this._roomObserver.observe(offset)
+  }
+
   disconnectedCallback() {
     this._clearTimer()
+    this._roomObserver?.disconnect()
+    document.documentElement.style.removeProperty('--snackbar-room')
     super.disconnectedCallback()
   }
 }
