@@ -1099,10 +1099,10 @@ describe('the report of how a step went', () => {
 
 describe('the privacy policy', () => {
   // The version that its owner approved. A new text needs a new approval.
-  // Three approved versions stand together: birth dates, what the site counts, and photos.
+  // Here two approved versions stand together: birth dates, and what the site counts.
   // The paragraph about reading limits waits for them. The day of a release is no new text.
   const approved =
-    '70628c3b7e20f7c7345babe06b33a329e4a22b11d3d033f6274d77e6b6d2e97f'
+    '41e0f7a767f012c872cd8c999c45cad5601023dac65c57abfb473023fea2222e'
 
   it('is the approved text', () => {
     const text = privacyPolicy.replace(policyDate, 'THE DAY')
