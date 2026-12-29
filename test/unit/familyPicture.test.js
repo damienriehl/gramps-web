@@ -1,0 +1,1002 @@
+import {isDeepStrictEqual} from 'node:util'
+import {afterEach, expect, test, vi} from 'vitest'
+
+import '../../src/views/GrampsjsViewPerson.js'
+import {
+  appState,
+  item,
+  mount,
+  reply,
+  stubCompanion,
+} from './companionFixtures.js'
+
+const mateo = {
+  handle: 'MATEO',
+  gramps_id: 'I2',
+  name_given: 'Mateo',
+  name_surname: 'Reed',
+}
+const lucas = {
+  handle: 'LUCAS',
+  gramps_id: 'I3',
+  name_given: 'Lucas',
+  name_surname: 'Ruiz',
+  gender: 1,
+  birth: {date: '2012'},
+}
+const couple = {
+  handle: 'F1',
+  father: mateo,
+  mother: {handle: 'NORA', gramps_id: 'I1'},
+  children: [],
+}
+const nora = {
+  handle: 'NORA',
+  gramps_id: 'I1',
+  gender: 0,
+  alternate_names: [],
+  primary_name: {first_name: 'Nora', surname_list: []},
+  profile: {name_given: 'Nora', name_surname: 'Ruiz', families: [couple]},
+  family_list: ['F1'],
+  extended: {},
+  backlinks: {},
+}
+
+const proposal = (overrides = {}) =>
+  item({
+    person: {handle: 'NORA', name: 'Nora Ruiz'},
+    ...overrides,
+  })
+
+afterEach(() => {
+  document.body.replaceChildren()
+  vi.unstubAllGlobals()
+})
+
+async function openPerson({
+  permissions = appState.permissions,
+  features = {picture: true},
+  load = () => nora,
+  apiGet = async url => ({
+    data: url.startsWith('/api/people/?') ? [load(url)] : load(url),
+  }),
+} = {}) {
+  const view = mount('grampsjs-view-person', {
+    active: true,
+    grampsId: 'I1',
+    appState: {
+      ...appState,
+      companionFeatures: features,
+      permissions,
+      path: {page: 'person', pageId: 'I1'},
+      apiGet: vi.fn(async url =>
+        url.includes('/transactions') ? {data: []} : apiGet(url)
+      ),
+    },
+  })
+  const root = () =>
+    view.shadowRoot.querySelector('grampsjs-person')?.shadowRoot
+  await vi.waitFor(() =>
+    expect(root()?.querySelector('#section-relationships')).toBeTruthy()
+  )
+  return {
+    view,
+    root: root(),
+    picture: root().querySelector('grampsjs-family-picture'),
+  }
+}
+
+test.each([true, false])(
+  'renders named, accessible slots for admins and relatives (%s)',
+  async canEdit => {
+    stubCompanion(() => reply({items: []}))
+    const {picture, root, view} = await openPerson({
+      permissions: {canViewPrivate: true, canEdit},
+    })
+    await picture.updateComplete
+    expect(root.querySelector('grampsjs-relationships')).toBeNull()
+    expect(root.querySelector('grampsjs-companion-suggest')).toBeNull()
+    expect(Boolean(view.shadowRoot.querySelector('md-fab'))).toBe(canEdit)
+    const slots = [...picture.shadowRoot.querySelectorAll('.slot')]
+    expect(slots.map(slot => slot.getAttribute('aria-label'))).toEqual([
+      'Add Nora’s mother',
+      'Add Nora’s father',
+      'Add a child of Nora and Mateo',
+      'Add a partner for Nora',
+      'Add Nora’s child',
+      'Add a brother or sister for Nora',
+    ])
+    expect(slots.every(slot => slot.textContent.trim().length > 1)).toBe(true)
+  }
+)
+
+test.each([
+  [{picture: false}, appState.permissions],
+  [{}, appState.permissions],
+  [{picture: true}, {canViewPrivate: false, canEdit: false}],
+])(
+  'keeps the current relationships list for the switch off or a Guest',
+  async (features, permissions) => {
+    stubCompanion(() => reply({items: []}))
+    const {picture, root} = await openPerson({features, permissions})
+    expect(picture).toBeNull()
+    expect(root.querySelector('grampsjs-relationships')).toBeTruthy()
+    expect(Boolean(root.querySelector('grampsjs-companion-suggest'))).toBe(
+      permissions.canViewPrivate
+    )
+  }
+)
+
+test('shows a waiting parent in the picture and keeps a name correction by its fact', async () => {
+  stubCompanion(() =>
+    reply({
+      items: [
+        proposal({
+          kind: 'parent',
+          field: 'parent',
+          parent_role: 'mother',
+          proposed: 'Iona Hart',
+        }),
+        proposal({id: 'fix', field: 'name', proposed: 'Nora Rose'}),
+        proposal({
+          id: 'child',
+          kind: 'birth',
+          field: 'children',
+          family: 'F2',
+          proposed: 'Wren Reed',
+          state: 'validated-needs-review',
+        }),
+        proposal({
+          id: 'child-without-family',
+          kind: 'birth',
+          field: 'children',
+          proposed: 'Robin Reed',
+        }),
+      ],
+    })
+  )
+  const second = {
+    handle: 'F2',
+    father: {handle: 'ASH', gramps_id: 'I4', name_given: 'Ash'},
+    children: [],
+  }
+  const {picture, root} = await openPerson({
+    load: () => ({
+      ...nora,
+      profile: {...nora.profile, families: [couple, second]},
+    }),
+  })
+  const group = title =>
+    picture.shadowRoot.querySelector(`.couple[aria-label="${title}"]`)
+  await vi.waitFor(() => {
+    const parents = picture.shadowRoot.querySelector(
+      'section[aria-label=Parents]'
+    )
+    expect(parents.querySelector('.pending').textContent).toContain('Iona Hart')
+    expect(parents.querySelector('.pending').textContent).toContain(
+      'Waiting for one more relative'
+    )
+    expect(parents.querySelector('[aria-label="Add Nora’s mother"]')).toBeNull()
+    const inline = root.querySelector(
+      'grampsjs-companion-overlays[data-fact=name]'
+    )
+    expect(inline.items.map(entry => entry.id)).toEqual(['fix'])
+    expect(group('Nora and Mateo').textContent).not.toContain('Wren Reed')
+    expect(
+      group('Nora and Ash').querySelector('.pending').textContent
+    ).toContain('Waiting for an admin')
+    expect(group('Nora and Ash').textContent).not.toContain('Robin Reed')
+    const generic = picture.shadowRoot.querySelector(
+      'section[aria-label="Partners and children"] > .group'
+    )
+    expect(generic.querySelector('.pending').textContent).toContain(
+      'Robin Reed'
+    )
+    expect(generic.textContent).not.toContain('Wren Reed')
+  })
+  expect(picture.shadowRoot.querySelectorAll('.couple')).toHaveLength(2)
+})
+
+test('drops editor items, receipts, and in-flight reads on a same-session downgrade', async () => {
+  const adminItems = Promise.withResolvers()
+  const memberItems = Promise.withResolvers()
+  const editorRelationships = Promise.withResolvers()
+  const candidate = proposal({
+    origin: 'candidate',
+    kind: 'parent',
+    parent_role: 'father',
+    proposed: 'Editor-only candidate',
+  })
+  const fetch = vi
+    .fn()
+    .mockImplementationOnce(() => reply({items: [candidate]}))
+    .mockImplementationOnce(() => adminItems.promise)
+    .mockImplementationOnce(() => memberItems.promise)
+  stubCompanion(fetch)
+  const mother = {handle: 'IONA', name_given: 'Iona'}
+  const person = {
+    ...nora,
+    profile: {
+      ...nora.profile,
+      primary_parent_family: {handle: 'PARENTS', mother},
+    },
+  }
+  let editor = true
+  const {view, picture} = await openPerson({
+    permissions: {canEdit: true, canViewPrivate: true},
+    apiGet: async url => {
+      if (url.startsWith('/api/people/?'))
+        return {data: [structuredClone(person)]}
+      return editor
+        ? editorRelationships.promise
+        : {data: {profile: {families: []}}}
+    },
+  })
+  await vi.waitFor(() =>
+    expect(picture.shadowRoot.textContent).toContain('Editor-only candidate')
+  )
+  const slot = {kind: 'parent', person: 'NORA', role: 'father'}
+  picture.dispatchEvent(
+    new CustomEvent('companion:picture-saved', {
+      bubbles: true,
+      composed: true,
+      detail: {
+        result: {item: candidate, applied: false},
+        body: {kind: 'parent'},
+        slot,
+      },
+    })
+  )
+  await vi.waitFor(() => expect(receiptIn(picture)).toBeTruthy())
+  const oldItems = view._companionItems._load()
+  const oldRelationships = view._halfSiblingRequest
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  editor = false
+  view.appState = {
+    ...view.appState,
+    permissions: {canEdit: false, canViewPrivate: true},
+  }
+  const currentPicture = () =>
+    view.shadowRoot
+      .querySelector('grampsjs-person')
+      ?.shadowRoot.querySelector('grampsjs-family-picture')
+  await vi.waitFor(() => {
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(picture.isConnected).toBe(false)
+    expect(currentPicture().shadowRoot.textContent).not.toContain(
+      'Editor-only candidate'
+    )
+    expect(receiptIn(currentPicture())).toBeUndefined()
+  })
+  const visible = {
+    ...candidate,
+    id: 'visible',
+    origin: 'relative',
+    proposed: 'Visible relative',
+  }
+  memberItems.resolve(await reply({items: [visible]}))
+  await vi.waitFor(() =>
+    expect(currentPicture().shadowRoot.textContent).toContain(
+      'Visible relative'
+    )
+  )
+  adminItems.resolve(await reply({items: [candidate]}))
+  editorRelationships.resolve({
+    data: {profile: {families: [{handle: 'OTHER', mother, children: [lucas]}]}},
+  })
+  await Promise.all([oldItems, oldRelationships])
+  await vi.waitFor(() => {
+    expect(currentPicture().shadowRoot.textContent).toContain(
+      'Visible relative'
+    )
+    expect(currentPicture().shadowRoot.textContent).not.toContain(
+      'Editor-only candidate'
+    )
+    expect(
+      currentPicture().shadowRoot.querySelector('[href="/person/I3"]')
+    ).toBeNull()
+  })
+})
+
+test('can start a family on a page without any recorded relatives', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {picture} = await openPerson({
+    load: () => ({
+      ...nora,
+      family_list: [],
+      profile: {...nora.profile, families: []},
+    }),
+  })
+  await picture.updateComplete
+  expect(
+    picture.shadowRoot.querySelector('[aria-label="Add Nora’s mother"]')
+  ).toBeTruthy()
+  expect(
+    picture.shadowRoot.querySelector('[aria-label="Add Nora’s child"]')
+  ).toBeTruthy()
+})
+
+const formIn = picture =>
+  [...picture.shadowRoot.querySelectorAll('grampsjs-slot-form')].find(
+    form => !form.suspended
+  )
+
+async function enterName(form, value) {
+  await form.updateComplete
+  const name = form.shadowRoot.querySelector('[name=fullName]')
+  name.value = value
+  name.dispatchEvent(new Event('input', {bubbles: true, composed: true}))
+  await form.updateComplete
+}
+
+async function submitSlot(form) {
+  form.shadowRoot.querySelector('[data-value="I was there"]').click()
+  await form.updateComplete
+  form.shadowRoot
+    .querySelector('form')
+    .dispatchEvent(new Event('submit', {cancelable: true}))
+}
+
+async function saveChild(picture) {
+  picture.shadowRoot
+    .querySelector('[aria-label="Add a child of Nora and Mateo"]')
+    .click()
+  await picture.updateComplete
+  const form = formIn(picture)
+  await enterName(form, 'Lucas Ruiz')
+  await submitSlot(form)
+}
+
+function stubChild(
+  applied,
+  {afterReverse, receiptFamily = true, action = 'undo'} = {}
+) {
+  const saved = proposal({
+    kind: 'birth',
+    field: 'children',
+    proposed: 'Lucas Ruiz',
+    family: 'F1',
+    state: applied ? 'applied' : 'pending',
+    actions: applied ? [action] : [],
+  })
+  let inTree = false
+  const draft = {
+    kind: 'birth',
+    person: 'NORA',
+    source: 'I was there.',
+    value: {},
+    family: 'F1',
+    field: 'children',
+    new_person: {name: {first_name: 'Lucas', surname: 'Ruiz'}},
+    ask_namesakes: true,
+  }
+  const fetch = vi.fn((url, options) => {
+    if (url.endsWith('/items/validate'))
+      return isDeepStrictEqual(JSON.parse(options.body), draft)
+        ? reply({})
+        : reply({error: 'invalid_payload'}, 422)
+    if (url.endsWith('/reverse')) {
+      inTree = false
+      afterReverse?.()
+      return reply({item: {...saved, state: 'reversed', actions: []}})
+    }
+    if (url.endsWith('/NORA/items')) return reply({items: []})
+    if (url.endsWith('/items')) {
+      if (!isDeepStrictEqual(JSON.parse(options.body), draft))
+        return reply({error: 'invalid_payload'}, 422)
+      inTree = applied
+      const receipt = {...saved}
+      if (!receiptFamily) delete receipt.family
+      return reply(
+        {item: receipt, applied, ...(inTree && {created: lucas.handle})},
+        201
+      )
+    }
+    return reply({}, 404)
+  })
+  stubCompanion(fetch)
+  return {
+    fetch,
+    load: () =>
+      inTree
+        ? {
+            ...nora,
+            profile: {
+              ...nora.profile,
+              families: [{...couple, children: [lucas]}],
+            },
+          }
+        : nora,
+  }
+}
+
+async function undoReceipt(receipt, action = 'undo') {
+  const actions = receipt.querySelector('grampsjs-companion-actions')
+  await actions.updateComplete
+  actions.shadowRoot.querySelector(`[data-action=${action}]`).click()
+  await actions.updateComplete
+  const confirm = [
+    ...actions.shadowRoot.querySelectorAll('md-dialog md-text-button'),
+  ].find(button => button.textContent.includes('Undo'))
+  expect(confirm).toBeTruthy()
+  confirm.click()
+}
+
+test('refreshes and focuses a named save status, adds a badge, and undo refreshes the picture again', async () => {
+  const {picture} = await openPerson(stubChild(true))
+  await saveChild(picture)
+  const root = picture.shadowRoot
+  const saved = () => root.querySelector('grampsjs-just-added')?.shadowRoot
+  await vi.waitFor(() => {
+    const card = root.querySelector('.highlight')
+    expect(card.querySelector('.just-added').textContent.trim()).toBe(
+      'Just added'
+    )
+    expect(card.textContent).toContain('Son, born 2012')
+    expect(saved().activeElement?.textContent).toContain(
+      'Lucas is now Nora and Mateo’s son.'
+    )
+  })
+  expect(saved().querySelector('[href="/person/I3"]').textContent).toContain(
+    'Open Lucas’s page'
+  )
+  await undoReceipt(saved())
+  await vi.waitFor(() => {
+    expect(root.querySelector('.highlight')).toBeNull()
+    expect(root.querySelector('[href="/person/I3"]')).toBeNull()
+    expect(saved().activeElement?.textContent).toContain(
+      'The change was undone.'
+    )
+  })
+})
+
+test('offers Undo for an editor receipt that grants only reverse', async () => {
+  const fixture = stubChild(true, {action: 'reverse'})
+  const {picture} = await openPerson({
+    ...fixture,
+    permissions: {canEdit: true, canViewPrivate: true},
+  })
+  await saveChild(picture)
+  await vi.waitFor(() => {
+    expect(picture.shadowRoot.querySelector('.highlight')).toBeTruthy()
+    const actions = receiptIn(picture).querySelector(
+      'grampsjs-companion-actions'
+    )
+    expect(
+      actions.shadowRoot.querySelector('[data-action=reverse]').textContent
+    ).toContain('Undo')
+  })
+  await undoReceipt(receiptIn(picture), 'reverse')
+  await vi.waitFor(() => {
+    expect(picture.shadowRoot.querySelector('[href="/person/I3"]')).toBeNull()
+    expect(receiptIn(picture).textContent).toContain('The change was undone.')
+  })
+  expect(
+    fixture.fetch.mock.calls.filter(([url]) => url.endsWith('/reverse'))
+  ).toHaveLength(1)
+})
+
+test.each(['profile', 'relationships'])(
+  'keeps a named save receipt and retries only the failed %s read',
+  async failedRead => {
+    const fixture = stubChild(true)
+    const mother = {handle: 'IONA', name_given: 'Iona'}
+    const parentFamily = {handle: 'PARENTS', mother}
+    const savedRead = Promise.withResolvers()
+    const profile = () => {
+      const record = fixture.load()
+      return {
+        ...record,
+        profile: {...record.profile, primary_parent_family: parentFamily},
+      }
+    }
+    const load = vi.fn(async url => {
+      const isProfile = url.startsWith('/api/people/?')
+      const data = isProfile
+        ? [profile()]
+        : {profile: {families: [parentFamily]}}
+      if (
+        fixture.load() !== nora &&
+        (isProfile ? 'profile' : 'relationships') === failedRead
+      )
+        return savedRead.promise.then(error => (error ? {error} : {data}))
+      return {data}
+    })
+    const {picture} = await openPerson({apiGet: load})
+    await saveChild(picture)
+    await vi.waitFor(() => {
+      expect(receiptIn(picture)?.activeElement?.textContent).toContain('Lucas')
+      expect(receiptIn(picture).textContent).toContain(
+        'Refreshing the family picture'
+      )
+    })
+    savedRead.resolve('Unavailable')
+    await vi.waitFor(() => {
+      expect(receiptIn(picture).textContent).toContain('Lucas')
+      expect(receiptIn(picture).textContent).toContain(
+        'Could not refresh the family picture.'
+      )
+      expect(
+        picture.shadowRoot.querySelector('.picture').hasAttribute('inert')
+      ).toBe(true)
+    })
+    const readsBeforeRetry = load.mock.calls.length
+    load.mockImplementation(async url => ({
+      data: url.startsWith('/api/people/?')
+        ? [profile()]
+        : {profile: {families: [parentFamily]}},
+    }))
+    receiptIn(picture).querySelector('md-outlined-button').click()
+    await vi.waitFor(() => {
+      expect(
+        picture.shadowRoot.querySelector('.highlight').textContent
+      ).toContain('Lucas')
+      expect(receiptIn(picture).textContent).toContain(
+        'Lucas is now Nora and Mateo’s son.'
+      )
+    })
+    const retry = load.mock.calls.slice(readsBeforeRetry).map(([url]) => url)
+    expect(retry.filter(url => url.startsWith('/api/people/?'))).toHaveLength(
+      failedRead === 'profile' ? 1 : 0
+    )
+    expect(
+      retry.filter(url => url.startsWith('/api/people/IONA?'))
+    ).toHaveLength(1)
+    expect(
+      fixture.fetch.mock.calls.filter(([url]) => url.endsWith('/api/items'))
+    ).toHaveLength(1)
+  }
+)
+
+test('names a linked partner in the receipt when the profile reread fails', async () => {
+  let linked = false
+  const partner = {
+    handle: 'ASH',
+    profile: {name_given: 'Ash', name_surname: 'Reed'},
+  }
+  stubCompanion((url, options) => {
+    if (url.endsWith('/NORA/items')) return reply({items: []})
+    if (
+      !url.endsWith('/api/items') ||
+      JSON.parse(options.body).value !== partner.handle
+    )
+      return reply({error: 'invalid_payload'}, 422)
+    linked = true
+    return reply(
+      {
+        applied: true,
+        item: proposal({
+          kind: 'marriage',
+          field: 'spouse',
+          state: 'applied',
+          proposed_name: null,
+          proposed: 'Ash Reed',
+        }),
+      },
+      201
+    )
+  })
+  const {picture} = await openPerson({
+    apiGet: async () => (linked ? {error: 'Unavailable'} : {data: [nora]}),
+  })
+  picture.shadowRoot
+    .querySelector('[aria-label="Add a partner for Nora"]')
+    .click()
+  await picture.updateComplete
+  const form = formIn(picture)
+  await form.updateComplete
+  const root = form.shadowRoot
+  root.querySelector('[data-value=existing]').click()
+  await form.updateComplete
+  root.querySelector('[data-picker=person]').dispatchEvent(
+    new CustomEvent('select-object:changed', {
+      detail: {objects: [{handle: partner.handle, object: partner}]},
+    })
+  )
+  await submitSlot(form)
+  await vi.waitFor(() => {
+    expect(receiptIn(picture).textContent).toContain(
+      'Ash Reed is now Nora’s partner.'
+    )
+    expect(receiptIn(picture).textContent).toContain(
+      'Could not refresh the family picture.'
+    )
+  })
+})
+
+test('Add another opens the same family, and the badge lasts only for the visit', async () => {
+  const {view, picture} = await openPerson(stubChild(true))
+  await saveChild(picture)
+  await vi.waitFor(() =>
+    expect(picture.shadowRoot.querySelector('.highlight')).toBeTruthy()
+  )
+  const current = picture
+  const feedback = current.shadowRoot.querySelector('grampsjs-just-added')
+  const another = [
+    ...feedback.shadowRoot.querySelectorAll('md-outlined-button'),
+  ].find(button => button.textContent.includes('Add another'))
+  another.click()
+  await current.updateComplete
+  expect(
+    current.shadowRoot.querySelector('grampsjs-slot-form').slot.family
+  ).toBe('F1')
+  view.active = false
+  await view.updateComplete
+  view.active = true
+  await view.updateComplete
+  const nextVisit = view.shadowRoot
+    .querySelector('grampsjs-person')
+    .shadowRoot.querySelector('grampsjs-family-picture')
+  await nextVisit.updateComplete
+  expect(nextVisit.shadowRoot.querySelector('.highlight')).toBeNull()
+})
+
+test.each([true, false])(
+  'places a pending child in the submitted couple and announces the wait (family in receipt: %s)',
+  async receiptFamily => {
+    const {picture} = await openPerson(stubChild(false, {receiptFamily}))
+    await saveChild(picture)
+    await vi.waitFor(() => {
+      expect(
+        picture.shadowRoot.querySelector('.couple .pending')?.textContent
+      ).toContain('Lucas Ruiz')
+      const status = picture.shadowRoot.querySelector('grampsjs-just-added')
+        ?.shadowRoot.activeElement
+      expect(status?.textContent).toContain('Waiting for one more relative')
+      expect(picture.shadowRoot.querySelector('.just-added')).toBeNull()
+    })
+  }
+)
+
+test('shows a half sibling from a recorded parent’s other family', async () => {
+  stubCompanion(() => reply({items: []}))
+  const mother = {handle: 'IONA', name_given: 'Iona'}
+  const parentFamily = {handle: 'PARENTS', mother, children: [nora]}
+  const halfSibling = {
+    handle: 'ASH',
+    gramps_id: 'I4',
+    name_given: 'Ash',
+    name_surname: 'Hart',
+  }
+  const load = url => {
+    if (url.startsWith('/api/people/IONA?'))
+      return {
+        profile: {
+          families: [
+            parentFamily,
+            {handle: 'OTHER_FAMILY', mother, children: [halfSibling]},
+          ],
+        },
+      }
+    return {
+      ...nora,
+      profile: {...nora.profile, primary_parent_family: parentFamily},
+    }
+  }
+  const {picture} = await openPerson({load})
+  await vi.waitFor(() =>
+    expect(
+      picture.shadowRoot.querySelector(
+        'section[aria-label="Brothers and sisters"] [href="/person/I4"]'
+      )?.textContent
+    ).toContain('Ash Hart')
+  )
+})
+
+const receiptIn = picture =>
+  picture.shadowRoot.querySelector('grampsjs-just-added')?.shadowRoot
+
+test.each(['failure', 'superseded'])(
+  'offers a read-only Undo retry after a %s profile refresh',
+  async type => {
+    const first = Promise.withResolvers()
+    const second = Promise.withResolvers()
+    const duringReverse = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    let reversed = false
+    const fixture = stubChild(true, {
+      afterReverse: () => {
+        reversed = true
+      },
+    })
+    const {view, picture} = await openPerson({
+      apiGet: async url =>
+        reversed
+          ? duringReverse()
+          : {
+              data: url.startsWith('/api/people/?')
+                ? [fixture.load()]
+                : fixture.load(),
+            },
+    })
+    await saveChild(picture)
+    await vi.waitFor(() => expect(receiptIn(picture)).toBeTruthy())
+    await undoReceipt(receiptIn(picture))
+    await vi.waitFor(() => {
+      expect(duringReverse).toHaveBeenCalledOnce()
+      expect(receiptIn(picture).textContent).toContain(
+        'Refreshing the family picture'
+      )
+      expect(receiptIn(picture).textContent).not.toContain(
+        'The change was undone.'
+      )
+    })
+    if (type === 'superseded') {
+      const latest = view._updateData(false)
+      await vi.waitFor(() => expect(duringReverse).toHaveBeenCalledTimes(2))
+      first.resolve({data: [nora]})
+      second.resolve({error: 'Unavailable'})
+      await latest
+    } else {
+      first.resolve({error: 'Unavailable'})
+      duringReverse.mockReset()
+    }
+    await vi.waitFor(() => {
+      expect(receiptIn(picture).textContent).toContain(
+        'Could not refresh the family picture.'
+      )
+      expect(receiptIn(picture).textContent).not.toContain(
+        'The change was undone.'
+      )
+      expect(
+        picture.shadowRoot.querySelector('a[href="/person/I3"]')
+      ).toBeTruthy()
+    })
+    duringReverse.mockResolvedValue({data: [nora]})
+    receiptIn(picture).querySelector('md-outlined-button').click()
+    await vi.waitFor(() => {
+      expect(receiptIn(picture).activeElement?.textContent).toContain(
+        'The change was undone.'
+      )
+      expect(
+        picture.shadowRoot.querySelector('a[href="/person/I3"]')
+      ).toBeNull()
+    })
+    expect(
+      fixture.fetch.mock.calls.filter(([url]) => url.endsWith('/reverse'))
+    ).toHaveLength(1)
+  }
+)
+
+test('waits for new half-sibling data and clears stale cards even if that read fails', async () => {
+  const mother = {handle: 'IONA', name_given: 'Iona'}
+  const parentFamily = {handle: 'PARENTS', mother, children: [nora]}
+  const halfFamily = {handle: 'OTHER_FAMILY', mother, children: [lucas]}
+  const profile = () => ({
+    ...nora,
+    profile: {...nora.profile, primary_parent_family: parentFamily},
+  })
+  let reversed = false
+  const halfRead = Promise.withResolvers()
+  let afterReverse = halfRead.promise
+  stubCompanion(url =>
+    url.endsWith('/reverse')
+      ? reply({item: proposal({kind: 'sibling', state: 'reversed'})})
+      : reply({items: []})
+  )
+  const {view, picture} = await openPerson({
+    apiGet: async url =>
+      url.startsWith('/api/people/?')
+        ? {data: [profile()]}
+        : reversed
+        ? afterReverse
+        : {data: {profile: {families: [parentFamily, halfFamily]}}},
+  })
+  await vi.waitFor(() =>
+    expect(
+      picture.shadowRoot.querySelector('a[href="/person/I3"]')
+    ).toBeTruthy()
+  )
+  const item = proposal({kind: 'sibling', state: 'applied', actions: ['undo']})
+  view._companionSaved = {
+    applied: true,
+    item,
+    result: {item},
+    body: {},
+    relative: lucas,
+    slot: {kind: 'sibling', person: 'NORA'},
+  }
+  await vi.waitFor(() => expect(receiptIn(picture)).toBeTruthy())
+  reversed = true
+  await undoReceipt(receiptIn(picture))
+  await vi.waitFor(() => {
+    expect(receiptIn(picture).textContent).toContain(
+      'Refreshing the family picture'
+    )
+    expect(picture.shadowRoot.querySelector('a[href="/person/I3"]')).toBeNull()
+  })
+  halfRead.resolve({error: 'Unavailable'})
+  await vi.waitFor(() => {
+    expect(receiptIn(picture).textContent).toContain('Try again')
+    expect(receiptIn(picture).textContent).not.toContain(
+      'The change was undone.'
+    )
+  })
+  afterReverse = Promise.resolve({data: {profile: {families: [parentFamily]}}})
+  receiptIn(picture).querySelector('md-outlined-button').click()
+  await vi.waitFor(() =>
+    expect(receiptIn(picture).textContent).toContain('The change was undone.')
+  )
+})
+
+test.each([
+  'applied',
+  'applied-while-resuming',
+  'waiting',
+  'waiting-then-visible',
+])(
+  'keeps the sibling draft after the missing-parent save (%s)',
+  async scenario => {
+    const instant = scenario.startsWith('applied')
+    const mother = {handle: 'IONA', name_given: 'Iona'}
+    const father = {
+      handle: 'MIRO',
+      gramps_id: 'I4',
+      name_given: 'Miro',
+      name_surname: 'Ruiz',
+    }
+    const family = {handle: 'PARENTS', mother}
+    const updated = {...family, father}
+    const siblingDraft = {
+      kind: 'sibling',
+      person: 'NORA',
+      targets: {person: 'NORA'},
+      proposed: {
+        sibling: {
+          name: {first_name: 'Clara', surname: 'Ruiz'},
+          shared: 'father',
+        },
+      },
+      source: 'I was there.',
+    }
+    const parentItem = proposal({
+      kind: 'parent',
+      field: 'parent',
+      parent_role: 'father',
+      state: instant ? 'applied' : 'validated-needs-review',
+      actions: instant ? ['undo'] : [],
+    })
+    let applied = false
+    const profileGate = Promise.withResolvers()
+    const send = vi.fn((url, options) => {
+      if (url.endsWith('/NORA/items')) return reply({items: []})
+      if (url.endsWith('/items/validate')) return reply({})
+      if (!url.endsWith('/items')) return reply({}, 404)
+      const body = JSON.parse(options.body)
+      if (body.kind === 'sibling') {
+        if (isDeepStrictEqual(body, siblingDraft) && !applied)
+          return reply({error: 'shared_parent_missing', role: 'father'}, 422)
+        const expected = structuredClone(siblingDraft)
+        if (!applied) expected.proposed.sibling.shared = 'mother'
+        return isDeepStrictEqual(body, expected)
+          ? reply({item: proposal({kind: 'sibling'})}, 201)
+          : reply({error: 'invalid_payload'}, 422)
+      }
+      if (
+        body.kind !== 'parent' ||
+        body.new_person?.name?.first_name !== 'Miro'
+      )
+        return reply({error: 'invalid_payload'}, 422)
+      applied = instant
+      return reply(
+        instant
+          ? {item: parentItem, applied, created: father.handle}
+          : {item: parentItem, admin_review: true},
+        201
+      )
+    })
+    stubCompanion(send)
+    const load = url =>
+      url.startsWith('/api/people/?')
+        ? {
+            ...nora,
+            profile: {
+              ...nora.profile,
+              primary_parent_family: applied ? updated : family,
+            },
+          }
+        : {profile: {families: [applied ? updated : family]}}
+    const {picture, view} = await openPerson({
+      permissions: {canEdit: true, canViewPrivate: true},
+      apiGet: async url => {
+        const isProfile = url.startsWith('/api/people/?')
+        if (isProfile && applied && scenario === 'applied-while-resuming')
+          await profileGate.promise
+        return {data: isProfile ? [load(url)] : load(url)}
+      },
+    })
+    const root = picture.shadowRoot
+    root
+      .querySelector('[aria-label="Add a brother or sister for Nora"]')
+      .click()
+    await picture.updateComplete
+    const sibling = formIn(picture)
+    await enterName(sibling, 'Clara Ruiz')
+    sibling.shadowRoot.querySelector('[data-value=father]').click()
+    await sibling.updateComplete
+    await submitSlot(sibling)
+    await vi.waitFor(() =>
+      expect(sibling.shadowRoot.querySelector('#missing-parent')).toBeTruthy()
+    )
+    sibling.shadowRoot
+      .querySelector('#missing-parent md-outlined-button')
+      .click()
+    await picture.updateComplete
+    const parent = formIn(picture)
+    await enterName(parent, 'Miro Ruiz')
+    await submitSlot(parent)
+    await vi.waitFor(() => {
+      const receipt = root.querySelector('grampsjs-just-added')
+      expect(receipt?.closest('[inert]')).toBeNull()
+      const message = instant
+        ? scenario === 'applied'
+          ? 'Miro is now Nora’s father.'
+          : 'Refreshing the family picture'
+        : 'Waiting for an admin'
+      expect(receipt?.shadowRoot.activeElement?.textContent).toContain(message)
+      if (scenario === 'applied') {
+        expect(
+          receipt.shadowRoot.querySelector('[href="/person/I4"]')
+        ).toBeTruthy()
+        expect(
+          receipt.shadowRoot.querySelector('grampsjs-companion-actions')
+        ).toBeTruthy()
+      }
+      expect(root.querySelector('.picture').hasAttribute('inert')).toBe(true)
+      expect(sibling.suspended).toBe(true)
+    })
+    root.querySelector('#resume-sibling').click()
+    await vi.waitFor(() => {
+      expect(sibling.suspended).toBe(false)
+      expect(sibling.shadowRoot.activeElement?.id).toBe('slot-heading')
+      expect(sibling.shadowRoot.querySelector('[name=fullName]').value).toBe(
+        'Clara Ruiz'
+      )
+    })
+    if (scenario === 'applied-while-resuming') {
+      expect(receiptIn(picture).textContent).toContain('Miro')
+      profileGate.resolve()
+      await vi.waitFor(() => {
+        expect(receiptIn(picture).textContent).toContain(
+          'Miro is now Nora’s father.'
+        )
+        expect(sibling.shadowRoot.activeElement?.id).toBe('slot-heading')
+      })
+    }
+    if (!instant) {
+      const root = sibling.shadowRoot
+      expect(root.querySelector('#missing-parent').textContent).toContain(
+        'Waiting for Nora’s father to be checked'
+      )
+      expect(
+        root.querySelector('#missing-parent md-outlined-button')
+      ).toBeNull()
+      expect(root.querySelector('md-filled-button[type=submit]').disabled).toBe(
+        true
+      )
+      await submitSlot(sibling)
+      const writes = () =>
+        send.mock.calls.filter(([url]) => url.endsWith('/api/items'))
+      expect(writes()).toHaveLength(2)
+      if (scenario === 'waiting-then-visible') {
+        applied = true
+        await view._updateData(false)
+      } else root.querySelector('[data-value=mother]').click()
+      await vi.waitFor(() =>
+        expect(
+          root.querySelector('md-filled-button[type=submit]').disabled
+        ).toBe(false)
+      )
+      await submitSlot(sibling)
+      await vi.waitFor(() => expect(formIn(picture)).toBeUndefined())
+      expect(writes()).toHaveLength(3)
+      expect(
+        writes().filter(
+          ([, options]) => JSON.parse(options.body).kind === 'parent'
+        )
+      ).toHaveLength(1)
+    }
+  }
+)

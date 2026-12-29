@@ -19,7 +19,10 @@ import {
 } from '@mdi/js'
 import {GrampsjsObject} from './GrampsjsObject.js'
 import {buttonColorStyles} from '../SharedStyles.js'
-import {canSuggestCompanionChange} from '../companionDisplay.js'
+import {
+  canShowFamilyPicture,
+  canSuggestCompanionChange,
+} from '../companionDisplay.js'
 import {getEventWords} from '../symbols.js'
 import './GrampsjsImg.js'
 import './GrampsjsEditGender.js'
@@ -28,6 +31,7 @@ import './GrampsjsFormEditName.js'
 import './GrampsjsFormExternalSearch.js'
 import {companionFact} from './GrampsjsCompanionOverlays.js'
 import './GrampsjsCompanionClaims.js'
+import {isFamilySlotItem} from './GrampsjsFamilyPicture.js'
 import {renderPersonSuggestion} from './GrampsjsCompanionSuggest.js'
 import './GrampsjsContacts.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
@@ -179,6 +183,8 @@ export class GrampsjsPerson extends GrampsjsObject {
       homePersonDetails: {type: Object},
       timelineData: {type: Array},
       companionItems: {attribute: false},
+      companionSaved: {attribute: false},
+      halfSiblings: {attribute: false},
       companionEnabled: {type: Boolean},
       companionUnavailable: {type: Boolean},
       companionRetryDisabled: {type: Boolean},
@@ -303,6 +309,7 @@ export class GrampsjsPerson extends GrampsjsObject {
         : ''}
       ${this.companionEnabled &&
       !this.edit &&
+      !this._showFamilyPicture &&
       canSuggestCompanionChange(this.appState)
         ? keyed(
             this.data.handle,
@@ -407,15 +414,42 @@ export class GrampsjsPerson extends GrampsjsObject {
     this.dialogContent = ''
   }
 
+  get _showFamilyPicture() {
+    return (
+      this.companionEnabled &&
+      !this.edit &&
+      !this.preview &&
+      canShowFamilyPicture(this.appState)
+    )
+  }
+
+  _renderFamilyPicture() {
+    return keyed(
+      this.data.handle,
+      html`<grampsjs-family-picture
+        .appState=${this.appState}
+        .person=${this.data}
+        .items=${this.companionItems}
+        .saved=${this.companionSaved}
+        .halfSiblings=${this.halfSiblings}
+      ></grampsjs-family-picture>`
+    )
+  }
+
   _renderCompanionFact(fact) {
     if (!this.companionEnabled || this.edit) return ''
     const items = this.companionItems.filter(
-      item => companionFact(item) === fact
+      item =>
+        companionFact(item) === fact &&
+        !(this._showFamilyPicture && isFamilySlotItem(item, this.data.handle))
     )
     return keyed(
       this.data.handle,
       html`<grampsjs-companion-overlays
         data-fact=${fact}
+        .livingBirthday=${this._showFamilyPicture &&
+        fact === 'birth' &&
+        !this.data.profile?.death?.date}
         .appState=${this.appState}
         .items=${items}
       ></grampsjs-companion-overlays>`

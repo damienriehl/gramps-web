@@ -310,8 +310,8 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
   }
 
-  // Resolves once the response has been handled
-  _updateData(clearData = true) {
+  // Resolves with the record from a successful, current response.
+  _updateData(clearData = true, expectedHandle) {
     if (this._url === '') {
       return Promise.resolve()
     }
@@ -335,6 +335,8 @@ export class GrampsjsViewObject extends GrampsjsView {
         )
         if (this._interrupted) return
         if ('data' in data) {
+          if (expectedHandle && data.data?.[0]?.handle !== expectedHandle)
+            return
           ;[this._data] = data.data
           this.error = false
           if (this._className !== '') {
@@ -347,6 +349,7 @@ export class GrampsjsViewObject extends GrampsjsView {
             )
             this._handleObjectLoaded(this._data)
           }
+          return this._data
         } else if ('error' in data) {
           // The server refuses a private record as it refuses an unknown one.
           this._missing =

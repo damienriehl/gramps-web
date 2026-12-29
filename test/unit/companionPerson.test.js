@@ -1336,3 +1336,24 @@ test('asks another relative to confirm a death that one entered alone', async ()
   await actions.updateComplete
   expect(actions.shadowRoot.querySelector('[data-action=agree]')).toBeTruthy()
 })
+
+test('uses month and year when another relative is asked about a living birthday', async () => {
+  const birthday = item({
+    author: {display_name: 'Ana Finch'},
+    proposed: '1912-05-03',
+    actions: ['agree'],
+  })
+  stubCompanion(() => reply({items: [birthday]}))
+  const {root} = await openPerson(false, {
+    ...personState(false),
+    companionFeatures: {picture: true},
+    dbInfo: {living_birth_dates_month: true},
+  })
+  const overlay = root.querySelector('[data-fact=birth]')
+  await vi.waitFor(() =>
+    expect(overlay.shadowRoot.textContent).toContain(
+      'Ana Finch changed Aster Finch’s birthday to May 1912. Only close family can see the day. Does May 1912 look right?'
+    )
+  )
+  expect(overlay.shadowRoot.textContent).not.toContain('1912-05-03')
+})

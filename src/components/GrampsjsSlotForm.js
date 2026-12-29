@@ -1,0 +1,585 @@
+import {css, html} from 'lit'
+
+import {renderSaveQuestion} from '../lessExactSave.js'
+import {monthBirthDates} from '../birthDates.js'
+import {companionPlacement, focusCompanionMessage} from '../companionDisplay.js'
+import {splitName} from '../nameSplit.js'
+import {personName, personProfileName} from '../personName.js'
+import {fireEvent, prefixSearchQuery} from '../util.js'
+import {
+  GrampsjsCompanionSuggest,
+  NEW_PARENT,
+  ONE_PARENT,
+} from './GrampsjsCompanionSuggest.js'
+import {
+  correctionLabels,
+  renderSlotFields,
+  sourceSentences,
+} from './slotFormTemplates.js'
+
+const nameFields = {
+  given: ['fullName', 'surname'],
+  otherGiven: ['otherFullName', 'otherSurname'],
+}
+
+export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
+  static get properties() {
+    return {
+      ...super.properties,
+      slot: {attribute: false},
+      suspended: {type: Boolean, reflect: true},
+      waitingParentRoles: {attribute: false},
+      _deathCheck: {state: true},
+      _livingDeath: {state: true},
+      _missingParent: {state: true},
+      _matches: {state: true},
+    }
+  }
+
+  static get styles() {
+    return [
+      ...super.styles,
+      css`
+        :host([suspended]) {
+          display: none;
+        }
+        h3,
+        .connection {
+          margin: 0;
+        }
+        .slot-choice {
+          box-sizing: border-box;
+          min-inline-size: 0;
+          max-inline-size: 100%;
+          min-block-size: 44px;
+          padding: 8px 12px;
+          border: 1px solid var(--md-sys-color-outline);
+          border-radius: 8px;
+          color: var(--md-sys-color-on-surface);
+          background: var(--md-sys-color-surface);
+          font: inherit;
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .slot-choice[aria-pressed='true'] {
+          color: var(--md-sys-color-on-secondary-container);
+          background: var(--md-sys-color-secondary-container);
+        }
+        .slot-choice:focus-visible {
+          outline: 2px solid var(--md-sys-color-primary);
+          outline-offset: 2px;
+        }
+        .slot-choice:disabled {
+          opacity: 0.5;
+        }
+      `,
+    ]
+  }
+
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (!changed.has('slot') || !this.slot) return
+    this._clearDraft()
+    this._kind = this.slot.kind
+    this._parentRole = this.slot.role
+    this._family = this.slot.parentAlone ? ONE_PARENT : this.slot.family
+    this._target = this.slot.field ?? 'name'
+    this._spouseMode = 'new'
+    this._deathCheck = this._kind === 'death'
+    this._livingDeath = null
+    this._missingParent = null
+    this._open = !this._deathCheck
+    if (this._kind === 'correction' && this._target === 'name') {
+      const {primary_name: primary, profile} = this.person
+      const surnames = primary?.surname_list ?? []
+      const surname = surnames.find(part => part.primary) ?? surnames[0]
+      this._originalName = {
+        first_name: (primary?.first_name ?? profile?.name_given ?? '').trim(),
+        surname: (
+          surname?.surname ??
+          (primary?.surname_list ? '' : profile?.name_surname) ??
+          ''
+        ).trim(),
+      }
+      this._keep('firstName', this._originalName.first_name)
+      this._keep('surname', this._originalName.surname)
+    }
+  }
+
+  updated(changed) {
+    super.updated(changed)
+    if (!this.suspended && (changed.has('slot') || changed.has('suspended')))
+      focusCompanionMessage(this, '#slot-heading')
+    this._searchPartners()
+  }
+
+  disconnectedCallback() {
+    clearTimeout(this._searchTimer)
+    this._searchKey = null
+    super.disconnectedCallback()
+  }
+
+  get _firstName() {
+    return this.person.profile?.name_given || personName(this.person)
+  }
+
+  get _childPartner() {
+    return this._partner(
+      this._families.find(f => f.handle === this._childFamily) ?? {}
+    )
+  }
+
+  get _heading() {
+    const name = this._firstName
+    switch (this._kind) {
+      case 'birth': {
+        const partner = this._childPartner
+        return partner
+          ? this._(
+              'New child of %s and %s',
+              name,
+              partner.name_given || personProfileName(partner)
+            )
+          : this._('New child of %s', name)
+      }
+      case 'parent':
+        return this._(
+          this._parentRole === 'mother'
+            ? 'New: %s’s mother'
+            : 'New: %s’s father',
+          name
+        )
+      case 'marriage':
+        return this._('Partner of %s', name)
+      case 'sibling':
+        return this._('Brother or sister of %s', name)
+      case 'death':
+        return this._('Death of %s', name)
+      default:
+        return this._(correctionLabels[this._target], name)
+    }
+  }
+
+  render() {
+    if (!this.slot || !this.person?.handle || !this._canSend) return ''
+    if (this._deathCheck || this._livingDeath) return this._renderDeathCheck()
+    return html`
+      <h3 id="slot-heading" tabindex="-1">${this._heading}</h3>
+      <p class="connection">
+        ${personName(this.person)}
+        ${this._kind === 'birth' && this._childPartner
+          ? html` · ${personProfileName(this._childPartner)}`
+          : ''}
+      </p>
+      ${renderSaveQuestion(this._.bind(this), this._lessExact)}
+      ${this._renderForm()}
+      ${(this._missingParent && this._missingParent === this._shared) ||
+      this._waitingForParent
+        ? this._renderMissingParent()
+        : ''}
+    `
+  }
+
+  _renderDeathCheck() {
+    return html`
+      <h3 id="slot-heading" tabindex="-1">
+        ${this._(
+          this._livingDeath ? 'Are you sure %s has died?' : 'Has %s died?',
+          personName(this.person)
+        )}
+      </h3>
+      <div class="controls">
+        <md-filled-button @click=${this._confirmDeath} ?disabled=${this._busy}
+          >${this._('Yes')}</md-filled-button
+        >
+        <md-text-button @click=${this._cancelDeath} ?disabled=${this._busy}
+          >${this._('Cancel')}</md-text-button
+        >
+      </div>
+    `
+  }
+
+  _confirmDeath() {
+    if (this._livingDeath) {
+      const body = this._livingDeath
+      this._livingDeath = null
+      return this._send({...body, confirm_living_death: true})
+    }
+    this._deathCheck = false
+    this._open = true
+    focusCompanionMessage(this, '#slot-heading')
+  }
+
+  _cancelDeath() {
+    if (!this._livingDeath) return this._close()
+    this._livingDeath = null
+    focusCompanionMessage(this, '#slot-heading')
+  }
+
+  _renderMissingParent() {
+    if (this._waitingForParent)
+      return html`<p role="status" id="missing-parent" tabindex="-1">
+        ${this._(
+          this._shared === 'mother'
+            ? 'Waiting for %s’s mother to be checked'
+            : 'Waiting for %s’s father to be checked',
+          this._firstName
+        )}
+      </p>`
+    const role = this._missingParent
+    const label =
+      role === 'mother' ? 'Add %s’s mother first' : 'Add %s’s father first'
+    return html`<div role="status" id="missing-parent" tabindex="-1">
+      <md-outlined-button
+        @click=${() => {
+          this._missingParent = null
+          fireEvent(this, 'companion:parent-needed', {role})
+        }}
+        >${this._(label, this._firstName)}</md-outlined-button
+      >
+    </div>`
+  }
+
+  _handleSaveQuestion(error, body) {
+    if (
+      body.kind === 'parent' &&
+      body.family &&
+      ((error.status === 404 && error.code === 'not_found') ||
+        (error.status === 422 &&
+          error.code === 'invalid_input' &&
+          error.field === 'value' &&
+          !companionPlacement(error)) ||
+        (error.placement?.family && error.placement.family !== body.family))
+    ) {
+      this._reopenParentSlot()
+      return true
+    }
+    if (
+      body.kind === 'death' &&
+      error.status === 409 &&
+      error.code === 'confirm_living_death' &&
+      !body.confirm_living_death
+    ) {
+      this._livingDeath = body
+      focusCompanionMessage(this, '#slot-heading')
+      return true
+    }
+    if (
+      body.kind === 'sibling' &&
+      error.status === 422 &&
+      error.code === 'shared_parent_missing' &&
+      ['mother', 'father'].includes(error.role)
+    ) {
+      this._missingParent = error.role
+      this._question = null
+      focusCompanionMessage(this, '#missing-parent')
+      return true
+    }
+    return false
+  }
+
+  _onSaved(result, body) {
+    fireEvent(this, 'companion:slot-saved', {result, body, slot: this.slot})
+    return true
+  }
+
+  _close() {
+    if (!this._busy) fireEvent(this, 'companion:slot-cancelled')
+  }
+
+  get _showOutcome() {
+    return !this.appState.permissions?.canEdit
+  }
+
+  get _saveLabel() {
+    return this.appState.permissions?.canEdit
+      ? 'Save to the tree'
+      : super._saveLabel
+  }
+
+  get _partnerNameRequired() {
+    return 'Enter the partner’s name.'
+  }
+
+  get _linksPartner() {
+    return this._kind === 'marriage' && this._spouseMode === 'existing'
+  }
+
+  get _partnerSelectionRequired() {
+    return 'Choose a partner'
+  }
+
+  _spouseValue() {
+    return this._spouse.handle
+  }
+
+  _correctedName(first, surname) {
+    return {
+      ...(first !== this._originalName.first_name && {first_name: first}),
+      ...(surname !== this._originalName.surname && {surname}),
+    }
+  }
+
+  get _nameCorrectionRequired() {
+    return 'Change the given name or surname.'
+  }
+
+  _unnamedSelection() {
+    return this._('Unknown')
+  }
+
+  get _otherParentOptions() {
+    return [
+      ...this._families
+        .filter(f => this._partner(f))
+        .map(f => [f.handle, personProfileName(this._partner(f))]),
+      [NEW_PARENT, this._('Someone not in the tree yet')],
+      [ONE_PARENT, this._('Only %s', this._firstName)],
+    ]
+  }
+
+  get _childFamily() {
+    return this._family
+  }
+
+  get _hasParents() {
+    const {primary_parent_family: primary, other_parent_families: other = []} =
+      this.person.profile ?? {}
+    return [primary, ...other].some(
+      family => family?.mother?.handle || family?.father?.handle
+    )
+  }
+
+  get _shared() {
+    return this._hasParents ? this._kept('shared') : 'unsure'
+  }
+
+  get _waitingForParent() {
+    return (
+      this._kind === 'sibling' &&
+      this.waitingParentRoles?.includes(this._shared) &&
+      !this.person.profile?.primary_parent_family?.[this._shared]?.handle
+    )
+  }
+
+  get _submitDisabled() {
+    return this._busy || this._waitingForParent
+  }
+
+  _reopenParentSlot() {
+    this._draftChanged()
+    this._error = this._(
+      'This parent family changed. Reopen this parent slot to try again.'
+    )
+    focusCompanionMessage(this, '#suggestion-error')
+  }
+
+  _send(body, options) {
+    const primary = this.person.profile?.primary_parent_family
+    if (
+      !this._outstanding &&
+      body?.kind === 'parent' &&
+      (body.family !== primary?.handle || primary?.[this._parentRole]?.handle)
+    ) {
+      this._reopenParentSlot()
+      return
+    }
+    return super._send(body, options)
+  }
+
+  _renderDraftFields() {
+    return html`
+      ${renderSlotFields(this)}
+      ${this._select(
+        'source',
+        'How do you know?',
+        Object.keys(sourceSentences).map(key => [key, key]),
+        this._kept('sourceChoice'),
+        value => this._keep('sourceChoice', value)
+      )}
+      ${this._textField(
+        'sourceNote',
+        'Note (if you like)',
+        false,
+        monthBirthDates(this.appState) ? 'Relatives can read this.' : ''
+      )}
+    `
+  }
+
+  _renderChoice(name, key, label, selected, change) {
+    return html`<button
+      type="button"
+      class="slot-choice"
+      data-choice=${name}
+      data-value=${key}
+      aria-pressed=${selected}
+      ?disabled=${this._busy}
+      @click=${() => change(key)}
+    >
+      ${label}
+    </button>`
+  }
+
+  _readName(given, read) {
+    const [full, surname] = nameFields[given]
+    if (this._kept(`${full}Edited`))
+      return {first_name: read(given), surname: read(surname)}
+    return splitName(read(full))
+  }
+
+  _readField(form, name) {
+    const read = field => super._readField(form, field)
+    if (name === 'source') {
+      const sentence = sourceSentences[this._kept('sourceChoice')]
+      return sentence
+        ? [this._(sentence), read('sourceNote')].filter(Boolean).join(' ')
+        : ''
+    }
+    if (this._kind === 'correction') return read(name)
+    if (name === 'given' || name === 'surname') {
+      const parts = this._readName('given', read)
+      return name === 'given' ? parts.first_name : parts.surname
+    }
+    if (name === 'otherGiven' || name === 'otherSurname') {
+      const parts = this._readName('otherGiven', read)
+      return name === 'otherGiven' ? parts.first_name : parts.surname
+    }
+    return read(name)
+  }
+
+  _showMissing(selector, message) {
+    super._showMissing(
+      selector
+        .replace('"given"', '"fullName"')
+        .replace('"otherGiven"', '"otherFullName"'),
+      message
+    )
+  }
+
+  _payload(form, showMissing) {
+    if (this._waitingForParent) return null
+    if (this._kind === 'birth' && !this._childFamily) {
+      if (showMissing)
+        this._showMissing(
+          '[data-choice="family"]',
+          'Choose who the other parent is.'
+        )
+      return null
+    }
+    if (this._kind === 'sibling' && !this._shared) {
+      if (showMissing)
+        this._showMissing(
+          '[data-choice="shared"]',
+          'Choose which parents they share.'
+        )
+      return null
+    }
+    const body = super._payload(form, showMissing)
+    if (!body) return null
+    if (this._kind === 'parent' && this.slot.family)
+      body.family = this.slot.family
+    if (this._kind === 'birth' && this._childFamily === ONE_PARENT)
+      body.parent_alone = true
+    if (this._kind !== 'sibling') return body
+    const name = this._readName('given', field => super._readField(form, field))
+    if (!name.first_name && !name.surname) {
+      if (showMissing)
+        this._showMissing('[name="fullName"]', 'Enter their full name.')
+      return null
+    }
+    const {kind, person, value, source} = body
+    return {
+      kind,
+      person,
+      targets: {person},
+      proposed: {
+        sibling: {
+          name,
+          shared: this._shared,
+          ...(value.date && {birth: {date: value.date}}),
+        },
+      },
+      source,
+    }
+  }
+
+  _outcomeName(given) {
+    const name = this._readName(given, field => this._kept(field)?.trim() ?? '')
+    return name.first_name || name.surname ? name : undefined
+  }
+
+  _outcomeDraft() {
+    if (this._kind === 'sibling') {
+      const form = this.renderRoot.querySelector('form')
+      return form ? this._payload(form) : null
+    }
+    return {
+      ...super._outcomeDraft(),
+      ...(this._kind === 'parent' &&
+        this.slot.family && {family: this.slot.family}),
+      ...(['birth', 'marriage', 'parent'].includes(this._kind) &&
+        !this._spouse &&
+        this._outcomeName('given') && {name: this._outcomeName('given')}),
+      ...(this._kind === 'birth' &&
+        this._childFamily === NEW_PARENT &&
+        this._outcomeName('otherGiven') && {
+          other_parent_name: this._outcomeName('otherGiven'),
+        }),
+      ...(this._kind === 'birth' &&
+        this._childFamily === ONE_PARENT && {parent_alone: true}),
+    }
+  }
+
+  _onInput(event) {
+    super._onInput(event)
+    if (event.target.name === 'fullName' && this._kind === 'marriage') {
+      this._spouseMode = 'new'
+      this._spouse = null
+    }
+    if (this._missingParent) this._missingParent = null
+  }
+
+  _searchPartners() {
+    const query =
+      this._kind === 'marriage' && this._spouseMode === 'new' && this._open
+        ? this._kept('fullName')?.trim() ?? ''
+        : ''
+    const {auth, apiGet} = this.appState
+    if (this._searchKey === query && this._searchAuth === auth) return
+    this._searchKey = query
+    this._searchAuth = auth
+    if (this._matches?.length) this._matches = []
+    clearTimeout(this._searchTimer)
+    if (query.length < 2 || !apiGet) return
+    const request = {}
+    this._searchRequest = request
+    this._searchTimer = setTimeout(async () => {
+      try {
+        const locale = this.appState.i18n.lang || 'en'
+        const {data} = await apiGet(
+          `/api/search/?query=${encodeURIComponent(
+            prefixSearchQuery(query)
+          )}&type=person&profile=all&page=1&pagesize=5&locale=${encodeURIComponent(
+            locale
+          )}`,
+          {background: true}
+        )
+        if (
+          this.isConnected &&
+          this._searchRequest === request &&
+          this._searchKey === query &&
+          this.appState.auth === auth
+        )
+          this._matches = (data ?? [])
+            .map(hit => hit.object)
+            .filter(
+              person => person?.handle && person.handle !== this.person.handle
+            )
+      } catch {
+        // The draft and the server's namesake check remain available.
+      }
+    }, 250)
+  }
+}
+
+customElements.define('grampsjs-slot-form', GrampsjsSlotForm)

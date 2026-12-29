@@ -22,6 +22,7 @@ export class CompanionError extends Error {
       disagreement,
       placement,
       field,
+      role,
       retryRequired,
       account,
     } = {}
@@ -36,6 +37,7 @@ export class CompanionError extends Error {
     this.disagreement = disagreement
     this.placement = placement
     this.field = field
+    this.role = role
     this.retryRequired = retryRequired
   }
 }

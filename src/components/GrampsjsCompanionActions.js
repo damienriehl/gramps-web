@@ -389,15 +389,18 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _button(action, card, first, otherParent) {
-    const label = card
-      ? {
-          accept: card.death ? 'Confirm' : 'Accept',
-          close: card.namesake ? 'Same person' : 'Close the case',
-          park: 'Later',
-          unpark: 'Decide now',
-          reverse: 'Undo',
-        }[action] ?? labels[action]
-      : labels[action]
+    const label =
+      this.undoOnly && action === 'reverse'
+        ? 'Undo'
+        : card
+        ? {
+            accept: card.death ? 'Confirm' : 'Accept',
+            close: card.namesake ? 'Same person' : 'Close the case',
+            park: 'Later',
+            unpark: 'Decide now',
+            reverse: 'Undo',
+          }[action] ?? labels[action]
+        : labels[action]
     const main =
       card &&
       !this._prompt &&
@@ -593,7 +596,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
               ${this._(
                 placement
                   ? 'Accept and change the tree'
-                  : action === 'reverse' && this.appState.permissions?.canEdit
+                  : action === 'reverse' &&
+                    (this.undoOnly || this.appState.permissions?.canEdit)
                   ? 'Undo'
                   : labels[action]
               )}

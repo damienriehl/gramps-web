@@ -39,7 +39,9 @@ const couple = {
 
 async function openForm(kind, target = person(), outcome = undefined) {
   const posts = []
+  const requests = []
   stubCompanion((url, options) => {
+    requests.push([url, options.body])
     posts.push([url, JSON.parse(options.body)])
     if (url.endsWith('/validate'))
       return reply({source: 'ready', admin_review: false})
@@ -77,8 +79,47 @@ async function openForm(kind, target = person(), outcome = undefined) {
   }
   const text = selector =>
     root.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim()
-  return {form, root, posts, type, choose, send, text}
+  return {form, root, posts, requests, type, choose, send, text}
 }
+
+it.each([{}, {picture: false}])(
+  'keeps the legacy existing-partner date and place request with features %j',
+  async companionFeatures => {
+    const {form, root, requests, type, send} = await openForm('marriage')
+    form.appState = {...form.appState, companionFeatures}
+    await form.updateComplete
+    expect(root.querySelector('[name=date]').value).toBe('')
+    for (const [kind, handle, label] of [
+      ['person', 'P2', 'Marcus Testerman'],
+      ['place', 'VENUE', 'Town Hall'],
+    ]) {
+      root.querySelector(`[data-picker=${kind}]`).dispatchEvent(
+        new CustomEvent('select-object:changed', {
+          detail: {objects: [{handle, label}]},
+        })
+      )
+      await form.updateComplete
+    }
+    await type('date', '2012')
+    await type('source', 'Marriage register')
+    await send()
+    await vi.waitFor(() =>
+      expect(requests).toEqual([
+        [
+          '/companion/api/items',
+          JSON.stringify({
+            kind: 'marriage',
+            person: 'P1',
+            source: 'Marriage register',
+            value: {date: '2012', place: 'VENUE', spouse: 'P2'},
+            field: 'spouse',
+            ask_namesakes: true,
+          }),
+        ],
+      ])
+    )
+  }
+)
 
 it('keeps a raw percent in an in-app ID and decodes the other parts', () => {
   const app = {

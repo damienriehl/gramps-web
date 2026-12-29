@@ -115,6 +115,26 @@ const GUEST_BAR_PAGES = ['home', 'tree', 'person']
 // How long a page may take to get back to its length after Back
 const SCROLL_RETURN_TIMEOUT = 4000
 const IDENTITY_REFRESH = 5000
+
+function updateCompanionFeatures(app, features) {
+  if (
+    JSON.stringify(features) !== JSON.stringify(app.appState.companionFeatures)
+  )
+    app._updateAppState({companionFeatures: features})
+}
+
+function startCompanionProfileRead(app, auth) {
+  const request = {}
+  const {session, claims} = auth
+  const {sub, tree} = claims ?? {}
+  app._companionProfileRequest = request
+  return () =>
+    app._companionProfileRequest === request &&
+    app.appState.auth === auth &&
+    auth.session === session &&
+    auth.claims?.sub === sub &&
+    auth.claims?.tree === tree
+}
 const SESSION_EXPIRED_KEY = 'grampsjs_session_expired'
 
 // Take a sign-up token out of the address bar at once. The history entry
@@ -1431,8 +1451,10 @@ export class GrampsJs extends LitElement {
     )
       return
     this._identityRefreshedAt = now
+    const isCurrent = startCompanionProfileRead(this, auth)
     const profile = await companionRequest(auth, '/me').catch(() => null)
-    if (!profile || this.appState.auth !== auth) return
+    if (!profile || !isCurrent() || this.appState.identity !== identity) return
+    updateCompanionFeatures(this, profile.features)
     const linked = profile.verified_link ? profile.person_handle : null
     const known = identity.verified_link ? linkedPerson?.handle : null
     if (linked === (known ?? null)) return
@@ -1524,13 +1546,18 @@ export class GrampsJs extends LitElement {
       key === this._identityKey()
     const {auth} = this.appState
     if (isGuestIdentity(this.appState)) {
+      this._companionProfileRequest = null
+      updateCompanionFeatures(this, undefined)
       await this._loadGuestIdentity(auth, key, signal, isCurrent)
       return
     }
+    const isCurrentProfile = startCompanionProfileRead(this, auth)
     const profile = await companionRequest(auth, '/me', {signal}).catch(
       () => null
     )
     if (!isCurrent()) return
+    if (profile && isCurrentProfile())
+      updateCompanionFeatures(this, profile.features)
     const remembered = localStorage.getItem(key)
     const introduction = profile?.introduction
     const browsing = offer && this.appState.path?.page !== 'identity'
@@ -1977,7 +2004,11 @@ export class GrampsJs extends LitElement {
     this._role = undefined
     this._upgraded = false
     this._welcome = ''
-    this._updateAppState({linkedPerson: null, identity: undefined})
+    this._updateAppState({
+      linkedPerson: null,
+      identity: undefined,
+      companionFeatures: undefined,
+    })
     this._metadataConfirmed = false
     // On an OIDC logout the browser is about to leave for the identity
     // provider; showing the login view here would re-enter the OIDC flow
@@ -2038,6 +2069,7 @@ export class GrampsJs extends LitElement {
       dbInfo: {},
       treeConfig: {},
       identity: undefined,
+      companionFeatures: undefined,
       linkedPerson: null,
       permissions: {},
       path: {page: 'home', pageId: '', pageId2: ''},

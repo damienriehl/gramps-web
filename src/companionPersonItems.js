@@ -33,11 +33,12 @@ export class CompanionPersonItems {
     if (this.error && !this.retryDisabled) this._load()
   }
 
-  sync(handle, auth, refresh = false) {
+  sync(handle, auth, refresh = false, grant = this._grant) {
     if (
       handle !== this._handle ||
       auth !== this._auth ||
-      auth?.session !== this._session
+      auth?.session !== this._session ||
+      grant !== this._grant
     ) {
       this._cancel()
       clearTimeout(this._retryTimer)
@@ -46,6 +47,7 @@ export class CompanionPersonItems {
       this._handle = handle
       this._auth = auth
       this._session = auth?.session
+      this._grant = grant
       this._drafts.clear()
       this.items = []
       this.error = null

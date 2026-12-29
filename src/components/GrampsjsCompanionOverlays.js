@@ -15,6 +15,8 @@ import {
   renderCompanionState,
 } from '../companionDisplay.js'
 import {deciding, decidesOwnBirth} from '../birthDateReview.js'
+import {monthBirthDates} from '../birthDates.js'
+import {readFamilyDate} from '../familyDates.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsCompanionItem.js'
@@ -22,7 +24,7 @@ import './GrampsjsCompanionItem.js'
 const voting = ['agree', 'take_back']
 
 export function companionFact(item) {
-  const [field] = item.field.toLowerCase().split('.')
+  const [field] = (item.field ?? '').toLowerCase().split('.')
   if (field === 'name') return 'name'
   if (['died', 'death'].includes(field) || item.kind === 'death') return 'death'
   if (['spouse', 'marriage'].includes(field) || item.kind === 'marriage')
@@ -45,6 +47,8 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       items: {attribute: false},
+      slotSummary: {type: Boolean, attribute: 'slot-summary', reflect: true},
+      livingBirthday: {type: Boolean},
       _reviewId: {state: true},
       _conflict: {state: true},
       _feedback: {state: true},
@@ -69,6 +73,11 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
           border-inline-start: 3px solid var(--companion-accent);
           background: var(--companion-surface);
           overflow-wrap: anywhere;
+        }
+        :host([slot-summary]) li {
+          padding: 0;
+          border: 0;
+          background: transparent;
         }
         p {
           margin: 4px 0;
@@ -136,30 +145,67 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  _birthdayQuestion(item) {
+    const {dateval} = readFamilyDate(item.proposed)
+    if (dateval?.length !== 4)
+      return this._('Only close family can see the day.')
+    const [, month, year] = dateval
+    const date = month
+      ? new Intl.DateTimeFormat(this.appState.i18n.lang || 'en', {
+          month: 'long',
+          year: 'numeric',
+          timeZone: 'UTC',
+        }).format(new Date(Date.UTC(year, month - 1, 1)))
+      : String(year)
+    return this._(
+      '%s changed %s’s birthday to %s. Only close family can see the day. Does %s look right?',
+      companionAuthorName(item.author, this._.bind(this)),
+      item.person?.name ?? this._('Unknown'),
+      date,
+      date
+    )
+  }
+
   _renderOverlay(item) {
     const translate = this._.bind(this)
     const proposal = companionParentProposal(item, translate)
     const conflict = this._conflict?.id === item.id ? this._conflict : null
     const canVote = item.actions.some(action => voting.includes(action))
+    const birthday =
+      this.livingBirthday &&
+      monthBirthDates(this.appState) &&
+      item.field === 'birth.date' &&
+      item.actions.includes('agree') &&
+      !item.mine &&
+      !this.appState.permissions.canEdit
     const label = ['parent', 'partner'].includes(item.kind)
       ? companionKind(item.kind)
       : factLabels[companionFact(item)]
     return html`
       <li>
-        <p>
-          <strong>${proposal || translate(label)}</strong>
-          ${renderCompanionState(item, translate)}
-        </p>
-        <p>
-          ${proposal ? '' : html`${item.proposed} ·`}
-          ${this._(
-            'Suggested by %s',
-            companionAuthorName(item.author, this._.bind(this))
-          )}
-        </p>
+        ${this.slotSummary
+          ? ''
+          : html`
+              <p>
+                <strong>${proposal || translate(label)}</strong>
+                ${renderCompanionState(item, translate)}
+              </p>
+              <p>
+                ${birthday
+                  ? this._birthdayQuestion(item)
+                  : html`
+                      ${proposal ? '' : html`${item.proposed} ·`}
+                      ${this._(
+                        'Suggested by %s',
+                        companionAuthorName(item.author, this._.bind(this))
+                      )}
+                    `}
+              </p>
+            `}
         ${renderCompanionParentImpact(item, translate)}
         ${renderAwaitingNotice(item, translate)}
         ${canVote &&
+        !birthday &&
         item.source &&
         (this.appState.permissions.canEdit ||
           !isFirstSignInEvidence(item.source))

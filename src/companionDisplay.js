@@ -175,8 +175,14 @@ export function renderCompanionPlacementGuidance(placement, translate) {
   </p>`
 }
 
-export const canSuggestCompanionChange = ({auth, permissions}) =>
-  !!auth && !!permissions?.canViewPrivate && !permissions.canEdit
+export const canShowFamilyPicture = ({auth, permissions, companionFeatures}) =>
+  !!auth && !!permissions?.canViewPrivate && companionFeatures?.picture === true
+
+export const canSuggestCompanionChange = appState =>
+  canShowFamilyPicture(appState) ||
+  (!!appState.auth &&
+    !!appState.permissions?.canViewPrivate &&
+    !appState.permissions.canEdit)
 
 export function companionAuthorName(author, translate) {
   const name = author?.display_name

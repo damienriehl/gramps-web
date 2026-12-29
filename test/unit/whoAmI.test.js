@@ -281,6 +281,44 @@ it('notices on focus that another tab said who this is', async () => {
   expect(app._loadLinkedPerson).toHaveBeenCalledOnce()
 })
 
+it.each([
+  ['focus', {picture: false}],
+  ['focus', undefined],
+  ['identity', undefined],
+])(
+  'ignores an older %s profile after a newer focus response sets features to %j',
+  async (reader, features) => {
+    const first = Promise.withResolvers()
+    const second = Promise.withResolvers()
+    const profiles = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    vi.stubGlobal('fetch', url =>
+      url.endsWith('/me')
+        ? profiles()
+        : reply({verified_link: false, required: true})
+    )
+    const app = shell()
+    app.appState.companionFeatures = {picture: true}
+    const {_refreshIdentity: refresh, _loadIdentity: load} = GrampsJs.prototype
+    const older = (reader === 'focus' ? refresh : load).call(app)
+    await vi.waitFor(() => expect(profiles).toHaveBeenCalledOnce())
+    app._identityRefreshedAt = 0
+    const newer = refresh.call(app)
+    await vi.waitFor(() => expect(profiles).toHaveBeenCalledTimes(2))
+
+    second.resolve(await reply({verified_link: false, features}))
+    await newer
+    expect(app.appState.companionFeatures).toEqual(features)
+    first.resolve(
+      await reply({verified_link: false, features: {picture: true}})
+    )
+    await older
+    expect(app.appState.companionFeatures).toEqual(features)
+  }
+)
+
 it('shows eight of many at first', async () => {
   answers.guesses = []
   answers.found = Array.from({length: 12}, (_, n) => card(`p${n}`))
