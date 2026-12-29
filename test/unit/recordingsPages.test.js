@@ -108,8 +108,10 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
   await restRecordings(state().auth)
+  window.dispatchEvent(new Event('user:loggedout'))
   forgetRecordingsConfig()
   vi.unstubAllGlobals()
 })
@@ -1003,6 +1005,36 @@ describe('what a story allows', () => {
   })
 })
 
+describe('New stories usage', () => {
+  const notice =
+    "Transcripts are hidden for now. The service is checking which words were removed. This ends by itself once Damien's home computer answers."
+  const open = (transcripts, canEdit = true) => {
+    answers['/config'] = () => reply({...on, features: {transcripts: false}})
+    answers['/usage'] = () => reply({hours: 1, transcripts})
+    return mount('grampsjs-view-new-stories', {
+      active: true,
+      appState: state({permissions: {canEdit}}),
+    })
+  }
+
+  it('shows one quiet removal notice beside the usage totals', async () => {
+    const page = await open({blocked: 'missing_removals'})
+    const line = page.renderRoot.querySelector('#usage + p.quiet')
+    expect(line?.textContent.trim()).toBe(notice)
+    expect(words(page).split(notice)).toHaveLength(2)
+  })
+
+  it.each([
+    ['another reason', {blocked: 'checking_removals'}, true],
+    ['no reason', {}, true],
+    ['no transcript usage', undefined, true],
+    ['a non-admin', {blocked: 'missing_removals'}, false],
+  ])('omits the removal notice for %s', async (_name, transcripts, canEdit) => {
+    const page = await open(transcripts, canEdit)
+    expect(words(page)).not.toContain(notice)
+  })
+})
+
 describe('the words', () => {
   const say = (text, ...values) =>
     values.reduce((all, value) => all.replace('%s', value), text)
@@ -1106,6 +1138,14 @@ describe('the privacy policy', () => {
 describe('reading a story', () => {
   const path = '/stories/s1/transcript'
   const recorded = {...story, transcript: {state: 'ready'}}
+  const removals = [
+    {kind: 'name', day: '2026-12-28', admin: 'Bea Finch'},
+    {kind: 'earlier', day: '2026-12-27'},
+  ]
+  const withRemovals = {
+    ...recorded,
+    transcript: {...recorded.transcript, removals},
+  }
   const take = {
     take: 't1',
     state: 'ready',
@@ -1131,7 +1171,11 @@ describe('reading a story', () => {
   })
 
   it('leaves the player alone with the switch off', async () => {
-    const card = await mount('grampsjs-story-card', {story: recorded})
+    const card = await mount('grampsjs-story-card', {
+      appState: state({linkedPerson: {handle: 'p2'}}),
+      story: withRemovals,
+    })
+    expect(words(card)).not.toContain('An admin removed')
     expect(card.renderRoot.querySelector('grampsjs-story-player')).toBeTruthy()
     expect(card.renderRoot.querySelector('grampsjs-story-words')).toBeNull()
     expect(sent.some(({path: url}) => url.endsWith('/transcript'))).toBe(false)
@@ -1143,6 +1187,29 @@ describe('reading a story', () => {
       answers[path] = () => reply({takes: [take]})
     })
 
+    it('offers Read along on a card first opened during a break', async () => {
+      const appState = state()
+      const {auth} = appState
+      auth.readingBlock = {code: 'member_break', until: Date.now() + 90000}
+      const card = await mount('grampsjs-story-card', {
+        appState,
+        story: recorded,
+      })
+      const reader = card.renderRoot.querySelector('grampsjs-story-words')
+      expect(words(reader)).toContain('Read along')
+      reader.renderRoot.querySelector('button').click()
+      await settle()
+      expect(words(reader)).toContain(
+        'Please take a short break. You can read again at'
+      )
+      expect(sent.some(item => item.path === path)).toBe(false)
+      clearReadingBlock(auth)
+      window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+      await settle()
+      expect(words(reader)).toContain('A little mill.')
+      expect(sent.filter(item => item.path === '/config')).toHaveLength(1)
+    })
+
     it('has no words button without parts', async () => {
       const card = await mount('grampsjs-story-card', {
         story: {...recorded, takes: [{...story.takes[0], parts: 0}]},
@@ -1150,10 +1217,71 @@ describe('reading a story', () => {
       expect(card.renderRoot.querySelector('grampsjs-story-words')).toBeNull()
     })
 
+    // These timestamps fall on the same local day in all three test zones.
     const changes = [
       {person: 'p1', name: 'Rowan Finch', at: '2026-12-24T12:00:00Z'},
-      {person: 'p9', name: 'Wren Finch', at: '2026-12-28T12:00:00Z'},
+      {person: 'p9', name: 'Wren Finch', at: '2026-12-28T06:00:00Z'},
     ]
+
+    it.each([
+      ['America/Chicago', false],
+      ['Pacific/Auckland', true],
+      ['UTC', false],
+    ])(
+      'shows removal days in service order in %s with canEdit %s',
+      async (timeZone, canEdit) => {
+        vi.stubEnv('TZ', timeZone)
+        expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(timeZone)
+        const card = await mount('grampsjs-story-card', {
+          appState: state({
+            linkedPerson: {handle: 'p2'},
+            permissions: {canEdit},
+          }),
+          story: withRemovals,
+        })
+        const lines = [...card.renderRoot.querySelectorAll('p.quiet')]
+          .map(line => line.textContent.trim())
+          .filter(line => line.includes('removed'))
+        expect(lines).toEqual([
+          'An admin removed a name on December 28, 2026.',
+          'An admin removed earlier words on December 27, 2026.',
+        ])
+        expect(words(card)).not.toContain('Bea Finch')
+        expect(sent.some(item => item.path === path)).toBe(false)
+      }
+    )
+
+    it('hides removals from another reader even when the summary includes them', async () => {
+      const card = await mount('grampsjs-story-card', {story: withRemovals})
+      expect(words(card)).not.toContain('removed')
+    })
+
+    it('skips empty removal lists, unknown kinds, invalid days and old timestamps', async () => {
+      const card = await mount('grampsjs-story-card', {
+        appState: state({linkedPerson: {handle: 'p2'}}),
+        story: {...recorded, transcript: {state: 'ready', removals: []}},
+      })
+      expect(words(card)).not.toContain('removed')
+      card.story = {
+        ...recorded,
+        transcript: {
+          state: 'ready',
+          removals: [
+            {kind: 'other', day: removals[0].day},
+            {kind: 'name', day: '2026-02-30'},
+            {kind: 'name', day: '2026-12-28T12:00:00Z'},
+            {kind: 'earlier', at: '2026-12-28T12:00:00Z'},
+            {kind: 'earlier'},
+            removals[0],
+          ],
+        },
+      }
+      await settle()
+      expect(words(card).split('removed')).toHaveLength(2)
+      expect(words(card)).toContain(
+        'An admin removed a name on December 28, 2026.'
+      )
+    })
 
     it('names a single other editor on the storyteller’s card before reading', async () => {
       const own = {...story.storyteller, at: '2026-12-29T12:00:00Z'}
@@ -1215,6 +1343,22 @@ describe('reading a story', () => {
         ).toBe(label)
       }
     )
+
+    it('only shows a search excerpt on an empty card if another take can match', async () => {
+      const empty = {...recorded, transcript: {state: 'empty'}}
+      const card = await mount('grampsjs-story-card', {
+        story: empty,
+        query: 'mill',
+        excerpt: {take: 't1', start_ms: 0, text: 'A little mill.'},
+      })
+      expect(card.renderRoot.querySelector('mark')).toBeNull()
+      card.story = {
+        ...empty,
+        takes: [...story.takes, {...story.takes[0], take: 't2'}],
+      }
+      await settle()
+      expect(card.renderRoot.querySelector('mark').textContent).toBe('mill')
+    })
 
     it('lists all editors in order and keeps their names as text', async () => {
       const changedBy = [...changes, {name: '<b>Mira</b>'}]
@@ -1280,6 +1424,54 @@ describe('reading a story', () => {
           button.getAttribute('aria-label')
         )
       ).toEqual(['Play from 1:24', 'Play from 1:26'])
+    })
+
+    const checkingWords =
+      'The words are being checked. Please try again in a few minutes.'
+
+    it.each([
+      ['missing_removals', checkingWords],
+      ['upstream_unavailable', "The words didn't load."],
+    ])(
+      'restores retry focus after transcript errors with code %s',
+      async (error, message) => {
+        answers[path] = () =>
+          reply({error, message: 'Service unavailable.'}, 503)
+        const {reader} = await open()
+        const root = reader.renderRoot
+        const alert = () => root.querySelector('[role=alert]')
+        const retry = () => {
+          const button = root.querySelector('[role=alert] + button')
+          expect(button.textContent.trim()).toBe('Try again')
+          button.focus()
+          button.click()
+          return settle()
+        }
+        expect(alert().textContent.trim()).toBe(message)
+        expect(root.activeElement).not.toBe(alert())
+        await retry()
+        expect(root.activeElement).toBe(alert())
+        await retry()
+        expect(root.activeElement).toBe(alert())
+        answers[path] = () => reply({takes: [take]})
+        await retry()
+        expect(alert()).toBeNull()
+        expect(root.activeElement).toBe(root.querySelector('#words'))
+        expect(words(reader)).toContain('A little mill.')
+      }
+    )
+
+    it('shows the check message when an open reader reloads', async () => {
+      const {card, reader} = await open()
+      expect(words(reader)).toContain('A little mill.')
+      const toggle = reader.renderRoot.querySelector('button')
+      toggle.focus()
+      answers[path] = () => reply({error: 'missing_removals'}, 503)
+      card.story = {...card.story, visibility: 'hidden'}
+      await settle()
+      expect(words(reader)).toContain(checkingWords)
+      expect(words(reader)).not.toContain('A little mill.')
+      expect(reader.renderRoot.activeElement).toBe(toggle)
     })
 
     it('retries a failed read and refreshes on changes to the same story', async () => {
@@ -2103,9 +2295,9 @@ describe('reading a story', () => {
         segments: [{start_ms: 0, end_ms: 1500, text: 'A lake.'}],
       }
       const click = async (reader, text) => {
-        const button = [...reader.renderRoot.querySelectorAll('button')].find(
-          b => b.textContent.trim() === text
-        )
+        const button = [
+          ...reader.renderRoot.querySelectorAll('button:not([hidden])'),
+        ].find(b => b.textContent.trim() === text)
         button.click()
         await settle()
       }
@@ -2134,6 +2326,9 @@ describe('reading a story', () => {
         const {auth} = reader.appState
         expect(auth.readingBlock?.code).toBe('member_break')
         expect(words(reader)).not.toContain("The words didn't load.")
+        const message = reader.renderRoot.querySelector('p')
+        expect(message.textContent).toBe('Please take a short break.')
+        expect(message.hasAttribute('role')).toBe(false)
         expect(sent.filter(item => item.path === path)).toHaveLength(1)
         answers[path] = () => reply({takes: [take]})
         clearReadingBlock(auth)
@@ -2142,7 +2337,50 @@ describe('reading a story', () => {
         )
         await settle()
         expect(words(reader)).toContain('A little mill.')
+        expect(words(reader)).not.toContain('Please take a short break.')
         expect(sent.filter(item => item.path === path)).toHaveLength(2)
+      })
+
+      it('shows the break time beside Save and keeps the draft until it can be saved', async () => {
+        const reader = await edit()
+        const {auth} = reader.appState
+        input(reader, 'A blue mill.')
+        answers[patch] = () =>
+          new Response(JSON.stringify({error: 'member_break'}), {
+            status: 429,
+            headers: {'Retry-After': '90'},
+          })
+        await click(reader, 'Save')
+        const time = new Date(auth.readingBlock.until).toLocaleTimeString(
+          'en',
+          {
+            hour: 'numeric',
+            minute: '2-digit',
+            second: '2-digit',
+          }
+        )
+        const actions = reader.renderRoot.querySelector('.actions')
+        expect(actions.querySelector('p').textContent).toBe(
+          `Please take a short break. You can read again at ${time}.`
+        )
+        expect(actions.querySelector('p').hasAttribute('role')).toBe(false)
+        expect(draft(reader)).toBe('A blue mill.')
+        clearReadingBlock(auth)
+        window.dispatchEvent(
+          new CustomEvent('reading:resumed', {detail: {auth}})
+        )
+        await settle()
+        expect(actions.textContent).not.toContain('Please take a short break.')
+        expect(draft(reader)).toBe('A blue mill.')
+        answers[patch] = () =>
+          reply({
+            ...take,
+            version: 2,
+            segments: [{...take.segments[0], text: 'A blue mill.'}],
+          })
+        await click(reader, 'Save')
+        expect(words(reader)).toContain('Saved.')
+        expect(sent.filter(item => item.path === patch)).toHaveLength(2)
       })
 
       it('keeps unsaved words across a blocked save and same-account session change', async () => {
@@ -2157,6 +2395,7 @@ describe('reading a story', () => {
         await click(reader, 'Save')
         expect(auth.readingBlock?.code).toBe('member_paused')
         expect(words(reader)).not.toContain('Account paused.')
+        expect(words(reader)).not.toContain('Please take a short break.')
         expect(draft(reader)).toBe('A blue mill.')
         clearReadingBlock(auth)
         window.dispatchEvent(
@@ -2200,6 +2439,1014 @@ describe('reading a story', () => {
         expect(reader.renderRoot.querySelector('textarea').readOnly).toBe(false)
         expect(words(reader)).not.toContain('Saved.')
         expect(sent.filter(item => item.path === patch)).toHaveLength(1)
+      })
+
+      describe('removing words or a name', () => {
+        const trigger = 'Remove something…'
+        const choice = 'Name: Jo %s $& <b>'
+        const earlier = 'Remove earlier words'
+        const name = 'Remove name'
+        const automatic = 'Show the automatic words'
+        const earlierText = take.segments[0].text
+        const changeHint =
+          'To remove something from the words shown now, change them first.'
+        const copiesHint =
+          'Copies made before a removal can still hold the words or the name.'
+        const writer = {
+          ...changes[1],
+          name: 'Jo %s $& <b>',
+          user_id: '00000000-0000-4000-8000-000000000001',
+        }
+        const corrected = {
+          ...theirs,
+          automatic: false,
+          corrected: writer,
+          changed_by: [writer, changes[0]],
+          automatic_segments: take.segments,
+          removals: [],
+        }
+        const event = {
+          kind: 'earlier',
+          user_id: null,
+          admin: 'Rowan Finch',
+          at: writer.at,
+          state: 'pending',
+        }
+        const removed = {
+          ...corrected,
+          automatic_segments: null,
+          removals: [event],
+        }
+        const pending = 'The other copies still have to be removed.'
+        const notRemoved = "It wasn't removed. You can try again."
+        const earlierLine =
+          'Rowan Finch removed earlier words on December 28, 2026.'
+        const read = async (
+          item = corrected,
+          admin = true,
+          transcript = {state: 'ready', changed_by: [writer]}
+        ) => {
+          answers[path] = () => reply({takes: [item]})
+          const appState = state({
+            permissions: {canEdit: admin},
+            linkedPerson: {handle: 'p2'},
+          })
+          appState.auth.claims.sub = writer.user_id
+          appState.auth.getValidAccessToken = async () =>
+            `e30.${btoa(JSON.stringify(appState.auth.claims))}.x`
+          const card = await mount('grampsjs-story-card', {
+            appState,
+            story: {
+              ...recorded,
+              transcript,
+            },
+          })
+          const reader = card.renderRoot.querySelector('grampsjs-story-words')
+          await click(reader, 'Read along')
+          return {reader, card, root: reader.renderRoot}
+        }
+
+        const confirm = async (reader, label = 'Earlier words') => {
+          await click(reader, trigger)
+          await click(reader, label)
+        }
+
+        const rendered = element =>
+          [
+            words(element),
+            ...[...element.renderRoot.querySelectorAll('*')].flatMap(node => [
+              ...[...node.attributes].map(attr => attr.value),
+              ...(node.renderRoot ? rendered(node) : []),
+            ]),
+          ].join(' ')
+
+        const expectHidden = (reader, card) => {
+          const output = rendered(card)
+          expect(output).not.toContain(writer.name)
+          expect(output).not.toContain(earlierText)
+          expect(output).not.toContain(automatic)
+          expect(output).not.toContain('Hide the automatic words')
+          expect(words(reader)).toContain('A lake.')
+        }
+
+        it.each([
+          [corrected, false],
+          [{...corrected, removals: undefined}, true],
+          [{...take, removals: []}, true],
+        ])(
+          'hides actions without admin rights, support or a correction',
+          async (item, admin) => {
+            const {reader} = await read(item, admin)
+            expect(words(reader)).not.toMatch(
+              /Remove something|Remove earlier words|Remove name/
+            )
+            expect(words(reader)).not.toContain(changeHint)
+            expect(words(reader)).not.toContain(copiesHint)
+          }
+        )
+
+        it('shows no history to listeners and offers no removal on a deleted story', async () => {
+          const {reader, card} = await read(removed, false)
+          expect(words(reader)).not.toContain(earlierLine)
+          expect(words(reader)).not.toContain(pending)
+          card.appState = {...card.appState, permissions: {canEdit: true}}
+          card.story = {...card.story, state: 'deleted'}
+          await settle()
+          await click(reader, trigger)
+          expect(words(reader)).toContain(pending)
+          expect(words(reader)).not.toMatch(/Earlier words|Name: /)
+        })
+
+        it('asks in place, keeps on Escape and hides actions during editing', async () => {
+          const {reader, root} = await read()
+          const box = root.querySelector('#words')
+          const button = box.querySelector('button[aria-controls]')
+          expect(button.previousElementSibling.textContent.trim()).toBe(
+            'Correct the words'
+          )
+          expect(button.getAttribute('aria-expanded')).toBe('false')
+          const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+          await click(reader, trigger)
+          const panel = root.getElementById(
+            button.getAttribute('aria-controls')
+          )
+          expect(box.nextElementSibling).toBe(panel)
+          expect(button.getAttribute('aria-expanded')).toBe('true')
+          expect(root.activeElement.textContent.trim()).toBe(
+            'What should be removed?'
+          )
+          expect(scroll).toHaveBeenCalledWith(
+            expect.objectContaining({block: 'nearest'})
+          )
+          expect(box.textContent).not.toContain(changeHint)
+          expect(box.textContent).not.toContain(copiesHint)
+          expect(
+            [...panel.querySelectorAll('button')].map(b => b.textContent.trim())
+          ).toEqual(['Earlier words', choice, 'Close'])
+          expect(
+            [...panel.querySelectorAll('p.quiet')].map(p =>
+              p.textContent.trim()
+            )
+          ).toEqual([changeHint, copiesHint])
+          expect(strings[copiesHint]).toBe(copiesHint)
+          expect(panel.textContent).not.toContain('Removals')
+          expect(words(reader)).toContain(writer.name)
+          expect(root.querySelector('b')).toBeNull()
+          await click(reader, choice)
+          expect(panel.textContent).not.toContain(changeHint)
+          expect(panel.textContent).not.toContain(copiesHint)
+          expect(panel.textContent).not.toContain('What should be removed?')
+          expect(panel.textContent).not.toContain(choice)
+          expect(root.activeElement.textContent.trim()).toBe(
+            "Remove the name Jo %s $& <b>? It will say “Someone”. The recording stays, and the name can still appear in other places. This can't be undone."
+          )
+          expect(root.activeElement.querySelector('b')).toBeNull()
+          root.activeElement.dispatchEvent(
+            new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})
+          )
+          await settle()
+          expect(root.activeElement.textContent.trim()).toBe(choice)
+          await click(reader, 'Earlier words')
+          expect(panel.textContent).not.toContain(changeHint)
+          expect(panel.textContent).not.toContain(copiesHint)
+          expect(root.activeElement.textContent.trim()).toBe(
+            "Remove the earlier words? The words shown now stay. The recording stays. This can't be undone."
+          )
+          await click(reader, 'Keep them')
+          expect(root.activeElement.textContent.trim()).toBe('Earlier words')
+          root.activeElement.dispatchEvent(
+            new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})
+          )
+          await settle()
+          expect(root.activeElement).toBe(button)
+          expect(button.getAttribute('aria-expanded')).toBe('false')
+          expect(panel.isConnected).toBe(false)
+          await click(reader, trigger)
+          await click(reader, 'Close')
+          expect(root.activeElement).toBe(button)
+          await click(reader, trigger)
+          scroll.mockRestore()
+          expect(sent.some(item => item.method === 'POST')).toBe(false)
+          await click(reader, 'Correct the words')
+          input(reader, 'My draft.')
+          expect(words(reader)).not.toMatch(
+            /Remove something|What should be removed/
+          )
+          expect(draft(reader)).toBe('My draft.')
+          await click(reader, 'Go back')
+          await click(reader, 'Leave')
+        })
+
+        it('shows the top of a tall panel first and reveals a distant choice on return', async () => {
+          const {reader, root} = await read()
+          await click(reader, trigger)
+          const panel = root.querySelector('.sure')
+          const scroll = vi.spyOn(panel, 'scrollIntoView')
+          vi.spyOn(panel, 'getBoundingClientRect').mockReturnValue({
+            height: window.innerHeight + 100,
+          })
+          await click(reader, choice)
+          expect(scroll).toHaveBeenCalledWith({
+            block: 'start',
+            behavior: 'instant',
+          })
+          const reveal = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+          const bounds = vi.spyOn(
+            HTMLElement.prototype,
+            'getBoundingClientRect'
+          )
+          bounds.mockReturnValue({
+            top: window.innerHeight,
+            bottom: window.innerHeight + 52,
+            height: 52,
+          })
+          try {
+            await click(reader, 'Keep it')
+            expect(root.activeElement.textContent.trim()).toBe(choice)
+            expect(reveal).toHaveBeenCalledWith({
+              block: 'nearest',
+              behavior: 'instant',
+            })
+          } finally {
+            bounds.mockRestore()
+            reveal.mockRestore()
+          }
+        })
+
+        it('opens just the chosen interview take below the words', async () => {
+          const takes = [1, 2].map(index => ({
+            ...corrected,
+            take: 't' + index,
+            question_index: index,
+            question_text: 'Question ' + index,
+            duration_ms: 5000,
+            parts: 1,
+          }))
+          const {card, root} = await read()
+          answers[path] = () => reply({takes})
+          card.story = {...recorded, mode: 'interview', takes}
+          await settle()
+          const buttons = root.querySelectorAll('#words button[aria-controls]')
+          expect(buttons).toHaveLength(2)
+          buttons[0].click()
+          await settle()
+          expect(root.querySelector('.sure').textContent).toContain(
+            'Question 1'
+          )
+          buttons[1].click()
+          await settle()
+          expect(root.querySelectorAll('.sure')).toHaveLength(1)
+          expect(root.querySelector('.sure').textContent).toContain(
+            'Question 2'
+          )
+          expect(buttons[0].getAttribute('aria-expanded')).toBe('false')
+          expect(buttons[1].getAttribute('aria-expanded')).toBe('true')
+        })
+
+        it('lists removed writers once and last, keeping a real Someone', async () => {
+          const hidden = {...writer, person: null, name: 'Someone'}
+          const real = {
+            ...writer,
+            person: 'p3',
+            name: 'Someone',
+            user_id: 'other',
+          }
+          const changedBy = [
+            hidden,
+            changes[0],
+            {...hidden, at: '2026-12-30T06:00:00Z'},
+            real,
+          ]
+          const {reader, card} = await read({
+            ...corrected,
+            changed_by: changedBy,
+          })
+          card.story = {
+            ...recorded,
+            transcript: {state: 'ready', changed_by: changedBy},
+          }
+          await settle()
+          expect(words(card)).toContain(
+            'Rowan Finch, Someone, and Someone changed the words, last on December 30, 2026.'
+          )
+          expect(words(reader)).toContain(
+            'Changed by Rowan Finch, Someone, and Someone.'
+          )
+          await click(reader, trigger)
+          expect(words(reader).match(/Name: Someone/g)).toHaveLength(1)
+        })
+
+        it.each([
+          ['longer than the box', 160, 0],
+          ['shorter than the box', 80, 0],
+          ['with leftover space', 80, 180],
+        ])(
+          'keeps the removal panel in place and shows the remaining words (%s)',
+          async (_, remaining, leftover) => {
+            const {reader, root} = await read()
+            const area = root.querySelector('#words')
+            const spacer = area.querySelector('#words-space')
+            if (leftover) spacer.style.height = `${leftover}px`
+            else await click(reader, automatic)
+            const space = () => Number.parseFloat(spacer.style.height) || 0
+            const height = () =>
+              remaining +
+              (area.querySelector('.source [aria-expanded="true"]') ? 440 : 0) +
+              (leftover && area.querySelector('.source') ? 40 : 0) +
+              space()
+            const clientHeight = () => Math.min(height(), 100)
+            const maxScroll = () => height() - clientHeight()
+            let top = 120
+            Object.defineProperty(spacer, 'offsetHeight', {get: space})
+            Object.defineProperties(area, {
+              clientHeight: {get: clientHeight},
+              scrollHeight: {get: height},
+              scrollTop: {
+                get: () => (top = Math.min(top, maxScroll())),
+                set: value => {
+                  top = Math.min(value, maxScroll())
+                },
+              },
+            })
+            const expectView = (content = remaining) => {
+              expect(area.clientHeight).toBe(100)
+              expect(area.scrollTop).toBe(Math.max(0, content - 100))
+              expect(space()).toBe(Math.max(0, 100 - content))
+            }
+            const removal = Promise.withResolvers()
+            answers[`${patch}/remove-earlier`] = () => removal.promise
+            await confirm(reader)
+            await click(reader, earlier)
+            expect(words(reader)).toContain('Removing…')
+            expectView()
+            if (leftover) {
+              const offline = new TypeError('offline')
+              answers[path] = () => Promise.reject(offline)
+              removal.reject(offline)
+              await settle()
+              expect(words(reader)).toContain('No connection.')
+              expectView()
+              const retry = Promise.withResolvers()
+              answers[path] = () => retry.promise
+              await click(reader, 'Try again')
+              expectView()
+              retry.resolve(reply({takes: [corrected]}))
+              await settle()
+              expect(words(reader)).toContain(notRemoved)
+              expectView(remaining + 40)
+            } else {
+              removal.resolve(reply(removed))
+              await settle()
+              expect(words(reader)).toContain(earlierLine)
+              expectView()
+            }
+            await click(reader, 'Close')
+            expect(root.querySelector('#removal')).toBeNull()
+            expect(space()).toBe(0)
+          }
+        )
+
+        it('removes earlier words once and refreshes pending history on reopening', async () => {
+          const {reader, root} = await read()
+          await click(reader, 'Show the automatic words')
+          await confirm(reader)
+          const url = `${patch}/remove-earlier`
+          answers[url] = () =>
+            reply({
+              ...removed,
+              removals: [event, {...event, kind: 'name', admin: 'Bea Finch'}],
+            })
+          const button = root.querySelector('button.risky')
+          button.click()
+          button.click()
+          await settle()
+          expect(sent.filter(item => item.path === url)).toEqual([
+            expect.objectContaining({method: 'POST', body: {}}),
+          ])
+          expect(words(reader)).toContain('A lake.')
+          expect(words(reader)).not.toContain('A little mill.')
+          expect(words(reader)).toContain(earlierLine)
+          const panel = root.querySelector('#removal')
+          expect(root.activeElement.getAttribute('role')).toBe('status')
+          expect(root.activeElement.textContent.trim()).toBe(earlierLine)
+          const notice = panel.querySelector(
+            `#${root.activeElement.getAttribute('aria-describedby')}`
+          )
+          expect(notice?.textContent.trim()).toBe(pending)
+          expect(notice?.previousElementSibling.textContent.trim()).toBe(
+            'Bea Finch removed a name on December 28, 2026.'
+          )
+          expect(words(reader).split(pending)).toHaveLength(2)
+          expect(panel.querySelectorAll('[role=status]')).toHaveLength(1)
+          expect(words(reader)).toContain('What should be removed?')
+          expect(words(reader)).toContain('Removals')
+          expect(root.querySelector('#words').textContent).not.toContain(
+            pending
+          )
+          answers[path] = () =>
+            reply({
+              takes: [
+                {
+                  ...removed,
+                  removals: [
+                    {...event, state: 'removed'},
+                    {...event, state: 'removed'},
+                  ],
+                },
+              ],
+            })
+          await click(reader, 'Hide the words')
+          await click(reader, 'Read along')
+          await click(reader, trigger)
+          expect(words(reader).match(/removed earlier words on/g)).toHaveLength(
+            2
+          )
+          expect(words(reader)).not.toContain('Removed.')
+          expect(words(reader)).not.toContain(pending)
+          expect(root.querySelector('#removal [role=status]')).toBeNull()
+        })
+
+        it.each([
+          'success',
+          'scrolled',
+          'typed',
+          'focus moved',
+          'unchanged',
+          'failed',
+        ])(
+          'preserves removal lines and handles a delayed card reload (%s)',
+          async outcome => {
+            const initial = {...recorded.transcript, removals: [removals[0]]}
+            const {reader, card, root} = await read(corrected, true, {
+              ...initial,
+              changed_by: [writer],
+            })
+            card.query = 'mill'
+            card.excerpt = {take: take.take, start_ms: 0, text: earlierText}
+            await settle()
+            expect(rendered(card)).toContain(earlierText)
+            const lines = () => words(card).match(/An admin removed/g) ?? []
+            const reload = Promise.withResolvers()
+            answers['/stories/s1'] = () => reload.promise
+            const removal = Promise.withResolvers()
+            answers[`${patch}/remove-earlier`] = () => removal.promise
+            await click(reader, automatic)
+            await confirm(reader)
+            const panel = root.querySelector('#removal')
+            const reveals = []
+            const scroll = vi
+              .spyOn(panel, 'scrollIntoView')
+              .mockImplementation(() => reveals.push(lines().length))
+            const top = window.scrollY
+            try {
+              await click(reader, earlier)
+              expectHidden(reader, card)
+              expect(lines()).toHaveLength(1)
+              removal.resolve(reply(removed))
+              await settle()
+              expect(sent.some(item => item.path === '/stories/s1')).toBe(true)
+              expect(lines()).toHaveLength(1)
+              expect(rendered(card)).not.toContain(earlierText)
+              expect(words(card)).not.toContain(writer.name)
+              expect(reveals).toEqual([1, 1]) // Busy and result, before the reload.
+              const focus = root.activeElement
+              if (outcome === 'scrolled') window.scrollTo(0, top + 100)
+              if (outcome === 'typed')
+                focus.dispatchEvent(
+                  new KeyboardEvent('keydown', {
+                    key: 'a',
+                    bubbles: true,
+                    composed: true,
+                  })
+                )
+              if (outcome === 'focus moved') {
+                root.querySelector('button').focus()
+                focus.focus()
+              }
+              reload.resolve(
+                outcome === 'failed'
+                  ? reply({}, 400)
+                  : reply(
+                      outcome === 'unchanged'
+                        ? {...recorded, transcript: initial}
+                        : withRemovals
+                    )
+              )
+              await settle()
+              expect(lines()).toHaveLength(
+                outcome === 'failed' || outcome === 'unchanged' ? 1 : 2
+              )
+              expect(reveals).toEqual(
+                outcome === 'success' ? [1, 1, 2] : [1, 1]
+              )
+              expect(root.activeElement).toBe(focus)
+              expect(rendered(card)).not.toContain(earlierText)
+              expect(words(card)).not.toContain(writer.name)
+            } finally {
+              scroll.mockRestore()
+              window.scrollTo(0, top)
+            }
+          }
+        )
+
+        it('clears the removed name from the card when its summary reload fails', async () => {
+          const {reader, card} = await read(corrected, true, {
+            ...withRemovals.transcript,
+            changed_by: [writer],
+          })
+          const reload = Promise.withResolvers()
+          const someone = {...writer, person: null, name: 'Someone'}
+          answers[`${patch}/remove-name`] = () =>
+            reply({
+              ...corrected,
+              corrected: someone,
+              changed_by: [someone, changes[0]],
+              removals: [{...event, kind: 'name', user_id: writer.user_id}],
+            })
+          answers['/stories/s1'] = () => reload.promise
+          await confirm(reader, choice)
+          await click(reader, name)
+
+          expect(rendered(card)).not.toContain(writer.name)
+          reload.resolve(reply({}, 400))
+          await settle()
+
+          expect(rendered(card)).not.toContain(writer.name)
+          expect(words(card)).not.toContain('changed the words')
+          expect(words(card)).toContain(
+            'An admin removed a name on December 28, 2026.'
+          )
+          expect(words(card)).toContain(
+            'An admin removed earlier words on December 27, 2026.'
+          )
+          await click(reader, 'Close')
+          answers[`${patch}/remove-earlier`] = () => reply({}, 403)
+          await confirm(reader)
+          await click(reader, earlier)
+          expect(rendered(card)).not.toContain(writer.name)
+        })
+
+        it('removes the admin’s own name, refreshes the card and signals search', async () => {
+          const {reader, card, root} = await read()
+          const refresh = vi.fn()
+          card.addEventListener('story-words:corrected', refresh)
+          expect(words(card)).toContain(
+            `${writer.name} changed the words on December 28, 2026.`
+          )
+          const someone = {...writer, person: null, name: 'Someone'}
+          const url = `${patch}/remove-name`
+          answers[url] = () =>
+            reply({
+              ...corrected,
+              corrected: someone,
+              changed_by: [someone, changes[0]],
+              removals: [
+                {
+                  ...event,
+                  kind: 'name',
+                  user_id: writer.user_id,
+                  admin: 'An admin',
+                },
+              ],
+            })
+          answers['/stories/s1'] = () =>
+            reply({
+              ...recorded,
+              transcript: {
+                state: 'ready',
+                changed_by: [someone],
+                removals: [removals[0]],
+              },
+            })
+          await confirm(reader, choice)
+          expect(words(reader)).toContain('Keep it')
+          await click(reader, name)
+          expect(sent.find(item => item.path === url)).toMatchObject({
+            method: 'POST',
+            body: {user_id: writer.user_id},
+          })
+          expect(words(reader)).toContain(
+            'An admin removed a name on December 28, 2026.'
+          )
+          expect(words(reader)).toContain('Changed by Rowan Finch and Someone')
+          expect(words(reader)).not.toMatch(/Jo %s|Remove name/)
+          expect(words(card)).toContain(
+            'Someone changed the words on December 28, 2026.'
+          )
+          expect(words(card)).toContain(
+            'An admin removed a name on December 28, 2026.'
+          )
+          expect(words(card)).not.toContain('Bea Finch')
+          expect(words(card)).not.toContain('Jo %s')
+          expect(root.activeElement.textContent.trim()).toBe(
+            'An admin removed a name on December 28, 2026.'
+          )
+          expect(refresh).toHaveBeenCalledTimes(1)
+          const reload = Promise.withResolvers()
+          answers['/stories/s1'] = () => reload.promise
+          answers[patch] = () => reply({...theirs, version: 3})
+          await click(reader, 'Correct the words')
+          input(reader, 'A blue lake.')
+          await click(reader, 'Save')
+          expect(words(card)).toContain('Someone changed the words')
+          expect(words(card)).toContain(
+            'An admin removed a name on December 28, 2026.'
+          )
+          reload.resolve(reply(withRemovals))
+          await settle()
+          expect(words(card)).toContain(
+            'An admin removed earlier words on December 27, 2026.'
+          )
+          expect(words(card)).not.toContain('changed the words')
+        })
+
+        it('refreshes the search and drops the old excerpt when the match is gone', async () => {
+          const search = '/stories/search'
+          answers[search] = () =>
+            reply({
+              stories: [
+                {
+                  ...recorded,
+                  excerpt: {take: 't1', start_ms: 0, text: 'A little mill.'},
+                },
+              ],
+            })
+          answers[path] = () => reply({takes: [corrected]})
+          answers[`${patch}/remove-earlier`] = () => reply(removed)
+          answers['/stories/s1'] = () => reply(recorded)
+          const page = await mount('grampsjs-view-stories', {
+            active: true,
+            appState: state({permissions: {canEdit: true}}),
+          })
+          const input = page.renderRoot.querySelector('#query')
+          input.value = 'mill'
+          input.dispatchEvent(new Event('input'))
+          input.form.dispatchEvent(new Event('submit', {cancelable: true}))
+          await settle()
+          const card = page.renderRoot.querySelector('grampsjs-story-card')
+          expect(card.renderRoot.querySelector('mark')).toBeTruthy()
+          const reader = card.renderRoot.querySelector('grampsjs-story-words')
+          answers[search] = () => reply({stories: []})
+          await click(reader, 'Read along')
+          await confirm(reader)
+          await click(reader, earlier)
+          expect(sent.filter(item => item.path === search)).toHaveLength(2)
+          expect(card.renderRoot.querySelector('mark')).toBeNull()
+          expect(words(page)).toContain('No stories found')
+          expect(words(reader)).toContain(pending)
+        })
+
+        it.each([0, 502, 409])(
+          'reloads before reporting a removal answer of %s',
+          async status => {
+            const {reader, root} = await read()
+            let finish
+            answers[path] = () =>
+              new Promise(resolve => {
+                finish = resolve
+              })
+            answers[`${patch}/remove-earlier`] = () =>
+              status
+                ? reply(
+                    {
+                      error:
+                        status === 409 ? 'changed' : 'upstream_unavailable',
+                      message: 'Please check.',
+                    },
+                    status
+                  )
+                : Promise.reject(new TypeError('offline'))
+            await confirm(reader)
+            await click(reader, earlier)
+            expect(root.querySelector('.sure [role=status]')?.textContent).toBe(
+              'Removing…'
+            )
+            expect(root.querySelectorAll('.sure button:disabled')).toHaveLength(
+              2
+            )
+            expect(words(reader)).not.toMatch(
+              /Removed|Please check|No connection/
+            )
+            finish(reply({takes: [status === 409 ? take : removed]}))
+            await settle()
+            expect(words(reader)).toContain(
+              status === 409 ? 'Please check.' : pending
+            )
+            expect(words(reader)).not.toContain('Removed.')
+          }
+        )
+
+        it.each([0, 502])(
+          'focuses one retry message after a %s response with only old matching history',
+          async status => {
+            const item = {...corrected, removals: [event]}
+            const {reader, root} = await read(item)
+            answers[`${patch}/remove-earlier`] = () =>
+              status
+                ? reply({error: 'upstream_unavailable'}, status)
+                : Promise.reject(new TypeError('offline'))
+            await confirm(reader)
+            await click(reader, earlier)
+            const panel = root.querySelector('#removal')
+            expect(root.activeElement.textContent.trim()).toBe(notRemoved)
+            expect(root.activeElement).toBe(panel.querySelector('[role=alert]'))
+            expect(root.activeElement.nextElementSibling).toBe(
+              panel.querySelector('.choice')
+            )
+            expect(panel.textContent).toContain(earlierLine)
+            expect(panel.querySelectorAll('[role=alert]')).toHaveLength(1)
+          }
+        )
+
+        it('reports a refusal without changing the text or claiming removal', async () => {
+          const {reader, root, card} = await read()
+          answers[`${patch}/remove-name`] = () =>
+            reply(
+              {error: 'forbidden', message: 'Only admins may do this.'},
+              403
+            )
+          await confirm(reader, choice)
+          await click(reader, name)
+          expect(root.activeElement.textContent).toContain(
+            'Only admins may do this.'
+          )
+          expect(words(reader)).toContain(writer.name)
+          expect(words(card)).toContain(writer.name)
+          expect(words(reader)).not.toContain(pending)
+          expect(sent.filter(item => item.path === path)).toHaveLength(1)
+        })
+
+        it.each(['matching writer', 'different writer', 'conflict'])(
+          'checks for a name removal on retry with a %s',
+          async outcome => {
+            const {reader, root, card} = await read({
+              ...corrected,
+              removals: [{...event, admin: writer.name}],
+            })
+            const area = root.querySelector('#words')
+            const offline = () => Promise.reject(new TypeError('offline'))
+            const check = Promise.withResolvers()
+            answers[`${patch}/remove-name`] =
+              outcome === 'conflict'
+                ? () => reply({error: 'changed', message: 'Please check.'}, 409)
+                : offline
+            answers[path] = () => check.promise
+            answers['/stories/s1'] =
+              outcome === 'conflict' ? () => reply(card.story) : offline
+            await click(reader, automatic)
+            await confirm(reader, choice)
+            await click(reader, name)
+            expectHidden(reader, card)
+            check.reject(new TypeError('offline'))
+            await settle()
+            expectHidden(reader, card)
+            expect(root.querySelector('#words')).toBe(area)
+            expect(root.querySelectorAll('[role=alert]')).toHaveLength(1)
+            expect(root.activeElement.textContent.trim()).toBe(
+              'No connection. Please check again whether it was removed.'
+            )
+            expect(card.renderRoot.querySelector('[role=alert]')).toBeNull()
+            expect(root.querySelector('.sure button.risky')).toBeNull()
+            await click(reader, 'Close')
+            expectHidden(reader, card)
+            await click(reader, trigger)
+            expectHidden(reader, card)
+            await click(reader, 'Hide the words')
+            expect(rendered(card)).not.toContain(writer.name)
+            await click(reader, 'Read along')
+            expectHidden(reader, card)
+            const added = {
+              ...event,
+              kind: 'name',
+              user_id:
+                outcome === 'different writer' ? 'another' : writer.user_id,
+              admin: 'Bea Finch',
+            }
+            const someone = {...writer, person: null, name: 'Someone'}
+            const result =
+              outcome === 'different writer'
+                ? corrected
+                : {...corrected, corrected: someone, changed_by: [someone]}
+            answers['/stories/s1'] = () =>
+              reply({
+                ...recorded,
+                transcript: {
+                  ...recorded.transcript,
+                  changed_by: result.changed_by,
+                },
+              })
+            const retry = Promise.withResolvers()
+            answers[path] = () => retry.promise
+            const button = [...root.querySelectorAll('#removal button')].find(
+              item => item.textContent.trim() === 'Try again'
+            )
+            button.focus()
+            await click(reader, 'Try again')
+            expectHidden(reader, card)
+            expect(root.activeElement).toBe(button)
+            await click(reader, 'Hide the words')
+            await click(reader, 'Read along')
+            expectHidden(reader, card)
+            retry.resolve(
+              reply({takes: [{...result, removals: [event, added]}]})
+            )
+            await settle()
+            expect(words(reader)).toContain(automatic)
+            if (outcome === 'different writer') {
+              expect(rendered(reader)).toContain(writer.name)
+              expect(words(card)).toContain(writer.name)
+            } else expect(rendered(card)).not.toContain(writer.name)
+            await click(reader, automatic)
+            expect(words(reader)).toContain(earlierText)
+            expect(words(reader)).toContain(pending)
+            expect(root.activeElement.getAttribute('role')).toBe(
+              outcome === 'matching writer' ? 'status' : 'alert'
+            )
+            expect(root.activeElement.textContent.trim()).toBe(
+              {
+                'matching writer':
+                  'Bea Finch removed a name on December 28, 2026.',
+                'different writer': notRemoved,
+                conflict: 'Please check.',
+              }[outcome]
+            )
+            expect(sent.filter(item => item.method === 'POST')).toHaveLength(1)
+            expect(sent.filter(item => item.path === path)).toHaveLength(3)
+          }
+        )
+
+        it('keeps the removal message while removals are checked', async () => {
+          const {reader, root} = await read()
+          const blocked = () => reply({error: 'missing_removals'}, 503)
+          answers[`${patch}/remove-earlier`] = blocked
+          answers[path] = blocked
+          await confirm(reader)
+          await click(reader, earlier)
+          expect(root.activeElement.textContent.trim()).toBe(
+            'No connection. Please check again whether it was removed.'
+          )
+          expect(words(reader)).toContain('Try again')
+        })
+
+        it('ignores a late removal after the same story has changed', async () => {
+          const {reader, card} = await read()
+          let finish
+          answers[`${patch}/remove-earlier`] = () =>
+            new Promise(resolve => {
+              finish = resolve
+            })
+          await confirm(reader)
+          await click(reader, earlier)
+          answers[path] = () => reply({takes: [take]})
+          card.story = {...card.story, visibility: 'private'}
+          await settle()
+          finish(reply(removed))
+          await settle()
+          expect(words(reader)).toContain('A little mill.')
+          expect(words(reader)).not.toContain(pending)
+        })
+
+        it.each(['removal', 'check'])(
+          'keeps an unanswered %s masked across a new session and retries by reading',
+          async phase => {
+            const {reader, card} = await read()
+            const old = Promise.withResolvers()
+            const route = `${patch}/remove-name`
+            answers[route] = () =>
+              phase === 'removal' ? old.promise : reply({error: 'changed'}, 409)
+            answers[path] = () => old.promise
+            await confirm(reader, choice)
+            await click(reader, name)
+            const {auth} = card.appState
+            auth.session = new AbortController()
+            card.appState = {...card.appState}
+            await settle()
+
+            old.resolve(reply({takes: [corrected]}))
+            await settle()
+            expect(rendered(card)).not.toContain(writer.name)
+            expect(words(reader)).toContain('Try again')
+            const someone = {...writer, person: null, name: 'Someone'}
+            const result = {
+              ...corrected,
+              changed_by: [someone],
+              corrected: someone,
+              removals: [{...event, kind: 'name', user_id: writer.user_id}],
+            }
+            answers[path] = () => reply({takes: [result]})
+            answers['/stories/s1'] = () =>
+              reply({...card.story, transcript: {changed_by: [someone]}})
+            await click(reader, 'Try again')
+            expect(rendered(card)).not.toContain(writer.name)
+            expect(words(reader)).toContain('Changed by Someone.')
+            expect(words(reader)).not.toContain('Try again')
+            expect(sent.filter(item => item.method === 'POST')).toHaveLength(1)
+            expect(sent.some(item => item.path === '/stories/s1')).toBe(true)
+          }
+        )
+
+        it('keeps an unanswered name removal hidden from a different signed-in admin', async () => {
+          const {reader, card} = await read()
+          const previous = card.appState
+          const old = Promise.withResolvers()
+          answers[`${patch}/remove-name`] = () => old.promise
+          await confirm(reader, choice)
+          await click(reader, name)
+          card.appState = state({
+            permissions: {canEdit: true},
+            linkedPerson: {handle: 'p2'},
+          })
+          const otherStory = {
+            ...card.story,
+            transcript: {state: 'ready', changed_by: []},
+          }
+          card.story = otherStory
+          answers[path] = () => reply({takes: [removed]})
+          await settle()
+          const other = card.renderRoot.querySelector('grampsjs-story-words')
+          await click(other, 'Read along')
+          old.resolve(reply(corrected))
+          await settle()
+          expect(rendered(card)).not.toContain(writer.name)
+          expect(words(other)).not.toMatch(/Try again|Remove name/)
+          expect(sent.filter(item => item.path === path)).toHaveLength(2)
+          expect(sent.filter(item => item.method === 'POST')).toHaveLength(1)
+          expect(sent.some(item => item.path === '/stories/s1')).toBe(false)
+
+          card.appState = previous
+          card.story = {...card.story}
+          await settle()
+          const again = card.renderRoot.querySelector('grampsjs-story-words')
+          await click(again, 'Read along')
+          expect(words(again)).toContain('Try again')
+          expect(rendered(card)).not.toContain(writer.name)
+        })
+
+        it('ignores a late removal after a change of account', async () => {
+          const {reader, card} = await read()
+          let finish
+          answers[`${patch}/remove-earlier`] = () =>
+            new Promise(resolve => {
+              finish = resolve
+            })
+          await confirm(reader)
+          await click(reader, earlier)
+          card.appState = state()
+          await settle()
+          finish(reply(removed))
+          await settle()
+          expect(words(card)).not.toMatch(/Jo %s|Removed|Rowan Finch removed/)
+          expect(sent.some(item => item.path === '/stories/s1')).toBe(false)
+        })
+
+        it('lets an editor write on an empty take with its current version', async () => {
+          const empty = {
+            ...editable,
+            version: 5,
+            state: 'empty',
+            earlier_removed: true,
+            corrected: null,
+            segments: [],
+            removals: [event],
+          }
+          const {reader} = await read(empty)
+          await click(reader, 'Write it yourself')
+          expect(words(reader)).toContain(
+            'No automatic text, because earlier words were removed.'
+          )
+          expect(words(reader)).not.toContain(earlier)
+          input(reader, 'The bell.')
+          answers[patch] = () => reply({...removed, version: 6})
+          await click(reader, 'Save')
+          expect(sent.find(item => item.path === patch).body).toEqual({
+            version: 5,
+            segments: [{start_ms: 0, end_ms: 65000, text: 'The bell.'}],
+          })
+          expect(words(reader)).not.toContain('No automatic text')
+        })
+
+        it('clears the editor’s outdated note after a correction', async () => {
+          const {reader} = await read({
+            ...removed,
+            outdated: true,
+            earlier_removed: true,
+          })
+          const note =
+            "The recording changed after this text was written. New words aren't added automatically, because earlier words were removed. You can add them here."
+          expect(words(reader)).toContain(note)
+          await click(reader, 'Correct the words')
+          input(reader, 'New words.')
+          answers[patch] = () =>
+            reply({
+              ...removed,
+              version: 3,
+              segments: [{...take.segments[0], text: 'New words.'}],
+            })
+          await click(reader, 'Save')
+          expect(words(reader)).not.toContain(note)
+          await click(reader, trigger)
+          expect(words(reader)).toContain('Earlier words')
+        })
       })
 
       it('shows the first words below the changed ones and closes them for editing', async () => {
@@ -2655,14 +3902,20 @@ describe('reading a story', () => {
         expect(words(reader)).toContain('A little mill.')
       })
 
-      it.each([403, 500, 409, 0])(
+      it.each([403, 500, 409, 503, 0])(
         'keeps text on a failed save (%s)',
         async status => {
           const reader = await edit()
           input(reader, 'A blue mill.')
           answers[patch] = () =>
             status
-              ? reply({message: 'Please wait.'}, status)
+              ? reply(
+                  {
+                    error: status === 503 ? 'missing_removals' : undefined,
+                    message: 'Please wait.',
+                  },
+                  status
+                )
               : Promise.reject(new TypeError('offline'))
           await click(reader, 'Save')
           expect(draft(reader)).toBe('A blue mill.')

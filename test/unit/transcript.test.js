@@ -1,7 +1,100 @@
-import {describe, expect, it} from 'vitest'
+import {describe, expect, it, vi} from 'vitest'
+import '../../src/components/GrampsjsStoryWords.js'
 import {paragraphs, correctedSegments} from '../../src/recordings/transcript.js'
 
 const part = (start, end, text) => ({start_ms: start, end_ms: end, text})
+
+describe('words after a removal', () => {
+  it.each([
+    ['12:00:00', true],
+    ['12:00:00.999', true],
+    ['12:00:01', false],
+    ['11:59:59', true],
+  ])('offers earlier words for a removal at %s', async (time, offered) => {
+    const take = {
+      take: 'a',
+      can_correct: true,
+      corrected: {name: 'Rowan', at: '2026-12-28T12:00:00Z'},
+      segments: [part(0, 1000, 'Hello.')],
+      removals: [
+        {kind: 'earlier', at: '2026-12-28T11:00:00Z'},
+        {kind: 'earlier', at: `2026-12-28T${time}Z`},
+        {kind: 'name', at: '2026-12-28T13:00:00Z'},
+      ],
+    }
+    vi.stubGlobal('fetch', async () => Response.json({takes: [take]}))
+    const reader = document.createElement('grampsjs-story-words')
+    reader.appState = {
+      i18n: {lang: 'en', strings: {}},
+      permissions: {canEdit: true},
+    }
+    reader.story = {
+      id: 'one',
+      state: 'saved',
+      takes: [{take: 'a', duration_ms: 5000}],
+    }
+    document.body.append(reader)
+    try {
+      await reader.updateComplete
+      const root = reader.renderRoot
+      root.querySelector('button').click()
+      await vi.waitFor(() => expect(root.querySelector('section')).toBeTruthy())
+      root.querySelector('button[aria-controls]').click()
+      await reader.updateComplete
+      expect(root.textContent.includes('Earlier words')).toBe(offered)
+      expect(root.textContent).toContain('Removals')
+    } finally {
+      reader.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  const empty = {
+    take: 'a',
+    state: 'empty',
+    version: 4,
+    segments: [],
+    corrected: null,
+    automatic: true,
+  }
+  it.each([false, true])(
+    'explains an empty take to an editor: %s',
+    async editor => {
+      const take = editor
+        ? {...empty, can_correct: true, earlier_removed: true}
+        : empty
+      vi.stubGlobal('fetch', async () => Response.json({takes: [take]}))
+      const reader = document.createElement('grampsjs-story-words')
+      reader.appState = {i18n: {lang: 'en', strings: {}}}
+      reader.story = {
+        id: 'one',
+        state: 'saved',
+        takes: [{take: 'a', duration_ms: 5000}],
+      }
+      document.body.append(reader)
+      try {
+        await reader.updateComplete
+        reader.renderRoot.querySelector('button').click()
+        await vi.waitFor(() =>
+          expect(reader.renderRoot.querySelector('section')).toBeTruthy()
+        )
+        const text = reader.renderRoot.textContent
+        expect(text).toContain(
+          editor
+            ? 'No automatic text, because earlier words were removed. You can write it here.'
+            : 'This part has no text.'
+        )
+        expect(text).not.toMatch(
+          /waiting|ready yet|No words were heard|Remove earlier words/
+        )
+        expect(text.includes('Write it yourself')).toBe(editor)
+      } finally {
+        reader.remove()
+        vi.unstubAllGlobals()
+      }
+    }
+  )
+})
 
 describe('paragraphs of a take', () => {
   const a = part(10, 500, 'One')

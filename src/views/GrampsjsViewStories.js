@@ -16,6 +16,7 @@ import {isToldBy, savedWords} from '../recordings/format.js'
 import {sharedOutbox} from '../recordings/outbox.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {matchesStory} from '../recordings/storySearch.js'
+import {storyRevision} from '../recordings/storyTranscriptState.js'
 import {loadWrittenStories, storyParagraphs} from '../stories.js'
 import '../components/GrampsjsRecordButton.js'
 import '../components/GrampsjsStoryCard.js'
@@ -31,9 +32,11 @@ const newestFirst = (a, b) => new Date(b.created_at) - new Date(a.created_at)
 // is in neither.
 export function sortStories({mine = [], all = [], reader = null}) {
   const isOwn = story => story.recorder?.you || isToldBy(story, reader)
-  const own = new Map(
-    [...mine, ...all.filter(isOwn)].map(story => [story.id, story])
-  )
+  const own = new Map()
+  for (const story of [...mine, ...all.filter(isOwn)]) {
+    if (storyRevision(story) >= storyRevision(own.get(story.id)))
+      own.set(story.id, story)
+  }
   return {
     own: [...own.values()].sort(newestFirst),
     family: all
@@ -422,6 +425,7 @@ export class GrampsjsViewStories extends GrampsjsView {
       <input
         id="query"
         type="text"
+        autocomplete="off"
         maxlength="200"
         aria-describedby="hint"
         .value=${this._query}
@@ -474,7 +478,7 @@ export class GrampsjsViewStories extends GrampsjsView {
   }
 
   _corrected(event) {
-    if (!this._search) return
+    if (!this._search || event.detail.checkFailed) return
     const card = event.target
     const kept = new Map(this._search.kept)
     if (this._search.stories) {
@@ -482,10 +486,6 @@ export class GrampsjsViewStories extends GrampsjsView {
         card.parentElement
       )
       kept.set(card.story.id, {story: card.story, own: card.own, index})
-      // The displayed results may outlive a failed refresh or a retry.
-      this._search.stories = this._search.stories.map(story =>
-        story.id === card.story.id ? {...story, excerpt: null} : story
-      )
     }
     this._submitSearch(kept)
   }
@@ -563,7 +563,7 @@ export class GrampsjsViewStories extends GrampsjsView {
       })
       .reverse()
     const count = recordings.length + written.length
-    const excerpts = new Map(recordings.map(story => [story.id, story.excerpt]))
+    const results = new Map(recordings.map(story => [story.id, story]))
     // A correction may remove the match. Keep the open card in its place,
     // but count only the new matches and never reuse the previous excerpt.
     kept?.forEach(({story, own: isOwn, index}, id) => {
@@ -597,7 +597,7 @@ export class GrampsjsViewStories extends GrampsjsView {
                 story,
                 mine.has(story),
                 q,
-                excerpts.get(story.id) ?? null
+                results.get(story.id) ?? null
               )}
             </li>`
         )}
@@ -622,12 +622,12 @@ export class GrampsjsViewStories extends GrampsjsView {
     </section>`
   }
 
-  _renderCard(story, isOwn, query, excerpt) {
+  _renderCard(story, isOwn, query, result) {
     return html`<grampsjs-story-card
       .appState=${this.appState}
       .story=${story}
       .query=${query}
-      .excerpt=${excerpt}
+      .searchResult=${result}
       ?own=${isOwn}
       links
     ></grampsjs-story-card>`
