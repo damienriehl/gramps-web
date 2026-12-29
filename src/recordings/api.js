@@ -95,6 +95,7 @@ export async function recordingsRequest(
     const {response, generation} = await sendWithAuthRetry(
       auth,
       token => {
+        all.signal.throwIfAborted()
         if (account && accountOf(token) !== account)
           throw new SessionExpiredError()
         onSend?.()
@@ -117,6 +118,7 @@ export async function recordingsRequest(
             onlyExclusions(body)),
       }
     )
+    all.signal.throwIfAborted()
     const answer = await readAnswer(response, auth, session, generation)
     const route = path.split('?')[0]
     if (route === '/stories' || route === '/stories/search') {
@@ -138,6 +140,43 @@ const CONFIG_RETRY_DELAYS = [20000, 40000, 80000]
 let configEntry
 let path
 let visit = 0
+
+const RECORD_SLOTS = 'grampsjs_recording_on'
+function recordSlots() {
+  const saved = sessionStorage.getItem(RECORD_SLOTS)
+  if (!saved) return new Map()
+  // Older visits stored just the account that could record.
+  return new Map(saved.startsWith('[') ? JSON.parse(saved) : [[saved, true]])
+}
+
+export function rememberedRecordSlot(account) {
+  try {
+    return recordSlots().get(account)
+  } catch {
+    return undefined
+  }
+}
+
+function rememberRecordSlot(account, answer) {
+  const {enabled, can_record: canRecord, retry} = answer ?? {}
+  if (enabled !== true && (enabled !== false || retry === true)) return
+  try {
+    const slots = recordSlots()
+    slots.set(account, enabled && canRecord !== false)
+    sessionStorage.setItem(RECORD_SLOTS, JSON.stringify([...slots]))
+  } catch {
+    // Storage may be off.
+  }
+}
+
+window.addEventListener('local-data:cleared', () => {
+  try {
+    sessionStorage.removeItem(RECORD_SLOTS)
+  } catch {
+    // Storage may be off.
+  }
+})
+
 export function recordingsVisit(next = globalThis.location?.pathname) {
   if (next !== path) {
     path = next
@@ -160,7 +199,22 @@ export function forgetRecordingsConfig() {
 
 window.addEventListener('user:loggedout', forgetRecordingsConfig)
 window.addEventListener('reading:blocked', ({detail: {auth}}) => {
-  if (sameSession(auth, configEntry)) clearTimeout(configEntry.timer)
+  const entry = configEntry
+  if (!sameSession(auth, entry)) return
+  clearTimeout(entry.timer)
+  entry.timer = undefined
+  if (entry.request?.automatic) {
+    entry.request.controller.abort()
+    entry.request = undefined
+    entry.answer = Promise.resolve(entry.value ?? null)
+  }
+  if (entry.provisional) entry.lost = true
+})
+window.addEventListener('reading:resumed', ({detail: {auth}}) => {
+  const entry = configEntry
+  if (!sameSession(auth, entry) || !entry.provisional || entry.request) return
+  entry.retries = 0
+  startConfig(auth, entry, true)
 })
 
 export async function recordingsConfig(
@@ -186,11 +240,10 @@ export async function recordingsConfig(
     (fresh || (entry.provisional && (again || entry.page !== page))) &&
     !auth.readingBlock
   if (!entry.answer || restart) {
-    clearTimeout(entry.timer)
     entry.retries = 0
     entry.missedOn = undefined
     entry.lost = false
-    if (!entry.pending) startConfig(auth, entry)
+    if (!entry.request) startConfig(auth, entry)
   }
   entry.page = page
   if (!again && !waitForAnswer && entry.missedOn === page) return null
@@ -211,11 +264,18 @@ export const isConfigLost = auth =>
   Boolean(sameSession(auth, configEntry) && configEntry.lost)
 
 export const isConfigRetrying = auth =>
-  Boolean(sameSession(auth, configEntry) && configEntry.retrying)
+  Boolean(
+    sameSession(auth, configEntry) &&
+      (configEntry.timer !== undefined || configEntry.request?.automatic)
+  )
 
 function startConfig(auth, entry, automatic = false) {
-  entry.pending = true
-  entry.answer = askConfig(auth, entry, automatic)
+  const announce = automatic || entry.timer !== undefined
+  clearTimeout(entry.timer)
+  entry.timer = undefined
+  const request = {controller: new AbortController(), automatic}
+  entry.request = request
+  entry.answer = askConfig(auth, entry, request, announce)
 }
 
 async function within(ms, promise) {
@@ -232,11 +292,10 @@ async function within(ms, promise) {
   }
 }
 
-async function askConfig(auth, entry, automatic) {
-  const announce = automatic || entry.retrying
+async function askConfig(auth, entry, request, announce) {
+  const {automatic, controller} = request
   const generation = auth.readingGeneration
-  const request = new AbortController()
-  const signal = combineAbortSignals(entry.controller.signal, request.signal)
+  const signal = combineAbortSignals(entry.controller.signal, controller.signal)
   let answer
   let error
   try {
@@ -247,19 +306,22 @@ async function askConfig(auth, entry, automatic) {
   } catch (failure) {
     error = failure
   } finally {
-    request.abort()
+    controller.abort()
     signal.cleanup?.()
   }
-  entry.pending = false
   if (entry !== configEntry || !sameSession(auth, entry)) return null
+  if (entry.request !== request) return entry.answer
+  entry.request = undefined
   const {enabled, retry} = answer ?? {}
+  rememberRecordSlot(entry.account, answer)
   entry.error = error
   entry.provisional = typeof enabled !== 'boolean' || retry === true
   const delay = CONFIG_RETRY_DELAYS[entry.retries]
-  entry.retrying = retry === true && delay !== undefined && !auth.readingBlock
-  entry.lost = entry.provisional && (enabled !== true || !entry.retrying)
-  if (entry.retrying) {
+  const retrying = retry === true && delay !== undefined && !auth.readingBlock
+  entry.lost = entry.provisional && (enabled !== true || !retrying)
+  if (retrying) {
     entry.timer = setTimeout(() => {
+      entry.timer = undefined
       if (
         entry !== configEntry ||
         !sameSession(auth, entry) ||
@@ -350,17 +412,19 @@ export const loadStory = (auth, id, options) =>
   )
 
 // `more` says that the service left out the oldest ones.
-export async function listStories(auth, {q, ...filters} = {}) {
+export async function listStories(auth, {q, ...filters} = {}, {signal} = {}) {
   const params = new URLSearchParams(filters).toString()
   const answer =
     q === undefined
       ? await recordingsRequest(
           auth,
-          params ? `/stories?${params}` : '/stories'
+          params ? `/stories?${params}` : '/stories',
+          {signal}
         )
       : await recordingsRequest(auth, '/stories/search', {
           method: 'POST',
           body: {q},
+          signal,
         })
   return Array.isArray(answer)
     ? {stories: answer, more: false}

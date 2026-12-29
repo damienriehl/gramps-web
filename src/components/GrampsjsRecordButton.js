@@ -2,31 +2,23 @@ import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {
+  isConfigLost,
   isConfigRetrying,
   LONG_PATIENCE,
   recordingsConfig,
   recordingsVisit,
+  rememberedRecordSlot,
 } from '../recordings/api.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader} from '../recordings/uploader.js'
 
-const REMEMBERED = 'grampsjs_recording_on'
-const remembers = account => {
-  try {
-    return sessionStorage.getItem(REMEMBERED) === account
-  } catch {
-    return false
-  }
+const outsideViewport = element => {
+  const rect = element?.getBoundingClientRect()
+  return (
+    rect &&
+    (rect.top >= window.innerHeight || (rect.top < 0 && rect.bottom <= 0))
+  )
 }
-const remember = (account, isOn) => {
-  try {
-    if (isOn) sessionStorage.setItem(REMEMBERED, account)
-    else sessionStorage.removeItem(REMEMBERED)
-  } catch {
-    // storage may be off
-  }
-}
-window.addEventListener('local-data:cleared', () => remember('', false))
 
 // A red Record button that can stand on any page:
 //   <grampsjs-record-button .appState=${...} from="person:HANDLE">
@@ -35,8 +27,7 @@ window.addEventListener('local-data:cleared', () => remember('', false))
 //
 // Inside the personal Home it must not move what somebody already looks at. It
 // keeps its place from the start if it was there before in this session.
-// Otherwise it comes only while Home itself is still on its way, or with the
-// next visit to Home, which `visit` counts.
+// Otherwise it comes while Home is settling, out of view, or on the next visit.
 export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
@@ -118,6 +109,14 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
       if (auth === this.appState.auth && !this.configRequest)
         this._showConfig(auth, config)
     }
+    this._checkSlot = () => {
+      if (this._answer && !this._on && outsideViewport(this.parentElement))
+        this._place(true, false)
+      else if (!this._answer && this._holds && !this._slotInView())
+        this._place(false, false)
+      else return
+      this._watchSlot(false)
+    }
   }
 
   connectedCallback() {
@@ -127,6 +126,7 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
 
   disconnectedCallback() {
     window.removeEventListener('recordings:config', this._configChanged)
+    this._watchSlot(false)
     super.disconnectedCallback()
   }
 
@@ -134,10 +134,11 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     if (
       changed.has('visit') ||
       changed.has('appState') ||
+      changed.has('reserveSpace') ||
       changed.has('configRequest')
     )
       this._ask()
-    this.hidden = !this._on && !this._holds && !this.reserveSpace
+    this.hidden = !this._on && !this._holds
   }
 
   get _home() {
@@ -149,6 +150,21 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     this._holds = holds
   }
 
+  _slotInView() {
+    const {top, bottom} = this.getBoundingClientRect()
+    return !this.hidden && bottom > 0 && top < window.innerHeight
+  }
+
+  _watchSlot(watch) {
+    if (watch) {
+      window.addEventListener('scroll', this._checkSlot, {passive: true})
+      window.addEventListener('resize', this._checkSlot)
+    } else {
+      window.removeEventListener('scroll', this._checkSlot)
+      window.removeEventListener('resize', this._checkSlot)
+    }
+  }
+
   async _ask() {
     const {auth} = this.appState
     const account = auth?.claims?.sub
@@ -157,6 +173,15 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     const page = recordingsVisit()
     const sameAccount = account === this._account && session === this._session
     const newVisit = page !== this._page || this.visit !== this._visit
+    if (
+      this.reserveSpace &&
+      !this._reserved &&
+      account &&
+      rememberedRecordSlot(account) !== false &&
+      !this._on
+    )
+      this._holds = true
+    this._reserved = this.reserveSpace
     if (sameAccount && request === this._request && !newVisit) return
     this._account = account
     this._session = session
@@ -172,12 +197,22 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
       this.appState.auth === auth &&
       auth?.session === session &&
       auth?.claims?.sub === account
-    if (!sameAccount) this._answer = undefined
-    const home = this._home
-    const holds = Boolean(account && (home ? remembers(account) : !request))
-    if (!sameAccount) this._place(false, holds)
-    else if (newVisit && this._answer !== undefined)
-      this._place(this._answer, holds)
+    if (!sameAccount) {
+      this._answer = undefined
+      this._interviews = false
+    }
+    if (!sameAccount || newVisit) {
+      this._watchSlot(false)
+      const remembered = rememberedRecordSlot(account)
+      const on = this._answer === true && remembered !== false
+      const holds = Boolean(
+        account &&
+          (this._home
+            ? remembered === true
+            : remembered !== false && (this.reserveSpace || !request))
+      )
+      this._place(on, !on && holds)
+    }
     const config = await (request ??
       recordingsConfig(auth, {patience: LONG_PATIENCE}))
     if (!current()) return
@@ -188,23 +223,27 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     // This kind of phone may be paused while everything else works.
     const isOn = Boolean(config) && config.can_record !== false
     const home = this._home
-    const holds = Boolean(home && this._holds)
     this._answer = isOn
-    this._interviews = isOn && config.features?.interview === true
-    if (home) remember(auth?.claims?.sub, isOn)
-    const below =
-      this.parentElement?.getBoundingClientRect().top >= window.innerHeight
-    const place =
-      this._on ||
-      this.reserveSpace ||
-      holds ||
-      below ||
-      !home ||
-      home.isOnItsWay
-    this._place(
-      isOn && place,
-      holds || (!home && !this.configRequest && isConfigRetrying(auth))
-    )
+    if (isOn) {
+      this._interviews = config.features?.interview === true
+      const place =
+        !home ||
+        this._on ||
+        this._holds ||
+        home.isOnItsWay ||
+        outsideViewport(this.parentElement)
+      this._place(Boolean(place), false)
+      this._watchSlot(!place)
+    } else {
+      const retrying = isConfigRetrying(auth)
+      const denied =
+        config?.can_record === false || (!retrying && !isConfigLost(auth))
+      const holds = denied
+        ? this._slotInView()
+        : this._holds && Boolean(home || this.reserveSpace || retrying)
+      this._place(false, holds)
+      this._watchSlot(denied && holds)
+    }
     // Parts from an earlier visit go out from whatever page comes first.
     if (config) sharedUploader(auth).wake()
   }
@@ -212,6 +251,7 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
   // A full page load, so that only the recorder's page handles the camera
   render() {
     const twoWays = this.ways && this._interviews
+    if (!this._on && !this._holds) return nothing
     if (this.reserveSpace && this.ways) {
       // Both layouts contribute their natural size throughout the visit.
       return html`<div class="reserved">
@@ -219,7 +259,6 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
         ${this._renderWays(this._on && twoWays)}
       </div>`
     }
-    if (!this._on && !this._holds) return nothing
     return twoWays ? this._renderWays(this._on) : this._renderSingle(this._on)
   }
 

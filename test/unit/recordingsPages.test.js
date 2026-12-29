@@ -6,6 +6,7 @@ import {clearReadingBlock} from '../../src/api.js'
 import * as pageCounts from '../../src/pageCounts.js'
 import {
   forgetRecordingsConfig,
+  isConfigRetrying,
   loadStories,
   LONG_PATIENCE,
   recordingsConfig,
@@ -383,6 +384,35 @@ describe('on a slow line', () => {
     expect(asked()).toBe(2)
   })
 
+  it('discards an automatic config answer from before a reading block', async () => {
+    const {auth} = state()
+    const provisional = () => reply({enabled: false, retry: true})
+    answers['/config'] = provisional
+    await recordingsConfig(auth)
+    const stale = Promise.withResolvers()
+    answers['/config'] = () => stale.promise
+    await after(20000)
+    expect(asked()).toBe(2)
+    auth.readingBlock = {code: 'member_break'}
+    window.dispatchEvent(new CustomEvent('reading:blocked', {detail: {auth}}))
+    expect(isConfigRetrying(auth)).toBe(false)
+    clearReadingBlock(auth)
+    answers['/config'] = provisional
+    window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+    await after(0)
+    expect(asked()).toBe(3)
+    expect(isConfigRetrying(auth)).toBe(true)
+    stale.resolve(provisional())
+    answers['/config'] = () => reply(on)
+    await after(19999)
+    expect(asked()).toBe(3)
+    await after(1)
+    await after(180000)
+    expect(asked()).toBe(4)
+    expect(await recordingsConfig(auth)).toEqual(on)
+    expect(isConfigRetrying(auth)).toBe(false)
+  })
+
   it('uses a late config on the next visit to a person page', async () => {
     answers['/config'] = slow(3000, () => reply(on))
     go('/person/I1')
@@ -423,17 +453,38 @@ describe('on a slow line', () => {
       answers['/config'] = slow(3000, () => reply({enabled}))
       const button = document.createElement('grampsjs-record-button')
       button.appState = state()
+      let top = 10
+      button.getBoundingClientRect = () => ({top, bottom: top + 56})
       document.body.append(button)
       await after(1)
       const placeholder = button.renderRoot.querySelector('a')
       expect(button.hidden).toBe(false)
       expect(placeholder.hasAttribute('href')).toBe(false)
       await after(3000)
-      expect(button.hidden).toBe(!enabled)
+      expect(button.hidden).toBe(false)
       expect(button.renderRoot.querySelector('a[href]')).toBe(
         enabled ? placeholder : null
       )
-      expect(asked()).toBe(1)
+      if (!enabled) {
+        top = -60
+        window.dispatchEvent(new Event('scroll'))
+        await after(0)
+        expect(button.hidden).toBe(true)
+        go('/next')
+        forgetRecordingsConfig()
+        const next = document.createElement('grampsjs-record-button')
+        next.appState = button.appState
+        document.body.append(next)
+        await next.updateComplete
+        expect(next.hidden).toBe(true)
+        expect(asked()).toBe(2)
+        account += 1
+        const other = document.createElement('grampsjs-record-button')
+        other.appState = state()
+        document.body.append(other)
+        await other.updateComplete
+        expect(other.hidden).toBe(false)
+      } else expect(asked()).toBe(1)
     }
   )
 
@@ -617,6 +668,54 @@ describe('the Record button', () => {
     expect(link(button).getAttribute('href')).toBe('/record')
   })
 
+  it.each([
+    ['scroll', false],
+    ['navigation', false],
+    ['scroll', true],
+    ['navigation', true],
+  ])(
+    'shows a first Home link on %s (automatic repeat: %s)',
+    async (action, repeats) => {
+      vi.useFakeTimers()
+      if (repeats)
+        answers['/config'] = () => reply({enabled: false, retry: true})
+      else
+        answers['/config'] = () =>
+          new Promise(resolve => {
+            setTimeout(() => resolve(reply(on)), 3000)
+          })
+      const home = document.createElement('grampsjs-personal-home')
+      Object.defineProperty(home, 'isOnItsWay', {value: false})
+      let top = 10
+      home.getBoundingClientRect = () => ({top, bottom: top + 56})
+      const button = document.createElement('grampsjs-record-button')
+      button.appState = state()
+      home.append(button)
+      document.body.append(home)
+      await vi.advanceTimersByTimeAsync(0)
+      answers['/config'] = () => reply(on)
+      await vi.advanceTimersByTimeAsync(repeats ? 20000 : 3000)
+      expect(link(button)).toBeNull()
+      window.dispatchEvent(new Event('scroll'))
+      await button.updateComplete
+      expect(link(button)).toBeNull()
+      if (action === 'scroll') {
+        top = -60
+        window.dispatchEvent(new Event('scroll'))
+      } else {
+        window.history.replaceState({}, '', '/people')
+        recordingsVisit()
+        window.history.replaceState({}, '', '/')
+        button.visit += 1
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(link(button)?.getAttribute('href')).toBe('/record')
+      expect(sent.filter(({path}) => path === '/config')).toHaveLength(
+        repeats ? 2 : 1
+      )
+    }
+  )
+
   it('keeps its place from the start when it was there before', async () => {
     await onHome({isOnItsWay: true})
     document.body.replaceChildren()
@@ -636,8 +735,11 @@ describe('the Record button', () => {
     await onHome({isOnItsWay: true})
     document.body.replaceChildren()
     forgetRecordingsConfig()
-    answers['/config'] = () => reply({enabled: false})
+    const answer = answerLate()
     const button = await onHome({isOnItsWay: false})
+    button.getBoundingClientRect = () => ({top: 10, bottom: 66})
+    answer({enabled: false})
+    await settle()
     // Nothing moves under the reader's eyes.
     expect(button.hidden).toBe(false)
     expect(link(button).hasAttribute('href')).toBe(false)

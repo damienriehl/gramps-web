@@ -225,6 +225,7 @@ export class GrampsjsViewStories extends GrampsjsView {
           this._part('_written', this._loadWritten())
         if (
           this._config !== undefined &&
+          !this._configPending &&
           (!this._mine || !this._all || (this._isAdmin && !this._queue))
         )
           this._loadRecordings({again: !this._config})
@@ -264,6 +265,8 @@ export class GrampsjsViewStories extends GrampsjsView {
     window.removeEventListener('recordings:config', this._configChanged)
     clearTimeout(this._loadTimer)
     clearTimeout(this._searchTimer)
+    this._listRequest?.abort()
+    this._listRequest = undefined
     this._search = null
     super.disconnectedCallback()
   }
@@ -271,6 +274,8 @@ export class GrampsjsViewStories extends GrampsjsView {
   _forget() {
     // An answer to an earlier question comes too late.
     this._turn = (this._turn ?? 0) + 1
+    this._listRequest?.abort()
+    this._listRequest = undefined
     clearTimeout(this._searchTimer)
     this._search = null
     this._query = ''
@@ -380,6 +385,8 @@ export class GrampsjsViewStories extends GrampsjsView {
   async _load({again = false} = {}) {
     if (again) {
       this._turn += 1
+      this._listRequest?.abort()
+      this._listRequest = undefined
       this._late = false
       this._devicePending = false
       this._stalled = false
@@ -496,14 +503,6 @@ export class GrampsjsViewStories extends GrampsjsView {
 
   _applyConfig(auth, config) {
     this._config = config
-    if (
-      !isConfigLost(auth) &&
-      !isConfigRetrying(auth) &&
-      (!config || config.can_record === false) &&
-      !this._written?.length &&
-      !this._failed
-    )
-      this._reserveRecordSpace = false
     if (!config && !isConfigLost(auth)) {
       this._mine = undefined
       this._all = undefined
@@ -516,10 +515,12 @@ export class GrampsjsViewStories extends GrampsjsView {
 
   _loadLists(auth) {
     const {_turn: turn} = this
+    this._listRequest ??= new AbortController()
+    const {signal} = this._listRequest
     let checked
     const read = async filters => {
       try {
-        return await listStories(auth, filters)
+        return await listStories(auth, filters, {signal})
       } catch (error) {
         if (error.status === 404 && this._isCurrent(auth, turn)) {
           checked ??= recordingsConfig(auth, {
@@ -529,7 +530,6 @@ export class GrampsjsViewStories extends GrampsjsView {
             if (!this._isCurrent(auth, turn) || isConfigLost(auth)) return
             this._configRequest = Promise.resolve(config)
             this._applyConfig(auth, config)
-            if (!config) this._reserveRecordSpace = false
           })
           await checked
         }

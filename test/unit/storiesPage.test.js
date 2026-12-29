@@ -160,7 +160,7 @@ beforeEach(() => {
   }
   vi.stubGlobal(
     'fetch',
-    vi.fn(async url => {
+    vi.fn(async (url, {signal} = {}) => {
       if (/\/transcript\/remove-(name|earlier)$/.test(url))
         return answers.remove()
       if (url.includes('/takes/') && url.endsWith('/transcript'))
@@ -173,7 +173,7 @@ beforeEach(() => {
       if (path === 'stories/search') name = 'q'
       if (path === 'stories') name = query.split('=')[0] || 'all'
       asked.push(name)
-      return answers[name]?.() ?? reply({}, 404)
+      return answers[name]?.(signal) ?? reply({}, 404)
     })
   )
   vi.stubGlobal('indexedDB', fakeIndexedDb())
@@ -458,9 +458,8 @@ describe('waiting for recordings', () => {
     answers.all = () =>
       list([story('recorded', {transcript: {state: 'ready'}})])
     const page = mountStories()
-    await after(100)
     const card = () => page.renderRoot.querySelector('grampsjs-story-card')
-    expect(card()).not.toBeNull()
+    await vi.waitFor(() => expect(card()).not.toBeNull())
     expect(page.renderRoot.querySelector('form')).toBeNull()
     expect(failed(page)).toBeNull()
     expect(words(card().renderRoot)).not.toContain('Read along')
@@ -475,6 +474,33 @@ describe('waiting for recordings', () => {
     ).toContain('Read along')
     expect(calls()).toHaveLength(2)
   })
+
+  it.each([true, false])(
+    'checks provisional transcript config once on reading resume (recovers: %s)',
+    async recovers => {
+      const {auth} = state()
+      answers.config = () =>
+        reply({enabled: true, retry: true, features: {transcripts: false}})
+      answers.all = () => list([story('recorded')])
+      const page = mountStories({auth})
+      await vi.waitFor(() =>
+        expect(cards(page, 'family')).toEqual(['recorded'])
+      )
+      expect(page.renderRoot.querySelector('form')).toBeNull()
+      auth.readingBlock = {code: 'member_break'}
+      window.dispatchEvent(new CustomEvent('reading:blocked', {detail: {auth}}))
+      await after(20000)
+      expect(calls()).toHaveLength(1)
+      answers.config = recovers ? on : () => reply({}, 503)
+      auth.readingBlock = null
+      window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+      await after(100)
+      expect(asked).toEqual(['config', 'mine', 'all', 'config'])
+      if (recovers) expect(page.renderRoot.querySelector('form')).not.toBeNull()
+      else expect(words(failed(page))).toContain('Try again')
+      expect(cards(page, 'family')).toEqual(['recorded'])
+    }
+  )
 
   it('offers Try again when a usable config still wants a retry after three attempts', async () => {
     answers.config = () => reply({enabled: true, retry: true})
@@ -530,6 +556,44 @@ describe('waiting for recordings', () => {
     expect(cards(page, 'own')).toEqual(['late'])
     expect(failed(page)).toBeNull()
   })
+
+  it('aborts a hanging Stories list before Try again starts its replacement', async () => {
+    let first
+    answers.mine = signal => {
+      first = signal
+      return new Promise(() => {})
+    }
+    const page = mountStories()
+    await after(30000)
+    expect(first?.aborted).toBe(false)
+    answers.mine = () => {
+      expect(first.aborted).toBe(true)
+      return list([mine('replacement')])
+    }
+    failed(page).querySelector('button').click()
+    await after(100)
+    expect(cards(page, 'own')).toEqual(['replacement'])
+    expect(failed(page)).toBeNull()
+  })
+
+  it.each([{enabled: false}, {enabled: true, can_record: false}])(
+    'keeps the painted Stories slot after a late denial (%j)',
+    async config => {
+      answers.config = slow(() => reply(config))
+      const page = mountStories()
+      await after(3100)
+      control(page).getBoundingClientRect = () => ({top: 10, bottom: 66})
+      expect(control(page).hidden).toBe(false)
+      await after(2000)
+      expect(control(page).hidden).toBe(false)
+      expect(recordLinks(page)).toHaveLength(0)
+      page.active = false
+      await after(0)
+      page.active = true
+      await after(100)
+      expect(control(page).hidden).toBe(true)
+    }
+  )
 
   it('restores an emptied section to its place on retry and Clear, then resets on a new visit', async () => {
     events = [tale('e1', 'The kite field', 'They flew kites.')]
@@ -744,6 +808,7 @@ describe('waiting for recordings', () => {
     const page = mountStories()
     await after(3100)
     const record = control(page)
+    record.getBoundingClientRect = () => ({top: 10, bottom: 66})
     const row = record.renderRoot.querySelector('.row')
     expect(record.hidden).toBe(false)
     await after(2000)
@@ -762,12 +827,18 @@ describe('waiting for recordings', () => {
     expect(control(page).hidden).toBe(true)
   })
 
-  it('releases space when a late off answer has no stories below it', async () => {
+  it('releases the Stories slot once it scrolls out of view after a denial', async () => {
     answers.config = slow(() => reply({enabled: false}))
     const page = mountStories()
     await after(3100)
+    let top = 10
+    control(page).getBoundingClientRect = () => ({top, bottom: top + 56})
     expect(control(page).hidden).toBe(false)
     await after(2000)
+    expect(control(page).hidden).toBe(false)
+    top = -60
+    window.dispatchEvent(new Event('scroll'))
+    await after(0)
     expect(control(page).hidden).toBe(true)
     expect(page.renderRoot.querySelector('#empty')).not.toBeNull()
   })
