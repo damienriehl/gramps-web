@@ -218,14 +218,23 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
 
   _renderMissingParent() {
     if (this._waitingForParent)
-      return html`<p role="status" id="missing-parent" tabindex="-1">
-        ${this._(
-          this._shared === 'mother'
-            ? 'Waiting for %s’s mother to be checked'
-            : 'Waiting for %s’s father to be checked',
-          this._firstName
-        )}
-      </p>`
+      return html`<div id="missing-parent" tabindex="-1">
+        <p role="status">
+          ${this._(
+            this._shared === 'mother'
+              ? 'Waiting for %s’s mother to be checked'
+              : 'Waiting for %s’s father to be checked',
+            this._firstName
+          )}
+        </p>
+        <md-outlined-button
+          @click=${() => {
+            focusCompanionMessage(this, '#slot-heading')
+            fireEvent(this, 'companion:check-waiting-items')
+          }}
+          >${this._('Check again')}</md-outlined-button
+        >
+      </div>`
     const role = this._missingParent
     const label =
       role === 'mother' ? 'Add %s’s mother first' : 'Add %s’s father first'

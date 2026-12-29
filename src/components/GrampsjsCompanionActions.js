@@ -789,7 +789,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       }
       fireEvent(this, 'companion:item-updated', {item, message, action})
     } catch (error) {
-      if (!isCurrent()) return
+      if (!isCurrent() || !this.isConnected) return
       if (
         action === 'accept' &&
         error.status === 409 &&
@@ -866,6 +866,13 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
             name: fields?.name,
           }
         : null
+      const undo = ['reverse', 'undo'].includes(action)
+      const undoMessage =
+        undo && error.status === 409
+          ? error.item?.state === 'reversed'
+            ? this._('Someone already undid this.')
+            : error.message || companionErrorMessage(error, this._.bind(this))
+          : undefined
       if (error.status === 409 && error.item) {
         this._prompt = ''
         fireEvent(this, 'companion:item-conflict', {
@@ -873,14 +880,11 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
           acceptConflict: stale,
           votesRestarted,
           placementConflict: Boolean(placement),
-          // the service says what blocks an undo, and what to do first
-          undoMessage:
-            ['reverse', 'undo'].includes(action) && error.code !== 'conflict'
-              ? error.message
-              : undefined,
+          undoMessage,
         })
       } else if (!placement) {
-        this._error = companionErrorMessage(error, this._.bind(this))
+        this._error =
+          undoMessage || companionErrorMessage(error, this._.bind(this))
       }
       if (placement && dialogWasOpen) this._focusPlacement()
       if (this._error) focusCompanionMessage(this, '#action-error')

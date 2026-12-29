@@ -49,8 +49,18 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changed) {
-    if (this.focusStatus && changed.has('saved'))
-      focusCompanionMessage(this, '#saved-status')
+    if (!this.focusStatus || !changed.has('saved') || !this.saved) return
+    const previous = changed.get('saved')
+    if (this.saved.undoMessage && previous?.item !== this.saved.item)
+      focusCompanionMessage(this, '#undo-message')
+    else if (
+      previous?.item.id !== this.saved.item.id ||
+      (this.saved.reversing && !previous?.reversing)
+    )
+      focusCompanionMessage(
+        this,
+        this.saved.undoMessage ? '#undo-message' : '#saved-status'
+      )
   }
 
   render() {
@@ -61,6 +71,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
       applied,
       undone,
       reversing,
+      undoMessage,
       profileRefresh,
       relationshipRefresh,
     } = this.saved
@@ -72,12 +83,22 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
         : this._('Refreshing the family picture…')
     return html`
       <div id="saved-status" role="status" tabindex="-1">
-        ${!reversing ? html`<p>${this.message}</p>` : nothing}
+        ${!reversing && !(undone && undoMessage)
+          ? html`<p>${this.message}</p>`
+          : nothing}
         ${refresh ? html`<p>${refreshMessage}</p>` : nothing}
       </div>
+      ${undoMessage
+        ? html`<p id="undo-message" role="alert" tabindex="-1">
+            ${undoMessage}
+          </p>`
+        : nothing}
       ${refresh === 'failed'
         ? html`<md-outlined-button
-            @click=${() => fireEvent(this, 'companion:retry-picture-refresh')}
+            @click=${() => {
+              this.renderRoot.querySelector('#saved-status')?.focus()
+              fireEvent(this, 'companion:retry-picture-refresh')
+            }}
             >${this._('Try again')}</md-outlined-button
           >`
         : nothing}

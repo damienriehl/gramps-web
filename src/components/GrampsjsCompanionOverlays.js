@@ -23,6 +23,15 @@ import './GrampsjsCompanionItem.js'
 
 const voting = ['agree', 'take_back']
 
+const dateQualifier = {
+  about: 'about %s',
+  before: 'before %s',
+  after: 'after %s',
+  from: 'from %s',
+  to: 'until %s',
+}
+const dateQuality = {estimated: 'estimated %s', calculated: 'calculated %s'}
+
 export function companionFact(item) {
   const [field] = (item.field ?? '').toLowerCase().split('.')
   if (field === 'name') return 'name'
@@ -145,18 +154,47 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  _birthdayQuestion(item) {
-    const {dateval} = readFamilyDate(item.proposed)
-    if (dateval?.length !== 4)
-      return this._('Only close family can see the day.')
-    const [, month, year] = dateval
-    const date = month
-      ? new Intl.DateTimeFormat(this.appState.i18n.lang || 'en', {
-          month: 'long',
-          year: 'numeric',
-          timeZone: 'UTC',
-        }).format(new Date(Date.UTC(year, month - 1, 1)))
-      : String(year)
+  _birthdaySummary(proposed) {
+    if (typeof proposed !== 'string') return ''
+    // The companion's authorized display uses an en dash between ISO dates.
+    const range = proposed.split(' – ')
+    const dashed = range.length === 2
+    const {status, ambiguous, dateval, modifier, quality} = readFamilyDate(
+      dashed ? `between ${range[0]} and ${range[1]}` : proposed
+    )
+    if (status !== 'ok' || ambiguous) return ''
+    const [day, month, year, , lastDay, lastMonth, lastYear] = dateval
+    const format = (month, year) => {
+      if (!month) return String(year)
+      const date = new Date(0)
+      date.setUTCFullYear(year, month - 1, 1)
+      return new Intl.DateTimeFormat(this.appState.i18n.lang || 'en', {
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'UTC',
+      }).format(date)
+    }
+    const first = format(month, year)
+    let summary = first
+    if (lastYear) {
+      const last = format(lastMonth, lastYear)
+      if (first === last && (day || lastDay)) return ''
+      summary = dashed
+        ? this._('%s – %s', first, last)
+        : this._(
+            modifier === 'between' ? 'between %s and %s' : 'from %s to %s',
+            first,
+            last
+          )
+    } else if (modifier) {
+      // Dropping a day from a bound could move it to a different month.
+      if (day) return ''
+      summary = this._(dateQualifier[modifier], first)
+    }
+    return quality ? this._(dateQuality[quality], summary) : summary
+  }
+
+  _birthdayQuestion(item, date) {
     return this._(
       '%s changed %s’s birthday to %s. Only close family can see the day. Does %s look right?',
       companionAuthorName(item.author, this._.bind(this)),
@@ -170,7 +208,6 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
     const translate = this._.bind(this)
     const proposal = companionParentProposal(item, translate)
     const conflict = this._conflict?.id === item.id ? this._conflict : null
-    const canVote = item.actions.some(action => voting.includes(action))
     const birthday =
       this.livingBirthday &&
       monthBirthDates(this.appState) &&
@@ -178,6 +215,10 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
       item.actions.includes('agree') &&
       !item.mine &&
       !this.appState.permissions.canEdit
+    const date = birthday ? this._birthdaySummary(item.proposed) : ''
+    const needsDateDetails = birthday && !date
+    const voteActions = needsDateDetails ? ['take_back'] : voting
+    const canVote = item.actions.some(action => voteActions.includes(action))
     const label = ['parent', 'partner'].includes(item.kind)
       ? companionKind(item.kind)
       : factLabels[companionFact(item)]
@@ -192,7 +233,9 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
               </p>
               <p>
                 ${birthday
-                  ? this._birthdayQuestion(item)
+                  ? date
+                    ? this._birthdayQuestion(item, date)
+                    : this._('Only close family can see the day.')
                   : html`
                       ${proposal ? '' : html`${item.proposed} ·`}
                       ${this._(
@@ -226,8 +269,8 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
                 <grampsjs-companion-actions
                   .item=${item}
                   .allowed=${decidesOwnBirth(item)
-                    ? [...voting, ...deciding]
-                    : voting}
+                    ? [...voteActions, ...deciding]
+                    : voteActions}
                   .discussion=${true}
                   .externalSuccess=${true}
                   .appState=${this.appState}
@@ -236,13 +279,17 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
                 ></grampsjs-companion-actions>
               `
             : ''}
-          ${this.appState.permissions.canEdit
+          ${needsDateDetails || this.appState.permissions.canEdit
             ? html`
                 <md-text-button
                   @click=${event =>
                     this._openReview(item.id, event.currentTarget)}
                 >
-                  ${this._('Open review')}
+                  ${this._(
+                    needsDateDetails
+                      ? 'Open the details to see the date'
+                      : 'Open review'
+                  )}
                 </md-text-button>
               `
             : ''}

@@ -349,7 +349,14 @@ async function saveChild(picture) {
 
 function stubChild(
   applied,
-  {afterReverse, receiptFamily = true, action = 'undo'} = {}
+  {
+    afterReverse,
+    receiptFamily = true,
+    action = 'undo',
+    readItems = () => reply({items: []}),
+    reverseResponse = reversed => reply({item: reversed}),
+    refusal,
+  } = {}
 ) {
   const saved = proposal({
     kind: 'birth',
@@ -376,11 +383,25 @@ function stubChild(
         ? reply({})
         : reply({error: 'invalid_payload'}, 422)
     if (url.endsWith('/reverse')) {
-      inTree = false
+      if (refusal !== 'changed') inTree = false
       afterReverse?.()
-      return reply({item: {...saved, state: 'reversed', actions: []}})
+      const item = {
+        ...saved,
+        state: inTree ? saved.state : 'reversed',
+        actions: [],
+      }
+      return refusal
+        ? reply(
+            {
+              error: 'conflict',
+              message: 'A later change must be undone first.',
+              item,
+            },
+            409
+          )
+        : reverseResponse(item)
     }
-    if (url.endsWith('/NORA/items')) return reply({items: []})
+    if (url.endsWith('/NORA/items')) return readItems()
     if (url.endsWith('/items')) {
       if (!isDeepStrictEqual(JSON.parse(options.body), draft))
         return reply({error: 'invalid_payload'}, 422)
@@ -475,6 +496,119 @@ test('offers Undo for an editor receipt that grants only reverse', async () => {
     fixture.fetch.mock.calls.filter(([url]) => url.endsWith('/reverse'))
   ).toHaveLength(1)
 })
+
+test('keeps the same Undo mounted when the save finishes before Undo returns', async () => {
+  const profileGate = Promise.withResolvers()
+  const undoGate = Promise.withResolvers()
+  let writingUndo = false
+  const fixture = stubChild(true, {
+    afterReverse: () => {
+      writingUndo = true
+    },
+    reverseResponse: async reversed => {
+      await undoGate.promise
+      return reply({item: reversed})
+    },
+  })
+  let profileReads = 0
+  const {picture} = await openPerson({
+    apiGet: async () => {
+      const person = fixture.load()
+      if (++profileReads === 2) await profileGate.promise
+      return {data: [person]}
+    },
+  })
+  await saveChild(picture)
+  await vi.waitFor(() =>
+    expect(receiptIn(picture)?.textContent).toContain(
+      'Refreshing the family picture'
+    )
+  )
+  const receipt = receiptIn(picture)
+  const actions = receipt.querySelector('grampsjs-companion-actions')
+  await undoReceipt(receipt)
+  await vi.waitFor(() => expect(writingUndo).toBe(true))
+  profileGate.resolve()
+  await vi.waitFor(() =>
+    expect(picture.shadowRoot.querySelector('.highlight')).toBeTruthy()
+  )
+  expect(receiptIn(picture)).toBe(receipt)
+  expect(actions.isConnected).toBe(true)
+  undoGate.resolve()
+  await vi.waitFor(() => {
+    expect(picture.shadowRoot.querySelector('[href="/person/I3"]')).toBeNull()
+    expect(receipt.textContent).toContain('The change was undone.')
+  })
+})
+
+test.each([
+  ['already reversed', 'Someone already undid this.'],
+  ['changed', 'A later change must be undone first.'],
+])('explains a refused Undo when %s', async (refusal, message) => {
+  const fixture = stubChild(true, {refusal})
+  const {picture, view} = await openPerson(fixture)
+  await saveChild(picture)
+  await vi.waitFor(() =>
+    expect(picture.shadowRoot.querySelector('.highlight')).toBeTruthy()
+  )
+  const reads = () =>
+    view.appState.apiGet.mock.calls.filter(([url]) =>
+      url.startsWith('/api/people/?')
+    ).length
+  const before = reads()
+  await undoReceipt(receiptIn(picture))
+  await vi.waitFor(() => {
+    expect(
+      receiptIn(picture).querySelector('[role=alert]')?.textContent
+    ).toContain(message)
+    expect(
+      receiptIn(picture).querySelector('grampsjs-companion-actions')
+    ).toBeNull()
+    const reversed = refusal === 'already reversed'
+    expect(
+      Boolean(picture.shadowRoot.querySelector('[href="/person/I3"]'))
+    ).toBe(!reversed)
+    expect(reads()).toBe(before + Number(reversed))
+  })
+})
+
+test.each(['older', 'missing'])(
+  'a fast save restarts the initial list with a %s saved item',
+  async listed => {
+    const initial = Promise.withResolvers()
+    const other = proposal({
+      id: 'another',
+      kind: 'sibling',
+      proposed: 'Clara Ruiz',
+    })
+    const stale = proposal({
+      revision: 2,
+      kind: 'birth',
+      proposed: 'Old version',
+      family: 'F1',
+    })
+    const readItems = vi
+      .fn()
+      .mockImplementationOnce(() => initial.promise)
+      .mockImplementation(() =>
+        reply({items: listed === 'older' ? [other, stale] : [other]})
+      )
+    const fixture = stubChild(false, {readItems})
+    const {picture} = await openPerson(fixture)
+    await vi.waitFor(() => expect(readItems).toHaveBeenCalledTimes(1))
+    await saveChild(picture)
+    const pictureText = () => picture.shadowRoot.textContent
+    await vi.waitFor(() => {
+      expect(pictureText()).toContain('Clara Ruiz')
+      expect(pictureText()).toContain('Lucas Ruiz')
+      expect(pictureText()).not.toContain('Old version')
+    })
+    initial.resolve(await reply({items: [other, stale]}))
+    await picture.updateComplete
+    expect(readItems).toHaveBeenCalledTimes(2)
+    expect(pictureText()).toContain('Lucas Ruiz')
+  }
+)
 
 test.each(['profile', 'relationships'])(
   'keeps a named save receipt and retries only the failed %s read',
@@ -821,11 +955,68 @@ test('waits for new half-sibling data and clears stale cards even if that read f
   )
 })
 
+test('clears the old half-sibling branch when a new profile removes its parent', async () => {
+  const mother = {handle: 'IONA', name_given: 'Iona'}
+  const father = {handle: 'MIRO', name_given: 'Miro'}
+  const otherChild = {
+    ...lucas,
+    handle: 'CLARA',
+    gramps_id: 'I4',
+    name_given: 'Clara',
+  }
+  let removed = false
+  const fatherRead = Promise.withResolvers()
+  stubCompanion(() => reply({items: []}))
+  const {view, picture} = await openPerson({
+    apiGet: async url => {
+      if (url.startsWith('/api/people/?'))
+        return {
+          data: [
+            {
+              ...nora,
+              profile: {
+                ...nora.profile,
+                primary_parent_family: removed
+                  ? {handle: 'NEW', father}
+                  : {handle: 'PARENTS', mother, father},
+              },
+            },
+          ],
+        }
+      if (url.includes('/IONA?'))
+        return {
+          data: {
+            profile: {families: [{handle: 'HALF', mother, children: [lucas]}]},
+          },
+        }
+      if (removed) return fatherRead.promise
+      return {data: {profile: {families: []}}}
+    },
+  })
+  const card = id => picture.shadowRoot.querySelector(`a[href="/person/${id}"]`)
+  await vi.waitFor(() => expect(card('I3')).toBeTruthy())
+  removed = true
+  await view._updateData(false)
+  await vi.waitFor(() => {
+    expect(picture.shadowRoot.textContent).not.toContain('Iona')
+    expect(card('I3')).toBeNull()
+  })
+  fatherRead.resolve({
+    data: {
+      profile: {families: [{handle: 'OTHER', father, children: [otherChild]}]},
+    },
+  })
+  await vi.waitFor(() => expect(card('I4')).toBeTruthy())
+  expect(card('I3')).toBeNull()
+})
+
 test.each([
   'applied',
   'applied-while-resuming',
   'waiting',
   'waiting-then-visible',
+  'waiting-then-rejected',
+  'waiting-then-approved-in-page',
 ])(
   'keeps the sibling draft after the missing-parent save (%s)',
   async scenario => {
@@ -859,9 +1050,18 @@ test.each([
       actions: instant ? ['undo'] : [],
     })
     let applied = false
+    let parentPending = false
+    let rejected = false
     const profileGate = Promise.withResolvers()
+    const waitingList = Promise.withResolvers()
     const send = vi.fn((url, options) => {
-      if (url.endsWith('/NORA/items')) return reply({items: []})
+      if (url.endsWith('/NORA/items')) {
+        if (scenario === 'waiting-then-rejected' && !rejected)
+          return waitingList.promise
+        return reply({
+          items: parentPending && !applied && !rejected ? [parentItem] : [],
+        })
+      }
       if (url.endsWith('/items/validate')) return reply({})
       if (!url.endsWith('/items')) return reply({}, 404)
       const body = JSON.parse(options.body)
@@ -880,6 +1080,7 @@ test.each([
       )
         return reply({error: 'invalid_payload'}, 422)
       applied = instant
+      parentPending = !instant
       return reply(
         instant
           ? {item: parentItem, applied, created: father.handle}
@@ -970,9 +1171,9 @@ test.each([
       expect(root.querySelector('#missing-parent').textContent).toContain(
         'Waiting for Nora’s father to be checked'
       )
-      expect(
-        root.querySelector('#missing-parent md-outlined-button')
-      ).toBeNull()
+      expect(root.querySelector('#missing-parent').textContent).not.toContain(
+        'Add Nora’s father first'
+      )
       expect(root.querySelector('md-filled-button[type=submit]').disabled).toBe(
         true
       )
@@ -982,13 +1183,64 @@ test.each([
       expect(writes()).toHaveLength(2)
       if (scenario === 'waiting-then-visible') {
         applied = true
-        await view._updateData(false)
+        const hidden = vi
+          .spyOn(document, 'visibilityState', 'get')
+          .mockReturnValue('hidden')
+        try {
+          const reads = () =>
+            send.mock.calls.filter(([url]) => url.endsWith('/NORA/items'))
+              .length
+          const before = reads()
+          document.dispatchEvent(new Event('visibilitychange'))
+          await view.updateComplete
+          expect(reads()).toBe(before)
+          hidden.mockReturnValue('visible')
+          document.dispatchEvent(new Event('visibilitychange'))
+        } finally {
+          hidden.mockRestore()
+        }
+      } else if (scenario === 'waiting-then-rejected') {
+        await vi.waitFor(() =>
+          expect(
+            send.mock.calls.filter(([url]) => url.endsWith('/NORA/items'))
+          ).toHaveLength(2)
+        )
+        rejected = true
+        const checkAgain = root.querySelector(
+          '#missing-parent md-outlined-button'
+        )
+        expect(checkAgain?.textContent).toContain('Check again')
+        checkAgain.focus()
+        checkAgain.click()
+        await vi.waitFor(() => {
+          expect(receiptIn(picture)).toBeUndefined()
+          expect(
+            root.querySelector('#missing-parent')?.textContent ?? ''
+          ).not.toContain('Waiting for Nora’s father')
+          expect(root.querySelector('[name=fullName]').value).toBe('Clara Ruiz')
+          expect(root.activeElement?.id).toBe('slot-heading')
+        })
+        waitingList.resolve(await reply({items: [parentItem]}))
+        root.querySelector('[data-value=mother]').click()
+      } else if (scenario === 'waiting-then-approved-in-page') {
+        applied = true
+        picture.dispatchEvent(
+          new CustomEvent('companion:item-updated', {
+            bubbles: true,
+            composed: true,
+            detail: {item: {...parentItem, state: 'validated'}},
+          })
+        )
       } else root.querySelector('[data-value=mother]').click()
       await vi.waitFor(() =>
         expect(
           root.querySelector('md-filled-button[type=submit]').disabled
         ).toBe(false)
       )
+      if (applied)
+        expect(receiptIn(picture)?.textContent ?? '').not.toContain(
+          'Waiting for an admin'
+        )
       await submitSlot(sibling)
       await vi.waitFor(() => expect(formIn(picture)).toBeUndefined())
       expect(writes()).toHaveLength(3)

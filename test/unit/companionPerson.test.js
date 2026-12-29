@@ -1337,23 +1337,100 @@ test('asks another relative to confirm a death that one entered alone', async ()
   expect(actions.shadowRoot.querySelector('[data-action=agree]')).toBeTruthy()
 })
 
-test('uses month and year when another relative is asked about a living birthday', async () => {
-  const birthday = item({
-    author: {display_name: 'Ana Finch'},
-    proposed: '1912-05-03',
-    actions: ['agree'],
-  })
-  stubCompanion(() => reply({items: [birthday]}))
-  const {root} = await openPerson(false, {
-    ...personState(false),
-    companionFeatures: {picture: true},
-    dbInfo: {living_birth_dates_month: true},
-  })
-  const overlay = root.querySelector('[data-fact=birth]')
-  await vi.waitFor(() =>
-    expect(overlay.shadowRoot.textContent).toContain(
-      'Ana Finch changed Aster Finch’s birthday to May 1912. Only close family can see the day. Does May 1912 look right?'
+test.each([
+  ['1912-05-03', 'May 1912'],
+  ['before 1912-05', 'before May 1912'],
+  ['1912-05 – 1912-07', 'May 1912 – July 1912'],
+  ['1912 – 1914', '1912 – 1914'],
+])(
+  'uses authorized month and year parts for a living birthday (%s)',
+  async (proposed, shown) => {
+    const birthday = item({
+      author: {display_name: 'Ana Finch'},
+      proposed,
+      actions: ['agree'],
+    })
+    stubCompanion(() => reply({items: [birthday]}))
+    const {root} = await openPerson(false, {
+      ...personState(false),
+      companionFeatures: {picture: true},
+      dbInfo: {living_birth_dates_month: true},
+    })
+    const overlay = root.querySelector('[data-fact=birth]')
+    await vi.waitFor(() =>
+      expect(overlay.shadowRoot.textContent).toContain(
+        `Ana Finch changed Aster Finch’s birthday to ${shown}. Only close family can see the day. Does ${shown} look right?`
+      )
     )
-  )
-  expect(overlay.shadowRoot.textContent).not.toContain('1912-05-03')
+    expect(overlay.shadowRoot.textContent).not.toContain('1912-05-03')
+    const actions = overlay.shadowRoot.querySelector(
+      'grampsjs-companion-actions'
+    )
+    await actions.updateComplete
+    expect(actions.shadowRoot.querySelector('[data-action=agree]')).toBeTruthy()
+  }
+)
+
+test.each(['The spring after the flood', 'before 1912-05-03'])(
+  'opens the authorized birthday details before offering Agree for an unsafe summary (%s)',
+  async proposed => {
+    const birthday = item({proposed, actions: ['agree']})
+    const fetch = vi.fn(url =>
+      url.endsWith('/items/synthetic')
+        ? reply({item: birthday})
+        : reply({items: [birthday]})
+    )
+    stubCompanion(fetch)
+    const {root} = await openPerson(false, {
+      ...personState(false),
+      companionFeatures: {picture: true},
+      dbInfo: {living_birth_dates_month: true},
+    })
+    const overlay = root.querySelector('[data-fact=birth]').shadowRoot
+    await vi.waitFor(() =>
+      expect(overlay.textContent).toContain('Open the details to see the date')
+    )
+    expect(overlay.querySelector('grampsjs-companion-actions')).toBeNull()
+    expect(overlay.textContent).not.toContain(birthday.proposed)
+    overlay.querySelector('md-text-button').click()
+    await vi.waitFor(() => {
+      const details = overlay.querySelector(
+        'grampsjs-companion-item'
+      )?.shadowRoot
+      expect(details?.textContent).toMatch(
+        proposed.startsWith('before')
+          ? /before (?:May 3, 1912|1912-05-03)/
+          : /The spring after the flood/
+      )
+      expect(
+        details
+          .querySelector('grampsjs-companion-actions')
+          ?.shadowRoot.querySelector('[data-action=agree]')
+      ).toBeTruthy()
+    })
+    expect(
+      fetch.mock.calls.filter(([url]) => url.endsWith('/items/synthetic'))
+    ).toHaveLength(1)
+  }
+)
+
+test('keeps the legacy suggestion draft when only Use Chat changes', async () => {
+  const fetch = vi.fn(() => reply({items: []}))
+  stubCompanion(fetch)
+  const state = personState(false)
+  const {view, root} = await openPerson(false, state)
+  const draft = await openForm(root, 'death')
+  const source = draft.querySelector('[name=source]')
+  source.value = 'Family register'
+  source.dispatchEvent(new Event('input'))
+  const before = state.apiGet.mock.calls.length
+  view.appState = {
+    ...state,
+    permissions: {...state.permissions, canUseChat: true},
+  }
+  await view.updateComplete
+  await draft.host.updateComplete
+  expect(draft.host.isConnected).toBe(true)
+  expect(draft.querySelector('[name=source]').value).toBe('Family register')
+  expect(state.apiGet).toHaveBeenCalledTimes(before)
 })

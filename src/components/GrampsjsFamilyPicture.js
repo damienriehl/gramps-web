@@ -54,6 +54,18 @@ const parentGroups = (profile = {}) =>
     ...(profile.other_parent_families ?? []),
   ].filter(family => family && Object.keys(family).length)
 
+export const halfSiblingSources = person =>
+  parentGroups(person?.profile)
+    .map(family =>
+      JSON.stringify([
+        family.handle,
+        family.mother?.handle,
+        family.father?.handle,
+      ])
+    )
+    .sort()
+    .join()
+
 export async function readHalfSiblings(person, {apiGet, i18n}) {
   const families = parentGroups(person.profile ?? {})
   const known = new Set(families.map(family => family.handle))
@@ -453,9 +465,6 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       ${href
         ? html`<a class=${classes} href=${href}>${content}</a>`
         : html`<div class=${classes}>${content}</div>`}
-      ${highlighted && !this._receiptOutsidePicture
-        ? this._renderSaved()
-        : nothing}
     `
   }
 
@@ -473,10 +482,6 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       marriage: 'Partner',
     }[kind]
     return label ? this._(label) : ''
-  }
-
-  get _receiptOutsidePicture() {
-    return this.saved && (!this.saved.relative || this._slot)
   }
 
   get _refreshing() {
@@ -498,16 +503,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
 
   _renderSaved() {
     if (!this.saved) return nothing
-    const {
-      item,
-      slot,
-      relative,
-      body,
-      applied,
-      undone,
-      message: feedback,
-      result,
-    } = this.saved
+    const {item, slot, relative, body, applied, undone} = this.saved
     const proposed = (body.proposed?.sibling ?? body.new_person)?.name
     const linkedPartner =
       slot.kind === 'marriage' && typeof body.value === 'string'
@@ -547,14 +543,9 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
         : this._name
     const relationship = this._relationship(slot.kind, relative, slot.role)
     const message = undone
-      ? feedback || this._('The change was undone.')
+      ? this._('The change was undone.')
       : !applied
-      ? this._(
-          waitingLabel({
-            ...item,
-            admin_review: result.admin_review ?? item.admin_review,
-          })
-        )
+      ? this._(waitingLabel(item))
       : name && relationship
       ? this._(
           '%s is now %s’s %s.',
@@ -728,7 +719,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       this.halfSiblings
     )
     return html`
-      ${this._receiptOutsidePicture ? this._renderSaved() : nothing}
+      ${this._renderSaved()}
       ${this._renderForm(
         this._slot,
         Boolean(this._parentSlot || this._returning)

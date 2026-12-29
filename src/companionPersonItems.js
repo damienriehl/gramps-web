@@ -1,12 +1,17 @@
 import {companionRequest} from './companionApi.js'
 import {awaitsConfirmation, isOpenCompanionState} from './companionDisplay.js'
 
+const shouldList = item =>
+  isOpenCompanionState(item.state) || awaitsConfirmation(item)
+
 export class CompanionPersonItems {
-  constructor(host) {
+  constructor(host, onLoaded) {
     this.host = host
+    this._onLoaded = onLoaded
     this.items = []
     this.error = null
     this._failures = 0
+    this._unreadMutations = new Map()
     // A dirty item is held only if it has left the open list.
     this._drafts = new Map()
     host.addController(this)
@@ -49,10 +54,13 @@ export class CompanionPersonItems {
       this._session = auth?.session
       this._grant = grant
       this._drafts.clear()
+      this._unreadMutations.clear()
       this.items = []
       this.error = null
       this._load()
     } else if (refresh) {
+      this._cancel()
+      this._unreadMutations.clear()
       this._load()
     }
   }
@@ -73,14 +81,15 @@ export class CompanionPersonItems {
   apply(item) {
     if (
       !this._handle ||
-      (this._handle !== item.person.handle &&
+      (this._handle !== item.person?.handle &&
         !this.items.some(previous => previous.id === item.id))
     )
       return
-    // An older in-flight read must not reset the revision just returned by a mutation.
+    const restart = Boolean(this._request)
+    if (restart || this._interrupted) this._unreadMutations.set(item.id, item)
     this._cancel()
     const previous = this.items.some(entry => entry.id === item.id)
-    const open = isOpenCompanionState(item.state) || awaitsConfirmation(item)
+    const open = shouldList(item)
     if (this._drafts.has(item.id)) this._drafts.set(item.id, !open)
     this.items =
       open || this._drafts.has(item.id)
@@ -89,6 +98,7 @@ export class CompanionPersonItems {
           : [item, ...this.items]
         : this.items.filter(entry => entry.id !== item.id)
     this.host.requestUpdate()
+    if (restart) this._load()
   }
 
   _cancel() {
@@ -112,20 +122,33 @@ export class CompanionPersonItems {
         {signal}
       )
       if (signal.aborted) return
-      const ids = new Set(items.map(item => item.id))
-      const held = this.items.filter(
-        item => this._drafts.has(item.id) && !ids.has(item.id)
+      const previous = this.items
+      const byId = new Map(items.map(item => [item.id, item]))
+      // Keep mutations made during the interrupted read alongside its replacement.
+      for (const local of this._unreadMutations.values()) {
+        const listed = byId.get(local.id)
+        if (listed?.revision > local.revision) continue
+        if (!shouldList(local)) byId.delete(local.id)
+        else if (!listed || listed.revision < local.revision)
+          byId.set(local.id, local)
+      }
+      this._unreadMutations.clear()
+      const current = [...byId.values()]
+      const held = previous.filter(
+        item => this._drafts.has(item.id) && !byId.has(item.id)
       )
-      for (const id of this._drafts.keys()) this._drafts.set(id, !ids.has(id))
-      this.items = [...items, ...held.map(item => ({...item, actions: []}))]
+      for (const id of this._drafts.keys()) this._drafts.set(id, !byId.has(id))
+      this.items = [...current, ...held.map(item => ({...item, actions: []}))]
       this.error = null
       this._failures = 0
+      this._onLoaded?.(previous, current)
     } catch (error) {
       if (signal.aborted) return
       if (this._auth.readingBlock) {
         this._interrupted = true
         return
       }
+      this._unreadMutations.clear()
       const accessDenied = [401, 403].includes(error.status)
       if (accessDenied) this._drafts.clear()
       this.items = this.items.filter(item => this._drafts.has(item.id))
