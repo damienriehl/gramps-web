@@ -19,6 +19,11 @@ import {
 import {isInterview, startersOf} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {excerptParts} from '../recordings/storySearch.js'
+import {
+  markStoryRevision,
+  storyRevision,
+  storyTranscriptState,
+} from '../recordings/storyTranscriptState.js'
 import {clockStarts} from '../recordings/playback.js'
 import {sharedUploader, SENDING} from '../recordings/uploader.js'
 import {fireEvent, intlLocale} from '../util.js'
@@ -134,6 +139,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       story: {attribute: false},
       query: {type: String},
       excerpt: {attribute: false},
+      searchResult: {attribute: false},
       // on this person's own page, their name is not repeated
       page: {type: String},
       // in a list of the reader's own stories, a shared one says so, too
@@ -149,8 +155,6 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       _editing: {state: true},
       _suggested: {state: true},
       _features: {state: true},
-      _summary: {state: true},
-      _removingWords: {state: true},
     }
   }
 
@@ -165,10 +169,19 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     this._error = ''
     this._editing = false
     this._suggested = null
-    // The reader can be replaced while this card still has an unanswered removal.
-    this._removalGuard = {}
+    this._transcriptChanged = ({detail}) => {
+      this.requestUpdate()
+      const reader = this.renderRoot.querySelector('grampsjs-story-words')
+      if (detail && reader !== detail && reader?.removalGuard === this._guard)
+        reader.removalChanged()
+    }
     this.addEventListener('story:busy', ({detail}) => {
       this._leaving = detail.busy
+    })
+    this.addEventListener('story-words:corrected', ({detail}) => {
+      if (detail.id !== this.story?.id) return
+      const reload = this._refreshTranscript(detail)
+      detail.waitForCard?.(reload)
     })
   }
 
@@ -176,6 +189,17 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     super.connectedCallback()
     this._listeners = new AbortController()
     const {signal} = this._listeners
+    this._guard?.addEventListener('change', this._transcriptChanged, {signal})
+    window.addEventListener(
+      'user:loggedout',
+      () => {
+        this._guard?.removeEventListener('change', this._transcriptChanged)
+        this._guard = undefined
+        this.story = null
+        this.searchResult = null
+      },
+      {signal}
+    )
     this._uploader = sharedUploader(this.appState.auth)
     listenChoices(this, signal)
     this._uploader.addEventListener(
@@ -211,7 +235,6 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
 
   disconnectedCallback() {
     this._listeners.abort()
-    this._summaryRequest?.abort()
     super.disconnectedCallback()
   }
 
@@ -226,39 +249,38 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     const changedSession = auth !== this._auth || session !== this._session
     this._auth = auth
     this._session = session
-    if (changedSession) this._summaryRequest?.abort()
-    if (changed.has('story')) {
-      this._summaryRequest?.abort()
-      const previous = changed.get('story')
-      if (story && story.id !== this._removalGuard.id) {
-        this._removalGuard = {id: story.id}
-        this._removingWords = false
-        this._removalTake = undefined
-        this._staleExcerpt = undefined
-        this._previousExcerpt = undefined
-      }
-      if (
-        story?.id !== previous?.id ||
-        story?.transcript !== previous?.transcript
-      )
-        this._summary = undefined
+    const previousGuard = this._guard
+    const guard = storyTranscriptState(account, story?.id)
+    if (guard !== this._guard) {
+      this._guard?.removeEventListener('change', this._transcriptChanged)
+      this._guard = guard
+      guard?.addEventListener('change', this._transcriptChanged, {
+        signal: this._listeners.signal,
+      })
     }
     if (this._account !== undefined && account !== this._account) {
-      this._summaryRequest?.abort()
-      this._summary = undefined
       this._features = undefined
       this._editing = false
       this._error = ''
       this._askShare = false
       this._answerNotice = ''
       this._busy = false
-      if (!changed.has('story') || story === changed.get('story')) {
+      const previous = changed.get('story')
+      if (
+        !changed.has('story') ||
+        story === previous ||
+        (previousGuard?.pending &&
+          story?.id === previous?.id &&
+          story?.transcript === previous?.transcript)
+      ) {
         this._account = account
         this.story = null
         return
       }
     }
     this._account = account
+    guard?.remember(story)
+    if (this.searchResult?.id === story?.id) guard?.remember(this.searchResult)
     const current = () =>
       auth === this.appState.auth &&
       session === auth?.session &&
@@ -288,73 +310,74 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     }
     loadStory(auth, story.id).then(
       whole => {
-        if (this.story === story && current())
-          this.story = {takes: [], ...story, ...whole}
+        if (this.story !== story || !current()) return
+        const inherited = ['transcript', 'excerpt'].some(
+          field => !(field in whole) && field in story
+        )
+        // The merge can inherit old text even when the full story is fresh.
+        // Give the guard the unmixed answer so it can use its summary.
+        if (inherited) guard?.remember(whole)
+        this.story = markStoryRevision(
+          {takes: [], ...story, ...whole},
+          inherited
+            ? Math.min(storyRevision(story), storyRevision(whole))
+            : storyRevision(whole)
+        )
       },
       () => {}
     )
   }
 
   get _transcript() {
-    const summary =
-      this._summary === undefined ? this.story?.transcript : this._summary
-    return summary && this._removingWords
-      ? {...summary, changed_by: []}
-      : summary
+    return this._guard
+      ? this._guard.summaryFor(this.story)
+      : this.story?.transcript
   }
 
   get _excerpt() {
     // On a story with several takes a different part can still match.
     if (this._transcript?.state === 'empty' && this.story.takes?.length === 1)
       return null
-    const excerpt =
-      this.excerpt === undefined ? this.story?.excerpt : this.excerpt
-    return excerpt === this._staleExcerpt ||
-      (this._removingWords && excerpt?.take === this._removalTake)
-      ? null
-      : excerpt
+    const source =
+      this.searchResult === undefined ? this.story : this.searchResult
+    if (
+      this._guard &&
+      !this._guard.mayShowExcerpt(this.excerpt === undefined ? source : null)
+    )
+      return null
+    return this.excerpt === undefined ? source?.excerpt : this.excerpt
   }
 
   // Refresh the storyteller's lines without closing the reader or replacing
   // the take it just received. The search page refreshes its own excerpt.
   async _refreshTranscript(detail) {
-    if (this._removalGuard.pending && !detail.checkFailed) return
-    if (!detail.removal && this._summary === undefined) return
-    const {story, _account: account} = this
+    const {story, _account: account, _guard: guard} = this
+    if (!guard || guard.pending) return
     const auth = this._auth
     const session = this._session
-    const request = new AbortController()
-    this._summaryRequest?.abort()
-    this._summaryRequest = request
+    guard.invalidate(this._transcript, detail.removal || !guard.revision)
+    const revision = guard.revision
     const current = () =>
-      !request.signal.aborted &&
-      this.isConnected &&
-      this.story === story &&
+      revision === guard.revision &&
       auth === this.appState.auth &&
       session === auth?.session &&
       !session?.signal?.aborted &&
       account === auth?.claims?.sub
-    if (!current()) return
-    // Keep the masked summary if the reload cannot supply a replacement.
-    if (detail.removal) this._summary = this._transcript
+    const header =
+      detail.waitForCard && this.renderRoot.querySelector('.story-heading')
     try {
-      const fresh = await recordingsRequest(auth, storyPath(story.id), {
-        signal: request.signal,
-        account,
-      })
+      const fresh = await loadStory(auth, story.id, {account})
       if (!current()) return
-      const header =
-        detail.waitForCard && this.renderRoot.querySelector('.story-heading')
       const before = header?.textContent
-      this._summary = (fresh.story ?? fresh).transcript ?? null
-      if (!detail.checkFailed) this._removingWords = false
+      guard.remember(fresh)
       if (header) {
         await this.updateComplete
-        return current() && before !== header.textContent
+        return current() && header.isConnected && before !== header.textContent
       }
     } catch (error) {
       if (!current()) return
-      if (!detail.checkFailed)
+      guard.maskFallback()
+      if (detail.removal && this.isConnected && this._guard === guard)
         this._error = storyProblem(error, this._.bind(this))
     }
   }
@@ -368,6 +391,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       (changed.has('story') ||
         changed.has('_features') ||
         changed.has('query') ||
+        changed.has('searchResult') ||
         changed.has('excerpt'))
     ) {
       this._listener?.prepare(excerpt.take)
@@ -401,22 +425,6 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       @story-words:play=${({detail}) =>
         this._listener?.playFrom(detail.take, detail.ms)}
       @story-words:prepare=${({detail}) => this._listener?.prepare(detail.take)}
-      @story-words:removing=${({detail}) => {
-        this._summaryRequest?.abort()
-        const excerpt = this._excerpt
-        this._previousExcerpt = this._staleExcerpt
-        if (excerpt?.take === detail.take) this._staleExcerpt = excerpt
-        this._removalTake = detail.take
-        this._removingWords = true
-      }}
-      @story-words:removal-refused=${() => {
-        this._removingWords = false
-        this._staleExcerpt = this._previousExcerpt
-      }}
-      @story-words:corrected=${({detail}) => {
-        const reload = this._refreshTranscript(detail)
-        detail.waitForCard?.(reload)
-      }}
     >
       <div class="story-heading">
         ${state ? html`<span class="state">${state}</span>` : nothing}
@@ -459,7 +467,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
             ?interview=${this._features.interview === true}
             .appState=${this.appState}
             .story=${story}
-            .removalGuard=${this._removalGuard}
+            .removalGuard=${this._guard}
           ></grampsjs-story-words>`
         : nothing}
       ${story.notice

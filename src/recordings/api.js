@@ -3,6 +3,7 @@
 import {jwtDecode} from 'jwt-decode'
 import {combineAbortSignals} from '../abortSignals.js'
 import {readingRefusal, sendWithAuthRetry, SessionExpiredError} from '../api.js'
+import {markStoryRevision, nextStoryRevision} from './storyTranscriptState.js'
 
 // The only place that names the service's address
 export const RECORDINGS_API = '/recordings/api'
@@ -85,6 +86,8 @@ export async function recordingsRequest(
     onSend,
   } = {}
 ) {
+  // A response can arrive after a transcript change, including after a retry.
+  const revision = nextStoryRevision()
   const session = auth?.session
   const page = combineAbortSignals(session?.signal, signal)
   const all = combineAbortSignals(page.signal, AbortSignal.timeout(timeout))
@@ -114,7 +117,16 @@ export async function recordingsRequest(
             onlyExclusions(body)),
       }
     )
-    return await readAnswer(response, auth, session, generation)
+    const answer = await readAnswer(response, auth, session, generation)
+    const route = path.split('?')[0]
+    if (route === '/stories' || route === '/stories/search') {
+      const stories = Array.isArray(answer) ? answer : answer.stories
+      if (Array.isArray(stories))
+        for (const story of stories) markStoryRevision(story, revision)
+    }
+    if (route.startsWith('/stories') && (answer.story || answer.id))
+      markStoryRevision(answer.story ?? answer, revision)
+    return answer
   } finally {
     all.cleanup?.()
     page.cleanup?.()
@@ -247,8 +259,10 @@ export const storyAction = (auth, id, action) =>
     body: {},
   })
 
-export const loadStory = (auth, id) =>
-  recordingsRequest(auth, storyPath(id)).then(answer => answer.story ?? answer)
+export const loadStory = (auth, id, options) =>
+  recordingsRequest(auth, storyPath(id), options).then(
+    answer => answer.story ?? answer
+  )
 
 // `more` says that the service left out the oldest ones.
 export async function listStories(auth, {q, ...filters} = {}) {

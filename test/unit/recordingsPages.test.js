@@ -111,6 +111,7 @@ afterEach(async () => {
   vi.unstubAllEnvs()
   vi.useRealTimers()
   await restRecordings(state().auth)
+  window.dispatchEvent(new Event('user:loggedout'))
   forgetRecordingsConfig()
   vi.unstubAllGlobals()
 })
@@ -3282,7 +3283,7 @@ describe('reading a story', () => {
           await confirm(reader)
           await click(reader, earlier)
           expect(root.activeElement.textContent.trim()).toBe(
-            "The words didn't load."
+            'No connection. Please check again whether it was removed.'
           )
           expect(words(reader)).toContain('Try again')
         })
@@ -3355,7 +3356,12 @@ describe('reading a story', () => {
             permissions: {canEdit: true},
             linkedPerson: {handle: 'p2'},
           })
-          card.story = {...card.story}
+          const otherStory = {
+            ...card.story,
+            transcript: {state: 'ready', changed_by: []},
+          }
+          card.story = otherStory
+          answers[path] = () => reply({takes: [removed]})
           await settle()
           const other = card.renderRoot.querySelector('grampsjs-story-words')
           await click(other, 'Read along')
@@ -3363,7 +3369,7 @@ describe('reading a story', () => {
           await settle()
           expect(rendered(card)).not.toContain(writer.name)
           expect(words(other)).not.toMatch(/Try again|Remove name/)
-          expect(sent.filter(item => item.path === path)).toHaveLength(1)
+          expect(sent.filter(item => item.path === path)).toHaveLength(2)
           expect(sent.filter(item => item.method === 'POST')).toHaveLength(1)
           expect(sent.some(item => item.path === '/stories/s1')).toBe(false)
 

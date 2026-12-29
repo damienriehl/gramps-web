@@ -193,7 +193,6 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
 
   constructor() {
     super()
-    this.removalGuard = {}
     this._open = false
     this._resize = new ResizeObserver(() => {
       this._follow()
@@ -247,11 +246,24 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   get _pendingRemoval() {
-    const pending = this.removalGuard.pending
+    const pending = this.removalGuard?.pending
     return pending?.storyId === this.story?.id ? pending : null
   }
 
-  _removalRetry(action, error) {
+  // An open copy of the reader must drop its old words too.
+  removalChanged() {
+    this._request?.abort()
+    this._takes = null
+    this._draft = null
+    const pending = this._pendingRemoval
+    this._removal =
+      pending && this.appState.permissions?.canEdit
+        ? this._removalRetry(pending)
+        : null
+    if (this._open && !pending) this._load()
+  }
+
+  _removalRetry(action) {
     const {take, writer, account, storyId, conflict, closed} = action
     return {
       take,
@@ -262,9 +274,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       closed,
       retry: true,
       error: this._(
-        error?.status
-          ? "The words didn't load."
-          : 'No connection. Please check again whether it was removed.'
+        'No connection. Please check again whether it was removed.'
       ),
     }
   }
@@ -516,7 +526,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
               ${this._draft?.take.take === take.take && take.can_correct
                 ? this._renderEditor(take)
                 : this._renderTake(take)}
-              ${take.automatic_segments && !this._checkingRemoval(take)
+              ${take.automatic_segments && !this._pendingRemoval
                 ? this._renderSource(take, sources[index])
                 : nothing}
               ${take.can_correct || this._canRemove(take)
@@ -560,7 +570,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _source(take) {
-    if (this._checkingRemoval(take)) return ''
+    if (this._pendingRemoval) return ''
     const names =
       take.changed_by && writerNames(take.changed_by, this._('Someone'))
     if (names?.length) {
@@ -607,13 +617,6 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
 
   _canAct(take) {
     return this.story.state === 'saved' && take.corrected
-  }
-
-  _checkingRemoval(take) {
-    return (
-      this._removal?.take?.take === take.take &&
-      (this._removal.busy || this._removal.retry)
-    )
   }
 
   _removeButton(take) {
@@ -870,7 +873,14 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
 
   async _remove() {
     const action = this._removal
-    if (!action || action.busy || action.retry || this._draft) return
+    if (
+      !action ||
+      action.busy ||
+      action.retry ||
+      this._draft ||
+      this._pendingRemoval
+    )
+      return
     const {take, writer} = action
     const {story, _auth: auth, _session: session, _account: account} = this
     const {signal} = this._request
@@ -884,12 +894,10 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     action.busy = true
     action.account = account
     action.storyId = story.id
-    this.removalGuard.pending = action
     const area = this.renderRoot.querySelector('#words')
     this._removalWordsHeight = area.clientHeight
-    this._automatic.delete(take)
     this.requestUpdate()
-    fireEvent(this, 'story-words:removing', {take: take.take})
+    this.removalGuard.setPending(action, this)
     this._showRemoval('[role=status]')
     const route = writer ? 'remove-name' : 'remove-earlier'
     const path = storyPath(
@@ -917,7 +925,6 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       if (!current()) return
       if (!error.status || error.status >= 500 || error.status === 409)
         return this._checkRemoval(error)
-      fireEvent(this, 'story-words:removal-refused', {})
       return this._finishRemoval(error, false)
     }
     this._finishRemoval()
@@ -925,9 +932,11 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
 
   async _checkRemoval(problem) {
     const action = this._removal
+    const pending = this._pendingRemoval
     const {_auth: auth, _session: session, _account: account} = this
     if (
       !action ||
+      !pending ||
       action.account !== account ||
       !this._isReader(auth, session, account) ||
       !this.appState.permissions?.canEdit
@@ -942,9 +951,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     action.conflict = conflict
     try {
       if (!(await this._load(true)) || this._removal !== action) return
-    } catch (error) {
+    } catch {
       if (this._removal !== action) return
-      this._removal = this._removalRetry(action, error)
+      this._removal = this._removalRetry(action)
       this.removalGuard.pending = this._removal
       return this._refreshRemoval(true, !action.retry)
     }
@@ -954,10 +963,10 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   async _refreshRemoval(checkFailed = false, reveal = true) {
     const action = this._removal
     const {_auth: auth, _session: session, _account: account} = this
-    const panel =
+    const shown =
       reveal &&
       action &&
-      (await this._showRemoval(action.error ? '[role=alert]' : '[role=status]'))
+      this._showRemoval(action.error ? '[role=alert]' : '[role=status]')
     if (
       action !== this._removal ||
       !this.isConnected ||
@@ -969,13 +978,15 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       id: this.story.id,
       removal: true,
       checkFailed,
-      waitForCard: panel
+      waitForCard: shown
         ? promise => {
             reload = promise
           }
         : undefined,
     })
     if (!reload) return
+    const panel = await shown
+    if (!panel?.isConnected || action !== this._removal) return
 
     const area = this.renderRoot.querySelector('#words')
     const top = window.scrollY
@@ -1026,11 +1037,11 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           : storyProblem(problem, this._.bind(this))
     else if (added == null || added < 0)
       error = this._("It wasn't removed. You can try again.")
-    this.removalGuard.pending = null
     this._removal =
       !this._draft && (error || (take && this._canRemove(take)))
         ? {take, error, added: error ? undefined : added}
         : null
+    this.removalGuard.setPending(null, this)
     if (refresh) this._refreshRemoval()
     if (this._removal) {
       if (!refresh) this._showRemoval(error ? '[role=alert]' : '[role=status]')
