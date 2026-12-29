@@ -1882,6 +1882,37 @@ it('asks for many written stories in groups', async () => {
   expect(apiGet).toHaveBeenCalledTimes(4)
 })
 
+it('keeps the written story request in flight when recording lists resume', async () => {
+  events = [tale('e1', 'The kite field', 'They flew kites.')]
+  const firstIndex = Promise.withResolvers()
+  const {auth, apiGet} = state()
+  const get = vi.fn((url, options) =>
+    url.includes('keys=date') && get.mock.calls.length === 1
+      ? firstIndex.promise
+      : apiGet(url, options)
+  )
+  answers.mine = answers.all = () => reply({error: 'member_break'}, 429)
+  const page = await open({auth, apiGet: get})
+  expect(auth.readingBlock?.code).toBe('member_break')
+  answers.mine = answers.all = () => list([mine('recorded')])
+  clearReadingBlock(auth)
+  window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
+  await settle()
+
+  firstIndex.resolve(await apiGet(get.mock.calls[0][0]))
+  await settle()
+  const eventRequests = get.mock.calls
+    .map(([url]) => url)
+    .filter(url => url.startsWith('/api/events/'))
+  expect(eventRequests).toEqual([
+    '/api/events/?keys=date,handle,place,type',
+    '/api/events/?handles=e1&extend=note_list&profile=participants&locale=en',
+  ])
+  expect(cards(page, 'own')).toEqual(['recorded'])
+  expect(headings(page)).toContain('Written stories')
+  expect(page.renderRoot.querySelector('#failed')).toBeNull()
+})
+
 it('continues at the refused batch and stops a replay that makes no progress', async () => {
   const items = Array.from({length: 101}, (_, i) =>
     tale('e' + i, 'Story ' + i, 'Once.')

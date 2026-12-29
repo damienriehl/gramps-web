@@ -197,7 +197,11 @@ export class GrampsjsViewStories extends GrampsjsView {
       if (!this.active || detail.auth !== this.appState.auth) return
       if (this._failed) {
         this._failed = false
-        if (!this._written && !this._stalled)
+        if (
+          !this._written &&
+          !this._stalled &&
+          this._writtenPendingTurn !== this._turn
+        )
           this._part('_written', this._loadWritten())
         if (
           this._config !== undefined &&
@@ -300,6 +304,7 @@ export class GrampsjsViewStories extends GrampsjsView {
   // Every part for itself: one that fails takes nothing from the others.
   async _part(name, step) {
     const {_turn: turn} = this
+    if (name === '_written') this._writtenPendingTurn = turn
     this._pending += 1
     try {
       const found = await step
@@ -310,7 +315,10 @@ export class GrampsjsViewStories extends GrampsjsView {
       this._failed = true
       if (name === '_written') this._stalled = error.stalled
     } finally {
-      if (turn === this._turn) this._pending -= 1
+      if (turn === this._turn) {
+        if (name === '_written') this._writtenPendingTurn = undefined
+        this._pending -= 1
+      }
     }
   }
 
