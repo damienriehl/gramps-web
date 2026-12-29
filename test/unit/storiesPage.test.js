@@ -300,27 +300,122 @@ describe('waiting for recordings', () => {
     expect(calls()).toHaveLength(1)
   })
 
-  it('keeps loading below the cards, queue and written stories that arrived', async () => {
+  it('keeps written stories first when settings arrived but the family list was late', async () => {
     events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
-    answers.config = slow(on, 250)
-    answers.mine = () => list([mine('mine')])
+    answers.config = on
+    answers.mine = () => list([mine('empty', {state: 'draft', duration_ms: 0})])
     answers.all = slow(() => list([story('kite')]))
-    const page = mountStories({permissions: admin})
+    const page = mountStories()
     await after(3100)
     const {renderRoot} = page
-    const card = renderRoot.querySelector('grampsjs-story-card')
-    const queue = renderRoot.querySelector('#queue')
     const written = renderRoot.querySelector('[aria-labelledby=written]')
-    expect(card.closest('section').nextElementSibling).toBe(queue)
-    expect(queue.nextElementSibling).toBe(written)
-    expect(written.nextElementSibling).toBe(loading(page))
+    const search = renderRoot.querySelector('form[role=search]')
+    expect(headings(page)).toEqual(['Stories', 'Written stories'])
+    expect(written.nextElementSibling).toBe(search)
+    expect(search.nextElementSibling).toBe(loading(page))
+
+    await after(2000)
+    expect(headings(page)).toEqual([
+      'Stories',
+      'Written stories',
+      'Told by the family',
+    ])
+    expect(renderRoot.querySelector('[aria-labelledby=written]')).toBe(written)
+    expect(written.nextElementSibling).toBe(search)
+    expect(loading(page)).toBeNull()
+
+    page.active = false
+    await after(0)
+    answers.all = () => list([story('kite')])
+    page.active = true
+    await after(100)
+    expect(headings(page)).toEqual([
+      'Stories',
+      'Told by the family',
+      'Written stories',
+    ])
+  })
+
+  it.each([true, false])(
+    'keeps own and written stories in place while waiting for the family list (success: %s)',
+    async succeeds => {
+      events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+      answers.config = slow(on, 250)
+      answers.mine = () => list([mine('mine')])
+      answers.all = slow(() =>
+        succeeds ? list([story('kite')]) : reply({}, 500)
+      )
+      const page = mountStories({permissions: admin})
+      await after(3100)
+      const {renderRoot} = page
+      const card = renderRoot.querySelector('grampsjs-story-card')
+      const written = renderRoot.querySelector('[aria-labelledby=written]')
+      expect(renderRoot.querySelector('#queue')).toBeNull()
+      expect(card.closest('section').nextElementSibling).toBe(written)
+      expect(written.nextElementSibling).toBe(loading(page))
+      expect(words(loading(page))).toBe('Loading…')
+
+      await after(2500)
+      expect(loading(page)).toBeNull()
+      expect(renderRoot.querySelector('grampsjs-story-card')).toBe(card)
+      expect(card.closest('section').nextElementSibling).toBe(written)
+      const family = renderRoot.querySelector('[aria-labelledby=family]')
+      const queue = renderRoot.querySelector('#queue')
+      if (succeeds) {
+        expect(written.nextElementSibling).toBe(family)
+        expect(cards(page, 'family')).toEqual(['kite'])
+      } else {
+        expect(family).toBeNull()
+        expect(failed(page)).not.toBeNull()
+      }
+      expect((family ?? written).nextElementSibling).toBe(queue)
+      expect(words(queue)).toBe('New and deleted stories')
+    }
+  )
+
+  it('holds the admin queue until the own list settles too', async () => {
+    answers.all = () => list([story('kite')])
+    answers.mine = slow(() => reply({}, 500))
+    const page = mountStories({permissions: admin})
+    await after(3100)
+    expect(cards(page, 'family')).toEqual(['kite'])
+    expect(page.renderRoot.querySelector('#queue')).toBeNull()
+
+    await after(2000)
+    expect(words(page.renderRoot.querySelector('#queue'))).toBe(
+      'New and deleted stories'
+    )
+    expect(failed(page)).not.toBeNull()
+  })
+
+  it('keeps written stories first when they arrive after the timer but before settings', async () => {
+    events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+    tree['/api/people/'] = slow(tree['/api/people/'], 4500)
+    answers.config = slow(on, 7000)
+    answers.mine = () => list([mine('mine')])
+    answers.all = () => list([story('kite')])
+    const page = mountStories()
+    await after(3000)
+    expect(headings(page)).toEqual(['Stories'])
     expect(words(loading(page))).toBe('Loading…')
 
+    await after(1600)
+    const {renderRoot} = page
+    const written = renderRoot.querySelector('[aria-labelledby=written]')
+    const link = written.querySelector('li a')
+    expect(written.nextElementSibling).toBe(loading(page))
+    link.focus()
+
     await after(2500)
+    expect(headings(page)).toEqual([
+      'Stories',
+      'Written stories',
+      'Your stories',
+      'Told by the family',
+    ])
+    expect(control(page).nextElementSibling).toBe(written)
+    expect(renderRoot.activeElement).toBe(link)
     expect(loading(page)).toBeNull()
-    expect(renderRoot.querySelector('grampsjs-story-card')).toBe(card)
-    expect(renderRoot.querySelector('#queue')).toBe(queue)
-    expect(renderRoot.querySelector('[aria-labelledby=written]')).toBe(written)
   })
 
   it('keeps the reserved layout when a late answer offers only one way to record', async () => {
