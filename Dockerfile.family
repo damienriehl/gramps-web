@@ -41,6 +41,7 @@
 # family.37 also shows the words of a story to the accounts on the list of the recordings service.
 # family.38 also checks the mail server before it sends, and sends a reset mail again after a short trouble.
 # family.39 also closes the days behind a merge or a child link without proof; it needs the companion of the same release.
+# family.40 also lets an admin take one text or one name out of the words of a story.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -115,7 +116,7 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.39
+ARG FAMILY_VERSION=26.12.0-family.40
 ARG API_PATCH_REV=35112fb
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \

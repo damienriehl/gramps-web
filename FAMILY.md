@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.39` and can be
+repository root. The image version defaults to `26.12.0-family.40` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -71,6 +71,8 @@ same name; it needs the companion of the same release.
 `family.38` changes no page. Its API sends account mail only to a server whose certificate it can check, tries a reset mail twice more after a short trouble, and counts the ones that were lost.
 
 `family.39` changes no page. Its API opens no birth day through a merge of doubles or a brother or sister without proof. It needs the companion that writes version 3 of its list of readers: with an older one, everybody below Editor sees months.
+
+`family.40` also lets an admin take one text or one name out of the words of a story, and a search no longer puts its words into the web address. It needs the recordings service that knows removals.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
