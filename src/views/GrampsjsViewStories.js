@@ -174,6 +174,8 @@ export class GrampsjsViewStories extends GrampsjsView {
   static get properties() {
     return {
       _config: {state: true},
+      _configRequest: {state: true},
+      _reserveRecordSpace: {state: true},
       // Undefined until it came. A part that failed stays that way.
       _mine: {state: true},
       _all: {state: true},
@@ -232,6 +234,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     this._search = null
     this._query = ''
     this._config = undefined
+    this._reserveRecordSpace = false
     this._mine = undefined
     this._all = undefined
     this._queue = undefined
@@ -302,7 +305,21 @@ export class GrampsjsViewStories extends GrampsjsView {
     if (turn !== this._turn) return
     this._writtenFirst =
       timedOut && this._config === undefined && Boolean(this._written?.length)
+    this._reserveRecordSpace =
+      this._config === undefined || isConfigLost(this.appState.auth)
     this._shown = true
+  }
+
+  _retry(event) {
+    const {renderRoot} = this
+    if (
+      renderRoot.querySelector('#written') &&
+      !renderRoot.querySelector('#own, #family')
+    )
+      this._writtenFirst = true
+    if (renderRoot.activeElement === event.currentTarget)
+      renderRoot.querySelector('h1').focus({preventScroll: true})
+    this._load({again: true})
   }
 
   // The same rule as on Home: a story with a child of the reader who died does
@@ -343,14 +360,23 @@ export class GrampsjsViewStories extends GrampsjsView {
       account === auth?.claims?.sub
     this._loadingRecordings = true
     try {
-      const config = await recordingsConfig(auth, {
+      this._configRequest = recordingsConfig(auth, {
         again,
         patience: LONG_PATIENCE,
       })
+      const config = await this._configRequest
       if (!current()) return
       this._config = config
+      const lost = isConfigLost(auth)
+      if (
+        !lost &&
+        (!config || config.can_record === false) &&
+        !this._written?.length &&
+        !this._failed
+      )
+        this._reserveRecordSpace = false
       if (!config) {
-        if (auth?.readingBlock || isConfigLost(auth)) this._failed = true
+        if (auth?.readingBlock || lost) this._failed = true
         return
       }
       await Promise.all([
@@ -392,9 +418,11 @@ export class GrampsjsViewStories extends GrampsjsView {
   // ---- What the page shows ----
 
   renderContent() {
-    const heading = html`<h1>${this._('Stories')}</h1>
+    const heading = html`<h1 tabindex="-1">${this._('Stories')}</h1>
       <grampsjs-record-button
         .appState=${this.appState}
+        .configRequest=${this._configRequest}
+        .reserveSpace=${this._reserveRecordSpace}
         label="Record a story"
         ways
       ></grampsjs-record-button>`
@@ -412,7 +440,7 @@ export class GrampsjsViewStories extends GrampsjsView {
       search !== nothing &&
       (this._search.stories || this._search.failed)
     )
-      return html`${heading} ${search} ${this._renderResults()}`
+      return html`${heading} ${search} ${this._renderResults()} ${loading}`
     const {linkedPerson: reader} = this.appState
     const {own, family} = sortStories({
       mine: this._mine?.stories,
@@ -427,9 +455,10 @@ export class GrampsjsViewStories extends GrampsjsView {
     const isEmpty = [ownStories, familyStories, written].every(
       part => part === nothing
     )
-    return html`${heading} ${this._writtenFirst ? written : nothing} ${search}
-    ${loading} ${ownStories} ${familyStories} ${this._renderQueue()}
-    ${this._writtenFirst ? nothing : written}
+    const recordings = html`${search} ${ownStories} ${familyStories}
+    ${this._renderQueue()}`
+    return html`${heading} ${this._writtenFirst ? nothing : recordings}
+    ${written} ${this._writtenFirst ? recordings : nothing} ${loading}
     ${isEmpty && loading === nothing && !this._failed
       ? html`<p id="empty">
           ${this._(
@@ -440,7 +469,7 @@ export class GrampsjsViewStories extends GrampsjsView {
     ${this._failed
       ? html`<div id="failed">
           <p role="alert">${this._("Some stories didn't load.")}</p>
-          <button type="button" @click=${() => this._load({again: true})}>
+          <button type="button" @click=${this._retry}>
             ${this._('Try again')}
           </button>
         </div>`

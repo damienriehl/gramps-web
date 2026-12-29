@@ -190,6 +190,8 @@ describe('waiting for recordings', () => {
   const after = ms => vi.advanceTimersByTimeAsync(ms)
   const calls = () => asked.filter(name => name === 'config')
   const on = () => reply({enabled: true, features: {transcripts: true}})
+  const interviews = () =>
+    reply({enabled: true, features: {transcripts: true, interview: true}})
   const slow =
     (answer, ms = 5000) =>
     () =>
@@ -201,6 +203,11 @@ describe('waiting for recordings', () => {
       node => node.getAttribute('role') === 'status'
     ) ?? null
   const failed = page => page.renderRoot.querySelector('#failed')
+  const control = page =>
+    page.renderRoot.querySelector('grampsjs-record-button')
+  const recordLinks = page => [
+    ...control(page).renderRoot.querySelectorAll('a[href]'),
+  ]
 
   beforeEach(() => {
     vi.useFakeTimers()
@@ -237,11 +244,13 @@ describe('waiting for recordings', () => {
       'written',
     ])
     expect(loading(page)).toBeNull()
+    expect(recordLinks(page).map(words)).toEqual(['Record a story'])
+    expect(control(page).renderRoot.querySelector('[inert]')).toBeNull()
   })
 
   it('shows written stories when the timer runs out and adds late recordings below them', async () => {
     events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
-    answers.config = slow(on)
+    answers.config = slow(interviews)
     answers.all = () => list([story('kite', {transcript: {state: 'ready'}})])
     const page = mountStories()
     const {renderRoot} = page
@@ -258,6 +267,11 @@ describe('waiting for recordings', () => {
     expect(written.nextElementSibling).toBe(loading(page))
     expect(words(loading(page))).toBe('Loading…')
     expect(renderRoot.querySelector('#empty, form')).toBeNull()
+    const row = record.renderRoot.querySelector('.row')
+    expect(record.hidden).toBe(false)
+    expect(row.hasAttribute('inert')).toBe(true)
+    expect(row.getAttribute('aria-hidden')).toBe('true')
+    expect(recordLinks(page)).toEqual([])
 
     await after(2100)
     expect(renderRoot.querySelector('h1')).toBe(heading)
@@ -276,7 +290,56 @@ describe('waiting for recordings', () => {
     const card = renderRoot.querySelector('grampsjs-story-card')
     const reader = card.renderRoot.querySelector('grampsjs-story-words')
     expect(words(reader.renderRoot)).toContain('Read along')
+    expect(record.renderRoot.querySelector('.row')).toBe(row)
+    expect(row.hasAttribute('inert')).toBe(false)
+    expect(row.hasAttribute('aria-hidden')).toBe(false)
+    expect(recordLinks(page).map(words)).toEqual([
+      'Tell a story',
+      'Interview someone',
+    ])
     expect(calls()).toHaveLength(1)
+  })
+
+  it('keeps loading below the cards, queue and written stories that arrived', async () => {
+    events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+    answers.config = slow(on, 250)
+    answers.mine = () => list([mine('mine')])
+    answers.all = slow(() => list([story('kite')]))
+    const page = mountStories({permissions: admin})
+    await after(3100)
+    const {renderRoot} = page
+    const card = renderRoot.querySelector('grampsjs-story-card')
+    const queue = renderRoot.querySelector('#queue')
+    const written = renderRoot.querySelector('[aria-labelledby=written]')
+    expect(card.closest('section').nextElementSibling).toBe(queue)
+    expect(queue.nextElementSibling).toBe(written)
+    expect(written.nextElementSibling).toBe(loading(page))
+    expect(words(loading(page))).toBe('Loading…')
+
+    await after(2500)
+    expect(loading(page)).toBeNull()
+    expect(renderRoot.querySelector('grampsjs-story-card')).toBe(card)
+    expect(renderRoot.querySelector('#queue')).toBe(queue)
+    expect(renderRoot.querySelector('[aria-labelledby=written]')).toBe(written)
+  })
+
+  it('keeps the reserved layout when a late answer offers only one way to record', async () => {
+    events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+    answers.config = slow(on)
+    const page = mountStories()
+    await after(3100)
+    const root = control(page).renderRoot
+    const single = root.querySelector('a')
+    const row = root.querySelector('.row')
+    expect(single.hasAttribute('inert')).toBe(true)
+    expect(recordLinks(page)).toEqual([])
+
+    await after(2100)
+    expect(recordLinks(page)).toEqual([single])
+    expect(words(single)).toBe('Record a story')
+    expect(single.hasAttribute('inert')).toBe(false)
+    expect(root.querySelector('.row')).toBe(row)
+    expect(row.hasAttribute('inert')).toBe(true)
   })
 
   it('keeps the ordinary order when the timer runs out before any written stories', async () => {
@@ -321,7 +384,7 @@ describe('waiting for recordings', () => {
     await after(5100)
     const written = page.renderRoot.querySelector('[aria-labelledby=written]')
     expect(calls()).toHaveLength(1)
-    answers.config = slow(on)
+    answers.config = slow(interviews)
     failed(page).querySelector('button').click()
     await after(50)
     expect(written.nextElementSibling).toBe(loading(page))
@@ -331,20 +394,87 @@ describe('waiting for recordings', () => {
     await after(5000)
     expect(calls()).toHaveLength(2)
     expect(failed(page)).toBeNull()
+    expect(recordLinks(page).map(words)).toEqual([
+      'Tell a story',
+      'Interview someone',
+    ])
     expect(written.nextElementSibling).toBe(
       page.renderRoot.querySelector('form[role=search]')
     )
   })
 
+  it.each([true, false])(
+    'keeps written stories first after immediate connection loss (retry focused: %s)',
+    async focused => {
+      events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
+      answers.config = () => Promise.reject(new TypeError('offline'))
+      const page = mountStories()
+      await after(100)
+      const {renderRoot} = page
+      const written = renderRoot.querySelector('[aria-labelledby=written]')
+      const link = written.querySelector('li a')
+      const retry = failed(page).querySelector('button')
+      expect(control(page).hidden).toBe(false)
+      expect(recordLinks(page)).toEqual([])
+      const before = focused ? retry : link
+      before.focus()
+      answers.config = slow(interviews)
+      answers.all = () => list([story('kite')])
+      retry.click()
+      await after(100)
+      expect(failed(page)).toBeNull()
+      expect(renderRoot.activeElement).toBe(
+        focused ? renderRoot.querySelector('h1') : link
+      )
+      expect(written.nextElementSibling).toBe(loading(page))
+
+      await after(5100)
+      expect(calls()).toHaveLength(2)
+      expect(headings(page)).toEqual([
+        'Stories',
+        'Written stories',
+        'Told by the family',
+      ])
+      expect(renderRoot.querySelector('[aria-labelledby=written]')).toBe(
+        written
+      )
+      expect(written.querySelector('li a')).toBe(link)
+      expect(recordLinks(page)).toHaveLength(2)
+    }
+  )
+
   it('quietly shows the written stories when a late answer says recording is off', async () => {
     events = [tale('e1', 'The kite field', 'Every spring they flew kites.')]
     answers.config = slow(() => reply({enabled: false}))
     const page = mountStories()
-    await after(5100)
+    await after(3100)
+    const record = control(page)
+    const row = record.renderRoot.querySelector('.row')
+    expect(record.hidden).toBe(false)
+    await after(2000)
     expect(headings(page)).toEqual(['Stories', 'Written stories'])
     expect(loading(page)).toBeNull()
     expect(failed(page)).toBeNull()
     expect(asked).toEqual(['config'])
+    expect(record.hidden).toBe(false)
+    expect(record.renderRoot.querySelector('.row')).toBe(row)
+    expect(recordLinks(page)).toEqual([])
+
+    page.active = false
+    await after(0)
+    page.active = true
+    await after(100)
+    expect(control(page).hidden).toBe(true)
+  })
+
+  it('releases space when a late off answer has no stories below it', async () => {
+    answers.config = slow(() => reply({enabled: false}))
+    const page = mountStories()
+    await after(3100)
+    expect(control(page).hidden).toBe(false)
+    await after(2000)
+    expect(control(page).hidden).toBe(true)
+    expect(page.renderRoot.querySelector('#empty')).not.toBeNull()
   })
 
   it('ignores a late answer for the account that left', async () => {
