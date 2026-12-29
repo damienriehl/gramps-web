@@ -8,9 +8,11 @@ import '@material/web/textfield/outlined-text-field.js'
 import {getThumbnailUrl} from '../api.js'
 import {companionRequest, uploadPhoto} from '../companionApi.js'
 import {
+  dismissPausedPhotoReceipt,
   photoReceiptKey,
   photoReceipts,
   readPhotoReceipts,
+  savePausedPhotoReceipt,
   savePhotoReceipts,
 } from '../photoReceipts.js'
 import {companionStyles, photoError, photoResult} from '../companionDisplay.js'
@@ -18,6 +20,9 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsFormSelectObject.js'
 import './GrampsjsPhotoActions.js'
+
+const pausedMessage =
+  'Photos are paused. This photo was not added. Please send it again later.'
 
 export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
@@ -308,7 +313,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this._rows.some(
         row =>
           row.pending ||
-          row.error ||
+          (row.error && !row.errorCode) ||
           row.saving ||
           row.detailError ||
           row.dirty?.size
@@ -339,9 +344,12 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _finish() {
-    const interrupted = this._unfinished ? photoReceipts(this._rows) : []
+    const unfinished = this._unfinished
+    const interrupted = photoReceipts(
+      this._rows.filter(row => unfinished || row.errorCode)
+    )
     this._reset()
-    if (!interrupted.length) this._record()
+    if (!unfinished || !interrupted.length) this._record()
     this._interrupted = interrupted
     this.updateComplete.then(() =>
       this.renderRoot.querySelector('#add, #reason')?.focus()
@@ -362,7 +370,11 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         person: this.person,
         writes: new Map(),
         result: row.state ? photoResult(row.state, this._.bind(this)) : null,
-        error: row.state ? null : this._retryMessage(row.uncertain),
+        error: row.errorCode
+          ? this._(pausedMessage)
+          : row.state
+          ? null
+          : this._retryMessage(row.uncertain),
       }))
     this._interrupted = []
     const dialog = this.renderRoot.querySelector('dialog')
@@ -373,6 +385,9 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       ''
     )
     this.renderRoot.querySelector('#choose').focus()
+    this._rows.forEach(row => {
+      if (row.errorCode) this._announce(row, row.error)
+    })
   }
 
   _retryMessage(uncertain) {
@@ -408,7 +423,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         row.name === file.name &&
         row.size === file.size &&
         row.modified === file.lastModified
-      const existing = this._rows.find(matches)
+      const existing = this._rows.find(row => !row.errorCode && matches(row))
       if (existing?.file || existing?.state) continue
       const completed = this._completed.find(matches)
       if (completed) {
@@ -441,8 +456,9 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     if (row.uncertain || row.sending || row.pending) return
     if (row.url) URL.revokeObjectURL(row.url)
     this._rows = this._rows.filter(entry => entry !== row)
+    if (row.errorCode) dismissPausedPhotoReceipt(this._journal, row.id)
+    else this._announce(row, this._('You skipped this photo.'))
     this._record()
-    this._announce(row, this._('You skipped this photo.'))
     this.updateComplete.then(() =>
       this.renderRoot.querySelector('#choose')?.focus()
     )
@@ -489,13 +505,20 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         this._hasChanges = true
       } catch (error) {
         if (controller.signal.aborted) return
-        row.uncertain =
-          error.code !== 'send_again' &&
-          (checkFirst || !error.code || error.status === 401)
-        row.error =
-          row.uncertain || error.code === 'send_again'
-            ? this._retryMessage(row.uncertain)
-            : photoError(error.code, this._.bind(this))
+        if (error.status === 410 && error.code === 'photos_paused') {
+          row.errorCode = error.code
+          row.uncertain = false
+          row.error = this._(pausedMessage)
+          savePausedPhotoReceipt(this._journal, row)
+        } else {
+          row.uncertain =
+            error.code !== 'send_again' &&
+            (checkFirst || !error.code || error.status === 401)
+          row.error =
+            row.uncertain || error.code === 'send_again'
+              ? this._retryMessage(row.uncertain)
+              : photoError(error.code, this._.bind(this))
+        }
       } finally {
         clearTimeout(slow)
         row.slow = false
@@ -725,12 +748,12 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
                 : 'Waiting to send'
             )}
           </p>
-          ${row.error && (row.file || row.uncertain)
+          ${row.error && !row.errorCode && (row.file || row.uncertain)
             ? html`<md-text-button
                 data-retry
                 ?disabled=${this._busy}
                 @click=${() => {
-                  if (this._busy || !row.error) return
+                  if (this._busy || !row.error || row.errorCode) return
                   row.pending = true
                   this._send()
                 }}
@@ -741,7 +764,9 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
             ? html`<md-text-button
                 data-discard
                 @click=${() => this._discard(row)}
-                >${this._('Skip this photo')}</md-text-button
+                >${this._(
+                  row.errorCode ? 'Dismiss' : 'Skip this photo'
+                )}</md-text-button
               >`
             : nothing}
         </div>
@@ -773,7 +798,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         ${this._(camera ? 'Take a photo' : 'Choose photos')}
       </md-outlined-button>`
     return html`
-      ${this._interrupted.length
+      ${this._interrupted.some(row => !row.errorCode)
         ? html`<p id="interrupted" role="status">
             ${this._('Check your photos. Some may still need to be sent.')}
           </p>`
