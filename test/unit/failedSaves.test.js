@@ -331,6 +331,62 @@ describe('create retries', () => {
     await first
   })
 
+  it.each([
+    ['source', 'edited'],
+    ['person', 'edited'],
+    ['source', 'unchanged'],
+    ['source', 'reset'],
+    ['source', 'left for another form'],
+    ['source', 'reopened'],
+  ])('handles a confirmed save with the %s form %s', async (type, state) => {
+    const response = Promise.withResolvers()
+    const requests = createServer(() => response.promise)
+    const person = type === 'person'
+    const {add, appState, form, seen, snackbar} = createHarness(type)
+    const path = {page: `new_${type}`, pageId: ''}
+    appState.path = path
+    if (!person) form.data = {...fixture}
+    const edited = person
+      ? {...form.data, primary_name: {first_name: 'Ada'}}
+      : {...fixture, title: 'Ada'}
+    const first = add()
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    if (state !== 'unchanged') form.data = edited
+    if (state === 'reset')
+      form.shadowRoot.querySelector('md-outlined-button').click()
+    if (state === 'left for another form') {
+      form.active = false
+      appState.path = {page: 'new_note', pageId: ''}
+    }
+    if (state === 'reopened') {
+      appState.path = {page: 'new_note', pageId: ''}
+      await form.updateComplete
+      appState.path = path
+    }
+    const {record} = requests[0]
+    const grampsId = person ? 'I0001' : 'S0001'
+    response.resolve(
+      request(201, [
+        {new: {...(person ? record[0] : record), gramps_id: grampsId}},
+      ])
+    )
+    await first
+
+    if (state === 'edited') {
+      const message =
+        'The first version was saved. Your later changes were not.'
+      expect(seen.notifications).toEqual([message])
+      expect(snackbar._current).toMatchObject({message, action: null})
+      expect(snackbar._current.timeout).toBeGreaterThan(0)
+      expect(form.data).toEqual(edited)
+      expect(seen.paths).toEqual([])
+    } else {
+      expect(seen.notifications).toEqual([])
+      if (state === 'reset' || state === 'unchanged')
+        expect(seen.paths).toEqual([`${type}/${grampsId}`])
+    }
+  })
+
   it('sends a changed person while Add is pending and leaves that form in place', async () => {
     const firstResponse = Promise.withResolvers()
     const secondResponse = Promise.withResolvers()
@@ -360,6 +416,7 @@ describe('create retries', () => {
       expect(form.data).toEqual(ada)
       expect(reset).not.toHaveBeenCalled()
       expect(seen.paths).toEqual([])
+      expect(seen.notifications).toEqual([])
       secondResponse.resolve(reply(changed, 'I0002'))
       await second
       expect(seen.paths).toEqual(['person/I0002'])

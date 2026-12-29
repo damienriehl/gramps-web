@@ -1930,5 +1930,6 @@
   "Clear": "Clear",
   "Your change was not saved.": "Your change was not saved.",
   "We could not reach the site, so we do not know whether your change was saved.": "We could not reach the site, so we do not know whether your change was saved.",
-  "This was already saved. Please check it.": "This was already saved. Please check it."
+  "This was already saved. Please check it.": "This was already saved. Please check it.",
+  "The first version was saved. Your later changes were not.": "The first version was saved. Your later changes were not."
 }

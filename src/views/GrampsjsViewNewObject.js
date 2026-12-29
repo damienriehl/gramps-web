@@ -162,10 +162,17 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
           currentPath?.pageId === path?.pageId)
       if (!replaced && !attempt.unknown) delete this._createAttempt
       if (identified) {
-        if (recovered)
+        if (recovered) {
           fireEvent(this, 'grampsjs:notification', {
             message: this._('This was already saved. Please check it.'),
           })
+        } else if (!replaced && changed && !reopened && currentPath === path) {
+          fireEvent(this, 'grampsjs:notification', {
+            message: this._(
+              'The first version was saved. Your later changes were not.'
+            ),
+          })
+        }
         return {
           grampsId: saved.gramps_id,
           preserveForm:
