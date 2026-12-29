@@ -1927,5 +1927,8 @@
   "1 story found": "1 story found",
   "No stories found for “%s”. Try fewer or other words.": "No stories found for “%s”. Try fewer or other words.",
   "The search didn't work.": "The search didn't work.",
-  "Clear": "Clear"
+  "Clear": "Clear",
+  "Your change was not saved.": "Your change was not saved.",
+  "We could not reach the site, so we do not know whether your change was saved.": "We could not reach the site, so we do not know whether your change was saved.",
+  "This was already saved. Please check it.": "This was already saved. Please check it."
 }

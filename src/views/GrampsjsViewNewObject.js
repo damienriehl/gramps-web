@@ -8,7 +8,19 @@ import {mdiClose, mdiContentSave} from '@mdi/js'
 import {GrampsjsView} from './GrampsjsView.js'
 import '../components/GrampsjsIcon.js'
 import {clearDraftsWithPrefix} from '../api.js'
+import {saveUnknown} from '../appState.js'
+import {fireEvent, makeHandle, objectTypeToEndpoint} from '../util.js'
 import {GrampsjsNewObjectTagsMixin} from '../mixins/GrampsjsNewObjectTagsMixin.js'
+
+function mayBeDuplicate({status, response} = {}) {
+  if (response === undefined) return status === 400 || status === 409
+  // The server also uses this error for duplicate Gramps IDs, which these six forms never send.
+  const message = response?.error?.message ?? response?.message
+  return (
+    (status === 400 && message === 'Error while adding object') ||
+    (status === 409 && message === 'Handle already exists.')
+  )
+}
 
 export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
   GrampsjsView
@@ -51,8 +63,15 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
     this.isFormValid = false
   }
 
-  // eslint-disable-next-line class-methods-use-this
+  updated(changed) {
+    super.updated(changed)
+    const attempt = this._createAttempt
+    if (attempt?.running && attempt.path !== this.appState.path)
+      attempt.reopened = true
+  }
+
   _reset() {
+    delete this._createAttempt
     this.shadowRoot
       .querySelectorAll(
         [
@@ -77,28 +96,117 @@ export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
     this.isFormValid = false
   }
 
-  _submit() {
-    this.appState.apiPost(this.postUrl, this.data).then(data => {
-      if ('data' in data) {
-        this.error = false
-        const grampsId = data.data.filter(
-          obj => obj.new._class === this.objClass
-        )[0].new.gramps_id
-
-        // Clear drafts after successful save
-        // Compute prefix from current path
-        const {page, pageId} = this.appState?.path || {page: '', pageId: ''}
-        const prefix = `${page}:${pageId}:`
-        clearDraftsWithPrefix(prefix)
-
-        this.dispatchEvent(
-          new CustomEvent('nav', {
-            bubbles: true,
-            composed: true,
-            detail: {path: this._getItemPath(grampsId)},
+  async _createRecord(payload) {
+    const {appState} = this
+    const {path} = appState
+    const session = appState.auth?.session
+    const account = JSON.stringify([session?.subject, session?.tree])
+    const record = Array.isArray(payload) ? payload[0] : payload
+    const content = JSON.stringify(this.data)
+    if (this._createAttempt?.account !== account) delete this._createAttempt
+    if (
+      this._createAttempt?.running &&
+      this._createAttempt.running !== content
+    ) {
+      this._createAttempt.superseded = true
+      delete this._createAttempt
+    }
+    const attempt = (this._createAttempt ??= {
+      account,
+      content,
+      handle: record.handle || makeHandle(),
+    })
+    if (attempt.running) return {}
+    const {handle, unknown} = attempt
+    if (attempt.content !== content) attempt.content = null
+    record.handle = handle
+    const saveKey = `/api/${objectTypeToEndpoint[this.itemPath]}/${handle}`
+    const current = () =>
+      this.appState.auth?.session === session && !session?.signal?.aborted
+    const matches = item => item?.handle === handle && item.gramps_id
+    const findSaved = data => {
+      if (Array.isArray(data))
+        return data.find(entry => matches(entry?.new))?.new
+      return matches(data) ? data : undefined
+    }
+    attempt.path = path
+    attempt.running = content
+    attempt.reopened = false
+    try {
+      const result = await appState.apiPost(this.postUrl, payload, {
+        confirmSave: ({data}) => Boolean(findSaved(data)),
+      })
+      if (!current()) return {}
+      const {data, errorDetail} = result
+      let saved = findSaved(data)
+      const recovered = !saved && unknown
+      if (recovered) {
+        const stored = await appState.apiGet(saveKey, {cache: 'no-store'})
+        if (!current()) return {}
+        saved = stored.data
+      }
+      const identified = matches(saved)
+      attempt.unknown =
+        !identified &&
+        (unknown ||
+          result.saveOutcome === 'unknown' ||
+          !('error' in result) ||
+          mayBeDuplicate(errorDetail))
+      const replaced = this._createAttempt !== attempt
+      const changed = content !== JSON.stringify(this.data)
+      const currentPath = this.appState.path
+      const reopened =
+        attempt.reopened ||
+        (currentPath !== path &&
+          currentPath?.page === path?.page &&
+          currentPath?.pageId === path?.pageId)
+      if (!replaced && !attempt.unknown) delete this._createAttempt
+      if (identified) {
+        if (recovered)
+          fireEvent(this, 'grampsjs:notification', {
+            message: this._('This was already saved. Please check it.'),
           })
-        )
-        this._reset()
+        return {
+          grampsId: saved.gramps_id,
+          preserveForm:
+            replaced ||
+            changed ||
+            reopened ||
+            (recovered && attempt.content !== content),
+          openRecord:
+            !reopened && !attempt.superseded && (replaced || !changed),
+        }
+      }
+      if (!attempt.unknown) {
+        if (!changed && !reopened && !attempt.superseded) return result
+        fireEvent(this, 'grampsjs:error', {message: result.error})
+        return {}
+      }
+      fireEvent(this, 'grampsjs:error', {
+        message: this._(saveUnknown),
+        detail: {...errorDetail, saveKey},
+      })
+      return {}
+    } finally {
+      delete attempt.running
+    }
+  }
+
+  _submit() {
+    const {page = '', pageId = ''} = this.appState.path ?? {}
+    const prefix = `${page}:${pageId}:`
+    const editor = this.shadowRoot.querySelector('grampsjs-editor')
+    return this._createRecord({...this.data}).then(data => {
+      if ('grampsId' in data) {
+        const {grampsId, preserveForm, openRecord} = data
+        if (!preserveForm) {
+          this.error = false
+          if (editor) editor.discardDraft(`${prefix}${editor.id}`)
+          else clearDraftsWithPrefix(prefix)
+          this._reset()
+        }
+        if (openRecord)
+          fireEvent(this, 'nav', {path: this._getItemPath(grampsId)})
       } else if ('error' in data) {
         this.error = true
         this._errorMessage = data.error
