@@ -9,6 +9,7 @@ import {
   loadStories,
   LONG_PATIENCE,
   recordingsConfig,
+  recordingsVisit,
   reportOutcome,
 } from '../../src/recordings/api.js'
 import {readSpark, savedWords} from '../../src/recordings/format.js'
@@ -224,11 +225,8 @@ describe('on a slow line', () => {
     expect(asked()).toBe(1)
   })
 
-  it.each([
-    ['off', () => reply({enabled: false})],
-    ['a refusal', () => reply({}, 403)],
-    ['no service', () => reply({}, 502)],
-  ])('remembers %s', async (_name, answer) => {
+  it('remembers a clean off answer', async () => {
+    const answer = () => reply({enabled: false})
     const {auth} = state()
     answers['/config'] = answer
     for (const path of ['/a', '/b', '/a']) {
@@ -242,6 +240,119 @@ describe('on a slow line', () => {
     expect(page.renderRoot.querySelector('#ask-again')).toBe(null)
     expect(asked()).toBe(1)
   })
+
+  it.each([401, 404, 502])(
+    'rechecks HTTP %s on another visit',
+    async status => {
+      const {auth} = state()
+      answers['/config'] = () => reply({}, status)
+      go('/a')
+      expect(await recordingsConfig(auth)).toBeNull()
+      expect(await recordingsConfig(auth)).toBeNull()
+      expect(asked()).toBe(1)
+      go('/b')
+      answers['/config'] = () => reply(on)
+      expect(await recordingsConfig(auth)).toEqual(on)
+      expect(asked()).toBe(2)
+    }
+  )
+
+  it('refreshes a usable provisional answer on retry and on a return visit', async () => {
+    const {auth} = state()
+    const provisional = {...on, retry: true}
+    answers['/config'] = () => reply(provisional)
+    go('/a')
+    expect(await recordingsConfig(auth)).toEqual(provisional)
+    expect(await recordingsConfig(auth)).toEqual(provisional)
+    expect(asked()).toBe(1)
+    expect(await recordingsConfig(auth, {again: true})).toEqual(provisional)
+    expect(asked()).toBe(2)
+    recordingsVisit('/b')
+    // The router observed the departure without any config consumers there.
+    answers['/config'] = () => reply(on)
+    expect(await recordingsConfig(auth)).toEqual(on)
+    expect(asked()).toBe(3)
+  })
+
+  it('uses a late config on the next visit to a person page', async () => {
+    answers['/config'] = slow(3000, () => reply(on))
+    go('/person/I1')
+    const page = document.createElement('grampsjs-stories')
+    Object.assign(page, {person: 'p1', appState: state()})
+    document.body.append(page)
+    await after(3100)
+    expect(page.hidden).toBe(true)
+    recordingsVisit('/people')
+    page.appState = {...page.appState, path: {page: 'person', pageId: 'I1'}}
+    await after(100)
+    expect(page.hidden).toBe(false)
+    expect(page.renderRoot.querySelector('grampsjs-record-button').hidden).toBe(
+      false
+    )
+    expect(asked()).toBe(1)
+  })
+
+  it('asks again for a mounted button on navigation after an outage', async () => {
+    answers['/config'] = () => reply({}, 503)
+    const button = document.createElement('grampsjs-record-button')
+    button.appState = state()
+    document.body.append(button)
+    await after(100)
+    expect(button.hidden).toBe(true)
+    expect(asked()).toBe(1)
+    answers['/config'] = () => reply(on)
+    go('/next')
+    button.appState = {...button.appState, path: {page: 'next'}}
+    await after(100)
+    expect(button.hidden).toBe(false)
+    expect(asked()).toBe(2)
+  })
+
+  it('skips a config send if its token arrives after the retry', async () => {
+    const {auth} = state()
+    const token = await auth.getValidAccessToken()
+    let release
+    auth.getValidAccessToken = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            release = resolve
+          })
+      )
+      .mockResolvedValue(token)
+    const first = recordingsConfig(auth, {patience: LONG_PATIENCE})
+    await after(LONG_PATIENCE + 1)
+    expect(await first).toBeNull()
+    expect(await recordingsConfig(auth, {again: true})).toEqual(on)
+    release(token)
+    await after(50)
+    expect(asked()).toBe(1)
+  })
+
+  it.each([true, false])(
+    'places a late button safely (below: %s)',
+    async below => {
+      answers['/config'] = slow(3000, () => reply(on))
+      const button = document.createElement('grampsjs-record-button')
+      button.appState = state()
+      const parent = document.createElement('div')
+      parent.getBoundingClientRect = () => ({
+        top: below ? window.innerHeight : 0,
+      })
+      parent.append(button)
+      document.body.append(parent)
+      await after(3100)
+      expect(button.hidden).toBe(!below)
+      go('/next')
+      button.appState = {...button.appState, path: {page: 'next'}}
+      await after(100)
+      expect(button.renderRoot.querySelector('a')?.getAttribute('href')).toBe(
+        '/record'
+      )
+      expect(asked()).toBe(1)
+    }
+  )
 
   it('waits longer on the record page', async () => {
     answers['/config'] = slow(8000, () => reply(on))

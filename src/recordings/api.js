@@ -133,13 +133,18 @@ export async function recordingsRequest(
   }
 }
 
-// One answer per account and page load. `null` means off, or no answer yet.
+// Keep definitive answers for the session and provisional ones for the visit.
 const configs = new Map()
-const here = () => globalThis.location?.pathname
+let path
+let visit = 0
+export function recordingsVisit(next = globalThis.location?.pathname) {
+  if (next !== path) {
+    path = next
+    visit += 1
+  }
+  return visit
+}
 
-// Askers at the same time share one request. A timeout or a dead line is not
-// an answer, so the next page or an explicit retry asks once more. Short
-// waits keep a miss on that page until a long wait gets the answer.
 export async function recordingsConfig(
   auth,
   {patience = CONFIG_PATIENCE, again = false} = {}
@@ -147,17 +152,17 @@ export async function recordingsConfig(
   const account = auth?.claims?.sub
   if (!account) return null
   const session = auth.session
-  const page = here()
+  const page = recordingsVisit()
   const waitForAnswer = patience >= LONG_PATIENCE
   let entry = configs.get(account)
   if (entry?.session !== session) entry = undefined
-  if (entry?.missedOn === page && !again && (!waitForAnswer || entry.isLost))
-    return null
-  if (!entry || entry.isLost) {
-    entry = {session, isLost: false, missedOn: null}
+  if (!entry || (entry.provisional && (again || entry.page !== page))) {
+    entry = {session, seen: entry?.seen}
     configs.set(account, entry)
-    entry.answer = askConfig(auth, entry, page)
+    entry.answer = askConfig(auth, entry)
   }
+  entry.page = page
+  if (!again && !waitForAnswer && entry.missedOn === page) return null
   const answer = waitForAnswer
     ? await entry.answer
     : await within(patience, entry.answer).catch(() => undefined)
@@ -168,18 +173,20 @@ export async function recordingsConfig(
   )
     return null
   if (answer !== undefined) {
-    if (again || (waitForAnswer && entry.missedOn === page))
-      entry.missedOn = null
+    if (again || waitForAnswer) entry.missedOn = undefined
     return answer
   }
   entry.missedOn = page
   return null
 }
 
-// Whether the last question got no answer at all, not even "off"
-export function isConfigLost(auth) {
+export function isConfigLost(auth, {quiet404 = false} = {}) {
   const entry = configs.get(auth?.claims?.sub)
-  return Boolean(entry?.isLost && entry.session === auth.session)
+  return Boolean(
+    entry?.lost &&
+      entry.session === auth.session &&
+      !(quiet404 && entry.missing)
+  )
 }
 
 export const forgetRecordingsConfig = () => configs.clear()
@@ -198,28 +205,32 @@ async function within(ms, promise) {
   }
 }
 
-// The page asks this whether or not the service exists, so a refusal must not
-// renew or end the session: it only means "off". Answers undefined for a
-// timeout or a dead line.
-async function askConfig(auth, entry, page) {
+async function askConfig(auth, entry) {
   try {
-    const answer = await within(LONG_PATIENCE, fetchConfig(auth))
-    return answer?.enabled === true ? {features: {}, ...answer} : null
+    const answer = await within(LONG_PATIENCE, fetchConfig(auth, entry))
+    const {enabled, retry} = answer
+    const known = typeof enabled === 'boolean'
+    entry.seen ||= known
+    entry.provisional = !known || retry === true
+    entry.lost = enabled !== true && entry.provisional
+    return enabled === true ? {features: {}, ...answer} : null
   } catch (error) {
-    if (error instanceof RecordingsError && !auth.readingBlock) return null
-    entry.isLost = true
-    entry.missedOn = page
-    return undefined
+    entry.provisional = true
+    entry.lost = true
+    // A server with no recordings service also answers 404.
+    entry.missing = error?.status === 404 && !entry.seen
+    return null
   }
 }
 
-async function fetchConfig(auth) {
+async function fetchConfig(auth, entry) {
   const session = auth.session
   const generation = auth.readingGeneration
   const token = auth.getValidAccessToken
     ? await auth.getValidAccessToken()
     : auth.accessToken
   auth.assertSession?.(session)
+  if (entry.lost) return null
   const response = await fetch(`${RECORDINGS_API}/config`, {
     headers: headersFor(token),
     signal: AbortSignal.timeout(LONG_PATIENCE),

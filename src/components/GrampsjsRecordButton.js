@@ -1,7 +1,11 @@
 import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {recordingsConfig} from '../recordings/api.js'
+import {
+  LONG_PATIENCE,
+  recordingsConfig,
+  recordingsVisit,
+} from '../recordings/api.js'
 import {recordingStyles} from '../recordings/styles.js'
 import {sharedUploader} from '../recordings/uploader.js'
 
@@ -112,10 +116,12 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
-    if (changed.has('visit') && this._answer !== undefined) {
-      this._place(this._answer, false)
-    }
-    if (changed.has('appState') || changed.has('configRequest')) this._ask()
+    if (
+      changed.has('visit') ||
+      changed.has('appState') ||
+      changed.has('configRequest')
+    )
+      this._ask()
     this.hidden = !this._on && !this._holds && !this.reserveSpace
   }
 
@@ -132,22 +138,45 @@ export class GrampsjsRecordButton extends GrampsjsAppStateMixin(LitElement) {
     const {auth} = this.appState
     const account = auth?.claims?.sub
     const request = this.configRequest
-    const sameAccount = account === this._account
-    if (sameAccount && request === this._request) return
+    const session = auth?.session
+    const page = recordingsVisit()
+    const sameAccount = account === this._account && session === this._session
+    const newVisit = page !== this._page || this.visit !== this._visit
+    if (sameAccount && request === this._request && !newVisit) return
     this._account = account
+    this._session = session
+    this._page = page
+    this._visit = this.visit
     this._request = request
-    this._answer = undefined
+    const asking = {}
+    this._asking = asking
+    const current = () =>
+      asking === this._asking && this.configRequest === request
+    if (!sameAccount) this._answer = undefined
     const home = this._home
     const holds = Boolean(home && account && remembers(account))
-    if (!sameAccount || !request) this._place(false, holds)
-    const config = await (request ?? recordingsConfig(auth))
-    if (this._account !== account || this.configRequest !== request) return
+    if (!sameAccount) this._place(false, holds)
+    else if (newVisit && this._answer !== undefined)
+      this._place(this._answer, holds)
+    let config = await (request ?? recordingsConfig(auth))
+    if (!current()) return
+    const late = !request && !config
+    if (late) config = await recordingsConfig(auth, {patience: LONG_PATIENCE})
+    if (!current()) return
     // This kind of phone may be paused while everything else works.
     const isOn = Boolean(config) && config.can_record !== false
     this._answer = isOn
     this._interviews = isOn && config.features?.interview === true
     if (home) remember(account, isOn)
-    this._place(isOn && (!home || holds || home.isOnItsWay), holds)
+    const below =
+      this.parentElement?.getBoundingClientRect().top >= window.innerHeight
+    const place =
+      this._on ||
+      this.reserveSpace ||
+      holds ||
+      below ||
+      (home ? home.isOnItsWay : !late)
+    this._place(isOn && place, this._holds && holds)
     // Parts from an earlier visit go out from whatever page comes first.
     if (config) sharedUploader(auth).wake()
   }

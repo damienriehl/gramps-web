@@ -692,7 +692,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
     this._clearQuestions()
   }
 
-  async _arrive() {
+  async _arrive({again = false} = {}) {
     const {auth} = this.appState
     const account = auth?.claims?.sub
     if (!account) return
@@ -712,11 +712,11 @@ export class GrampsjsViewRecord extends GrampsjsView {
         : 'story'
     this._visit = (this._visit ?? 0) + 1
     const visit = this._visit
-    if (!this._config) {
+    if (!this._config || this._config.retry === true) {
       this._config = undefined
       const config = await recordingsConfig(auth, {
         patience: LONG_PATIENCE + 1000,
-        again: true,
+        again,
       })
       // An answer that comes after the person left changes nothing.
       const isHere = this.active && this._visit === visit
@@ -738,7 +738,7 @@ export class GrampsjsViewRecord extends GrampsjsView {
   }
 
   async _askAgain() {
-    await this._arrive()
+    await this._arrive({again: true})
     await this.updateComplete
     this.renderRoot.querySelector('#ask-again')?.focus()
   }

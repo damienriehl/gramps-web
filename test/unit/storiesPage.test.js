@@ -328,6 +328,82 @@ describe('waiting for recordings', () => {
     expect(control(page).renderRoot.querySelector('[inert]')).toBeNull()
   })
 
+  it('stops waiting for written stories and uses their late answer', async () => {
+    events = [tale('e1', 'The kite field', 'They flew kites.')]
+    answers.all = () => list([story('recorded')])
+    const {apiGet} = state()
+    const first = slow(() => ({data: events}), 35000)
+    const page = mountStories({
+      apiGet: url =>
+        url.startsWith('/api/events/?keys=') ? first() : apiGet(url),
+    })
+    await after(29000)
+    expect(cards(page, 'family')).toEqual(['recorded'])
+    expect(loading(page)).not.toBeNull()
+    expect(failed(page)).toBeNull()
+    await after(2000)
+    expect(loading(page)).toBeNull()
+    expect(words(failed(page))).toContain("Some stories didn't load.")
+    expect(words(failed(page))).toContain('Try again')
+    await after(5000)
+    expect(failed(page)).toBeNull()
+    expect(shownSections(page).map(sectionName)).toEqual(['family', 'written'])
+  })
+
+  it('keeps a first 404 quiet and reports UNKNOWN after the service answered', async () => {
+    answers.config = () => reply({}, 404)
+    const page = mountStories()
+    await after(100)
+    expect(failed(page)).toBeNull()
+    expect(page.renderRoot.querySelector('#empty')).not.toBeNull()
+    const revisit = async () => {
+      window.history.replaceState({}, '', `/stories/${calls().length}`)
+      page.active = false
+      await after(0)
+      page.active = true
+      await after(100)
+    }
+    answers.config = () => reply({enabled: false, retry: true})
+    await revisit()
+    expect(failed(page)).not.toBeNull()
+    expect(page.renderRoot.querySelector('#empty')).toBeNull()
+    answers.config = () => reply({}, 404)
+    await revisit()
+    expect(failed(page)).not.toBeNull()
+    answers.config = on
+    failed(page).querySelector('button').click()
+    await after(100)
+    expect(failed(page)).toBeNull()
+    expect(page.renderRoot.querySelector('form')).not.toBeNull()
+    expect(calls()).toHaveLength(4)
+  })
+
+  it('plays recordings while transcripts wait, then enables search and Read along', async () => {
+    answers.config = () =>
+      reply({enabled: true, retry: true, features: {transcripts: false}})
+    answers.all = () =>
+      list([story('recorded', {transcript: {state: 'ready'}})])
+    const page = mountStories()
+    await after(100)
+    const card = () => page.renderRoot.querySelector('grampsjs-story-card')
+    expect(card()).not.toBeNull()
+    expect(page.renderRoot.querySelector('form')).toBeNull()
+    expect(failed(page)).toBeNull()
+    expect(words(card().renderRoot)).not.toContain('Read along')
+    expect(calls()).toHaveLength(1)
+    answers.config = on
+    window.history.replaceState({}, '', '/stories/again')
+    page.active = false
+    await after(0)
+    page.active = true
+    await after(100)
+    expect(page.renderRoot.querySelector('form')).not.toBeNull()
+    expect(
+      words(card().renderRoot.querySelector('grampsjs-story-words').renderRoot)
+    ).toContain('Read along')
+    expect(calls()).toHaveLength(2)
+  })
+
   it('restores an emptied section to its place on retry and Clear, then resets on a new visit', async () => {
     events = [tale('e1', 'The kite field', 'They flew kites.')]
     answers.config = on
@@ -1498,21 +1574,39 @@ describe('searching the stories', () => {
     expect(matches(page).map(card => card.story.id)).toEqual(['found'])
   })
 
-  it('combines family and own matches without another person’s unshared stories', async () => {
+  it('counts all service matches and mentions omitted matches', async () => {
     answers.q = () =>
-      list([
-        ...['undecided', 'private', 'sent', 'held', 'hidden'].map(visibility =>
-          story(visibility, {visibility})
-        ),
-        mine('a', {visibility: 'private', created_at: day(21)}),
-        story('b', {created_at: day(22)}),
-        story('c', {created_at: day(19)}),
-      ])
+      list(
+        [
+          ...['undecided', 'private', 'sent', 'held', 'hidden'].map(
+            visibility => story(visibility, {visibility})
+          ),
+          mine('a', {visibility: 'private', created_at: day(21)}),
+          story('b', {created_at: day(22)}),
+          story('c', {created_at: day(19)}),
+        ],
+        true
+      )
     const page = await open({permissions: admin})
     await search(page, 'mill')
     expect(asked.filter(name => name === 'q')).toHaveLength(1)
-    expect(matches(page).map(card => card.story.id)).toEqual(['b', 'a', 'c'])
-    expect(status(page)).toBe('3 stories found')
+    expect(matches(page).map(card => card.story.id)).toEqual([
+      'b',
+      'a',
+      'undecided',
+      'private',
+      'sent',
+      'held',
+      'hidden',
+      'c',
+    ])
+    expect(
+      words(matches(page).find(card => card.story.id === 'held').renderRoot)
+    ).toContain('Held by an admin')
+    expect(status(page)).toContain('8 stories found')
+    expect(status(page)).toContain(
+      'Only the first 200 matching recordings are shown.'
+    )
     expect(page.renderRoot.querySelector('#queue')).toBeNull()
     expect(field(page).maxLength).toBe(200)
     expect(field(page).labels[0].textContent.trim()).toBe('Search stories')

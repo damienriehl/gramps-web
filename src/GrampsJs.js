@@ -39,6 +39,7 @@ import {
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
 import {incompleteListMessage} from './paging.js'
+import {recordingsVisit} from './recordings/api.js'
 import {whenRecordingIsOver} from './recordings/busy.js'
 import {draftAccount} from './recordings/drafts.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
@@ -1263,6 +1264,7 @@ export class GrampsJs extends LitElement {
   }
 
   _loadPage(path) {
+    recordingsVisit(path)
     this._disableEditMode()
 
     // The mail link uses a fragment so the token is never sent in a URL.

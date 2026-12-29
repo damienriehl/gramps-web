@@ -154,6 +154,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       _error: {state: true},
       _editing: {state: true},
       _suggested: {state: true},
+      features: {attribute: false},
       _features: {state: true},
     }
   }
@@ -286,8 +287,9 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
       session === auth?.session &&
       !session?.signal?.aborted &&
       account === auth?.claims?.sub
+    if (this.features || changed.has('features')) this._features = this.features
     if (
-      (changed.has('story') || changedSession) &&
+      (changed.has('story') || changedSession || changed.has('features')) &&
       !this._features &&
       (isInterview(story) ||
         startersOf(story).length ||
@@ -295,7 +297,7 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
         (this.query && story?.excerpt))
     ) {
       recordingsConfig(auth).then(config => {
-        if (current()) this._features = config?.features
+        if (current() && !this.features) this._features = config?.features
       })
     }
     if ((!changed.has('story') && !changedSession) || !story) return
