@@ -1344,6 +1344,9 @@ describe('searching the stories', () => {
   ])('resumes a search interrupted by %s (%s)', async (status, code) => {
     const page = await open()
     const {auth} = page.appState
+    answers.q = () => list([story('previous')])
+    await search(page, 'mill')
+    expect(matches(page).map(card => card.story.id)).toEqual(['previous'])
     const blocked = vi.fn()
     window.addEventListener('reading:blocked', blocked, {once: true})
     answers.q = () => reply({error: code}, status)
@@ -1353,13 +1356,13 @@ describe('searching the stories', () => {
     )
     expect(auth.readingBlock?.code).toBe(code)
     expect(words(page.renderRoot)).not.toContain("The search didn't work.")
-    await settle()
-    expect(asked.filter(name => name === 'q')).toHaveLength(1)
+    expect(matches(page)).toHaveLength(0)
+    expect(asked.filter(name => name === 'q')).toHaveLength(2)
     answers.q = () => list([story('mill')])
     clearReadingBlock(auth)
     window.dispatchEvent(new CustomEvent('reading:resumed', {detail: {auth}}))
     await settle()
-    expect(asked.filter(name => name === 'q')).toHaveLength(2)
+    expect(asked.filter(name => name === 'q')).toHaveLength(3)
     expect(field(page).value).toBe('mill')
     expect(matches(page).map(card => card.story.id)).toEqual(['mill'])
   })
@@ -1571,11 +1574,14 @@ describe('searching the stories', () => {
       )
       await settle()
       if (action === 'failed refresh') {
-        expect(matches(page)[0]).toBe(card)
-        expect(card.renderRoot.querySelector('mark')).toBeNull()
+        expect(matches(page)).toHaveLength(0)
+        expect(rendered(page.renderRoot)).not.toContain('A mill.')
+        expect(field(page).value).toBe('mill')
         answers.q = () => list([])
         page.renderRoot.querySelector('[role=alert] button').click()
         await settle()
+        expect(matches(page)).toHaveLength(0)
+      } else {
         expect(matches(page)[0]).toBe(card)
         expect(card.renderRoot.querySelector('mark')).toBeNull()
       }
@@ -1606,7 +1612,6 @@ describe('searching the stories', () => {
     await page.updateComplete
     field(page).form.querySelector('button[type=submit]').click()
     await settle()
-    await search(page, query)
     expect(asked.filter(name => name === 'q')).toHaveLength(1)
     expect(fetch).toHaveBeenCalledWith(
       '/recordings/api/stories/search',
@@ -1839,9 +1844,20 @@ describe('searching the stories', () => {
     expect(status(page)).toBe('1 story found')
   })
 
-  it.each([404, 403, 401])(
+  it.each([
+    [404, () => reply({}, 404)],
+    [403, () => reply({}, 403)],
+    [401, () => reply({}, 401)],
+    [503, () => reply({}, 503)],
+    ['network error', () => Promise.reject(new TypeError('Failed to fetch'))],
+    [
+      'timeout',
+      () => Promise.reject(new DOMException('Timed out', 'TimeoutError')),
+    ],
+  ])(
     'clears earlier search results on %s and submits the same words again',
-    async refusal => {
+    async (_reason, failure) => {
+      events = [tale('first', 'First written story', 'A day at the mill.')]
       answers.q = () =>
         list([
           story('previous', {
@@ -1852,10 +1868,16 @@ describe('searching the stories', () => {
       await search(page, 'first')
       expect(matches(page).map(card => card.story.id)).toEqual(['previous'])
       expect(rendered(page.renderRoot)).toContain('excerpt.')
-      answers.q = () => reply({}, refusal)
+      expect(words(page.renderRoot)).toContain('First written story')
+      answers.q = failure
       await search(page, 'second')
-      expect(matches(page)).toEqual([])
+      expect(matches(page)).toHaveLength(0)
       expect(rendered(page.renderRoot)).not.toContain('excerpt.')
+      expect(words(page.renderRoot)).not.toContain('First written story')
+      expect(field(page).value).toBe('second')
+      expect(words(page.renderRoot.querySelector('[role=alert] button'))).toBe(
+        'Try again'
+      )
       const requests = asked.filter(name => name === 'q').length
       answers.q = () => list([story('new')])
       await search(page, 'second')
@@ -1863,6 +1885,35 @@ describe('searching the stories', () => {
       expect(matches(page).map(card => card.story.id)).toEqual(['new'])
     }
   )
+
+  it('sends every same-words submit and ignores a superseded abort', async () => {
+    answers.q = () => list([story('old')])
+    const page = await open()
+    await search(page, 'mill')
+    const [card] = matches(page)
+    const earlier = Promise.withResolvers()
+    answers.q = () => earlier.promise
+    await search(page, 'mill')
+    expect(asked.filter(name => name === 'q')).toHaveLength(2)
+    expect(matches(page)[0]).toBe(card)
+
+    const latest = Promise.withResolvers()
+    answers.q = () => latest.promise
+    await search(page, 'mill')
+    expect(asked.filter(name => name === 'q')).toHaveLength(3)
+    earlier.reject(new DOMException('Aborted', 'AbortError'))
+    await settle()
+    expect(matches(page)[0]).toBe(card)
+    expect(page.renderRoot.querySelector('[role=alert]')).toBeNull()
+
+    latest.resolve(reply({}, 503))
+    await settle()
+    expect(matches(page)).toHaveLength(0)
+    expect(field(page).value).toBe('mill')
+    expect(words(page.renderRoot.querySelector('[role=alert]'))).toContain(
+      "The search didn't work."
+    )
+  })
 })
 
 describe('written stories that could hurt the reader', () => {

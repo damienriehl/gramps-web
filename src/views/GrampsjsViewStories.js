@@ -658,7 +658,6 @@ export class GrampsjsViewStories extends GrampsjsView {
         ? {
             ...this._search,
             loading,
-            pending: null,
             failed: '',
             interrupted: false,
           }
@@ -683,18 +682,8 @@ export class GrampsjsViewStories extends GrampsjsView {
     clearTimeout(this._searchTimer)
     const q = this._query.trim()
     if (!q || this._config?.features?.transcripts !== true) return
-    if (
-      !kept &&
-      (this._search?.pending === q ||
-        (this._search?.q === q &&
-          !this._search.loading &&
-          !this._search.interrupted &&
-          !this._search.failed))
-    )
-      return
     const search = {
       q: this._search?.q,
-      pending: q,
       kept: kept ?? this._search?.kept,
       stories: this._search?.stories,
       more: this._search?.more,
@@ -719,21 +708,14 @@ export class GrampsjsViewStories extends GrampsjsView {
         }
     } catch (error) {
       if (current()) {
-        const signIn = needsSignIn(error)
-        const refused = signIn || [403, 404].includes(error.status)
+        const interrupted = Boolean(auth.readingBlock)
         this._search = {
-          ...(!refused && {
-            q: search.q,
-            kept: search.kept,
-            stories: search.stories,
-            more: search.more,
-          }),
-          failed: auth.readingBlock
+          failed: interrupted
             ? ''
-            : signIn
+            : needsSignIn(error)
             ? SIGN_IN_AGAIN
             : "The search didn't work.",
-          interrupted: Boolean(auth.readingBlock),
+          interrupted,
         }
       }
     }
@@ -741,15 +723,13 @@ export class GrampsjsViewStories extends GrampsjsView {
 
   _renderResults() {
     const {q, stories, more, failed, loading, kept} = this._search
-    const problem = failed
-      ? html`<div role="alert">
-          <p>${this._(failed)}</p>
-          <button type="button" @click=${() => this._submitSearch()}>
-            ${this._('Try again')}
-          </button>
-        </div>`
-      : nothing
-    if (failed && !stories) return problem
+    if (failed)
+      return html`<div role="alert">
+        <p>${this._(failed)}</p>
+        <button type="button" @click=${() => this._submitSearch()}>
+          ${this._('Try again')}
+        </button>
+      </div>`
     const {linkedPerson} = this.appState
     const recordings = [...(stories ?? [])]
     const mine = new Set(
@@ -782,16 +762,14 @@ export class GrampsjsViewStories extends GrampsjsView {
     if (count === 1) message = this._('1 story found')
     if (count > 1) message = this._('%s stories found', count)
     return html`
-      ${failed
-        ? problem
-        : html`<p role="status">
-            ${loading ? this._('Searching…') : message}
-            ${!loading && more
-              ? html`<br />${this._(
-                    'Only the first 200 matching recordings are shown.'
-                  )}`
-              : nothing}
-          </p>`}
+      <p role="status">
+        ${loading ? this._('Searching…') : message}
+        ${!loading && more
+          ? html`<br />${this._(
+                'Only the first 200 matching recordings are shown.'
+              )}`
+          : nothing}
+      </p>
       <ul
         @story:changed=${this._changed}
         @story-words:corrected=${this._corrected}
