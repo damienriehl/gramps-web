@@ -44,6 +44,7 @@
 # family.40 also lets an admin take one text or one name out of the words of a story.
 # family.41 also says honestly whether a save was stored; it needs the setting GRAMPSWEB_ALLOW_TREE_IMPORT of its release.
 # family.42 also lets relatives add photos, for the accounts that the companion lists; it needs companion rc3.22.
+# family.43 also keeps the Stories page still while its settings arrive, and explains the text of recordings in the policy.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -120,7 +121,7 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.42
+ARG FAMILY_VERSION=26.12.0-family.43
 ARG API_PATCH_REV=ce438aa
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
