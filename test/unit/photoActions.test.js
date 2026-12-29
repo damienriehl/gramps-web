@@ -987,6 +987,103 @@ test.each(['restore', 'keep'])(
   }
 )
 
+const restoreConflict =
+  'Somebody linked this photo again while it was down. Remove that link, then restore.'
+const refreshedDown = {
+  ...down,
+  version: 5,
+  objections: [{display_name: 'Rae Finch'}],
+}
+
+test.each([
+  [restoreConflict, 'Remove the new link before restoring.'],
+  [undefined, 'We could not save this photo.'],
+])(
+  'keeps the restore conflict alert after refreshing the photo page (%s)',
+  async (message, expected) => {
+    const actions = ['restore']
+    const fetch = vi.fn(url =>
+      url.endsWith('/restore')
+        ? reply({error: {code: 'conflict', message}}, 409)
+        : reply({
+            photo,
+            actions,
+            down: fetch.mock.calls.length === 1 ? down : refreshedDown,
+          })
+    )
+    vi.stubGlobal('fetch', fetch)
+    const view = document.createElement('grampsjs-view-media')
+    view.appState = {
+      ...appState,
+      i18n: {
+        lang: 'en',
+        strings: {[restoreConflict]: 'Remove the new link before restoring.'},
+      },
+      hiddenPhotos: {handles: ['M1'], checksums: []},
+    }
+    view._data = {handle: 'M1', mime: 'image/jpeg'}
+    const host = document.createElement('div')
+    document.body.append(host)
+    render(view.renderElement(), host)
+    const root = host.querySelector('grampsjs-photo-actions').renderRoot
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-action=restore]')).toBeTruthy()
+    )
+    root.querySelector('[data-action=restore]').click()
+    await vi.waitFor(() => expect(root.textContent).toContain('Rae Finch'))
+    expect(root.querySelector('[role=alert]')?.textContent.trim()).toBe(
+      expected
+    )
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/companion/api/photos/media/M1',
+      '/companion/api/photos/media/M1/restore',
+      '/companion/api/photos/media/M1',
+    ])
+  }
+)
+
+test('keeps the refused restore message on the refreshed Review card', async () => {
+  const item = {
+    id: 'photo-down-1',
+    type: 'photo_down',
+    photo,
+    down,
+    actions: ['restore'],
+  }
+  const queue = vi
+    .fn()
+    .mockImplementationOnce(() => reply({items: [item]}))
+    .mockImplementationOnce(() =>
+      reply({items: [{...item, down: refreshedDown}]})
+    )
+  const fetch = vi.fn(url => {
+    if (url.endsWith('/queue?view=relatives')) return queue()
+    if (url.endsWith('/restore'))
+      return reply({error: {code: 'conflict', message: restoreConflict}}, 409)
+    return reply({role: 3})
+  })
+  vi.stubGlobal('fetch', fetch)
+  const view = mount('grampsjs-view-review', {
+    active: true,
+    appState: {
+      ...appState,
+      permissions: {...appState.permissions, canEdit: true},
+    },
+  })
+  const root = view.renderRoot
+  await vi.waitFor(() => expect(root.querySelector('.queue-row')).toBeTruthy())
+  root.querySelector('.queue-row').click()
+  const card = () => root.querySelector('grampsjs-photo-actions')?.renderRoot
+  const restore = () => card()?.querySelector('[data-action=restore]')
+  await vi.waitFor(() => expect(restore()).toBeTruthy())
+  restore().click()
+  await vi.waitFor(() => expect(card()?.textContent).toContain('Rae Finch'))
+  expect(card().querySelector('[role=alert]')?.textContent.trim()).toBe(
+    restoreConflict
+  )
+  expect(queue).toHaveBeenCalledTimes(2)
+})
+
 test('shows capacity and one finished photo with the relative and Remove for admins', async () => {
   const fetch = vi.fn(url => {
     if (url.endsWith('/photos/recent'))

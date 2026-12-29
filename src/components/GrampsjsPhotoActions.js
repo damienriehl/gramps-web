@@ -108,6 +108,9 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       changed.has('item') ||
       changed.has('suggestion')
     ) {
+      const sameItem = this.item && changed.get('item')?.id === this.item.id
+      if (!this._conflict || !sameItem || session !== this._session)
+        this._error = ''
       this._session = session
       this.renderRoot?.querySelector('dialog')?.close()
       this._media = this.recent
@@ -118,7 +121,6 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
           }
         : null
       this._answered = false
-      this._error = ''
       this._confirm = null
       this._busy = false
       this._request = null
@@ -319,9 +321,11 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       fireEvent(window, 'db:changed')
     } catch (error) {
       if (attempt !== this._key) return
+      this._conflict = error.code === 'conflict'
       this._error = photoError(error.code, this._.bind(this))
-      if (error.code === 'case_changed') {
-        if (error.down)
+      if (this._conflict && error.message) this._error = this._(error.message)
+      if (this._conflict || error.code === 'case_changed') {
+        if (!this._conflict && error.down)
           this._media = {
             ...this.item,
             handle: error.handle ?? this.item?.handle ?? this.handle,
