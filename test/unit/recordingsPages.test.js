@@ -1548,6 +1548,42 @@ describe('reading a story', () => {
     expect(sent.some(({path: url}) => url.endsWith('/transcript'))).toBe(false)
   })
 
+  it.each([true, false])(
+    'leaves out a hidden photo with the story words switched on: %s',
+    async transcripts => {
+      answers['/config'] = () => reply({...on, features: {transcripts}})
+      answers[path] = () => reply({takes: [take]})
+      const card = await mount('grampsjs-story-card', {
+        story: {
+          ...recorded,
+          transcript: {state: 'ready', changed_by: []},
+          spark: {type: 'photo', handle: 'm1', title: 'Old mill'},
+        },
+      })
+      const picture = () => card.renderRoot.querySelector('.spark grampsjs-img')
+      const reader = () => card.renderRoot.querySelector('grampsjs-story-words')
+      expect(picture().getAttribute('handle')).toBe('m1')
+      expect(Boolean(reader())).toBe(transcripts)
+
+      // Waiting and taken-down photos both reach the site in this list.
+      card.appState = state({
+        hiddenPhotos: {handles: ['m1'], checksums: []},
+      })
+      await settle()
+      expect(picture()).toBeNull()
+      expect(card.renderRoot.querySelector('.spark')).toBeNull()
+      expect(words(card)).not.toContain('Old mill')
+      expect(
+        card.renderRoot.querySelector('grampsjs-story-player')
+      ).toBeTruthy()
+      expect(Boolean(reader())).toBe(transcripts)
+      if (!transcripts)
+        expect(sent.some(({path: url}) => url.endsWith('/transcript'))).toBe(
+          false
+        )
+    }
+  )
+
   describe('with transcripts', () => {
     beforeEach(() => {
       answers['/config'] = () => reply({...on, features: {transcripts: true}})

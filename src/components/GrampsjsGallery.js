@@ -25,6 +25,7 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {DragReorderController} from '../dragReorderController.js'
 import {renderIcon, renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 import {distinctPictures} from '../pictures.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 // what a media link applies to, by the endpoint of the object it is on
 const mediaRefSentences = {
@@ -193,9 +194,25 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
 
   // Out of edit mode, a file that is linked several times shows once
   get _pictures() {
-    return this.edit
-      ? this.media.map((_, i) => ({index: i, all: [i]}))
-      : distinctPictures(this.media)
+    if (!this.appState.hiddenPhotos && !this.edit)
+      return distinctPictures(this.media)
+    const shown = this.media
+      .map((media, index) => ({media, index}))
+      .filter(
+        ({media}) =>
+          !hiddenPhoto(
+            this.appState.hiddenPhotos,
+            media?.handle,
+            media?.checksum
+          )
+      )
+    if (this.edit) return shown.map(({index}) => ({index, all: [index]}))
+    return distinctPictures(shown.map(({media}) => media)).map(
+      ({index, all}) => ({
+        index: shown[index].index,
+        all: all.map(i => shown[i].index),
+      })
+    )
   }
 
   // Moves the lightbox to the next or the previous of the pictures shown
@@ -249,7 +266,7 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
       ${!this.edit && this.linkedTo === 'people'
         ? html`<grampsjs-companion-photo-report
             .appState=${this.appState}
-            .media=${this.media}
+            .media=${pictures.map(({index}) => this.media[index])}
             person=${this.linkedHandle}
           ></grampsjs-companion-photo-report>`
         : ''}

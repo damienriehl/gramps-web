@@ -34,6 +34,15 @@ describe('the main picture', () => {
     expect(mainPictureIndex([{}, {}, {}], media)).toBe(2)
     expect(mainPictureIndex([{}, {rect: [1, 2, 3, 4]}, {}], media)).toBe(1)
   })
+
+  it('uses the next visible portrait when the marked main picture is taken down', () => {
+    const media = [image('Census record'), image('Main'), image('Other')]
+    const refs = media.map(({handle}) => ({ref: handle}))
+    refs[1].attribute_list = [{type: 'Main picture', value: '1', private: true}]
+    expect(mainPictureIndex(refs, media)).toBe(1)
+    const hidden = {handles: [], checksums: ['Main']}
+    expect(mainPictureIndex(refs, media, hidden)).toBe(2)
+  })
 })
 
 describe('the gallery', () => {

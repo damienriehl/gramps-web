@@ -11,6 +11,7 @@ import './GrampsjsMediaPlayer.js'
 import {canOpenPage} from '../routing.js'
 import {cleanNoteHtml} from '../legacyHtml.js'
 import {cleanNoteLines} from '../noteLines.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 const NAVIGABLE = new Set([
   'person',
@@ -76,12 +77,16 @@ function _renderInlineVideo(a, media, label) {
 // players. Media without a thumbnail, or whose thumbnail fails to load, show
 // the icon of their type, and missing media an image icon. Without a
 // description, the Gramps ID names the link.
-export function renderInlineImages(container, mediaById) {
+export function renderInlineImages(container, mediaById, hidden) {
   for (const a of container.querySelectorAll('a[href]')) {
     if (a.textContent !== IMAGE_PLACEHOLDER) continue
     const parsed = _parseGrampsHref(a.getAttribute('href'))
     if (parsed?.objectType !== 'media') continue
     const media = mediaById[parsed.grampsId]
+    if (media && hiddenPhoto(hidden, media.handle, media.checksum)) {
+      a.remove()
+      continue
+    }
     if (!media) {
       _renderInlineIcon(a, mdiImage, parsed.grampsId)
       continue
@@ -248,7 +253,11 @@ export class GrampsjsNoteContent extends LitElement {
     noteContent.innerHTML = linkUrls(note.innerHTML)
     this.columns = noteContent.textContent.length > 1000
     renderLists(noteContent)
-    renderInlineImages(noteContent, this.inlineMedia)
+    renderInlineImages(
+      noteContent,
+      this.inlineMedia,
+      this.appState?.hiddenPhotos
+    )
     this._wireLinks(noteContent)
     this._styleHighlights(noteContent)
   }

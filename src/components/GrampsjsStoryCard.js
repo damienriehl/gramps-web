@@ -18,6 +18,7 @@ import {
 } from '../recordings/format.js'
 import {isInterview, startersOf} from '../recordings/interview.js'
 import {recordingStyles} from '../recordings/styles.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 import {excerptParts} from '../recordings/storySearch.js'
 import {
   markStoryRevision,
@@ -639,6 +640,8 @@ class GrampsjsStoryCard extends GrampsjsAppStateMixin(LitElement) {
     const words = sparkWords[spark.type]
     if (!words) return nothing
     const picture = spark.type === 'photo'
+    if (picture && hiddenPhoto(this.appState.hiddenPhotos, spark.handle))
+      return nothing
     return html`<button
       type="button"
       class="spark ${picture ? '' : 'bare'}"

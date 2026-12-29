@@ -40,6 +40,7 @@ import {fireEvent, endpointToObjectClass} from '../util.js'
 import {getMediaUrl} from '../api.js'
 import {canOpenPage} from '../routing.js'
 import {lockMeaning} from '../objectRender.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 /*
 Define all tabs in the object view, their details, and when to display them
@@ -682,7 +683,12 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
     }
     const index = this._pictureIndex()
     const ref = this.data.media_list[index]
-    const obj = this.data.extended.media[index]
+    const obj = this.data.extended?.media?.[index]
+    if (
+      !obj ||
+      hiddenPhoto(this.appState.hiddenPhotos, obj.handle, obj.checksum)
+    )
+      return html``
     return html`
       <a href="/media/${obj.gramps_id}" aria-label="${this._('Media Object')}">
         <grampsjs-img

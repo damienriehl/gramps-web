@@ -55,6 +55,14 @@ class GrampsjsFormSelectObject extends GrampsjsAppStateMixin(LitElement) {
           flex-wrap: wrap;
           gap: 8px;
         }
+        .buttons > :is(md-filled-button, md-outlined-button) {
+          max-width: 100%;
+          min-width: 0;
+          height: auto;
+          text-wrap: wrap;
+          overflow-wrap: anywhere;
+          text-align: center;
+        }
       `,
     ]
   }

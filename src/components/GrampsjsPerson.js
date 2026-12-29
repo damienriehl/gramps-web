@@ -28,10 +28,11 @@ import './GrampsjsFormEditName.js'
 import './GrampsjsFormExternalSearch.js'
 import {companionFact} from './GrampsjsCompanionOverlays.js'
 import './GrampsjsCompanionClaims.js'
+import './GrampsjsAddPhotos.js'
 import {renderPersonSuggestion} from './GrampsjsCompanionSuggest.js'
 import './GrampsjsContacts.js'
 import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
-import {personProfileName} from '../personName.js'
+import {personName, personProfileName} from '../personName.js'
 import {canOpenPage} from '../routing.js'
 import {displayDate} from '../displayDate.js'
 import {birthDateNote} from '../birthDates.js'
@@ -203,7 +204,11 @@ export class GrampsjsPerson extends GrampsjsObject {
   }
 
   _pictureIndex() {
-    return mainPictureIndex(this.data.media_list, this.data.extended?.media)
+    return mainPictureIndex(
+      this.data.media_list,
+      this.data.extended?.media,
+      this.appState.hiddenPhotos
+    )
   }
 
   renderPicture() {
@@ -279,6 +284,17 @@ export class GrampsjsPerson extends GrampsjsObject {
         ></grampsjs-edit-gender>
         ${this._displayName()}
       </h2>
+      ${this.companionEnabled && !this.edit && !this.preview
+        ? keyed(
+            this.data.handle,
+            html`<grampsjs-add-photos
+              .appState=${this.appState}
+              .person=${this.data.handle}
+              .grampsId=${this.data.gramps_id}
+              .personName=${personName(this.data, {unnamed: ''})}
+            ></grampsjs-add-photos>`
+          )
+        : ''}
       ${this.edit && !this.preview ? this._renderNameButtons() : ''}
       ${this.companionEnabled && !this.edit && !this.preview
         ? html`<grampsjs-companion-claims

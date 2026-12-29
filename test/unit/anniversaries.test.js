@@ -74,6 +74,28 @@ describe('anniversaries', () => {
     expect(ids[0]).toBe('/event/F0')
   })
 
+  it('keeps the shared anniversary and birthday response through a photo visibility refresh', async () => {
+    const apiGet = vi.fn(async () =>
+      answer(
+        [event('E1', 'Anniversary')],
+        [{gramps_id: 'E2', name: 'Birthday', date: '1920-12-27'}]
+      )
+    )
+    const view = mount(apiGet)
+    await vi.waitFor(() => expect(view.loading).toBe(false))
+    view.appState = {
+      ...view.appState,
+      hiddenPhotos: {handles: ['hidden'], checksums: []},
+      photoStatus: 'ready',
+    }
+    await view.updateComplete
+    expect(view.renderRoot.textContent).toContain('Anniversary')
+    expect(
+      view.renderRoot.querySelector('.birthdays [href="/event/E2"]')
+    ).toBeTruthy()
+    expect(apiGet.mock.calls).toEqual([[url, {background: true}]])
+  })
+
   it('asks once for the local year, month and day behind UTC', async () => {
     const tz = process.env.TZ
     process.env.TZ = 'America/Los_Angeles'

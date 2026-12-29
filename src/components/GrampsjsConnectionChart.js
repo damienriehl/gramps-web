@@ -166,7 +166,8 @@ export class GrampsjsConnectionChart extends GrampsjsChartCanvasMixin(
 
   chartOptions() {
     return {
-      getImageUrl: node => getImageUrl(node.person, 100),
+      getImageUrl: node =>
+        getImageUrl(node.person, 100, this.appState.hiddenPhotos),
       nameDisplayFormat: this.nameDisplayFormat,
       palette,
       // Both people the chart connects stand out
@@ -187,7 +188,7 @@ export class GrampsjsConnectionChart extends GrampsjsChartCanvasMixin(
       JSON.stringify(rules)
     )}&locale=${
       this.appState.i18n.lang || 'en'
-    }&profile=self&extend=event_ref_list,primary_parent_family,family_list,parent_family_list`
+    }&profile=self&extend=event_ref_list,primary_parent_family,family_list,parent_family_list,media_list`
   }
 }
 
