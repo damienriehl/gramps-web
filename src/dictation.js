@@ -5,6 +5,14 @@ const duration = 20000
 const maxClipBytes = 1024 * 1024
 const mediaTypes = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm']
 
+export function dictationMimeType() {
+  if (typeof globalThis.navigator?.mediaDevices?.getUserMedia !== 'function')
+    return undefined
+  return mediaTypes.find(type =>
+    globalThis.MediaRecorder?.isTypeSupported?.(type)
+  )
+}
+
 function waitForPoll(signal) {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted()
@@ -72,10 +80,8 @@ function capture(stream, mimeType, signal, onRecording) {
 }
 
 export async function recordDictation(signal, onRecording) {
-  const mimeType = mediaTypes.find(type =>
-    globalThis.MediaRecorder?.isTypeSupported(type)
-  )
-  if (!mimeType || !navigator.mediaDevices?.getUserMedia)
+  const mimeType = dictationMimeType()
+  if (!mimeType)
     throw new DOMException(
       'No supported microphone recording',
       'NotSupportedError'

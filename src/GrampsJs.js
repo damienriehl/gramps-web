@@ -69,6 +69,7 @@ import {
   OBJECT_PAGES,
   PAGE_TITLES,
   pageTitleDetail,
+  pageTitleParts,
   signInHeading,
 } from './routing.js'
 import './components/GrampsjsAppBar.js'
@@ -1066,9 +1067,10 @@ export class GrampsJs extends LitElement {
         }
         if (setReady) {
           this._setReady()
+        } else {
+          this._loadLinkedPerson()
         }
         this._loadHomePersonInfo()
-        this._loadLinkedPerson()
       }
     })
   }
@@ -1188,8 +1190,10 @@ export class GrampsJs extends LitElement {
     const person = supportsPersonLink(this.appState.dbInfo)
       ? await fetchLinkedPerson(this.appState)
       : null
-    // a later lookup or a logout came meanwhile
+    // An interrupted read does not revoke the link. Another save can retire
+    // the people list before its metadata response starts the next lookup.
     if (
+      person === undefined ||
       generation !== this._linkedPersonGeneration ||
       this.appState.auth.readingBlock
     ) {
@@ -1213,12 +1217,23 @@ export class GrampsJs extends LitElement {
   }
 
   _setReady() {
+    const {auth} = this.appState
+    const session = auth.session
     this._metadataConfirmed = true
     this.loadingState = LOADING_STATE_READY
     this.progress = false
     this.setPermissions()
-    this.updateComplete.then(() => {
-      if (this.isConnected && this._metadataConfirmed) this._loadIdentity(true)
+    // The linked handle is part of the views' companion grant. Publish the
+    // initial feature switches after it resolves so opening a form cannot
+    // race the initial grant change and lose the draft.
+    Promise.all([this.updateComplete, this._loadLinkedPerson()]).then(() => {
+      if (
+        this.isConnected &&
+        this._metadataConfirmed &&
+        this.appState.auth === auth &&
+        auth.session === session
+      )
+        this._loadIdentity(true)
     })
     this._loadTreeConfig()
     this.appState.loadActiveTasks()
@@ -1667,13 +1682,12 @@ export class GrampsJs extends LitElement {
       return
     }
     const suffix = getTreeName(this.appState)
+    const detail = pageTitleDetail(this.appState.path, this._pageTitle)
     if (OBJECT_PAGES.has(page) && pageId) {
-      document.title = `${
-        pageTitleDetail(this.appState.path, this._pageTitle) || pageId
-      } · ${suffix}`
+      const {title, literal} = pageTitleParts(this.appState.path, detail).at(-1)
+      document.title = `${literal ? title : this._(title)} · ${suffix}`
       return
     }
-    const detail = pageTitleDetail(this.appState.path, this._pageTitle)
     if (detail) {
       document.title = `${this._(detail)} · ${suffix}`
       return

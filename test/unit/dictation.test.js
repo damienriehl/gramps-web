@@ -24,6 +24,7 @@ const open = async speaking => {
 }
 
 test('speaking off omits the microphone and speaking on shows the exact privacy sentence', async () => {
+  mediaRecorder()
   vi.stubGlobal('fetch', () => reply({outcome: 'applied'}))
   const form = await open(false)
   expect(form.shadowRoot.querySelector('grampsjs-dictation')).toBeNull()
@@ -43,6 +44,20 @@ test('speaking off omits the microphone and speaking on shows the exact privacy 
       .querySelector('#speak')
       .getAttribute('aria-describedby')
   ).toBe('dictation-privacy')
+})
+
+test('keeps the typing form available when the browser cannot record a supported format', async () => {
+  mediaRecorder()
+  vi.spyOn(MediaRecorder, 'isTypeSupported').mockReturnValue(false)
+  vi.stubGlobal('fetch', () => reply({outcome: 'applied'}))
+  const form = await open(true)
+  const microphone = form.shadowRoot.querySelector('grampsjs-dictation')
+  await microphone.updateComplete
+
+  expect(microphone.shadowRoot.querySelector('#speak')).toBeNull()
+  expect(form.shadowRoot.querySelector('[name="fullName"]').disabled).toBe(
+    false
+  )
 })
 
 function mediaRecorder() {

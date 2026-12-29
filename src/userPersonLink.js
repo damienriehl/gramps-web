@@ -14,6 +14,14 @@ export function canLinkInTree(user, ownTree, isMulti) {
   return !!user && (!isMulti || (!!user.tree && user.tree === ownTree))
 }
 
+function readLinkedPeople(apiGet, handles, keys) {
+  return fetchList(
+    apiGet,
+    `/api/people/?handles=${handles.join(',')}&keys=${keys}`,
+    {background: true}
+  )
+}
+
 // Returns the people with these handles, keyed by handle. People who don't
 // exist or are hidden are left out.
 export async function fetchLinkedPeople(
@@ -25,11 +33,7 @@ export async function fetchLinkedPeople(
   if (unique.length === 0) {
     return {}
   }
-  const res = await fetchList(
-    appState.apiGet,
-    `/api/people/?handles=${unique.join(',')}&keys=${keys}`,
-    {background: true}
-  )
+  const res = await readLinkedPeople(appState.apiGet, unique, keys)
   if (!Array.isArray(res?.data)) {
     return {}
   }
@@ -49,15 +53,22 @@ export function personHandleChange(before, after) {
 export const LINKED_PERSON_KEYS =
   'handle,gramps_id,media_list,extended&extend=media_list'
 
-// The person the signed-in user is linked to, or null.
+// Null means there is no visible linked person. Undefined means the read
+// could not complete and callers should keep the last known link.
 export async function fetchLinkedPerson(appState) {
   const res = await appState.apiGet('/api/users/-/', {background: true})
-  const handle = res?.data?.person_handle
+  if (!res?.data) return undefined
+  const handle = res.data.person_handle
   if (!handle) {
     return null
   }
-  const people = await fetchLinkedPeople(appState, [handle], LINKED_PERSON_KEYS)
-  const person = people[handle]
+  const people = await readLinkedPeople(
+    appState.apiGet,
+    [handle],
+    LINKED_PERSON_KEYS
+  )
+  if (!Array.isArray(people?.data)) return undefined
+  const person = people.data.find(person => person.handle === handle)
   if (!person) return null
   const {extended, media_list: refs, ...rest} = person
   if (!refs) return rest

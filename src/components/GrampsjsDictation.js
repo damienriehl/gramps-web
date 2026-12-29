@@ -6,7 +6,11 @@ import {
   companionStyles,
   focusCompanionMessage,
 } from '../companionDisplay.js'
-import {recordDictation, transcribeDictation} from '../dictation.js'
+import {
+  dictationMimeType,
+  recordDictation,
+  transcribeDictation,
+} from '../dictation.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsIcon.js'
@@ -56,7 +60,8 @@ class GrampsjsDictation extends GrampsjsAppStateMixin(LitElement) {
   get _enabled() {
     return (
       canShowFamilyPicture(this.appState) &&
-      this.appState.companionFeatures?.speaking === true
+      this.appState.companionFeatures?.speaking === true &&
+      Boolean(dictationMimeType())
     )
   }
 

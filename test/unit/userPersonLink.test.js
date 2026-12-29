@@ -131,8 +131,16 @@ describe('fetchLinkedPerson', () => {
     expect(await fetchLinkedPerson(state)).toBeNull()
   })
 
-  it('returns null when the user request fails', async () => {
+  it('leaves the link unknown when the user request fails', async () => {
     const state = appState({user: {error: 'Network error'}})
-    expect(await fetchLinkedPerson(state)).toBeNull()
+    expect(await fetchLinkedPerson(state)).toBeUndefined()
+  })
+
+  it('leaves the link unknown when the linked person request fails', async () => {
+    const state = appState({
+      user: {data: {person_handle: 'H1'}},
+      people: {error: 'Network error'},
+    })
+    expect(await fetchLinkedPerson(state)).toBeUndefined()
   })
 })

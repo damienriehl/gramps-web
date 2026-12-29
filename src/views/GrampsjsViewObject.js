@@ -16,9 +16,11 @@ import {
   toWritableObject,
 } from '../util.js'
 import {isGuestIdentity} from '../companionJoin.js'
+import {canShowFamilyPicture} from '../companionDisplay.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
 import {familyProfileName} from '../personName.js'
+import {FAMILY_RECORD_TITLES} from '../routing.js'
 import {countRecord} from '../pageCounts.js'
 import {splitTechnical} from '../technicalRecords.js'
 import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
@@ -196,8 +198,7 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
   }
 
-  // The name of the record for the app bar. Relatives see it in place of the
-  // Gramps ID, which stays where there is no name.
+  // The name of the record for the app bar.
   _pageTitle() {
     const {profile, name, desc, title} = this._data ?? {}
     switch (this._className) {
@@ -233,7 +234,11 @@ export class GrampsjsViewObject extends GrampsjsView {
       ) {
         countRecord(this.appState, this._data)
       }
-      const title = !this.appState.permissions?.canEdit ? this._pageTitle() : ''
+      const useRecordName =
+        !this.appState.permissions?.canEdit ||
+        (Object.hasOwn(FAMILY_RECORD_TITLES, this._className) &&
+          canShowFamilyPicture(this.appState))
+      const title = useRecordName ? this._pageTitle() : ''
       if (
         !changed.has('active') &&
         this._reportedTitle?.pageId === this.grampsId &&

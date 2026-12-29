@@ -96,6 +96,7 @@ test.each([true, false])(
       permissions: {canViewPrivate: true, canEdit},
     })
     await picture.updateComplete
+    expect(view._reportedTitle.title).toBe('Nora Ruiz')
     expect(root.querySelector('grampsjs-relationships')).toBeNull()
     expect(root.querySelector('grampsjs-companion-suggest')).toBeNull()
     expect(view.shadowRoot.querySelector('md-fab')).toBeNull()

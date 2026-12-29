@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {GrampsJs} from '../../src/GrampsJs.js'
 import {relationshipsFor} from '../../src/companionIntroduction.js'
+import {listReader} from '../../src/paging.js'
 import {
   clearAllIdentityDrafts,
   readIdentityDraft,
@@ -486,6 +487,63 @@ const shell = (extra = {}) => ({
     this.appState = {...this.appState, ...change}
   },
   ...extra,
+})
+
+it('loads the initial linked person before publishing family picture features', async () => {
+  const linked = Promise.withResolvers()
+  const app = shell({
+    isConnected: true,
+    updateComplete: Promise.resolve(),
+    setPermissions: vi.fn(),
+    _loadTreeConfig: vi.fn(),
+    appState: {...member, loadActiveTasks: vi.fn()},
+    async _loadLinkedPerson() {
+      this._updateAppState({linkedPerson: await linked.promise})
+    },
+  })
+  app._loadIdentity.mockImplementation(() => app.appState.linkedPerson)
+
+  GrampsJs.prototype._setReady.call(app)
+  await app.updateComplete
+  expect(app._loadIdentity).not.toHaveBeenCalled()
+  linked.resolve(older)
+  await vi.waitFor(() => expect(app._loadIdentity).toHaveBeenCalledWith(true))
+  expect(app._loadIdentity).toHaveReturnedWith(older)
+})
+
+it('keeps the linked person when a second batch save interrupts its refresh', async () => {
+  const people = Promise.withResolvers()
+  const apiGet = vi.fn(url =>
+    url === '/api/users/-/'
+      ? Promise.resolve({data: {person_handle: older.handle}})
+      : people.promise
+  )
+  const app = shell({
+    appState: {
+      ...member,
+      dbInfo: {gramps_webapi: {version: '3.27.0'}},
+      linkedPerson: older,
+      apiGet: listReader(apiGet, auth),
+    },
+    _linkedPersonGeneration: 0,
+    _loadLinkedPerson: GrampsJs.prototype._loadLinkedPerson,
+    _setHomePersonFromLink: vi.fn(),
+  })
+
+  // The first save's metadata response has started reading the linked person.
+  const refresh = app._loadLinkedPerson()
+  await vi.waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2))
+  // The second save retires the list before its metadata response can start
+  // a newer linked-person refresh.
+  window.dispatchEvent(new Event('db:changed'))
+  people.resolve({data: [older]})
+  await refresh
+  expect(app.appState.linkedPerson).toBe(older)
+  expect(app._setHomePersonFromLink).not.toHaveBeenCalled()
+
+  apiGet.mockResolvedValueOnce({data: {person_handle: null}})
+  await app._loadLinkedPerson()
+  expect(app.appState.linkedPerson).toBeNull()
 })
 
 it('opens the own page with a welcome, and takes it back', async () => {

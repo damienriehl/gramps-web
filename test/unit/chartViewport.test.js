@@ -203,6 +203,30 @@ describe('ChartViewport', () => {
     expectClose([x, y, k], [fitted.x, fitted.y, fitted.k])
   })
 
+  it('finishes an interrupted fit with the new chart dimensions', () => {
+    const {svg, viewport: view} = viewport()
+    view.show({bounds: small, size, rootHandle: 'A'})
+    view.fit({duration: 300})
+    const resized = [400, 300]
+    view.show({bounds: large, size: resized, rootHandle: 'A', newLayout: true})
+    const fitted = zoomTransform(svg.node())
+    expect(fitted.k).toBeLessThan(1)
+    const topLeft = viewPosition(svg, [large.xMin, large.yMin])
+    const bottomRight = viewPosition(svg, [large.xMax, large.yMax])
+    for (const [axis, extent] of resized.entries()) {
+      expect(topLeft[axis]).toBeGreaterThan(0)
+      expect(bottomRight[axis]).toBeLessThan(extent)
+    }
+  })
+
+  it('applies a fit requested before the first measurable layout', () => {
+    const {svg, viewport: view} = viewport()
+    view.fit()
+    view.show({bounds: large, size: [-1, -1], rootHandle: 'A'})
+    view.show({bounds: large, size, rootHandle: 'A'})
+    expect(zoomTransform(svg.node()).k).toBeLessThan(1)
+  })
+
   it('centres the root person at the current zoom level', () => {
     const {svg, viewport: view} = viewport()
     view.show({bounds: large, size, rootHandle: 'A'})

@@ -171,11 +171,22 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           min-inline-size: 44px;
         }
 
+        .tree-viewport {
+          display: grid;
+          grid-template-rows: auto minmax(180px, 1fr);
+          min-block-size: calc(var(--grampsjs-content-height) - 25px);
+        }
+
+        .chart-area {
+          position: relative;
+          container-type: size;
+          --grampsjs-chart-height: 100cqh;
+        }
+
         #chart {
-          height: calc(var(--grampsjs-content-height) - 85px);
+          height: 100%;
           margin-left: -40px;
           margin-right: -40px;
-          margin-bottom: -25px;
         }
 
         #family-slots {
@@ -630,14 +641,18 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
     const editable = this._canEditChart
     return html`
-      <div id="tabs">${this.renderTabs()}</div>
-      ${this._renderFamilySlots()}
-      <div style="position: relative;">
-        <div id="controls">${this.renderControls()}</div>
-        <div id="chart" @pedigree:expand-branch=${this._expandBranch}>
-          ${keyed(this._grant, this.renderChart())}
+      <div class="tree-viewport">
+        <div>
+          <div id="tabs">${this.renderTabs()}</div>
+          ${this._renderFamilySlots()}
         </div>
-        ${this.renderSelectedPerson()}
+        <div class="chart-area">
+          <div id="controls">${this.renderControls()}</div>
+          <div id="chart" @pedigree:expand-branch=${this._expandBranch}>
+            ${keyed(this._grant, this.renderChart())}
+          </div>
+          ${this.renderSelectedPerson()}
+        </div>
       </div>
       ${this._renderCompanionItems()} ${this._renderSlotDialog()}
       ${this._renderSlotReceipt()}

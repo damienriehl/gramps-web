@@ -6,6 +6,7 @@
 // off-origin requests. Screenshots are family-picture-<scenario>-<size>.png,
 // plus family-picture-just-added-phone-reduced-motion.png and viewport
 // screenshots ending in -view.png for the focused forms and save receipt.
+// A timeout also captures <scenario>-<size>-timeout.png.
 import assert from 'node:assert/strict'
 import {mkdir, readFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
@@ -17,6 +18,10 @@ const playwright = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
 const engine = playwright[process.env.BROWSER ?? 'chromium']
 assert(engine, 'Set BROWSER to chromium, firefox, or webkit.')
 await mkdir(folder, {recursive: true})
+
+const dictationPath = '/recordings/api/dictations'
+const dictationMime = 'audio/webm;codecs=opus'
+const syntheticClip = 'synthetic clip'
 
 const person = (id, key, given, surname, gender, born) => ({
   handle: `walk-person-${key}`,
@@ -67,6 +72,7 @@ const familyRecord = ({
   child_ref_list,
   profile: {father, mother, children},
   extended: {father, mother, children},
+  backlinks: {},
 })
 
 function tree(added, extra = [], wideTree = false) {
@@ -127,11 +133,14 @@ function tree(added, extra = [], wideTree = false) {
       profile: {
         ...profile,
         families: own,
+        events: [],
         primary_parent_family: parents[0] ?? {},
         other_parent_families: parents.slice(1),
       },
       extended: {
         families: own.map(familyRecord),
+        events: [],
+        media: [],
         ...(parents.length && {
           primary_parent_family: familyRecord(parents[0]),
         }),
@@ -162,11 +171,34 @@ const types = {
 }
 const root = resolve('dist')
 const index = await readFile(join(root, 'index.html'))
+async function receiveDictation(request, response) {
+  response.setHeader('Content-Type', 'application/json')
+  try {
+    assert(request.headers.authorization?.startsWith('Bearer '))
+    assert.equal(request.headers['content-type'], dictationMime)
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    assert(Buffer.concat(chunks).equals(Buffer.from(syntheticClip)))
+    response.statusCode = 201
+    response.end(JSON.stringify({id: 'walk-dictation'}))
+  } catch (error) {
+    response.statusCode = 500
+    response.end(JSON.stringify({error: error.message}))
+  }
+}
+
 const server = createServer(async (request, response) => {
   const {pathname} = new URL(request.url, 'http://localhost')
+  if (pathname === dictationPath && request.method === 'POST')
+    return receiveDictation(request, response)
+
   const file = extname(pathname) ? resolve(join(root, pathname)) : ''
   const content =
     file.startsWith(root + sep) && (await readFile(file).catch(() => null))
+  if (file && !content)
+    console.error(
+      `[synthetic server] Missing file for ${request.method} ${pathname}`
+    )
   response.setHeader(
     'Content-Type',
     content ? types[extname(file)] ?? 'application/octet-stream' : 'text/html'
@@ -225,6 +257,7 @@ const waitingDeath = {
 function answerCompanion(path, request, scenario, state) {
   const method = request.method()
   const applied = scenario !== 'pending'
+  if (method === 'POST' && path === '/views') return {status: 204}
   if (method === 'GET') {
     const identity = {verified_link: true, required: false}
     if (path === '/me') {
@@ -239,7 +272,7 @@ function answerCompanion(path, request, scenario, state) {
             several: scenario === 'several-children',
             checks: scenario === 'gentle-checks',
             gaps: scenario === 'gap-question',
-            speaking: scenario === 'dictation',
+            speaking: ['dictation', 'dictation-unavailable'].includes(scenario),
           },
         },
       }
@@ -423,25 +456,15 @@ function answerCompanion(path, request, scenario, state) {
       json: {item, applied, ...(applied && {created: mary.handle})},
     }
   }
-  return {status: 404, json: {error: 'synthetic_route_not_found'}}
 }
 
 function answer(url, request, scenario, state) {
   const {pathname, searchParams} = url
-  if (
-    scenario === 'dictation' &&
-    pathname.startsWith('/recordings/api/dictations')
-  ) {
+  if (pathname.startsWith(dictationPath)) {
+    assert.equal(scenario, 'dictation', 'Only supported dictation uses the API')
     const method = request.method()
     assert(request.headers().authorization?.startsWith('Bearer '))
-    if (method === 'POST') {
-      assert.equal(pathname, '/recordings/api/dictations')
-      assert.equal(request.headers()['content-type'], 'audio/webm;codecs=opus')
-      assert.equal(request.postDataBuffer().toString(), 'synthetic clip')
-      state.recorded = true
-      return {status: 201, json: {id: 'walk-dictation'}}
-    }
-    assert.equal(pathname, '/recordings/api/dictations/walk-dictation')
+    assert.equal(pathname, `${dictationPath}/walk-dictation`)
     if (method === 'DELETE') {
       state.deletedClip = true
       return {status: 204}
@@ -507,10 +530,10 @@ function answer(url, request, scenario, state) {
     const found = people.find(p => p.handle === pathname.split('/')[3])
     return found ? {json: found} : {status: 404, json: {}}
   }
-  return {json: []}
 }
 
 const WAIT = 20000
+const RENDER_WAIT = 45000
 const JOBS = Math.max(1, Number(process.env.JOBS) || 4)
 const phone = {width: 390, height: 844}
 const wide = {width: 1280, height: 900}
@@ -528,12 +551,232 @@ const scenarios = [
   'gap-question',
   'kin-confirmation',
   'dictation',
+  'dictation-unavailable',
   'tree',
 ]
 const selectedScenarios = process.env.SCENARIO
   ? scenarios.filter(scenario => scenario === process.env.SCENARIO)
   : scenarios
 assert(selectedScenarios.length, 'Choose a known SCENARIO.')
+
+function observePage(page, problems, state) {
+  const messages = []
+  const pending = new Map()
+  const failed = []
+  const remember = message => {
+    messages.push(message)
+    if (messages.length > 20) messages.shift()
+  }
+  page.on('console', message =>
+    remember(`[console:${message.type()}] ${message.text()}`)
+  )
+  page.on('pageerror', error => {
+    remember(`[pageerror] ${error.message}`)
+    problems.push(error.message)
+  })
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    pending.set(request, {method: request.method(), path, status: null})
+  })
+  page.on('response', response => {
+    const request = pending.get(response.request())
+    if (!request) return
+    request.status = response.status()
+    if (
+      request.path === dictationPath &&
+      request.method === 'POST' &&
+      request.status === 201
+    )
+      state.recorded = true
+  })
+  const finish = (request, failure) => {
+    const details = pending.get(request)
+    if (!details) return
+    pending.delete(request)
+    if (failure || details.status >= 400) failed.push({...details, failure})
+  }
+  page.on('requestfinished', request => finish(request))
+  page.on('requestfailed', request =>
+    finish(request, request.failure()?.errorText ?? 'request failed')
+  )
+  return {messages, pending, failed}
+}
+
+async function timeoutDiagnostics(
+  page,
+  scenario,
+  label,
+  error,
+  observed,
+  state
+) {
+  const requests = entries =>
+    Array.from(
+      entries,
+      ({method, path, status, failure}) =>
+        `${method} ${path} status=${status ?? 'no response'}${
+          failure ? ` (${failure})` : ''
+        }`
+    ).join('\n') || '(none)'
+  const lines = [
+    `Timeout in ${scenario}/${label}: ${error.message}`,
+    `Last 20 console messages and page errors:\n${
+      observed.messages.join('\n') || '(none)'
+    }`,
+    `Failed requests:\n${requests(observed.failed)}`,
+    `Still-pending requests:\n${requests(observed.pending.values())}`,
+    `Synthetic writes: ${state.validations} validations, ${state.saves} saves`,
+  ]
+  const components = [
+    'grampsjs-several-children',
+    'grampsjs-slot-form',
+    'grampsjs-just-added',
+    'grampsjs-view-tree',
+    'grampsjs-family-picture',
+    'grampsjs-relationships',
+    'grampsjs-companion-overlays',
+  ]
+  const path = join(folder, `${scenario}-${label}-timeout.png`)
+  const [component, screenshot] = await Promise.allSettled([
+    page.locator(components.join(', ')).evaluateAll((elements, selectors) => {
+      const visible = node =>
+        node.getClientRects().length &&
+        getComputedStyle(node).visibility !== 'hidden'
+      const host = selectors
+        .map(selector =>
+          elements.find(node => node.matches(selector) && visible(node))
+        )
+        .find(Boolean)
+      if (!host) return '(no relevant visible component)'
+      // innerText on a custom element does not expose its shadow-root text.
+      const read = root =>
+        Array.from(root.children)
+          .filter(visible)
+          .map(node =>
+            node.shadowRoot
+              ? read(node.shadowRoot)
+              : [
+                  node.innerText ?? node.textContent,
+                  ...Array.from(node.querySelectorAll('*'))
+                    .filter(child => child.shadowRoot && visible(child))
+                    .map(child => read(child.shadowRoot)),
+                ].join('\n')
+          )
+          .join('\n')
+      let active = document.activeElement
+      while (active?.shadowRoot?.activeElement)
+        active = active.shadowRoot.activeElement
+      return [
+        `<${host.localName}> (focused: ${
+          active?.id || active?.localName || 'none'
+        })`,
+        read(host.shadowRoot ?? host).trim(),
+      ]
+        .join('\n')
+        .slice(0, 1500)
+    }, components),
+    page.screenshot({path, timeout: 5000}),
+  ])
+  lines.push(
+    `Component text:\n${
+      component.status === 'fulfilled'
+        ? component.value
+        : component.reason.message
+    }`,
+    screenshot.status === 'fulfilled'
+      ? `Timeout screenshot: ${path}`
+      : `Timeout screenshot failed: ${screenshot.reason.message}`
+  )
+  console.error(lines.join('\n'))
+}
+
+async function waitForPredicate(page, description, predicate, arg, options) {
+  try {
+    await page.waitForFunction(predicate, arg, options)
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error
+    throw new Error(
+      `${error.message}\nWaiting for ${description}: ${predicate}`,
+      {
+        cause: error,
+      }
+    )
+  }
+}
+
+// waitForFunction polls on animation frames. Require two consecutive samples
+// of the same geometry so a redraw or a zoom in progress cannot pass.
+function stableChartGeometry({view, fitted}) {
+  const element = view.shadowRoot
+    .querySelector('grampsjs-tree-chart')
+    ?.shadowRoot?.getElementById('chart-content')
+  if (!element?.isConnected) return false
+  const sampleKey = Symbol.for('family-picture-walk.chart-geometry')
+  const previous = element[sampleKey]
+  delete element[sampleKey]
+  const svg = element.ownerSVGElement
+  const container = svg.parentElement
+  const {x, y, width, height} = svg.viewBox.baseVal
+  const svgMatrix = svg.getScreenCTM()
+  const viewport = svg.getBoundingClientRect()
+  const cards = [...element.querySelectorAll('.person-card')]
+  if (
+    !svgMatrix ||
+    width <= 0 ||
+    height <= 0 ||
+    width !== container.offsetWidth ||
+    height !== container.offsetHeight ||
+    viewport.width <= 0 ||
+    viewport.height <= 0 ||
+    cards.length !== 4
+  )
+    return false
+
+  const toViewBox = svgMatrix.inverse()
+  const sample = [
+    fitted,
+    x,
+    y,
+    width,
+    height,
+    viewport.x,
+    viewport.y,
+    viewport.width,
+    viewport.height,
+  ]
+  for (const card of cards) {
+    // Compare the two painted rectangles, including the stripe. The client
+    // rect of a transformed <g> may differ from its paint in WebKit.
+    const outlines = [...card.children].filter(
+      child => child.localName === 'rect'
+    )
+    if (outlines.length !== 2) return false
+    for (const rect of outlines) {
+      const box = rect.getBBox()
+      const matrix = rect.getScreenCTM()
+      if (!matrix || box.width <= 0 || box.height <= 0) return false
+      const transform = toViewBox.multiply(matrix)
+      for (const left of [box.x, box.x + box.width]) {
+        for (const top of [box.y, box.y + box.height]) {
+          const corner = new DOMPoint(left, top).matrixTransform(transform)
+          if (!Number.isFinite(corner.x) || !Number.isFinite(corner.y))
+            return false
+          if (
+            fitted &&
+            (corner.x < x ||
+              corner.x > x + width ||
+              corner.y < y ||
+              corner.y > y + height)
+          )
+            return false
+          sample.push(corner.x, corner.y)
+        }
+      }
+    }
+  }
+  element[sampleKey] = sample.join(',')
+  return element[sampleKey] === previous
+}
 
 async function captureFocusedView(page, target, path) {
   await target.waitFor()
@@ -567,15 +810,13 @@ async function captureWalkState(page, path) {
   await page.screenshot({path})
 }
 
-async function showScenario(page, scenario, viewPath) {
+async function showScenario(page, scenario, label, viewPath) {
   if (scenario === 'tree') {
     const chart = page.locator('grampsjs-tree-chart')
     const strip = page.locator('#family-slots')
     const button = strip.getByRole('button', {name: 'Add Nora’s father'})
-    const label = await button.innerText()
-    assert.equal(label.trim(), 'Add Nora’s father')
+    assert.equal((await button.innerText()).trim(), 'Add Nora’s father')
     const inspectButton = async control => {
-      await control.scrollIntoViewIfNeeded()
       const metrics = await control.evaluate(el => {
         const box = el.getBoundingClientRect()
         const style = getComputedStyle(el)
@@ -623,26 +864,47 @@ async function showScenario(page, scenario, viewPath) {
       )
       assert.equal(metrics.borderStyle, 'dashed')
       assert.equal(metrics.tabIndex, 0)
-      if (viewPath.includes('phone-big')) assert(metrics.fontSize >= 30)
+      if (label === 'phone-big') assert(metrics.fontSize >= 30)
     }
-    const content = chart.locator('#chart-content')
-    const scale = () => content.evaluate(element => element.getCTM().a)
-    const waitForScaleBelow = maximum =>
-      page.waitForFunction(
-        ({element, maximum}) => element.getCTM()?.a < maximum,
-        {element: chartContent, maximum}
-      )
-    const chartContent = await content.elementHandle()
+    const treeView = await page.locator('grampsjs-view-tree').elementHandle()
+    await waitForPredicate(
+      page,
+      'the four ancestor cards and SVG viewport to settle before Fit to window',
+      stableChartGeometry,
+      {view: treeView, fitted: false},
+      {timeout: RENDER_WAIT}
+    )
     await inspectButton(button)
     await page.getByRole('button', {name: 'Fit to window'}).click()
-    if (page.viewportSize().width === phone.width)
-      await waitForScaleBelow(0.595)
-    await inspectButton(button)
-    const fitted = await scale()
-    await page.keyboard.press('-')
-    await waitForScaleBelow(fitted * 0.9)
-    for (const control of await strip.getByRole('button').all())
-      await inspectButton(control)
+    await waitForPredicate(
+      page,
+      'Fit to window to bring the four ancestor cards inside the SVG viewBox',
+      stableChartGeometry,
+      {view: treeView, fitted: true},
+      {timeout: RENDER_WAIT}
+    )
+    const chartBox = await chart.locator('#container').boundingBox()
+    assert(
+      chartBox &&
+        chartBox.y + chartBox.height <= page.viewportSize().height + 1,
+      `The chart fits below the family boxes: ${JSON.stringify(chartBox)}`
+    )
+    const controls = await strip.getByRole('button').all()
+    assert.equal(controls.length, 2, 'The father and child boxes are present')
+    for (const control of controls) await inspectButton(control)
+    const content = chart.locator('#chart-content')
+    const chartContent = await content.elementHandle()
+    const fitted = await chartContent.evaluate(
+      element => element.getScreenCTM().a
+    )
+    await button.press('-')
+    await waitForPredicate(
+      page,
+      `keyboard zoom to shrink #chart-content below ${fitted * 0.9}`,
+      ({element, maximum}) => element.getScreenCTM()?.a < maximum,
+      {element: chartContent, maximum: fitted * 0.9}
+    )
+    for (const control of controls) await inspectButton(control)
 
     await button.press('Enter')
     const dialog = page.getByRole('dialog', {name: 'Add Nora’s father'})
@@ -664,7 +926,9 @@ async function showScenario(page, scenario, viewPath) {
   }
   const picture = page.locator('grampsjs-family-picture')
   if (scenario === 'switch-off') {
-    await page.waitForFunction(
+    await waitForPredicate(
+      page,
+      'the companion picture switch to be off',
       () =>
         document.querySelector('gramps-js')?.appState?.companionFeatures
           ?.picture === false
@@ -744,17 +1008,24 @@ async function showScenario(page, scenario, viewPath) {
     await receipt.getByRole('button', {name: 'Undo', exact: true}).waitFor()
     const more = picture.getByRole('button', {name: 'More details about Nora'})
     await more.waitFor()
+    await page
+      .locator('grampsjs-app-bar [aria-current="page"]')
+      .and(page.getByText('Nora Ruiz', {exact: true}))
+      .waitFor()
+    assert.doesNotMatch(await page.title(), recordText)
+    assert.deepEqual(await visibleRecordIds(page), [])
     await captureWalkState(page, viewPath)
     await more.click()
     await page.locator('grampsjs-relationships[edit]').waitFor()
     await page.goto(`/family/${couple.gramps_id}/edit`)
     const editor = page.locator('grampsjs-family[edit]')
     await editor.waitFor()
-    const editorButtons = await editor
-      .locator('.parent-actions.picture-editor md-icon-button')
-      .all()
-    const labels = await Promise.all(
-      editorButtons.map(button => button.getAttribute('aria-label'))
+    const editorButtons = editor.locator(
+      '.parent-actions.picture-editor md-icon-button'
+    )
+    await editorButtons.nth(5).waitFor()
+    const labels = await editorButtons.evaluateAll(buttons =>
+      buttons.map(button => button.getAttribute('aria-label'))
     )
     assert.equal(labels.length, 6)
     assert.equal(new Set(labels).size, labels.length)
@@ -778,13 +1049,19 @@ async function showScenario(page, scenario, viewPath) {
     await several.getByRole('button', {name: 'Add a row', exact: true}).click()
     await several.getByRole('button', {name: 'Add a row', exact: true}).click()
     const rows = several.locator('grampsjs-slot-form')
-    for (const [index, name, year] of [
-      [0, 'Mary Ann Van Dyke', '2016'],
-      [1, 'Lucas Reed', '2015'],
-      [2, 'Wren Reed', '2017'],
+    for (const [index, given, surname, year] of [
+      [0, 'Mary Ann', 'Van Dyke', '2016'],
+      [1, 'Lucas', 'Reed', '2015'],
+      [2, 'Wren', 'Reed', '2017'],
     ]) {
-      await rows.nth(index).locator('[name="fullName"] input').fill(name)
-      await rows.nth(index).locator('[name="date"] input').fill(year)
+      const row = rows.nth(index)
+      await row.locator('[name="fullName"] input').fill(`${given} ${surname}`)
+      await row.locator('[name="date"] input').fill(year)
+      await row
+        .getByText(`First name: ${given} · Last name: ${surname}`, {
+          exact: true,
+        })
+        .waitFor()
     }
     await several
       .getByRole('button', {name: 'Family story', exact: true})
@@ -792,16 +1069,24 @@ async function showScenario(page, scenario, viewPath) {
     await several
       .getByRole('button', {name: 'Save children', exact: true})
       .click()
-    await rows
+    // The final receipt and the removal of inert together mark the end of
+    // the batch. Its attention target becomes available for focus after that.
+    const settledRows = several.locator('.rows:not([inert]) grampsjs-slot-form')
+    await settledRows
+      .nth(2)
+      .getByText('Wren Reed was added.', {exact: true})
+      .waitFor({timeout: RENDER_WAIT})
+    await settledRows
       .nth(0)
       .getByText('Mary Ann Van Dyke was added.', {exact: true})
       .waitFor()
-    await rows.nth(2).getByText('Wren Reed was added.', {exact: true}).waitFor()
-    const question = rows.nth(1).getByRole('status', {name: 'Child 2'})
+    const row = settledRows.nth(1)
+    const question = row
+      .getByRole('status', {name: 'Child 2'})
+      .and(row.locator('#namesake-question:focus'))
     await question
       .getByText('Is this the same person?', {exact: true})
       .waitFor()
-    await question.and(page.locator(':focus')).waitFor()
     if (page.viewportSize().width === phone.width) await checkPhone(page)
     await captureFocusedView(page, question, viewPath)
     await rows
@@ -828,8 +1113,12 @@ async function showScenario(page, scenario, viewPath) {
         hasText: `${child.name_given} is now Nora and Mateo’s child.`,
       })
       await receipt.getByRole('button', {name: 'Undo', exact: true}).click()
-      const dialog = picture.getByRole('dialog')
-      await dialog.getByRole('button', {name: 'Undo', exact: true}).click()
+      const confirmation = receipt.locator('md-dialog[open]')
+      await confirmation.getByRole('dialog').waitFor()
+      // The actions are slotted light DOM children of the Material dialog host.
+      await confirmation
+        .getByRole('button', {name: 'Undo', exact: true})
+        .click()
       await coupleGroup
         .locator(`a.card[href="/person/${child.gramps_id}"]`)
         .waitFor({
@@ -933,6 +1222,20 @@ async function showScenario(page, scenario, viewPath) {
   await form
     .getByRole('heading', {name: 'New child of Nora and Mateo'})
     .waitFor()
+  if (scenario === 'dictation-unavailable') {
+    assert.equal(
+      await form.getByRole('button', {name: 'Speak instead of typing'}).count(),
+      0
+    )
+    await form.locator('[name="fullName"] input').fill('Lucas Finch')
+    await form.locator('[name="date"] input').fill('2012')
+    await form
+      .getByText('First name: Lucas · Last name: Finch', {exact: true})
+      .waitFor()
+    assert.equal(await form.locator('[name="date"] input').inputValue(), '2012')
+    await captureWalkState(page, viewPath)
+    return
+  }
   if (scenario === 'dictation') {
     const microphone = form.locator('grampsjs-dictation')
     await microphone
@@ -1066,6 +1369,22 @@ async function showScenario(page, scenario, viewPath) {
   assert.equal(await link.getAttribute('href'), `/person/${mary.gramps_id}`)
 }
 
+const recordText =
+  /\b(?:New\s*:|[IF]-[\w-]+|[IF]\d{4,}\b|walk-(?:person|family|item)-[\w-]+)/i
+
+async function visibleRecordIds(page) {
+  const leaked = page.getByText(recordText).and(page.locator(':visible'))
+  const problems = []
+  for (const element of await leaked.all()) {
+    const text = (await element.innerText()).trim()
+    if (recordText.test(text))
+      problems.push(
+        `<${await element.evaluate(el => el.localName)}> exposes "${text}"`
+      )
+  }
+  return problems
+}
+
 async function checkPhone(page) {
   const {scrollWidth, innerWidth} = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -1128,16 +1447,7 @@ async function checkPhone(page) {
     ))
   )
 
-  const recordText =
-    /\b(?:New\s*:|[IF]-[\w-]+|[IF]\d{4,}\b|walk-(?:person|family|item)-[\w-]+)/i
-  const leaked = page.getByText(recordText).and(page.locator(':visible'))
-  for (const element of await leaked.all()) {
-    const text = (await element.innerText()).trim()
-    if (recordText.test(text))
-      problems.push(
-        `<${await element.evaluate(el => el.localName)}> exposes "${text}"`
-      )
-  }
+  problems.push(...(await visibleRecordIds(page)))
   assert.equal(problems.length, 0, problems.join('\n'))
 }
 
@@ -1158,9 +1468,16 @@ async function run(browser, scenario, label, viewport, reduced = false) {
     batchSaved: new Map(),
   }
   const problems = []
+  let observed
+  context.on('page', page => {
+    observed = observePage(page, problems, state)
+  })
+  let page
   try {
     await context.addInitScript(
-      ({bearer, big, dictation}) => {
+      ({appOrigin, bearer, big, dictation, mime, clip}) => {
+        // Chromium also runs context init scripts in the initial blank page.
+        if (window !== window.top || location.origin !== appOrigin) return
         localStorage.setItem(
           'grampsjs_auth_session',
           JSON.stringify({id: 'one', accessToken: bearer, refreshToken: bearer})
@@ -1181,7 +1498,7 @@ async function run(browser, scenario, label, viewport, reduced = false) {
           })
           window.MediaRecorder = class extends EventTarget {
             static isTypeSupported(type) {
-              return type === 'audio/webm;codecs=opus'
+              return dictation === 'dictation' && type === mime
             }
             constructor(_stream, {mimeType}) {
               super()
@@ -1192,26 +1509,36 @@ async function run(browser, scenario, label, viewport, reduced = false) {
             }
             stop() {
               this.state = 'inactive'
-              this.dispatchEvent(
-                new BlobEvent('dataavailable', {
-                  data: new Blob(['synthetic clip'], {type: this.mimeType}),
-                })
-              )
+              const event = new Event('dataavailable')
+              event.data = new Blob([clip], {type: this.mimeType})
+              this.dispatchEvent(event)
               this.dispatchEvent(new Event('stop'))
             }
           }
         }
       },
       {
+        appOrigin: origin,
         bearer: token(scenario === 'admin-details'),
         big: label === 'phone-big',
-        dictation: scenario === 'dictation',
+        dictation: scenario.startsWith('dictation') ? scenario : null,
+        mime: dictationMime,
+        clip: syntheticClip,
       }
     )
     await context.route('**/*', async route => {
       const request = route.request()
       const url = new URL(request.url())
-      if (url.origin !== origin) return route.abort()
+      const logRequest = message =>
+        console.error(
+          `[synthetic server ${scenario}/${label}] ${request.method()} ${
+            url.pathname
+          } — ${message}`
+        )
+      if (url.origin !== origin) {
+        logRequest(`blocked off-origin request to ${url.origin}`)
+        return route.abort()
+      }
       if (
         !/^\/(?:api|companion\/api|recordings\/api\/dictations(?:\/|$))/.test(
           url.pathname
@@ -1219,13 +1546,36 @@ async function run(browser, scenario, label, viewport, reduced = false) {
       )
         return route.continue()
       try {
-        const {json, status = 200} = answer(url, request, scenario, state)
+        if (url.pathname === dictationPath && request.method() === 'POST') {
+          assert.equal(
+            scenario,
+            'dictation',
+            'Only supported dictation uploads'
+          )
+          // WebKit can omit the Blob from intercepted request metadata. Let
+          // the existing fixture server validate the body on the wire.
+          return route.continue()
+        }
+        const reply = answer(url, request, scenario, state)
+        const companion = url.pathname.startsWith('/companion/api')
+        if (!reply)
+          logRequest(
+            companion
+              ? 'no fixture reply, returning 404'
+              : 'no fixture reply, returning empty list'
+          )
+        const {json, status = 200} =
+          reply ??
+          (companion
+            ? {status: 404, json: {error: 'synthetic_route_not_found'}}
+            : {json: []})
         await route.fulfill({
           status,
           json,
           headers: {'X-Total-Count': String(json?.length ?? 1)},
         })
       } catch (error) {
+        logRequest(`fixture failed: ${error.message}`)
         problems.push(`${request.method()} ${url.pathname}: ${error.message}`)
         await route.fulfill({
           status: 500,
@@ -1233,8 +1583,7 @@ async function run(browser, scenario, label, viewport, reduced = false) {
         })
       }
     })
-    const page = await context.newPage()
-    page.on('pageerror', error => problems.push(error.message))
+    page = await context.newPage()
     await page.goto(
       scenario === 'tree'
         ? `/tree/ancestor/${nora.gramps_id}`
@@ -1244,6 +1593,7 @@ async function run(browser, scenario, label, viewport, reduced = false) {
     await showScenario(
       page,
       scenario,
+      label,
       join(folder, `${screenshotBase}-view.png`)
     )
     await page.evaluate(() =>
@@ -1307,6 +1657,10 @@ async function run(browser, scenario, label, viewport, reduced = false) {
     assert.deepEqual(problems, [], 'Page or synthetic reply errors')
     return screenshot
   } catch (error) {
+    let cause = error
+    while (cause && cause.name !== 'TimeoutError') cause = cause.cause
+    if (cause && page && observed)
+      await timeoutDiagnostics(page, scenario, label, error, observed, state)
     throw new Error(
       `${scenario}/${label}: ${error.message}${
         problems.length ? `\n${problems.join('\n')}` : ''
