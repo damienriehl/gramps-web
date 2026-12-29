@@ -2032,7 +2032,8 @@ export async function apiPutPostDelete(
         resp.headers.get('Content-Type')?.startsWith('text/')
       responseBody = readAsText ? await resp.text() : await resp.json()
     } catch (error) {
-      responseBody = {}
+      // A missing conflict body can hide a duplicate-handle reply.
+      if (resp.status !== 400 && resp.status !== 409) responseBody = {}
     }
     auth?.assertSession?.(session)
     resJson = responseBody

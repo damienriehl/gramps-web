@@ -90,6 +90,15 @@ describe('discardDraft', () => {
     expect(clearDraft).toHaveBeenCalledWith('task:T0001:task-note-editor')
   })
 
+  it('discards a submitted draft using its original key after navigation', () => {
+    const ed = editor(text('Original'))
+    ed.appState = {path: {page: 'note', pageId: 'N0001'}}
+    ed.discardDraft('new_note::new-note-editor')
+    expect(clearDraft).toHaveBeenCalledExactlyOnceWith(
+      'new_note::new-note-editor'
+    )
+  })
+
   it('stores the initial data as the base of a draft', () => {
     const initial = text('Original')
     const ed = editor(initial)

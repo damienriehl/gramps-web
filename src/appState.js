@@ -321,7 +321,7 @@ export function getInitialAppState() {
 
   async function save(method, endpoint, payload, options = {}) {
     const session = auth.session
-    const {saving = true} = options
+    const {saving = true, confirmSave} = options
     if (saving && auth.isSessionCurrent(session)) {
       if (activeSaveCount === 0) lastSaveSucceeded = true
       activeSaveCount += 1
@@ -341,7 +341,8 @@ export function getInitialAppState() {
     )
     if (saving && auth.isSessionCurrent(session)) {
       activeSaveCount = Math.max(0, activeSaveCount - 1)
-      lastSaveSucceeded = !('error' in result)
+      lastSaveSucceeded &&=
+        !('error' in result) && (confirmSave?.(result) ?? true)
       notifyCounters()
     }
     if (!auth.isSessionCurrent(session)) return resultForSession(session)
@@ -349,6 +350,7 @@ export function getInitialAppState() {
     const {status, response} = result.errorDetail
     if (
       status === 401 ||
+      (status >= 200 && status < 300) ||
       auth.readingBlock ||
       (status === 409 &&
         (response?.error?.reason === 'less_exact' ||
