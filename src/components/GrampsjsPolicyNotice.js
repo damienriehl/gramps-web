@@ -94,7 +94,7 @@ class GrampsjsPolicyNotice extends GrampsjsAppStateMixin(LitElement) {
       <p>
         ${title}
         ${this._(
-          'It now explains how recordings become text and who can read it.'
+          'It now explains what happens when you add a photo, and how recordings become text.'
         )}
       </p>
       <a href="/privacy">${this._('Read the privacy policy')}</a>
