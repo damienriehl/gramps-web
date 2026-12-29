@@ -1843,7 +1843,7 @@ function checkResponseError(auth, session, error) {
 
 // With `etag`, the request is conditional: an unchanged resource returns
 // `{notModified: true}` with the response headers and no data.
-export async function apiGet(auth, endpoint, {etag} = {}) {
+export async function apiGet(auth, endpoint, {etag, cache} = {}) {
   const session = auth?.session
   let status
   let resJson
@@ -1853,6 +1853,7 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
       (accessToken, signal) =>
         fetch(`${__APIHOST__}${endpoint}`, {
           method: 'GET',
+          ...(cache ? {cache} : {}),
           signal,
           headers: {
             ...(etag ? {'If-None-Match': etag} : {}),
@@ -1979,6 +1980,7 @@ export async function apiPutPostDelete(
     requireFresh = false,
     skipAuth = false,
     onUploadProgress = null,
+    recordWrite = false,
     headers: extraHeaders = {},
   } = {}
 ) {
@@ -2031,6 +2033,7 @@ export async function apiPutPostDelete(
         resp.headers.get('Content-Type')?.startsWith('text/')
       responseBody = readAsText ? await resp.text() : await resp.json()
     } catch (error) {
+      if (recordWrite && resp.ok && error instanceof TypeError) throw error
       responseBody = {}
     }
     auth?.assertSession?.(session)

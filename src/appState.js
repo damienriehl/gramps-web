@@ -12,13 +12,23 @@ import {
 } from './api.js'
 import {listReader} from './paging.js'
 import {getCurrentTheme} from './theme.js'
-import {fireEvent, makeHandle} from './util.js'
+import {fireEvent, makeHandle, translate} from './util.js'
 import {
   getTaskLabel,
   getTaskName,
   TASK_LABELS,
   stripTaskPrefix,
 } from './taskLabels.js'
+
+const saveRefused = 'Your change was not saved.'
+export const saveUnknown =
+  'We could not reach the site, so we do not know whether your change was saved.'
+
+const recordPath =
+  /^\/api\/(people|families|events|places|sources|citations|repositories|media|notes|tags)(\/[^/]+)?(\/merge\/[^/]+|\/file)?\/?$/
+const batchPath =
+  /^\/api\/(objects(\/(edit-by-handle|delete(-by-handle)?))?|transactions)\/?$/
+const nonRecordPath = /^\/api\/(media\/archive|places\/coordinates)\/?$/
 
 export function getInitialAppState() {
   const auth = new Auth()
@@ -309,7 +319,7 @@ export function getInitialAppState() {
     }
   }
 
-  async function save(method, endpoint, payload, options) {
+  async function save(method, endpoint, payload, options = {}) {
     const session = auth.session
     const {saving = true} = options
     if (saving && auth.isSessionCurrent(session)) {
@@ -318,19 +328,38 @@ export function getInitialAppState() {
       notifyCounters()
     }
     if (!auth.isSessionCurrent(session)) return resultForSession(session)
+    const [path] = endpoint.split('?')
+    const recordWrite =
+      !nonRecordPath.test(path) &&
+      (recordPath.test(path) || batchPath.test(path))
+    const writeOptions = {...options, recordWrite}
     const result = await apiPutPostDelete(
       auth,
       method,
       endpoint,
       payload,
-      options
+      writeOptions
     )
     if (saving && auth.isSessionCurrent(session)) {
       activeSaveCount = Math.max(0, activeSaveCount - 1)
       lastSaveSucceeded = !('error' in result)
       notifyCounters()
     }
-    return resultForSession(session, result)
+    if (!auth.isSessionCurrent(session)) return resultForSession(session)
+    if (!recordWrite || !('error' in result)) return result
+    const {status, response} = result.errorDetail
+    if (
+      status === 401 ||
+      auth.readingBlock ||
+      (status === 409 && response?.error?.reason === 'less_exact')
+    )
+      return result
+    const refused = status >= 400 && status < 500
+    const strings = this?.i18n?.strings ?? {}
+    const message = translate(strings, refused ? saveRefused : saveUnknown)
+    const reason = refused && (response?.error?.message || response?.message)
+    const error = reason ? `${message} ${reason}` : message
+    return {...result, error, saveOutcome: refused ? 'refused' : 'unknown'}
   }
 
   return {
@@ -380,12 +409,16 @@ export function getInitialAppState() {
       },
       auth
     ),
-    apiPost: (endpoint, payload, options = {}) =>
-      save('POST', endpoint, payload, options),
-    apiPut: (endpoint, payload, options = {}) =>
-      save('PUT', endpoint, payload, options),
-    apiDelete: (endpoint, options = {}) =>
-      save('DELETE', endpoint, options.payload ?? {}, options),
+    apiPost(...args) {
+      return save.call(this, 'POST', ...args)
+    },
+    apiPut(...args) {
+      return save.call(this, 'PUT', ...args)
+    },
+    apiDelete(endpoint, options = {}) {
+      const payload = options.payload ?? {}
+      return save.call(this, 'DELETE', endpoint, payload, options)
+    },
     refreshTokenIfNeeded: (force = false) => auth.getValidAccessToken(force),
     signout: () => auth.signout(),
     updateSettings: (settings = {}, tree = false) =>

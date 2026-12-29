@@ -250,7 +250,7 @@ export class GrampsJs extends LitElement {
         }
 
         main {
-          padding: 0;
+          padding-bottom: var(--snackbar-room, 0px);
         }
 
         .page {
@@ -332,6 +332,7 @@ export class GrampsJs extends LitElement {
           :host {
             height: auto !important;
             overflow: visible !important;
+            --snackbar-room: 0px;
           }
 
           .shell {
@@ -342,6 +343,7 @@ export class GrampsJs extends LitElement {
           grampsjs-nav-drawer,
           grampsjs-app-bar,
           grampsjs-tab-bar,
+          grampsjs-snackbar,
           grampsjs-dna-tab-bar {
             display: none !important;
           }
@@ -1704,12 +1706,14 @@ export class GrampsJs extends LitElement {
   // `replace`, replaces the current one
   _handleNav(e) {
     if (this.appState.auth?.readingBlock?.code === 'member_paused') return
-    const {path, replace = false} = e.detail
+    const {path, replace = false, saveKey} = e.detail
     const page = path.split('/')[0]
     const pageId = path.split('/')[1]
     const pageId2 = path.split('/')[2]
     const appPath = this.appState.path
     if (this._isGuest && !isGuestPage(page, pageId)) return
+    if (saveKey)
+      this.shadowRoot?.getElementById('app-snackbar')?.clearCreates(saveKey)
     if (
       page !== appPath.page ||
       pageId !== appPath.pageId ||
@@ -1749,7 +1753,9 @@ export class GrampsJs extends LitElement {
     if (guestBreaks.includes(message)) {
       this._showMessage(this._(message), {dismissible: true})
     } else if (!silent) {
-      this._showMessage(`${this._('Error')}: ${message}`, {
+      const {saveKey} = detail
+      this._showMessage(saveKey ? message : `${this._('Error')}: ${message}`, {
+        saveKey,
         action: {
           label: this._('Details'),
           handler: () => fireEvent(this, 'nav', {path: 'notifications'}),
@@ -1967,6 +1973,7 @@ export class GrampsJs extends LitElement {
   }
 
   _handleLogout(e) {
+    this.shadowRoot?.getElementById('app-snackbar')?.clearCreates()
     clearReadingBlock(this.appState.auth)
     this._historyPoller.stop()
     this.appState.clearSessionState?.()

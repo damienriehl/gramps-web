@@ -228,3 +228,122 @@ describe('undo transaction', () => {
     )
   })
 })
+
+describe('create save messages', () => {
+  const details = {label: 'Details', handler: vi.fn()}
+  const showUnknown = (snackbar, saveKey) =>
+    snackbar.show({
+      message: 'Outcome unknown',
+      saveKey,
+      action: details,
+      dismissible: true,
+    })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    details.handler.mockClear()
+  })
+
+  afterEach(() => {
+    document.body.replaceChildren()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  const mount = async () => {
+    const snackbar = makeSnackbar()
+    document.body.appendChild(snackbar)
+    await snackbar.updateComplete
+    return snackbar
+  }
+
+  const click = async (snackbar, selector) => {
+    await snackbar.updateComplete
+    snackbar.renderRoot.querySelector(selector).click()
+  }
+
+  it('a timed message with a Close button still expires at 5 seconds', async () => {
+    const snackbar = await mount()
+    snackbar.show({message: 'Refused', dismissible: true, action: details})
+    await snackbar.updateComplete
+    expect(snackbar.renderRoot.querySelector('md-icon-button')).not.toBeNull()
+    vi.advanceTimersByTime(4999)
+    expect(shown(snackbar)).toBe('Refused')
+    vi.advanceTimersByTime(1)
+    expect(shown(snackbar)).toBeNull()
+  })
+
+  it.each([false, true])(
+    'retains two creates and the update in either order (update first: %s)',
+    async updateFirst => {
+      const snackbar = await mount()
+      const update = () =>
+        snackbar.show({message: 'Update', timeout: 0, action: details})
+      if (updateFirst) update()
+      showUnknown(snackbar, 'first')
+      showUnknown(snackbar, 'second')
+      if (!updateFirst) update()
+      snackbar.show({message: 'Timed'})
+      expect(shown(snackbar)).toBe('Timed')
+      vi.advanceTimersByTime(5000)
+      if (updateFirst) {
+        expect(shown(snackbar)).toBe('Update')
+        await click(snackbar, 'md-text-button')
+      }
+      expect(snackbar._current.saveKey).toBe('first')
+      vi.advanceTimersByTime(60000)
+      expect(snackbar._current.saveKey).toBe('first')
+      await click(snackbar, 'md-icon-button')
+      expect(snackbar._current.saveKey).toBe('second')
+      await click(snackbar, 'md-text-button')
+      expect(details.handler).toHaveBeenCalledTimes(updateFirst ? 2 : 1)
+      expect(shown(snackbar)).toBe(updateFirst ? null : 'Update')
+    }
+  )
+
+  it('clears settled or signed-out creates without restarting a timed notice', async () => {
+    const snackbar = await mount()
+    showUnknown(snackbar, 'first')
+    showUnknown(snackbar, 'second')
+    snackbar.show({message: 'Update', timeout: 0})
+    snackbar.show({message: 'Timed'})
+    vi.advanceTimersByTime(4000)
+    snackbar.clearCreates('first')
+    snackbar.clearCreates()
+    vi.advanceTimersByTime(1000)
+    expect(shown(snackbar)).toBe('Update')
+  })
+
+  it('measures the current surface and offset and clears room when dismissed', async () => {
+    let measure
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback) {
+          measure = callback
+          this.observe = observe
+          this.disconnect = disconnect
+        }
+      }
+    )
+    const snackbar = await mount()
+    showUnknown(snackbar, 'first')
+    await snackbar.updateComplete
+    const surface = snackbar.renderRoot.querySelector('.surface')
+    const offset = snackbar.renderRoot.querySelector('.offset')
+    expect(observe.mock.calls).toEqual([[surface], [offset]])
+    Object.defineProperty(surface, 'offsetHeight', {value: 88})
+    Object.defineProperty(offset, 'offsetHeight', {value: 54})
+    measure()
+    const room = () =>
+      document.documentElement.style.getPropertyValue('--snackbar-room')
+    expect(room()).toBe('150px')
+    await click(snackbar, 'md-icon-button')
+    await snackbar.updateComplete
+    expect(room()).toBe('')
+    snackbar.remove()
+    expect(disconnect).toHaveBeenCalledOnce()
+  })
+})
