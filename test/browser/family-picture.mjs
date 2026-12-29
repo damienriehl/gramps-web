@@ -67,9 +67,21 @@ const familyRecord = ({
   extended: {father, mother, children},
 })
 
-function tree(added) {
+function tree(added, wideTree) {
+  const older = [
+    person(1010, 'mira', 'Mira', 'Hart', 0, 1938),
+    person(1011, 'fern', 'Fern', 'Hart', 0, 1914),
+    person(1012, 'ada', 'Ada', 'Hart', 0, 1892),
+  ]
   const families = [
     primary,
+    ...(wideTree
+      ? older.map((parent, i) =>
+          family(1010 + i, `older-${i}`, parent, null, [
+            i ? older[i - 1] : iona,
+          ])
+        )
+      : []),
     otherParents,
     half,
     {...couple, children: [...couple.children, ...(added ? [mary] : [])]},
@@ -83,6 +95,7 @@ function tree(added) {
     iris,
     lucas,
     ash,
+    ...(wideTree ? older : []),
     ...(added ? [mary] : []),
   ].map(profile => {
     const {handle, gramps_id, gender, name_given, name_surname} = profile
@@ -249,7 +262,7 @@ function answer(url, request, scenario, state) {
       state
     )
 
-  const {people, families} = tree(state.added)
+  const {people, families} = tree(state.added, scenario === 'tree')
   if (pathname === '/api/token/refresh/') return {json: {access_token: token}}
   if (pathname === '/api/metadata/') {
     return {
@@ -347,52 +360,84 @@ async function captureFocusedView(page, target, path) {
 async function showScenario(page, scenario, viewPath) {
   if (scenario === 'tree') {
     const chart = page.locator('grampsjs-tree-chart')
-    const button = chart.getByRole('button', {name: 'Add Nora’s father'})
-    await button.waitFor()
-    assert.equal(await chart.locator('.parent-slot-card').count(), 1)
-    const {bounds, overlap, tabIndex, borderStyle} = await button.evaluate(
-      el => {
-        const card = el.getBoundingClientRect()
-        const svg = el.closest('foreignObject').ownerSVGElement
-        const viewport = svg.getBoundingClientRect()
+    const strip = page.locator('#family-slots')
+    const button = strip.getByRole('button', {name: 'Add Nora’s father'})
+    const label = await button.innerText()
+    assert.equal(label.trim(), 'Add Nora’s father')
+    const inspectButton = async control => {
+      await control.scrollIntoViewIfNeeded()
+      const metrics = await control.evaluate(el => {
+        const box = el.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const lines = [...range.getClientRects()]
         return {
-          bounds: {
-            width: card.width,
-            height: card.height,
-            fits:
-              card.left >= viewport.left &&
-              card.right <= viewport.right &&
-              card.top >= viewport.top &&
-              card.bottom <= viewport.bottom,
-          },
-          overlap: [...svg.querySelectorAll('.person-card')].some(node => {
-            const person = node.getBoundingClientRect()
-            return (
-              person.left < card.right &&
-              person.right > card.left &&
-              person.top < card.bottom &&
-              person.bottom > card.top
-            )
-          }),
+          fits:
+            box.left >= 0 &&
+            box.right <= window.innerWidth &&
+            box.top >= 0 &&
+            box.bottom <= window.innerHeight,
+          width: box.width,
+          height: box.height,
+          textFits:
+            lines.length > 0 &&
+            lines.every(
+              rect =>
+                rect.left >= box.left &&
+                rect.right <= box.right &&
+                rect.top >= box.top &&
+                rect.bottom <= box.bottom
+            ),
+          hit:
+            el
+              .getRootNode()
+              .elementFromPoint(
+                box.left + box.width / 2,
+                box.top + box.height / 2
+              ) === el,
+          fontSize: parseFloat(style.fontSize),
+          borderStyle: style.borderTopStyle,
           tabIndex: el.tabIndex,
-          borderStyle: getComputedStyle(el).borderTopStyle,
         }
-      }
-    )
-    assert(
-      bounds.fits && bounds.width >= 44 && bounds.height >= 44,
-      `Parent box must be visible with a 44 px touch target: ${JSON.stringify(
-        bounds
-      )}`
-    )
-    assert(!overlap, 'The parent box covers a person card')
-    assert.equal(borderStyle, 'dashed')
-    assert.equal(tabIndex, 0, 'Tab can reach the parent box')
+      })
+      assert(
+        metrics.fits &&
+          metrics.hit &&
+          metrics.textFits &&
+          metrics.width >= 44 &&
+          metrics.height >= 44,
+        `Family box must have a visible label and a 44 px hit area: ${JSON.stringify(
+          metrics
+        )}`
+      )
+      assert.equal(metrics.borderStyle, 'dashed')
+      assert.equal(metrics.tabIndex, 0)
+      if (viewPath.includes('phone-big')) assert(metrics.fontSize >= 30)
+    }
+    const content = chart.locator('#chart-content')
+    const scale = () => content.evaluate(element => element.getCTM().a)
+    const waitForScaleBelow = maximum =>
+      page.waitForFunction(
+        ({element, maximum}) => element.getCTM()?.a < maximum,
+        {element: chartContent, maximum}
+      )
+    const chartContent = await content.elementHandle()
+    await inspectButton(button)
+    await page.getByRole('button', {name: 'Fit to window'}).click()
+    if (page.viewportSize().width === phone.width)
+      await waitForScaleBelow(0.595)
+    await inspectButton(button)
+    const fitted = await scale()
+    await page.keyboard.press('-')
+    await waitForScaleBelow(fitted * 0.9)
+    for (const control of await strip.getByRole('button').all())
+      await inspectButton(control)
 
     await button.press('Enter')
     const dialog = page.getByRole('dialog', {name: 'Add Nora’s father'})
     await dialog.waitFor()
-    const form = page.locator('#parent-slot-dialog grampsjs-slot-form')
+    const form = page.locator('#tree-slot-dialog grampsjs-slot-form')
     await form.getByRole('heading', {name: 'New: Nora’s father'}).waitFor()
     await captureFocusedView(
       page,
@@ -400,7 +445,7 @@ async function showScenario(page, scenario, viewPath) {
       viewPath
     )
     await form.getByRole('button', {name: 'Cancel', exact: true}).click()
-    await button.and(chart.locator('button:focus')).waitFor()
+    await button.and(strip.locator('button:focus')).waitFor()
     await button.click()
     await dialog.waitFor()
     await page.keyboard.press('Escape')

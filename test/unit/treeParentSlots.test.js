@@ -13,6 +13,7 @@ const aster = {
   handle: 'aster-person',
   gramps_id: 'I1',
   profile: {name_given: 'Aster', name_surname: 'Finch'},
+  family_list: [],
   parent_family_list: ['finch-family'],
   extended: {
     primary_parent_family: {
@@ -32,6 +33,7 @@ const eden = {
 
 afterEach(() => {
   document.body.replaceChildren()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -76,13 +78,38 @@ function openTree(overrides = {}, response = {data: [aster, eden]}) {
   })
 }
 
+const chart = view => view.renderRoot.querySelector('grampsjs-tree-chart')
 const buttons = view => [
-  ...(view.renderRoot
-    .querySelector('grampsjs-tree-chart')
-    ?.renderRoot.querySelectorAll('.parent-slot-card button') ?? []),
+  ...view.renderRoot.querySelectorAll('#family-slots button'),
 ]
-const dialog = view => view.renderRoot.querySelector('#parent-slot-dialog')
+const parentButton = view =>
+  view.renderRoot.querySelector('#family-slots [data-kind="parent"]')
+const dialog = view => view.renderRoot.querySelector('#tree-slot-dialog')
 const form = view => dialog(view)?.querySelector('grampsjs-slot-form')
+const receipt = view => view.renderRoot.querySelector('grampsjs-just-added')
+const overlays = view =>
+  view.renderRoot.querySelector('grampsjs-companion-overlays')
+const changeDatabase = () => window.dispatchEvent(new CustomEvent('db:changed'))
+
+async function openSlot(view, kind = 'parent') {
+  const find = () =>
+    view.renderRoot.querySelector(`#family-slots [data-kind="${kind}"]`)
+  await vi.waitFor(() => expect(find()).toBeTruthy())
+  find().click()
+  await view.updateComplete
+  await form(view).updateComplete
+  return form(view)
+}
+
+async function fillAndSubmit(slotForm, name = 'Ray Finch') {
+  const field = slotForm.renderRoot.querySelector('[name="fullName"]')
+  field.value = name
+  field.dispatchEvent(new Event('input', {bubbles: true, composed: true}))
+  await slotForm.updateComplete
+  slotForm.renderRoot.querySelector('[data-value="Family story"]').click()
+  await slotForm.updateComplete
+  slotForm.renderRoot.querySelector('form').requestSubmit()
+}
 
 test.each(['ancestor', 'descendant', 'hourglass'])(
   'opens the shared form from the %s tree using the data already loaded',
@@ -92,15 +119,11 @@ test.each(['ancestor', 'descendant', 'hourglass'])(
     const view = openTree({
       path: {page: 'tree', pageId: chart, pageId2: aster.gramps_id},
     })
-    await vi.waitFor(() => expect(buttons(view)).toHaveLength(1))
+    await vi.waitFor(() => expect(parentButton(view)).toBeTruthy())
     expect(view.appState.apiGet).toHaveBeenCalledOnce()
     expect(items).toHaveBeenCalledOnce()
-    expect(buttons(view)[0].getAttribute('aria-label')).toBe(
-      'Add Aster’s father'
-    )
-    buttons(view)[0].click()
-    await view.updateComplete
-    await form(view).updateComplete
+    expect(parentButton(view).textContent.trim()).toBe('Add Aster’s father')
+    await openSlot(view)
     expect(form(view).slot).toEqual({
       kind: 'parent',
       person: aster.handle,
@@ -135,10 +158,12 @@ test('keeps the legacy editor when the picture switch is off', async () => {
   )
   expect(buttons(view)).toHaveLength(0)
   expect(view.renderRoot.querySelector('md-fab')).toBeTruthy()
+  expect(view.appState.apiGet.mock.calls[0][0]).toContain('profile=self&')
 })
 
 test('does not offer additions to guests or beyond the existing chart limit', async () => {
-  stubCompanion(() => reply({items: []}))
+  const list = vi.fn(() => reply({items: []}))
+  stubCompanion(list)
   const guest = openTree({permissions: {canViewPrivate: false}})
   const limited = openTree(
     {},
@@ -153,6 +178,8 @@ test('does not offer additions to guests or beyond the existing chart limit', as
     ).toContain('too large')
   })
   expect(buttons(guest)).toHaveLength(0)
+  expect(overlays(guest)).toBeNull()
+  expect(list).not.toHaveBeenCalled()
   expect(buttons(limited)).toHaveLength(0)
   expect(limited.appState.apiGet).toHaveBeenCalledOnce()
 })
@@ -175,20 +202,9 @@ test.each([false, true])(
     const view = openTree({
       permissions: {canViewPrivate: true, canEdit: applied},
     })
-    await vi.waitFor(() => expect(buttons(view)).toHaveLength(1))
-    buttons(view)[0].click()
-    await view.updateComplete
-    const slotForm = form(view)
-    await slotForm.updateComplete
-    const field = slotForm.renderRoot.querySelector('[name="fullName"]')
-    field.value = 'Ray Finch'
-    field.dispatchEvent(new Event('input', {bubbles: true, composed: true}))
-    await slotForm.updateComplete
-    slotForm.renderRoot.querySelector('[data-value="Family story"]').click()
-    await slotForm.updateComplete
-    slotForm.renderRoot
-      .querySelector('form')
-      .dispatchEvent(new Event('submit', {cancelable: true}))
+    await vi.waitFor(() => expect(parentButton(view)).toBeTruthy())
+    const slotForm = await openSlot(view)
+    await fillAndSubmit(slotForm)
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -199,7 +215,383 @@ test.each([false, true])(
         })
       )
     )
-    await vi.waitFor(() => expect(buttons(view)).toHaveLength(0))
+    await vi.waitFor(() => expect(parentButton(view)).toBeNull())
     expect(view.appState.apiGet).toHaveBeenCalledTimes(applied ? 2 : 1)
   }
 )
+
+const parentItem = overrides =>
+  item({
+    kind: 'parent',
+    person: {handle: aster.handle, name: 'Aster Finch'},
+    parent_role: 'father',
+    family: 'finch-family',
+    ...overrides,
+  })
+
+const ray = {
+  handle: 'ray-person',
+  gramps_id: 'I3',
+  profile: {handle: 'ray-person', name_given: 'Ray', name_surname: 'Finch'},
+}
+const asterWithFather = {
+  ...aster,
+  profile: {
+    ...aster.profile,
+    primary_parent_family: {
+      handle: 'finch-family',
+      father: {...ray.profile, gramps_id: ray.gramps_id},
+      mother: {...eden.profile, handle: eden.handle},
+    },
+  },
+  extended: {
+    primary_parent_family: {
+      ...aster.extended.primary_parent_family,
+      father_handle: ray.handle,
+    },
+  },
+}
+
+test('clears the editor grant, aborts both reads, and skips companion reads as a Guest', async () => {
+  const candidate = parentItem({
+    origin: 'candidate',
+    proposed: 'Editor-only candidate',
+  })
+  const lateItems = Promise.withResolvers()
+  const lateChart = Promise.withResolvers()
+  const pending = parentItem({id: 'other-pending', parent_role: 'mother'})
+  let itemSignal
+  const list = vi
+    .fn()
+    .mockImplementationOnce(() => reply({items: [candidate]}))
+    .mockImplementationOnce((_url, {signal}) => {
+      itemSignal = signal
+      return lateItems.promise
+    })
+    .mockImplementation(() => reply({items: [pending]}))
+  stubCompanion(list)
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce({data: [aster, eden]})
+    .mockImplementationOnce(() => lateChart.promise)
+    .mockResolvedValue({data: [aster, eden]})
+  const view = openTree({
+    apiGet,
+    permissions: {canViewPrivate: true, canEdit: true},
+  })
+  await vi.waitFor(() => expect(overlays(view).items).toEqual([candidate]))
+  const oldChart = chart(view)
+  const oldOverlay = overlays(view)
+  view._slotSave = {
+    grant: view._grant,
+    grampsId: view.grampsId,
+    chart: view.chart,
+    item: candidate,
+    body: {},
+    slot: {kind: 'parent', role: 'father'},
+  }
+  await vi.waitFor(() => expect(receipt(view)).toBeTruthy())
+  changeDatabase()
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+  const chartSignal = apiGet.mock.calls[1][1].signal
+  view.appState = {
+    ...view.appState,
+    permissions: {canEdit: false, canViewPrivate: true},
+  }
+  await vi.waitFor(() => expect(overlays(view).items).toEqual([pending]))
+  expect(view.appState.auth).toBe(appState.auth)
+  expect(chartSignal.aborted).toBe(true)
+  expect(itemSignal.aborted).toBe(true)
+  expect(oldChart.isConnected).toBe(false)
+  expect(oldOverlay.isConnected).toBe(false)
+  expect(receipt(view)).toBeNull()
+  await openSlot(view)
+  lateChart.resolve({data: [asterWithFather, ray]})
+  lateItems.resolve(await reply({items: [candidate]}))
+  await vi.waitFor(() => {
+    expect(overlays(view).items).toEqual([pending])
+    expect(chart(view).data).toEqual([aster, eden])
+  })
+
+  const calls = list.mock.calls.length
+  view.appState = {...view.appState, permissions: {canViewPrivate: false}}
+  await vi.waitFor(() => {
+    expect(dialog(view)).toBeNull()
+    expect(overlays(view)).toBeNull()
+    expect(buttons(view)).toHaveLength(0)
+  })
+  expect(list).toHaveBeenCalledTimes(calls)
+})
+
+test('restarts selected-person reads when a verified link is removed', async () => {
+  const linkedPerson = {handle: aster.handle}
+  const list = vi.fn(() => reply({items: []}))
+  stubCompanion(list)
+  const view = openTree({linkedPerson, identity: {verified_link: true}})
+  const slotForm = await openSlot(view)
+  const previousOverlay = overlays(view)
+  view.appState = {...view.appState, identity: {verified_link: false}}
+  await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+  expect(slotForm.isConnected).toBe(false)
+  expect(previousOverlay.isConnected).toBe(false)
+  expect(view.appState.apiGet).toHaveBeenCalledTimes(2)
+})
+
+test('keeps the existing admin edit mode and opens the missing partner form', async () => {
+  stubCompanion(() => reply({items: []}))
+  const view = openTree({permissions: {canEdit: true, canViewPrivate: true}})
+  const slotForm = await openSlot(view, 'marriage')
+  expect(slotForm.slot).toEqual({kind: 'marriage', person: aster.handle})
+  expect(slotForm.renderRoot.querySelector('#slot-heading').textContent).toBe(
+    'Partner of Aster'
+  )
+  expect(
+    view.renderRoot.querySelector('grampsjs-tree-chart-add-person')
+  ).toBeTruthy()
+  view.renderRoot.querySelector('md-fab').click()
+  await vi.waitFor(() => expect(chart(view).canEdit).toBe(true))
+  expect(parentButton(view)).toBeTruthy()
+  expect(view.appState.apiGet).toHaveBeenCalledTimes(1)
+  expect(view.appState.apiGet.mock.calls[0][0]).toContain(
+    'profile=self,families'
+  )
+})
+
+test.each([false, true])(
+  'targets the visible couple or the sole parent (AE1/AE2, only parent: %s)',
+  async alone => {
+    const mateo = {handle: 'mateo', name_given: 'Mateo'}
+    const couple = {
+      handle: 'couple',
+      father: mateo,
+      mother: {handle: aster.handle},
+      children: [{handle: 'iris', name_given: 'Iris'}],
+    }
+    const selected = {
+      ...aster,
+      family_list: [couple.handle],
+      profile: {...aster.profile, families: [couple]},
+      extended: {
+        ...aster.extended,
+        families: [
+          {
+            handle: couple.handle,
+            father_handle: mateo.handle,
+            mother_handle: aster.handle,
+          },
+        ],
+      },
+    }
+    const submitted = vi.fn(() =>
+      reply({
+        item: item({
+          kind: 'birth',
+          person: {handle: aster.handle},
+          state: 'applied',
+        }),
+        applied: true,
+      })
+    )
+    stubCompanion((url, options) => {
+      if (String(url).endsWith('/items/validate')) return reply({})
+      if (options.method === 'POST') return submitted(JSON.parse(options.body))
+      return reply({items: []})
+    })
+    const view = openTree(
+      {permissions: {canEdit: true, canViewPrivate: true}},
+      {data: [selected, eden]}
+    )
+    const slotForm = await openSlot(view, 'birth')
+    expect(buttons(view).map(button => button.textContent.trim())).toEqual([
+      'Add Aster’s father',
+      'Add a child of Aster and Mateo',
+    ])
+    expect(slotForm.slot.family).toBe(couple.handle)
+    expect(slotForm.renderRoot.querySelector('#slot-heading').textContent).toBe(
+      'New child of Aster and Mateo'
+    )
+    if (alone) {
+      slotForm.renderRoot.querySelector('[data-choice="parentAlone"]').click()
+      await slotForm.updateComplete
+      expect(
+        slotForm.renderRoot.querySelector('#slot-heading').textContent
+      ).toBe('New child of Aster')
+    }
+    await fillAndSubmit(slotForm, 'Lucas Finch')
+    await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce())
+    const [body] = submitted.mock.calls[0]
+    expect(body).toMatchObject({kind: 'birth', person: aster.handle})
+    expect(body.family).toBe(alone ? undefined : couple.handle)
+    expect(body.parent_alone).toBe(alone ? true : undefined)
+    if (alone)
+      await vi.waitFor(() =>
+        expect(receipt(view)?.message).toContain('only parent')
+      )
+  }
+)
+
+test('publishes one invalidation for an applied save after leaving the cached tree', async () => {
+  const post = Promise.withResolvers()
+  const send = vi.fn(() => post.promise)
+  const changed = vi.fn()
+  window.addEventListener('db:changed', changed)
+  try {
+    stubCompanion((url, options) => {
+      if (String(url).endsWith('/items/validate')) return reply({})
+      if (options.method === 'POST') return send()
+      return reply({items: []})
+    })
+    const view = openTree()
+    view.appState.apiGet
+      .mockResolvedValueOnce({data: [aster, eden]})
+      .mockResolvedValue({data: [asterWithFather, eden, ray]})
+    const slotForm = await openSlot(view)
+    await fillAndSubmit(slotForm)
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+    view.active = false
+    await view.updateComplete
+    expect(slotForm.isConnected).toBe(false)
+    post.resolve(
+      await reply({item: parentItem({state: 'applied'}), applied: true})
+    )
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce())
+    expect(view.appState.apiGet).toHaveBeenCalledTimes(1)
+    view.active = true
+    await vi.waitFor(() => expect(chart(view).data).toContain(ray))
+    expect(view.appState.apiGet).toHaveBeenCalledTimes(2)
+    expect(parentButton(view)).toBeNull()
+    expect(receipt(view)).toBeNull()
+  } finally {
+    window.removeEventListener('db:changed', changed)
+  }
+})
+
+test('refreshes one person’s waiting items and frees the same parent slot after withdrawal', async () => {
+  let waiting = []
+  const list = vi.fn(() => reply({items: waiting}))
+  stubCompanion((url, options) => {
+    if (String(url).endsWith('/items/validate')) return reply({})
+    if (options.method === 'POST') {
+      waiting = [parentItem()]
+      return reply({item: waiting[0]})
+    }
+    return list(url)
+  })
+  const view = openTree()
+  const slotForm = await openSlot(view)
+  await fillAndSubmit(slotForm)
+  await vi.waitFor(() => {
+    expect(parentButton(view)).toBeNull()
+    expect(receipt(view)?.message).toBe('Waiting for one more relative')
+  })
+  waiting = []
+  changeDatabase()
+  await vi.waitFor(() => {
+    expect(parentButton(view)).toBeTruthy()
+    expect(receipt(view)).toBeNull()
+    expect(overlays(view).items).toEqual([])
+  })
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(
+    list.mock.calls.every(([url]) =>
+      String(url).endsWith('/people/aster-person/items')
+    )
+  ).toBe(true)
+  expect(view.appState.apiGet).toHaveBeenCalledTimes(2)
+})
+
+test('consumes the applied admin result and its Undo without creating a waiting receipt (AE8)', async () => {
+  const focus = vi.spyOn(SVGElement.prototype, 'focus')
+  const applied = parentItem({state: 'applied', actions: ['undo']})
+  let people = [aster, eden]
+  const post = vi.fn((url, body) => {
+    if (String(url).endsWith('/reverse')) {
+      people = [aster, eden]
+      return reply({item: {...applied, state: 'reversed', actions: []}})
+    }
+    expect(body).toMatchObject({kind: 'parent', family: 'finch-family'})
+    people = [asterWithFather, eden, ray]
+    return reply({item: applied, applied: true, created: ray.handle}, 201)
+  })
+  stubCompanion((url, options) => {
+    if (String(url).endsWith('/items/validate')) return reply({})
+    if (options.method === 'POST')
+      return post(url, options.body && JSON.parse(options.body))
+    return reply({items: []})
+  })
+  const view = openTree({
+    permissions: {canEdit: true, canViewPrivate: true},
+    apiGet: vi.fn(async () => ({data: people})),
+  })
+  const slotForm = await openSlot(view)
+  await fillAndSubmit(slotForm)
+  const marked = () =>
+    chart(view).renderRoot.querySelector(
+      '.person-card[aria-label$="Just added"]'
+    )
+  await vi.waitFor(() => {
+    expect(marked()?.textContent).toContain('Just added')
+    expect(receipt(view)?.href).toBe('/person/I3')
+    expect(focus.mock.contexts).toContain(marked())
+  })
+  expect(marked().querySelector('.just-added-outline')).toBeTruthy()
+  expect(receipt(view).message).toBe('Ray Finch is now Aster Finch’s father.')
+  expect(overlays(view).items).toEqual([])
+  expect(post).toHaveBeenCalledOnce()
+  const actions = receipt(view).renderRoot.querySelector(
+    'grampsjs-companion-actions'
+  )
+  await actions.updateComplete
+  const undo = [
+    ...actions.renderRoot.querySelectorAll(
+      'md-filled-button, md-outlined-button, md-text-button'
+    ),
+  ].find(button => button.textContent.trim() === 'Undo')
+  expect(undo).toBeTruthy()
+  undo.click()
+  await actions.updateComplete
+  const confirm = [
+    ...actions.renderRoot.querySelectorAll(
+      'md-dialog [slot="actions"] md-text-button'
+    ),
+  ].find(button => button.textContent.trim() === 'Undo')
+  expect(confirm).toBeTruthy()
+  confirm.click()
+  await vi.waitFor(() => {
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(marked()).toBeNull()
+    expect(parentButton(view)).toBeTruthy()
+    expect(receipt(view).href).toBeFalsy()
+    expect(receipt(view).message).toBe('The change was undone.')
+  })
+})
+
+test('keeps the same key on retries and assigns a new key to a newly opened slot', async () => {
+  const requests = []
+  stubCompanion((url, options) => {
+    if (String(url).endsWith('/items/validate')) return reply({})
+    if (options.method === 'POST') {
+      requests.push(options)
+      if (requests.length === 1) return reply({}, 503)
+      return reply({item: parentItem()})
+    }
+    return reply({items: []})
+  })
+  const auth = {...appState.auth, claims: {sub: 'relative', tree: 'tree'}}
+  const view = openTree({auth})
+  const slotForm = await openSlot(view)
+  await fillAndSubmit(slotForm)
+  await vi.waitFor(() =>
+    expect(slotForm._outstanding?.needsRecovery).toBe(true)
+  )
+  slotForm.renderRoot.querySelector('form').requestSubmit()
+  await vi.waitFor(() => expect(receipt(view)).toBeTruthy())
+  const key = request => request.headers['Idempotency-Key']
+  expect(key(requests[0])).toBeTruthy()
+  expect(key(requests[1])).toBe(key(requests[0]))
+  expect(requests[1].body).toBe(requests[0].body)
+  const partner = await openSlot(view, 'marriage')
+  await fillAndSubmit(partner, 'Lark Finch')
+  await vi.waitFor(() => expect(requests).toHaveLength(3))
+  expect(key(requests[2])).not.toBe(key(requests[0]))
+})

@@ -5,7 +5,7 @@ import {monthBirthDates} from '../birthDates.js'
 import {companionPlacement, focusCompanionMessage} from '../companionDisplay.js'
 import {splitName} from '../nameSplit.js'
 import {personName, personProfileName} from '../personName.js'
-import {fireEvent, prefixSearchQuery} from '../util.js'
+import {fireEvent, makeHandle, prefixSearchQuery} from '../util.js'
 import {
   GrampsjsCompanionSuggest,
   NEW_PARENT,
@@ -83,6 +83,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     super.willUpdate(changed)
     if (!changed.has('slot') || !this.slot) return
     this._clearDraft()
+    this._slotSubmission = {key: makeHandle(), confirm() {}}
     this._kind = this.slot.kind
     this._parentRole = this.slot.role
     this._family = this.slot.parentAlone ? ONE_PARENT : this.slot.family
@@ -293,6 +294,10 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   _onSaved(result, body) {
     fireEvent(this, 'companion:slot-saved', {result, body, slot: this.slot})
     return true
+  }
+
+  _submissionKey() {
+    return this._slotSubmission
   }
 
   _close() {

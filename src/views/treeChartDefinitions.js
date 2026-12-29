@@ -202,7 +202,7 @@ function renderFanColorControls(view) {
 
 export const chartDefinitions = {
   ancestor: {
-    parentSlots: true,
+    familySlots: true,
     settings: [
       ancestorsSetting('treeChartAnc', 3),
       orientationSetting('treeChartOrientation'),
@@ -222,7 +222,7 @@ export const chartDefinitions = {
       canEdit,
       appState,
       expanded,
-      parentSlots,
+      justAdded,
     }) => html`
       <grampsjs-tree-chart
         ancestors
@@ -234,7 +234,7 @@ export const chartDefinitions = {
         ?canEdit="${canEdit}"
         .data=${data}
         .expanded=${expanded}
-        .parentSlots=${parentSlots}
+        .justAdded=${justAdded}
         .appState="${appState}"
       >
       </grampsjs-tree-chart>
@@ -242,7 +242,7 @@ export const chartDefinitions = {
   },
 
   descendant: {
-    parentSlots: true,
+    familySlots: true,
     settings: [
       descendantsSetting('descendantChartDesc', 1),
       orientationSetting('descendantChartOrientation', {descendants: true}),
@@ -262,7 +262,7 @@ export const chartDefinitions = {
       canEdit,
       appState,
       expanded,
-      parentSlots,
+      justAdded,
     }) => html`
       <grampsjs-tree-chart
         descendants
@@ -274,7 +274,7 @@ export const chartDefinitions = {
         ?canEdit="${canEdit}"
         .data=${data}
         .expanded=${expanded}
-        .parentSlots=${parentSlots}
+        .justAdded=${justAdded}
         gapX="60"
         .appState="${appState}"
       >
@@ -283,7 +283,7 @@ export const chartDefinitions = {
   },
 
   hourglass: {
-    parentSlots: true,
+    familySlots: true,
     settings: [
       ancestorsSetting('hourglassChartAnc', 2),
       descendantsSetting('hourglassChartDesc', 1),
@@ -304,7 +304,7 @@ export const chartDefinitions = {
       canEdit,
       appState,
       expanded,
-      parentSlots,
+      justAdded,
     }) => html`
       <grampsjs-tree-chart
         ancestors
@@ -317,7 +317,7 @@ export const chartDefinitions = {
         ?canEdit="${canEdit}"
         .data=${data}
         .expanded=${expanded}
-        .parentSlots=${parentSlots}
+        .justAdded=${justAdded}
         gapX="60"
         .appState="${appState}"
       >
@@ -408,9 +408,18 @@ export function chartSettingValues(definition, settings = {}) {
 }
 
 // Returns the API URL of the people a chart needs
-export function chartDataUrl(definition, grampsId, values, lang, branches) {
+export function chartDataUrl(
+  definition,
+  grampsId,
+  values,
+  lang,
+  branches,
+  includeFamilies = false
+) {
   const {rules, extend} = definition.request(grampsId, values, branches)
   return `/api/people/?rules=${encodeURIComponent(
     JSON.stringify(rules)
-  )}&locale=${lang || 'en'}&profile=self&extend=${extend},media_list`
+  )}&locale=${lang || 'en'}&profile=self${
+    includeFamilies ? ',families' : ''
+  }&extend=${extend},media_list`
 }

@@ -45,21 +45,19 @@ export function missingParentSlots(person) {
     }))
 }
 
-// Keep the selected person's slots on the axis across generations. That
-// leaves the branches and their chevrons free, including in a narrow view.
-export function placeParentSlots(slots, {x, y}, vertical) {
-  const {boxWidth, boxHeight} = treeLayoutDefaults
-  const width = vertical ? 94 : boxWidth
-  const height = vertical ? boxHeight : 74
-  return slots.map(slot => {
-    const side = slot.role === 'father' ? -1 : 1
-    return {
-      ...slot,
-      x: vertical ? x + side * ((boxWidth + width) / 2 + 10) : x,
-      y: vertical ? y : y + side * ((boxHeight + height) / 2 + 10),
-      width,
-      height,
-    }
+export function hasMissingPartner(person) {
+  if (!Array.isArray(person.family_list)) return false
+  const families = person.extended?.families ?? []
+  return person.family_list.every(handle => {
+    const family = families.find(entry => entry?.handle === handle)
+    if (!family) return false
+    const other =
+      family.father_handle === person.handle
+        ? family.mother_handle
+        : family.mother_handle === person.handle
+        ? family.father_handle
+        : undefined
+    return other === '' || other === null
   })
 }
 

@@ -28,6 +28,7 @@ import {
   parentRoles,
   renderCompanionPlacement,
   renderCompanionPlacementGuidance,
+  isAppliedCompanionResult,
   renderCompanionState,
   suggestionConfirmation,
 } from '../companionDisplay.js'
@@ -1663,6 +1664,9 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         auth.assertSession?.(session)
       }
       if (this._onSaved(result, body)) {
+        // A route change can detach the slot before its view hears the save.
+        if (auth.session === session && isAppliedCompanionResult(result))
+          fireEvent(window, 'db:changed')
         this._clearDraft()
         return
       }
@@ -1683,8 +1687,9 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         })
       else fireEvent(this, 'companion:item-updated', {item: result.item})
       if (
-        this._result.applied ||
-        (this.introduction && result.item.state === 'applied')
+        auth.session === session &&
+        (result.applied ||
+          (this.introduction && result.item.state === 'applied'))
       )
         fireEvent(window, 'db:changed')
       this._clearDraft()

@@ -499,6 +499,27 @@ describe('apiGet authentication', () => {
     )
   })
 
+  it('aborts a page read and discards the response without ending the session', async () => {
+    const page = new AbortController()
+    const session = new AbortController()
+    const response = Promise.withResolvers()
+    const json = vi.fn(async () => ({private: 'old grant'}))
+    fetch.mockReturnValueOnce(response.promise)
+    const auth = {
+      session: {signal: session.signal},
+      getValidAccessToken: async () => 'test-token',
+    }
+    const read = apiGet(auth, '/api/people/', {signal: page.signal})
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    const [, options] = fetch.mock.calls[0]
+    page.abort()
+    expect(options.signal.aborted).toBe(true)
+    expect(session.signal.aborted).toBe(false)
+    response.resolve({status: 200, json})
+    expect(await read).not.toHaveProperty('data')
+    expect(json).not.toHaveBeenCalled()
+  })
+
   it('returns an error when auth is undefined and backend returns 401', async () => {
     vi.stubGlobal(
       'fetch',

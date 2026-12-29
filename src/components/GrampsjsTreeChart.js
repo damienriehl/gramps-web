@@ -8,7 +8,11 @@ import {
 } from '../charts/layout/treeLayout.js'
 import {GrampsjsChartBase} from './GrampsjsChartBase.js'
 import {rootRelatives} from './GrampsjsChartRelativesMenu.js'
-import {chartTransitionDuration, getImageUrl} from '../charts/util.js'
+import {
+  chartTransitionDuration,
+  formatChartName,
+  getImageUrl,
+} from '../charts/util.js'
 import {getSymbols} from '../symbols.js'
 
 // Properties that change the layout of the chart
@@ -29,23 +33,20 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
     return [
       super.styles,
       css`
-        .parent-slot-card button {
-          box-sizing: border-box;
-          width: 100%;
-          height: 100%;
-          padding: 2px 4px;
-          border: 2px dashed var(--md-sys-color-outline);
-          border-radius: 8px;
-          background: var(--md-sys-color-surface);
-          color: var(--md-sys-color-primary);
-          cursor: pointer;
-          font: 600 0.8125rem/1.05 'Inter var', sans-serif;
-          overflow-wrap: anywhere;
+        .just-added-outline {
+          fill: none;
+          stroke: var(--md-sys-color-primary);
+          stroke-width: 3px;
         }
-        .parent-slot-card button:focus-visible {
-          border-color: var(--md-sys-color-primary);
-          outline: 2px solid var(--md-sys-color-primary);
-          outline-offset: -5px;
+
+        .just-added-label {
+          font-size: 13px;
+          font-weight: 600;
+          fill: var(--md-sys-color-on-primary);
+        }
+
+        .just-added-background {
+          fill: var(--md-sys-color-primary);
         }
       `,
     ]
@@ -63,7 +64,7 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
       expanded: {type: Object},
       nameDisplayFormat: {type: String},
       canEdit: {type: Boolean},
-      parentSlots: {attribute: false},
+      justAdded: {type: String},
     }
   }
 
@@ -172,9 +173,16 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
       nameDisplayFormat: this.nameDisplayFormat,
       ...getSymbols(this.appState.settings, s => this._(s)),
       canEdit: this.canEdit,
-      parentSlots: this.parentSlots,
+      justAdded: this.justAdded,
+      justAddedLabel: this._('Just added'),
+      justAddedName: person =>
+        formatChartName(person.profile, this.nameDisplayFormat),
       duration: chartTransitionDuration(),
     }
+  }
+
+  focusJustAdded() {
+    return this._chart.focusJustAdded()
   }
 
   // The menu of relatives is on the side of the root person's card that
