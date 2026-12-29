@@ -176,15 +176,14 @@ export class GrampsjsViewStories extends GrampsjsView {
       _config: {state: true},
       _configRequest: {state: true},
       _reserveRecordSpace: {state: true},
-      // Undefined while pending, null if it failed without an earlier answer.
       _mine: {state: true},
       _all: {state: true},
-      // Other parts remain undefined on failure.
       _queue: {state: true},
       _device: {state: true},
       _written: {state: true},
+      _reader: {state: true},
       _failed: {state: true},
-      _loadingRecordings: {state: true},
+      _pending: {state: true},
       _shown: {state: true},
       _query: {state: true},
       _search: {state: true},
@@ -201,8 +200,8 @@ export class GrampsjsViewStories extends GrampsjsView {
         if (!this._written && !this._stalled)
           this._part('_written', this._loadWritten())
         if (
-          (!this._mine || !this._all) &&
-          !(this._config === undefined && this._loadingRecordings)
+          this._config !== undefined &&
+          (!this._mine || !this._all || (this._isAdmin && !this._queue))
         )
           this._loadRecordings({again: !this._config})
         if (this._stalled) this._failed = true
@@ -241,12 +240,12 @@ export class GrampsjsViewStories extends GrampsjsView {
     this._queue = undefined
     this._device = []
     this._written = undefined
+    this._reader = undefined
     this._stalled = false
     this._failed = false
-    this._loadingRecordings = false
+    this._pending = 0
     this._shown = false
-    this._writtenFirst = false
-    this._familyLast = false
+    this._sectionOrder = []
   }
 
   willUpdate(changed) {
@@ -263,49 +262,55 @@ export class GrampsjsViewStories extends GrampsjsView {
       this._account = account
       this._load()
     }
+    const canSearch = this._config?.features?.transcripts === true
+    this._showSearchResults =
+      canSearch && Boolean(this._search?.stories || this._search?.failed)
     if (!this._shown || this._showSearchResults) return
 
-    const {linkedPerson: reader} = this.appState
+    const {linkedPerson} = this.appState
+    const reader = linkedPerson === undefined ? this._reader : linkedPerson
     const {own, family} = sortStories({
       mine: this._mine?.stories,
       all: this._all?.stories,
       reader,
     })
     const entries = this._ownEntries(own)
-    // Until it is known who the reader is, one of theirs could be here.
-    this._ownList = entries.length || this._mine?.more ? entries : null
-    this._familyList =
-      reader !== undefined && (family.length || this._all?.more) ? family : null
-
-    // Keep the order seen on this visit when a recording section arrives late.
-    if (!this._written?.length || this._familyList) return
-    if (!this._ownList) this._writtenFirst = true
-    else if (!this._all) this._familyLast = true
+    this._sections = {
+      search: canSearch ? this._renderSearch() : nothing,
+      own:
+        entries.length || this._mine?.more ? this._renderOwn(entries) : nothing,
+      // Until it is known who the reader is, one of theirs could be here.
+      family:
+        reader !== undefined && (family.length || this._all?.more)
+          ? this._renderFamily(family)
+          : nothing,
+      queue: this._renderQueue(),
+      written: this._renderWritten(),
+    }
+    for (const [name, content] of Object.entries(this._sections)) {
+      if (content !== nothing && !this._sectionOrder.includes(name))
+        this._sectionOrder.push(name)
+    }
   }
 
   get _isAdmin() {
     return Boolean(this.appState.permissions?.canEdit)
   }
 
-  get _showSearchResults() {
-    return (
-      this._config?.features?.transcripts === true &&
-      Boolean(this._search?.stories || this._search?.failed)
-    )
-  }
-
   // Every part for itself: one that fails takes nothing from the others.
   async _part(name, step) {
     const {_turn: turn} = this
+    this._pending += 1
     try {
       const found = await step
       if (turn === this._turn) this[name] = found
     } catch (error) {
-      if (turn === this._turn) {
-        if (name === '_mine' || name === '_all') this[name] ??= null
-        this._failed = true
-        if (name === '_written') this._stalled = error.stalled
-      }
+      if (turn !== this._turn) return
+      if (name === '_queue') this._queue ??= null
+      this._failed = true
+      if (name === '_written') this._stalled = error.stalled
+    } finally {
+      if (turn === this._turn) this._pending -= 1
     }
   }
 
@@ -314,6 +319,7 @@ export class GrampsjsViewStories extends GrampsjsView {
       this._turn += 1
       this._stalled = false
       this._failed = false
+      this._pending = 0
     } else this._forget()
     const {_turn: turn} = this
     const parts = Promise.all([
@@ -354,12 +360,17 @@ export class GrampsjsViewStories extends GrampsjsView {
       if (!data || typeof data !== 'object') throw new Error('request failed')
       return data
     }
-    const [stories, me] = await Promise.all([
+    const {linkedPerson} = this.appState
+    // The app's lookup may be interrupted before it sets linkedPerson.
+    const reader = linkedPerson?.handle
+      ? linkedPerson
+      : ask('/api/users/-/').then(({person_handle: handle}) => ({handle}))
+    if (linkedPerson === undefined) this._part('_reader', reader)
+    const [stories, person] = await Promise.all([
       loadWrittenStories(get, this.appState.i18n?.lang),
-      // No link may only mean that a request failed.
-      this.appState.linkedPerson?.handle ??
-        ask('/api/users/-/').then(user => user.person_handle),
+      reader,
     ])
+    const me = person?.handle
     if (!me || !stories.length) return stories
     const [people, families] = await Promise.all(
       [PEOPLE_URL, FAMILIES_URL].map(ask)
@@ -378,7 +389,7 @@ export class GrampsjsViewStories extends GrampsjsView {
       session === auth?.session &&
       !session?.signal?.aborted &&
       account === auth?.claims?.sub
-    this._loadingRecordings = true
+    this._pending += 1
     try {
       this._configRequest = recordingsConfig(auth, {
         again,
@@ -408,7 +419,7 @@ export class GrampsjsViewStories extends GrampsjsView {
           : null,
       ])
     } finally {
-      if (current()) this._loadingRecordings = false
+      if (turn === this._turn) this._pending -= 1
     }
   }
 
@@ -447,30 +458,21 @@ export class GrampsjsViewStories extends GrampsjsView {
         ways
       ></grampsjs-record-button>`
     const loading =
-      !this._shown || this._loadingRecordings
+      !this._shown || this._pending
         ? html`<p role="status">${this._('Loading…')}</p>`
         : nothing
     if (!this._shown) return html`${heading} ${loading}`
-    const search =
-      this._config?.features?.transcripts === true
-        ? this._renderSearch()
-        : nothing
     if (this._showSearchResults)
-      return html`${heading} ${search} ${this._renderResults()} ${loading}`
-    const ownStories = this._ownList ? this._renderOwn(this._ownList) : nothing
-    const familyStories = this._familyList
-      ? this._renderFamily(this._familyList)
-      : nothing
-    const written = this._renderWritten()
-    const isEmpty = [ownStories, familyStories, written].every(
-      part => part === nothing
-    )
-    const familyAndQueue = html`${familyStories} ${this._renderQueue()}`
-    const recordings = html`${search} ${ownStories}
-    ${this._familyLast ? nothing : familyAndQueue}`
-    return html`${heading} ${this._writtenFirst ? nothing : recordings}
-    ${written} ${this._writtenFirst ? recordings : nothing}
-    ${this._familyLast ? familyAndQueue : nothing} ${loading}
+      return html`${heading} ${this._renderSearch()} ${this._renderResults()}
+      ${loading}`
+    const {own, family, written} = this._sections
+    const isEmpty = [own, family, written].every(part => part === nothing)
+    return html`${heading}
+    ${repeat(
+      this._sectionOrder.filter(name => this._sections[name] !== nothing),
+      name => name,
+      name => this._sections[name]
+    )}
     ${isEmpty && loading === nothing && !this._failed
       ? html`<p id="empty">
           ${this._(
@@ -485,7 +487,8 @@ export class GrampsjsViewStories extends GrampsjsView {
             ${this._('Try again')}
           </button>
         </div>`
-      : nothing}`
+      : nothing}
+    ${loading}`
   }
 
   _renderSearch() {
@@ -809,13 +812,7 @@ export class GrampsjsViewStories extends GrampsjsView {
   // For admins: how many stories wait for a decision, and the way to the
   // deleted ones
   _renderQueue() {
-    if (
-      !this._config ||
-      !this._isAdmin ||
-      this._mine === undefined ||
-      this._all === undefined
-    )
-      return nothing
+    if (!this._isAdmin || this._queue === undefined) return nothing
     const {stories = [], more} = this._queue ?? {}
     const count = stories.filter(({state}) => state === 'saved').length
     return html`<p id="queue">
