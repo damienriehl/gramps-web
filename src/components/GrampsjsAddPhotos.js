@@ -531,20 +531,22 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     row.detailError = ''
     row.saved = ''
     const key = JSON.stringify([method, path, body])
+    const photoPath = `/photos/${row.photo.id}`
+    const signal = this._transfer.signal
     if (!row.writes.has(key)) row.writes.set(key, crypto.randomUUID())
     this.requestUpdate()
     try {
       const photo = await companionRequest(
         this.appState.auth,
-        `/photos/${row.photo.id}${path}`,
+        `${photoPath}${path}`,
         {
           method,
           body,
           idempotencyKey: row.writes.get(key),
-          signal: this._transfer.signal,
+          signal,
         }
       )
-      if (this._transfer?.signal.aborted || !this._rows.includes(row)) return
+      if (signal.aborted || !this._rows.includes(row)) return
       if (!Array.isArray(photo?.people) || !Array.isArray(photo.actions))
         throw new Error()
       row.writes.delete(key)
@@ -555,8 +557,27 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this._announce(row, row.saved)
       this._changed()
     } catch (error) {
-      if (this._rows.includes(row))
-        row.detailError = photoError(error.code, this._.bind(this))
+      if (signal.aborted || !this._rows.includes(row)) return
+      row.detailError = photoError(error.code, this._.bind(this))
+      if (
+        method === 'DELETE' &&
+        error.status === 409 &&
+        error.code === 'conflict'
+      ) {
+        row.detailError = error.message || row.detailError
+        row.writes.delete(key)
+        this.requestUpdate()
+        const photo = await companionRequest(this.appState.auth, photoPath, {
+          signal,
+        }).catch(() => null)
+        if (
+          !signal.aborted &&
+          this._rows.includes(row) &&
+          Array.isArray(photo?.people) &&
+          Array.isArray(photo.actions)
+        )
+          row.photo = photo
+      }
     } finally {
       row.saving = false
       this.requestUpdate()
@@ -619,14 +640,17 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
               >${person.name} ${person.years} ·
               ${photoResult(person.state, this._.bind(this))}</span
             >
-            ${person.actions.includes('unlink')
+            ${person.actions.includes('unlink') &&
+            Number.isInteger(person.revision)
               ? html`<md-text-button
                   type="button"
                   ?disabled=${row.saving}
                   @click=${() => {
-                    let path = `/people/${encodeURIComponent(person.handle)}`
+                    let path = `/people/${encodeURIComponent(
+                      person.handle
+                    )}?revision=${person.revision}`
                     if (person.link_id != null)
-                      path += `?link_id=${encodeURIComponent(person.link_id)}`
+                      path += `&link_id=${encodeURIComponent(person.link_id)}`
                     this._write(row, path, undefined, 'DELETE')
                   }}
                   >${this._('Remove')}</md-text-button

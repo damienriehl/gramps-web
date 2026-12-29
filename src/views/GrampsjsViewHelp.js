@@ -8,11 +8,41 @@ import '@material/web/button/filled-tonal-button.js'
 import {docUrl} from '../docs.js'
 import {lockMeaning} from '../objectRender.js'
 import {canOpenPage} from '../routing.js'
+import {companionRequest} from '../companionApi.js'
 
 const photoHelp =
   'Open the person’s page and tap “Add a photo.” On your own page, tap “Add my picture.” Photos of you and your close family appear right away. For relatives who have died, one other relative confirms the photo first. You can take back your own photos at any time.'
 
 export class GrampsjsViewHelp extends GrampsjsView {
+  static get properties() {
+    return {...super.properties, _photoHelpEnabled: {state: true}}
+  }
+
+  willUpdate(changed) {
+    const {auth, dbInfo, linkedPerson, permissions} = this.appState
+    const session = permissions?.canViewPrivate && (auth?.session ?? auth)
+    const person = linkedPerson?.handle || dbInfo?.default_person
+    if (
+      changed.has('active') ||
+      session !== this._photoHelpRequest?.session ||
+      person !== this._photoHelpRequest?.person
+    ) {
+      this._photoHelpRequest = {session, person}
+      this._photoHelpEnabled = false
+      if (session && person) this._loadPhotoHelp(auth, this._photoHelpRequest)
+    }
+  }
+
+  async _loadPhotoHelp(auth, request) {
+    const options = await companionRequest(
+      auth,
+      `/photos/options?person=${encodeURIComponent(request.person)}`,
+      {signal: AbortSignal.timeout(10000)}
+    ).catch(() => null)
+    if (request === this._photoHelpRequest && this.active)
+      this._photoHelpEnabled = options?.enabled === true
+  }
+
   static get styles() {
     return [
       super.styles,
@@ -74,7 +104,7 @@ export class GrampsjsViewHelp extends GrampsjsView {
               'Add or correct something',
               "Open the person's page and press the button to suggest a change. Relatives and admins check it before the tree changes.",
             ],
-            ...(this.appState.hiddenPhotos ? [['Add a photo', photoHelp]] : []),
+            ...(this._photoHelpEnabled ? [['Add a photo', photoHelp]] : []),
             ['Why some records have a lock', lockMeaning],
           ]),
       ['Ask for help', 'Contact the relative who invited you.'],
@@ -112,7 +142,7 @@ export class GrampsjsViewHelp extends GrampsjsView {
     if (!this.appState.permissions?.canEdit) return this._renderFamilyHelp()
     const {lang} = this.appState.i18n
     return html`
-      ${this.appState.hiddenPhotos && this.appState.permissions?.canViewPrivate
+      ${this._photoHelpEnabled
         ? html`<h3>${this._('Add a photo')}</h3>
             <p>${this._(photoHelp)}</p>`
         : ''}

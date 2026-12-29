@@ -29,6 +29,7 @@ const photo = {
   people: [
     {
       link_id: 13,
+      revision: 1,
       handle: 'P1',
       name: 'Ada Finch',
       state: 'shown',
@@ -903,8 +904,8 @@ test('unlinks the selected row when two links point to the same person', async (
     ...photo,
     people: [
       ...photo.people,
-      {...person, link_id: 20},
-      {...person, link_id: 21},
+      {...person, link_id: 20, revision: 1},
+      {...person, link_id: 21, revision: 3},
     ],
   }
   const {sheet, root, fetch} = await open((url, init) =>
@@ -919,10 +920,57 @@ test('unlinks the selected row when two links point to the same person', async (
   removeButtons()[1].click()
   await vi.waitFor(() =>
     expect(fetch).toHaveBeenCalledWith(
-      '/companion/api/photos/7/people/P2?link_id=21',
+      '/companion/api/photos/7/people/P2?revision=3&link_id=21',
       expect.objectContaining({method: 'DELETE', body: undefined})
     )
   )
+})
+
+test('a stale unlink shows the server message and reloads the tag before retry', async () => {
+  const person = {
+    ...photo.people[0],
+    handle: 'P2',
+    name: 'Robin Vale',
+    link_id: 21,
+    revision: 3,
+    actions: ['unlink'],
+  }
+  const linkedPhoto = {...photo, people: [...photo.people, person]}
+  const message = 'Robin’s tag has changed. Check the updated photo.'
+  const {sheet, root, fetch} = await open((url, {method}) => {
+    if (method === 'GET' && url.endsWith('/photos/7'))
+      return reply({
+        ...photo,
+        people: [...photo.people, {...person, name: 'Robin Wren', revision: 4}],
+      })
+    if (method === 'DELETE')
+      return url.includes('revision=4')
+        ? reply(photo)
+        : reply({code: 'conflict', message}, 409)
+    return reply(linkedPhoto)
+  })
+  await sheet._choose([files[0]])
+  const remove = () =>
+    [...root.querySelectorAll('form md-text-button')].find(
+      button => button.textContent.trim() === 'Remove'
+    )
+  await vi.waitFor(() => expect(remove()).toBeTruthy())
+  remove().click()
+  await vi.waitFor(() => {
+    expect(root.querySelector('article [role=alert]').textContent).toBe(message)
+    expect(root.querySelector('article').textContent).toContain('Robin Wren')
+  })
+  remove().click()
+  await vi.waitFor(() => expect(remove()).toBeUndefined())
+  expect(
+    fetch.mock.calls
+      .filter(([url]) => url.includes('/photos/7'))
+      .map(([url, {method}]) => [method, url])
+  ).toEqual([
+    ['DELETE', '/companion/api/photos/7/people/P2?revision=3&link_id=21'],
+    ['GET', '/companion/api/photos/7'],
+    ['DELETE', '/companion/api/photos/7/people/P2?revision=4&link_id=21'],
+  ])
 })
 
 test('same file metadata with different bytes sends both, including after reopening', async () => {

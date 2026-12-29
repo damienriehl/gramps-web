@@ -42,7 +42,6 @@ const HISTORY_PAGE = 100
 const HISTORY_PAGES = 10
 const MEDIA_BATCH_SIZE = 100
 const MEDIA_BATCHES = 5
-const mediaNewsReady = status => status !== 'pending' && status !== 'failed'
 const PLACES = [
   {href: '/search', label: 'Search', icon: mdiMagnify},
   {href: '/map', label: 'Map', icon: mdiMap},
@@ -433,12 +432,18 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const visible = []
     let read = 0
     const {hiddenPhotos: hidden, photoStatus} = this.appState
-    const mediaReady = mediaNewsReady(photoStatus)
+    const pending = photoStatus === 'pending'
     const managed = new Set(
-      mediaReady && this.appState.permissions?.canViewPrivate
+      !pending &&
+      photoStatus !== 'failed' &&
+      this.appState.permissions?.canViewPrivate
         ? hidden?.managed
         : []
     )
+    const history = (mediaTypes = new Map()) =>
+      pending
+        ? visibleHistory(visible, [], hidden, photoStatus, mediaTypes)
+        : visible
     const candidates = new Map()
     let news = []
     let size = HISTORY_PAGE
@@ -463,19 +468,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       complete = read >= total || more.length < size
       if (complete && read < total && total !== Infinity)
         return {error: incompleteListMessage}
-      for (const row of visibleHistory(more, [], hidden, photoStatus)) {
-        visible.push(
-          mediaReady
-            ? row
-            : {
-                ...row,
-                changes: row.changes?.filter(
-                  change =>
-                    change.obj_class !== 'Media' || change.trans_type !== 0
-                ),
-              }
-        )
-      }
+      visible.push(...visibleHistory(more, [], hidden))
       // Reserve positions in history order before asking for the pictures.
       for (const row of more) {
         for (const change of row.changes ?? []) {
@@ -493,7 +486,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
             candidates.set(handle, {timestamp: row.timestamp, media: handle})
         }
       }
-      news = treeNews(visible, {accounts, complete})
+      news = treeNews(history(), {accounts, complete})
       if (complete) break
       if (
         news.filter(({partial}) => !partial).length + candidates.size >
@@ -529,7 +522,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     if (!media || !current()) return {error: incompleteListMessage}
     const {mediaTypes, mediaRefused} = media
     if (mediaTypes.size)
-      news = treeNews(visible, {accounts, complete, mediaTypes})
+      news = treeNews(history(mediaTypes), {accounts, complete, mediaTypes})
     news = [...news, ...photos].sort((a, b) => b.timestamp - a.timestamp)
     const handles = [
       ...new Set(news.map(({handle}) => handle).filter(Boolean)),
@@ -638,10 +631,9 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     if (!this._news) return nothing
     const translate = this._.bind(this)
     const lang = this.appState.i18n.lang || 'en'
-    const mediaReady = mediaNewsReady(this.appState.photoStatus)
     const visible = this._news.filter(
       item =>
-        (mediaReady || (item.kind !== 'photo' && item.kind !== 'voice')) &&
+        (this.appState.photoStatus !== 'pending' || item.kind !== 'photo') &&
         !hiddenPhoto(
           this.appState.hiddenPhotos,
           item.photo?.handle,

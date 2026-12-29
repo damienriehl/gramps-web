@@ -164,7 +164,13 @@ export function photoNews(photos = [], hidden) {
 export const mediaChangeHandle = change =>
   change.obj_handle ?? change.new_data?.handle ?? change.old_data?.handle
 
-export function visibleHistory(transactions, photos, hidden, photoStatus) {
+export function visibleHistory(
+  transactions,
+  photos,
+  hidden,
+  photoStatus,
+  pendingMediaTypes
+) {
   const uncertain = photoStatus === 'pending' || photoStatus === 'failed'
   if (!hidden && !photos?.length && !uncertain) return transactions
   const managed = new Set([
@@ -187,8 +193,13 @@ export function visibleHistory(transactions, photos, hidden, photoStatus) {
       uncertain && user?.name?.toLowerCase() === DEFAULT_NEWS_ACCOUNTS
     const visible = changes.flatMap(change => {
       if (change.obj_class === 'Media') {
-        return service ||
-          managed.has(mediaChangeHandle(change)) ||
+        const handle = mediaChangeHandle(change)
+        const pendingAdd = pendingMediaTypes && change.trans_type === ADDED
+        const voice =
+          pendingAdd &&
+          pendingMediaTypes.get(handle)?.toLowerCase().startsWith('audio/')
+        return ((service || pendingAdd) && !voice) ||
+          managed.has(handle) ||
           hidden?.checksums.includes(change.old_data?.checksum) ||
           hidden?.checksums.includes(change.new_data?.checksum)
           ? []

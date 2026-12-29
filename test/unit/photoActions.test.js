@@ -30,6 +30,7 @@ const photo = {
   people: [
     {
       link_id: 9,
+      revision: 1,
       handle: 'P1',
       name: 'Iris Finch',
       state: 'shown',
@@ -356,6 +357,57 @@ test('an older server keeps its existing help and media report', async () => {
   )
   expect(panel.renderRoot.querySelector('[data-action]')).toBeNull()
 })
+
+test.each([
+  ['family', {enabled: false}],
+  ['family', {enabled: true, can_add: true}],
+  ['editor', {enabled: false}],
+  ['editor', {enabled: true, can_add: true}],
+  ['family', null],
+  ['editor', null],
+])(
+  'photo help for a %s follows its upload options %j',
+  async (role, options) => {
+    let respond
+    const fetch = vi.fn(
+      () =>
+        new Promise(resolve => {
+          respond = resolve
+        })
+    )
+    vi.stubGlobal('fetch', fetch)
+    const view = mount('grampsjs-view-help', {
+      appState: {
+        ...appState,
+        permissions: {...appState.permissions, canEdit: role === 'editor'},
+        ...(role === 'editor'
+          ? {dbInfo: {default_person: 'P1'}}
+          : {linkedPerson: {handle: 'P1'}}),
+        hiddenPhotos: {handles: [], checksums: []},
+      },
+    })
+    await view.updateComplete
+    expect(fetch).not.toHaveBeenCalled()
+    view.active = true
+    await view.updateComplete
+    const legacyHelp = view.renderRoot.textContent
+    expect(legacyHelp).not.toContain('Add a photo')
+    await vi.waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        '/companion/api/photos/options?person=P1',
+        expect.objectContaining({method: 'GET'})
+      )
+    )
+    const response = await reply(options ?? {}, options ? 200 : 503)
+    const read = vi.spyOn(response, 'json')
+    respond(response)
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+    await view.updateComplete
+    if (options?.enabled)
+      expect(view.renderRoot.textContent).toContain('Add a photo')
+    else expect(view.renderRoot.textContent).toBe(legacyHelp)
+  }
+)
 
 test('a legacy media action uses the handle from the response even without a photo', async () => {
   const fetch = vi.fn(() =>
@@ -1133,7 +1185,14 @@ test('What’s new waits for visibility before showing ordinary photo history', 
     }
     home.appState = state
     const {data} = await home._readNews(apiGet)
-    expect(data.news).toEqual([])
+    expect(data.news).toEqual(
+      photoStatus === 'pending'
+        ? []
+        : [
+            expect.objectContaining({kind: 'photo', timestamp: 2, count: 1}),
+            expect.objectContaining({kind: 'photo', timestamp: 1, count: 1}),
+          ]
+    )
     const feed = mount('grampsjs-whats-new', {appState: state})
     await vi.waitFor(() => expect(feed._loading).toBe(false))
     expect(feed._items.map(item => item.name)).toEqual(
