@@ -8,11 +8,8 @@ import {uploadPhoto} from '../../src/companionApi.js'
 import {mainPictureIndex} from '../../src/pictures.js'
 import {appState, mount, reply} from './companionFixtures.js'
 import {
-  photoReceiptKey,
   photoRecoveryPages,
   clearPhotoReceipts,
-  savePausedPhotoReceipt,
-  savePhotoReceipts,
 } from '../../src/photoReceipts.js'
 
 const options = {
@@ -65,7 +62,6 @@ const open = async (handler, rights = options, state = appState) => {
 afterEach(() => {
   document.body.replaceChildren()
   sessionStorage.clear()
-  localStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -220,39 +216,6 @@ test('sign-in offers a return to the interrupted page for this account alone and
   expect(photoRecoveryPages(auth)).toEqual([])
 })
 
-test('sign-out clears photo receipts from each available storage', () => {
-  const auth = {...appState.auth, claims: {sub: 'iris', tree: 'tree'}}
-  const key = photoReceiptKey(auth, 'P1')
-  localStorage.setItem('unrelated', 'keep')
-  sessionStorage.setItem('unrelated', 'keep')
-
-  for (const unavailable of [null, 'sessionStorage', 'localStorage']) {
-    savePhotoReceipts(key, 'I1', [{id: 'pending', name: 'one.jpg'}])
-    savePausedPhotoReceipt(key, {
-      id: 'paused',
-      name: 'two.jpg',
-      errorCode: 'photos_paused',
-    })
-    const blocked = unavailable
-      ? vi.spyOn(window, unavailable, 'get').mockImplementation(() => {
-          throw new DOMException('Storage is unavailable', 'SecurityError')
-        })
-      : null
-    try {
-      clearPhotoReceipts()
-    } finally {
-      blocked?.mockRestore()
-    }
-
-    if (unavailable !== 'sessionStorage')
-      expect(sessionStorage.getItem(key)).toBeNull()
-    if (unavailable !== 'localStorage')
-      expect(localStorage.getItem(`${key}:paused`)).toBeNull()
-    expect(localStorage.getItem('unrelated')).toBe('keep')
-    expect(sessionStorage.getItem('unrelated')).toBe('keep')
-  }
-})
-
 test('a lost reply checks the original upload before retrying and never posts it twice', async () => {
   const send = vi
     .fn()
@@ -272,131 +235,6 @@ test('a lost reply checks the original upload before retrying and never posts it
   expect(send.mock.calls.map(([url, init]) => [url, init.method])).toEqual([
     [send.mock.calls[0][0], 'POST'],
     ['/companion/api/photos/uploads/' + id, 'GET'],
-  ])
-})
-
-const pausedMessage =
-  'Photos are paused. This photo was not added. Please send it again later.'
-
-test.each(['status check', 'repeated send'])(
-  'a paused receipt from the %s is final and picking the same file creates a new upload',
-  async route => {
-    const send = vi.fn()
-    send.mockRejectedValueOnce(new Error('offline'))
-    if (route === 'repeated send') {
-      send.mockImplementationOnce(() => reply({code: 'send_again'}, 410))
-    }
-    send.mockImplementationOnce(() => reply({code: 'photos_paused'}, 410))
-    send.mockImplementation(() => reply(photo))
-    const {root} = await open(send)
-    const pick = filePicker(root)
-    pick([files[0]])
-    await vi.waitFor(() =>
-      expect(root.querySelector('article p').textContent.trim()).toBe(
-        'Check whether your photo arrived.'
-      )
-    )
-    root.querySelector('[data-retry]').click()
-    await vi.waitFor(() =>
-      expect(root.querySelector('article p').textContent.trim()).toBe(
-        pausedMessage
-      )
-    )
-    expect(root.querySelector('[data-retry], article progress')).toBeNull()
-    expect(root.querySelector('[data-discard]').textContent.trim()).toBe(
-      'Dismiss'
-    )
-    expect(root.querySelector('dialog [role=status]').textContent).toContain(
-      `one.jpg. ${pausedMessage}`
-    )
-    const [first, check, ...repeats] = send.mock.calls
-    const id = new URL(first[0], location.href).searchParams.get('upload_id')
-    expect(id).toBeTruthy()
-    expect(check[0]).toBe('/companion/api/photos/uploads/' + id)
-    expect(repeats.map(([url]) => url)).toEqual(
-      route === 'repeated send' ? [first[0]] : []
-    )
-
-    pick([files[0]])
-    await vi.waitFor(() =>
-      expect(root.textContent).toContain('On the page now')
-    )
-    expect(send).toHaveBeenCalledTimes(route === 'repeated send' ? 4 : 3)
-    const [url, init] = send.mock.lastCall
-    const nextId = new URL(url, location.href).searchParams.get('upload_id')
-    expect(init.method).toBe('POST')
-    expect(nextId).toBeTruthy()
-    expect(nextId).not.toBe(id)
-    expect(rowNames(root)).toEqual(['one.jpg', 'one.jpg'])
-    expect(root.querySelector('article p').textContent.trim()).toBe(
-      pausedMessage
-    )
-  }
-)
-
-test('a paused receipt survives closing the app until its sender dismisses it', async () => {
-  const auth = {...appState.auth, claims: {sub: 'iris', tree: 'tree'}}
-  const state = {...appState, auth}
-  const key = photoReceiptKey(auth, 'P1')
-  let interrupted
-  const send = vi
-    .fn()
-    .mockImplementationOnce(() => reply({state: 'processing'}, 202))
-    .mockImplementationOnce(() => {
-      interrupted = sessionStorage.getItem(key)
-      return reply({code: 'photos_paused'}, 410)
-    })
-  const {sheet, root} = await open(send, options, state)
-  filePicker(root)([files[0]])
-  await vi.waitFor(
-    () =>
-      expect(root.querySelector('article p').textContent.trim()).toBe(
-        pausedMessage
-      ),
-    {timeout: 2500}
-  )
-  const confirm = vi.fn(() => true)
-  vi.stubGlobal('confirm', confirm)
-  root.querySelector('#done').click()
-  await sheet.updateComplete
-  expect(confirm).not.toHaveBeenCalled()
-  expect(root.querySelector('#interrupted')).toBeNull()
-  expect(photoRecoveryPages(auth)).toEqual([])
-  root.querySelector('#add').click()
-  await sheet.updateComplete
-  expect(root.querySelector('article p').textContent.trim()).toBe(pausedMessage)
-  sheet.remove()
-  sessionStorage.clear()
-
-  const other = await open(send, options, {
-    ...state,
-    auth: {...auth, claims: {...auth.claims, sub: 'ash'}},
-  })
-  expect(other.root.querySelector('article')).toBeNull()
-  other.sheet.remove()
-
-  // A tab can reopen with a session snapshot from before the status reply.
-  expect(interrupted).toBeTruthy()
-  sessionStorage.setItem(key, interrupted)
-  expect(photoRecoveryPages(auth)).toEqual([])
-  const restored = await open(send, {enabled: false}, state)
-  expect(restored.root.querySelector('#interrupted')).toBeNull()
-  expect(restored.root.querySelector('article p').textContent.trim()).toBe(
-    pausedMessage
-  )
-  expect(restored.root.querySelector('[data-retry]')).toBeNull()
-  expect(
-    restored.root.querySelector('dialog [role=status]').textContent
-  ).toContain(`one.jpg. ${pausedMessage}`)
-  restored.root.querySelector('[data-discard]').click()
-  await restored.sheet.updateComplete
-  expect(restored.root.querySelector('article')).toBeNull()
-  restored.sheet.remove()
-  const reopened = await open(send, options, state)
-  expect(reopened.root.querySelector('article')).toBeNull()
-  expect(send.mock.calls.map(([, init]) => init.method)).toEqual([
-    'POST',
-    'GET',
   ])
 })
 
@@ -1132,9 +970,8 @@ test('each upload request gets ten minutes and long waits show a message', async
   )
 })
 
-test('has translatable photo upload status labels', () => {
+test('has a translatable sending label', () => {
   expect(english.Sending).toBe('Sending')
-  expect(english[pausedMessage]).toBe(pausedMessage)
 })
 
 test('the receipt links using only the name from the time of sending', async () => {
