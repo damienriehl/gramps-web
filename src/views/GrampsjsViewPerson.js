@@ -17,6 +17,9 @@ import {
 } from '../components/GrampsjsFamilyPicture.js'
 import {
   canShowFamilyPicture,
+  companionGrant,
+  hasCompanionGrant,
+  isAppliedCompanionResult,
   isOpenCompanionState,
 } from '../companionDisplay.js'
 import '../components/GrampsjsStories.js'
@@ -133,7 +136,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         this.loading = false
         if (this.active && !changed.has('grampsId')) this._updateData(false)
       }
-      this._grant = this._currentGrant()
+      this._grant = companionGrant(this.appState)
     }
     if (
       grantChanged ||
@@ -223,23 +226,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
   }
 
   _hasCurrentGrant() {
-    return (
-      this._grant &&
-      this._currentGrant().every((part, i) => part === this._grant[i])
-    )
-  }
-
-  _currentGrant() {
-    const {auth, permissions, identity, linkedPerson} = this.appState
-    return [
-      auth,
-      auth?.session,
-      permissions?.canViewPrivate,
-      permissions?.canEdit,
-      permissions?.canAdd,
-      isGuestIdentity(this.appState),
-      identity?.verified_link !== false ? linkedPerson?.handle : undefined,
-    ]
+    return hasCompanionGrant(this.appState, this._grant)
   }
 
   _clearHalfSiblings() {
@@ -339,8 +326,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
       ...(body.kind === 'parent' && {parent_role: slot.role}),
       ...(result.admin_review && {admin_review: true}),
     }
-    const applied =
-      result.applied || ['applied', 'validated'].includes(item.state)
+    const applied = isAppliedCompanionResult(result)
     this._companionItems.apply(item)
     if (applied) {
       const saved = {
@@ -352,7 +338,6 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         previous,
         previousHalfSiblingFamilies: this._halfSiblingFamilies,
       }
-      fireEvent(window, 'db:changed')
       await this._refreshPicture(saved)
     } else {
       this._saveRequest = null

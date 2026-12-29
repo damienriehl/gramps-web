@@ -28,6 +28,7 @@ import {
   parentRoles,
   renderCompanionPlacement,
   renderCompanionPlacementGuidance,
+  isAppliedCompanionResult,
   renderCompanionState,
   suggestionConfirmation,
 } from '../companionDisplay.js'
@@ -1720,11 +1721,24 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         body: this._outstanding.request,
         idempotencyKey: submission.key,
         signal: lifecycle?.controller.signal,
+        finishInFlight: lifecycle?.finishInFlight,
       })
       auth.assertSession?.(session)
       if (!isCurrent()) {
-        if (this._outstanding)
+        if (lifecycle.finishInFlight && result?.item) {
+          submission.confirm()
+          this._outstanding = null
+          if (
+            this.appState.auth === auth &&
+            auth.session === session &&
+            auth.claims?.sub === sub &&
+            auth.claims?.tree === tree &&
+            isAppliedCompanionResult(result)
+          )
+            fireEvent(window, 'db:changed')
+        } else if (this._outstanding) {
           this._outstanding = {...this._outstanding, needsRecovery: true}
+        }
         return
       }
       if (!result.item) throw new CompanionError(0)
@@ -1735,6 +1749,9 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         auth.assertSession?.(session)
       }
       if (this._onSaved(result, body)) {
+        // A route change can detach the slot before its view hears the save.
+        if (auth.session === session && isAppliedCompanionResult(result))
+          fireEvent(window, 'db:changed')
         this._clearDraft()
         return
       }
@@ -1755,8 +1772,9 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         })
       else fireEvent(this, 'companion:item-updated', {item: result.item})
       if (
-        this._result.applied ||
-        (this.introduction && result.item.state === 'applied')
+        auth.session === session &&
+        (result.applied ||
+          (this.introduction && result.item.state === 'applied'))
       )
         fireEvent(window, 'db:changed')
       this._clearDraft()

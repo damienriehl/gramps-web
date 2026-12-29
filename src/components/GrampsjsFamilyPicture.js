@@ -454,7 +454,6 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
         result.applied || ['applied', 'validated'].includes(item.state)
       this._gapSaved = {item, slot, applied}
       fireEvent(this, 'companion:item-updated', {item})
-      if (applied) fireEvent(window, 'db:changed')
       return
     }
     if (this._parentSlot) {

@@ -44,6 +44,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
       message: {type: String},
       name: {type: String},
       href: {type: String},
+      showRelative: {type: Boolean},
       offerAnother: {type: Boolean},
       focusStatus: {type: Boolean},
       offerGap: {type: Boolean},
@@ -66,6 +67,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
           margin: 4px 0;
         }
         #saved-status,
+        #added-relative,
         #undo-message {
           scroll-margin-top: calc(var(--grampsjs-app-bar-height, 64px) + 12px);
         }
@@ -241,6 +243,11 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
       ${applied && !undone && !reversing
         ? html`
+            ${this.showRelative
+              ? html`<p id="added-relative" tabindex="-1">
+                  ${this.name} ${renderJustAddedBadge(this._.bind(this))}
+                </p>`
+              : nothing}
             <div class="controls">
               ${item.actions?.includes(undo)
                 ? html`

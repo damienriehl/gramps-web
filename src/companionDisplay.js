@@ -1,5 +1,27 @@
 import {css, html} from 'lit'
 import {rateLimitBusy} from './api.js'
+import {isGuestIdentity} from './companionJoin.js'
+
+export function companionGrant(appState) {
+  const {auth, permissions, identity, linkedPerson} = appState
+  return [
+    auth,
+    auth?.session,
+    permissions?.canViewPrivate,
+    permissions?.canEdit,
+    permissions?.canAdd,
+    isGuestIdentity(appState),
+    identity?.verified_link !== false ? linkedPerson?.handle : undefined,
+  ]
+}
+
+export const hasCompanionGrant = (appState, grant) =>
+  Boolean(
+    grant && companionGrant(appState).every((part, i) => part === grant[i])
+  )
+
+export const isAppliedCompanionResult = ({applied, item}) =>
+  applied || ['applied', 'validated'].includes(item.state)
 
 const kinds = {
   birth: 'Birth',

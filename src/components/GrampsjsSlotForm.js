@@ -35,6 +35,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     return {
       ...super.properties,
       slot: {attribute: false},
+      treeDialog: {attribute: false},
       suspended: {type: Boolean, reflect: true},
       waitingParentRoles: {attribute: false},
       batchRow: {type: Number},
@@ -103,6 +104,9 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     if (!changed.has('slot') || !this.slot) return
     this._clearDraft()
     this._batchKey = null
+    this._slotSubmission = this.treeDialog
+      ? {key: makeHandle(), remember() {}, confirm() {}}
+      : null
     this._kind = this.slot.kind
     this._parentRole = this.slot.role
     this._family = this.slot.parentAlone ? ONE_PARENT : this.slot.family
@@ -286,7 +290,8 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   }
 
   async _submissionKey(body, account) {
-    if (!this.batchRow) return super._submissionKey(body, account)
+    if (!this.batchRow)
+      return this._slotSubmission ?? super._submissionKey(body, account)
     const {sub, tree} = account
     const entry = await this._submissionEntry(
       JSON.stringify([tree, sub, body, this.batchRow]),
@@ -441,7 +446,6 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
           applied,
         })
       fireEvent(this, 'companion:item-updated', {item})
-      if (applied) fireEvent(window, 'db:changed')
       return true
     }
     fireEvent(this, 'companion:slot-saved', {result, body, slot: this.slot})
@@ -610,6 +614,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     const controller = new AbortController()
     const lifecycle = {
       controller,
+      finishInFlight: this.treeDialog,
       isCurrent: () =>
         !controller.signal.aborted &&
         this._hasSlotGrant &&

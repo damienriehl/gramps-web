@@ -45,11 +45,15 @@ export class CompanionError extends Error {
 export async function companionRequest(
   auth,
   path,
-  {method = 'GET', body, idempotencyKey, signal} = {}
+  {method = 'GET', body, idempotencyKey, signal, finishInFlight} = {}
 ) {
   if (!auth) throw new CompanionError(401)
   try {
-    return await request(path, method, body, auth, idempotencyKey, signal)
+    return await request(path, method, body, auth, {
+      idempotencyKey,
+      pageSignal: signal,
+      finishInFlight,
+    })
   } catch (error) {
     if (error instanceof SessionExpiredError) {
       throw new CompanionError(401, {message: error.message})
@@ -179,10 +183,19 @@ async function requestWithLink(path, body, options = {}) {
   }
 }
 
-async function request(path, method, body, auth, idempotencyKey, pageSignal) {
+async function request(
+  path,
+  method,
+  body,
+  auth,
+  {idempotencyKey, pageSignal, finishInFlight}
+) {
   const json = JSON.stringify(body)
   const session = auth?.session
   const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
+  // A tree write already sent can finish after navigation. Still check the
+  // page signal before each fetch, including an authentication retry.
+  const requestSignal = finishInFlight ? session?.signal : signal
   try {
     signal?.throwIfAborted()
     const {response, retryRequired, generation} = await sendWithAuthRetry(
@@ -192,7 +205,7 @@ async function request(path, method, body, auth, idempotencyKey, pageSignal) {
         if (auth && !accessToken) throw new CompanionError(401)
         const response = await fetch(`/companion/api${path}`, {
           method,
-          signal,
+          signal: requestSignal,
           headers: {
             ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
             ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
@@ -203,7 +216,7 @@ async function request(path, method, body, auth, idempotencyKey, pageSignal) {
           cache: 'no-store',
           referrerPolicy: 'no-referrer',
         })
-        signal?.throwIfAborted()
+        requestSignal?.throwIfAborted()
         return response
       },
       {
@@ -214,7 +227,7 @@ async function request(path, method, body, auth, idempotencyKey, pageSignal) {
     )
     const data =
       response.status === 204 ? null : await response.json().catch(() => null)
-    signal?.throwIfAborted()
+    requestSignal?.throwIfAborted()
     auth?.assertSession?.(session)
     if (!response.ok || (!data && response.status !== 204)) {
       readingRefusal(auth, response, data, generation)

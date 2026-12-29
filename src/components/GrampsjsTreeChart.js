@@ -1,4 +1,4 @@
-import {html} from 'lit'
+import {css, html} from 'lit'
 
 import {TreeChart} from '../charts/TreeChart.js'
 import {
@@ -8,7 +8,11 @@ import {
 } from '../charts/layout/treeLayout.js'
 import {GrampsjsChartBase} from './GrampsjsChartBase.js'
 import {rootRelatives} from './GrampsjsChartRelativesMenu.js'
-import {chartTransitionDuration, getImageUrl} from '../charts/util.js'
+import {
+  chartTransitionDuration,
+  formatChartName,
+  getImageUrl,
+} from '../charts/util.js'
 import {getSymbols} from '../symbols.js'
 
 // Properties that change the layout of the chart
@@ -25,6 +29,29 @@ const layoutProperties = [
 ]
 
 class GrampsjsTreeChart extends GrampsjsChartBase {
+  static get styles() {
+    return [
+      super.styles,
+      css`
+        .just-added-outline {
+          fill: none;
+          stroke: var(--md-sys-color-primary);
+          stroke-width: 3px;
+        }
+
+        .just-added-label {
+          font-size: 13px;
+          font-weight: 600;
+          fill: var(--md-sys-color-on-primary);
+        }
+
+        .just-added-background {
+          fill: var(--md-sys-color-primary);
+        }
+      `,
+    ]
+  }
+
   static get properties() {
     return {
       grampsId: {type: String},
@@ -37,6 +64,7 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
       expanded: {type: Object},
       nameDisplayFormat: {type: String},
       canEdit: {type: Boolean},
+      justAdded: {type: String},
     }
   }
 
@@ -145,8 +173,16 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
       nameDisplayFormat: this.nameDisplayFormat,
       ...getSymbols(this.appState.settings, s => this._(s)),
       canEdit: this.canEdit,
+      justAdded: this.justAdded,
+      justAddedLabel: this._('Just added'),
+      justAddedName: person =>
+        formatChartName(person.profile, this.nameDisplayFormat),
       duration: chartTransitionDuration(),
     }
+  }
+
+  focusJustAdded() {
+    return this._chart.focusJustAdded()
   }
 
   // The menu of relatives is on the side of the root person's card that

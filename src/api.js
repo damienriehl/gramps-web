@@ -1843,22 +1843,25 @@ function checkResponseError(auth, session, error) {
 
 // With `etag`, the request is conditional: an unchanged resource returns
 // `{notModified: true}` with the response headers and no data.
-export async function apiGet(auth, endpoint, {etag} = {}) {
+export async function apiGet(auth, endpoint, {etag, signal: pageSignal} = {}) {
   const session = auth?.session
+  const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
   let status
   let resJson
   try {
     const {response: resp, generation} = await sendWithAuthRetry(
       auth,
-      (accessToken, signal) =>
-        fetch(`${__APIHOST__}${endpoint}`, {
+      accessToken => {
+        signal?.throwIfAborted()
+        return fetch(`${__APIHOST__}${endpoint}`, {
           method: 'GET',
           signal,
           headers: {
             ...(etag ? {'If-None-Match': etag} : {}),
             ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
           },
-        }),
+        })
+      },
       {
         session,
         allowBlocked: [
@@ -1868,6 +1871,7 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
         ].includes(endpoint),
       }
     )
+    signal?.throwIfAborted()
     auth?.assertSession?.(session)
     status = resp.status
     if (etag && resp.status === 304) {
@@ -1878,6 +1882,7 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
       }
     }
     const body = await resp.json().catch(() => ({}))
+    signal?.throwIfAborted()
     auth?.assertSession?.(session)
     resJson = body
     readingRefusal(auth, resp, body, generation)
@@ -1913,6 +1918,8 @@ export async function apiGet(auth, endpoint, {etag} = {}) {
       return {error: 'Network error', errorDetail}
     }
     return {error: failure.message, errorDetail}
+  } finally {
+    cleanup?.()
   }
 }
 

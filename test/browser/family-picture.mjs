@@ -69,9 +69,21 @@ const familyRecord = ({
   extended: {father, mother, children},
 })
 
-function tree(added, extra = []) {
+function tree(added, extra = [], wideTree = false) {
+  const older = [
+    person(1011, 'mira', 'Mira', 'Hart', 0, 1938),
+    person(1012, 'fern', 'Fern', 'Hart', 0, 1914),
+    person(1013, 'ada', 'Ada', 'Hart', 0, 1892),
+  ]
   const families = [
     primary,
+    ...(wideTree
+      ? older.map((parent, i) =>
+          family(1010 + i, `older-${i}`, parent, null, [
+            i ? older[i - 1] : iona,
+          ])
+        )
+      : []),
     otherParents,
     half,
     {
@@ -88,6 +100,7 @@ function tree(added, extra = []) {
     iris,
     lucas,
     ash,
+    ...(wideTree ? older : []),
     ...(added ? [mary] : []),
     ...extra,
   ].map(profile => {
@@ -119,6 +132,9 @@ function tree(added, extra = []) {
       },
       extended: {
         families: own.map(familyRecord),
+        ...(parents.length && {
+          primary_parent_family: familyRecord(parents[0]),
+        }),
         parent_families: parents.map(familyRecord),
       },
       backlinks: {},
@@ -443,7 +459,7 @@ function answer(url, request, scenario, state) {
       state
     )
 
-  const {people, families} = tree(state.added, state.extra)
+  const {people, families} = tree(state.added, state.extra, scenario === 'tree')
   if (pathname === '/api/token/refresh/')
     return {json: {access_token: token(scenario === 'admin-details')}}
   if (pathname === '/api/metadata/') {
@@ -512,7 +528,12 @@ const scenarios = [
   'gap-question',
   'kin-confirmation',
   'dictation',
+  'tree',
 ]
+const selectedScenarios = process.env.SCENARIO
+  ? scenarios.filter(scenario => scenario === process.env.SCENARIO)
+  : scenarios
+assert(selectedScenarios.length, 'Choose a known SCENARIO.')
 
 async function captureFocusedView(page, target, path) {
   await target.waitFor()
@@ -547,6 +568,100 @@ async function captureWalkState(page, path) {
 }
 
 async function showScenario(page, scenario, viewPath) {
+  if (scenario === 'tree') {
+    const chart = page.locator('grampsjs-tree-chart')
+    const strip = page.locator('#family-slots')
+    const button = strip.getByRole('button', {name: 'Add Nora’s father'})
+    const label = await button.innerText()
+    assert.equal(label.trim(), 'Add Nora’s father')
+    const inspectButton = async control => {
+      await control.scrollIntoViewIfNeeded()
+      const metrics = await control.evaluate(el => {
+        const box = el.getBoundingClientRect()
+        const style = getComputedStyle(el)
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const lines = [...range.getClientRects()]
+        return {
+          fits:
+            box.left >= 0 &&
+            box.right <= window.innerWidth &&
+            box.top >= 0 &&
+            box.bottom <= window.innerHeight,
+          width: box.width,
+          height: box.height,
+          textFits:
+            lines.length > 0 &&
+            lines.every(
+              rect =>
+                rect.left >= box.left &&
+                rect.right <= box.right &&
+                rect.top >= box.top &&
+                rect.bottom <= box.bottom
+            ),
+          hit:
+            el
+              .getRootNode()
+              .elementFromPoint(
+                box.left + box.width / 2,
+                box.top + box.height / 2
+              ) === el,
+          fontSize: parseFloat(style.fontSize),
+          borderStyle: style.borderTopStyle,
+          tabIndex: el.tabIndex,
+        }
+      })
+      assert(
+        metrics.fits &&
+          metrics.hit &&
+          metrics.textFits &&
+          metrics.width >= 44 &&
+          metrics.height >= 44,
+        `Family box must have a visible label and a 44 px hit area: ${JSON.stringify(
+          metrics
+        )}`
+      )
+      assert.equal(metrics.borderStyle, 'dashed')
+      assert.equal(metrics.tabIndex, 0)
+      if (viewPath.includes('phone-big')) assert(metrics.fontSize >= 30)
+    }
+    const content = chart.locator('#chart-content')
+    const scale = () => content.evaluate(element => element.getCTM().a)
+    const waitForScaleBelow = maximum =>
+      page.waitForFunction(
+        ({element, maximum}) => element.getCTM()?.a < maximum,
+        {element: chartContent, maximum}
+      )
+    const chartContent = await content.elementHandle()
+    await inspectButton(button)
+    await page.getByRole('button', {name: 'Fit to window'}).click()
+    if (page.viewportSize().width === phone.width)
+      await waitForScaleBelow(0.595)
+    await inspectButton(button)
+    const fitted = await scale()
+    await page.keyboard.press('-')
+    await waitForScaleBelow(fitted * 0.9)
+    for (const control of await strip.getByRole('button').all())
+      await inspectButton(control)
+
+    await button.press('Enter')
+    const dialog = page.getByRole('dialog', {name: 'Add Nora’s father'})
+    await dialog.waitFor()
+    const form = page.locator('#tree-slot-dialog grampsjs-slot-form')
+    await form.getByRole('heading', {name: 'New: Nora’s father'}).waitFor()
+    await captureFocusedView(
+      page,
+      form.locator('#slot-heading:focus'),
+      viewPath
+    )
+    await form.getByRole('button', {name: 'Cancel', exact: true}).click()
+    await button.and(strip.locator('button:focus')).waitFor()
+    await button.click()
+    await dialog.waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state: 'hidden'})
+    return
+  }
   const picture = page.locator('grampsjs-family-picture')
   if (scenario === 'switch-off') {
     await page.waitForFunction(
@@ -1120,7 +1235,11 @@ async function run(browser, scenario, label, viewport, reduced = false) {
     })
     const page = await context.newPage()
     page.on('pageerror', error => problems.push(error.message))
-    await page.goto(`/person/${nora.gramps_id}`)
+    await page.goto(
+      scenario === 'tree'
+        ? `/tree/ancestor/${nora.gramps_id}`
+        : `/person/${nora.gramps_id}`
+    )
     const screenshotBase = `family-picture-${scenario}-${label}`
     await showScenario(
       page,
@@ -1208,9 +1327,13 @@ try {
       ['phone-big', phone],
       ['wide', wide],
     ].flatMap(([label, viewport]) =>
-      scenarios.map(scenario => () => run(browser, scenario, label, viewport))
+      selectedScenarios.map(
+        scenario => () => run(browser, scenario, label, viewport)
+      )
     ),
-    () => run(browser, 'just-added', 'phone-reduced-motion', phone, true),
+    ...(selectedScenarios.includes('just-added')
+      ? [() => run(browser, 'just-added', 'phone-reduced-motion', phone, true)]
+      : []),
   ]
   const results = new Array(jobs.length)
   let next = 0
