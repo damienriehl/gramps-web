@@ -19,7 +19,7 @@ import {
   objectIconPath,
   objectTypeToEndpoint,
   primaryObjectTypes,
-  searchParameters,
+  readSearch,
 } from '../util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsSearchResultList.js'
@@ -430,16 +430,11 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
   // next search
   _openSearchPage() {
     const query = this._query.trim()
-    const preview = this._preview
     this._reset(true)
     this.renderRoot.getElementById('search-input')?.blur()
     fireEvent(this, 'nav', {path: 'search'})
     if (query) {
-      fireEvent(window, 'search:query', {
-        query,
-        types: this._selectedTypes,
-        preview,
-      })
+      fireEvent(window, 'search:query', {query, types: this._selectedTypes})
     }
     fireEvent(this, 'search-box:done')
   }
@@ -449,7 +444,6 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
       this._query = ''
     }
     this._searchId += 1
-    this._preview = null
     this._results = []
     this._total = -1
     this._loading = false
@@ -460,23 +454,12 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
     if (!this._hasQuery) {
       return
     }
-    const {auth, i18n} = this.appState
-    const session = auth?.session ?? auth
-    const selected = this._selectedTypes
-    const types = selected.length
-      ? primaryObjectTypes.filter(type => selected.includes(type))
-      : primaryObjectTypes
-    const params = searchParameters(this._query.trim(), i18n.lang, types)
-    if (params === this._preview?.params && session === this._preview.session) {
-      const preview = this._preview
-      await preview.result
-      if (this._preview === preview) this._loading = false
-      return
-    }
     const searchId = ++this._searchId
-    const result = this.appState.apiGet(`/api/search/?${params}`)
-    this._preview = {params, session, result}
-    const data = await result
+    const data = await readSearch(
+      this.appState,
+      this._query.trim(),
+      this._selectedTypes
+    )
     if (searchId !== this._searchId) {
       return
     }
@@ -485,12 +468,9 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
     if ('data' in data) {
       this._results = data.data.slice(0, RESULT_COUNT)
       this._total = parseInt(data.total_count, 10)
-    } else {
-      this._preview = null
-      if (!this._interrupted) {
-        this._results = []
-        this._total = 0
-      }
+    } else if (!this._interrupted) {
+      this._results = []
+      this._total = 0
     }
   }
 }

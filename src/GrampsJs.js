@@ -59,11 +59,7 @@ import {
 } from './companionJoin.js'
 import {countSection} from './pageCounts.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
-import {
-  fetchCurrentUser,
-  fetchLinkedPerson,
-  supportsPersonLink,
-} from './userPersonLink.js'
+import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {firstName} from './firstName.js'
 import {clearAllIdentityDrafts} from './identityDraft.js'
 import {forgetTours} from './tours.js'
@@ -194,10 +190,7 @@ export class GrampsJs extends LitElement {
     // counts the lookups of the linked person; only the latest one applies
     this._linkedPersonGeneration = 0
     this._historyPoller = new HistoryPoller(
-      (endpoint, options) =>
-        endpoint === '/api/users/-/'
-          ? fetchCurrentUser(this.appState, true)
-          : this.appState.apiGet(endpoint, options),
+      (endpoint, options) => this.appState.apiGet(endpoint, options),
       () => this.appState.auth.claims.sub
     )
     this._showShortcuts = false
@@ -218,14 +211,6 @@ export class GrampsJs extends LitElement {
     this._scrollPositions = new Map()
     this._handleStorage = this._handleStorage.bind(this)
     this._handlePageShow = this._handlePageShow.bind(this)
-    this._userProfileChanged = ({detail: {auth, linkedPersonChanged}}) => {
-      if (
-        auth === this.appState.auth &&
-        linkedPersonChanged &&
-        this._metadataConfirmed
-      )
-        this._loadLinkedPerson()
-    }
     this._readingBlocked = ({detail}) => {
       if (detail.auth === this.appState.auth) this.requestUpdate()
     }
@@ -715,7 +700,6 @@ export class GrampsJs extends LitElement {
   }
 
   renderContent() {
-    if (!this.appState.path.page) return this._renderInitial()
     if (this._isInvitationAuthRoute()) return this._renderLogin()
     const decision = selectPreReadyView(this.loadingState, {
       page: this.appState.path.page,
@@ -858,7 +842,6 @@ export class GrampsJs extends LitElement {
 
     window.addEventListener('storage', this._handleStorage)
     window.addEventListener('pageshow', this._handlePageShow)
-    window.addEventListener('user:profile-changed', this._userProfileChanged)
     window.addEventListener('settings:changed', () => this._handleSettings())
     window.addEventListener('treeconfig:changed', () =>
       this._handleTreeConfig()
@@ -868,7 +851,6 @@ export class GrampsJs extends LitElement {
       this._handleRequestsChanged.bind(this)
     )
     window.addEventListener('db:changed', () => {
-      this.appState.clearCurrentUser()
       this._loadDbInfo(false)
       this._refreshHiddenPhotos(true)
     })
@@ -936,7 +918,6 @@ export class GrampsJs extends LitElement {
     this.appState.auth.unbindFromTab()
     window.removeEventListener('storage', this._handleStorage)
     window.removeEventListener('pageshow', this._handlePageShow)
-    window.removeEventListener('user:profile-changed', this._userProfileChanged)
   }
 
   _applyColorScheme() {
@@ -1492,28 +1473,18 @@ export class GrampsJs extends LitElement {
     )
       return
     this._identityRefreshedAt = now
-    const generation = this._linkedPersonGeneration
-    const [profile] = await Promise.all([
-      (
-        this.appState.getCompanionProfile?.(true) ??
-        companionRequest(auth, '/me')
-      ).catch(() => null),
-      this.appState.getCurrentUser && fetchCurrentUser(this.appState, true),
-    ])
+    const profile = await companionRequest(auth, '/me').catch(() => null)
     if (!profile || this.appState.auth !== auth) return
     const linked = profile.verified_link ? profile.person_handle : null
     const known = identity.verified_link ? linkedPerson?.handle : null
     if (linked === (known ?? null)) return
-    await Promise.all([
-      generation === this._linkedPersonGeneration && this._loadLinkedPerson(),
-      this._loadIdentity(false, profile),
-    ])
+    this.appState.clearCurrentUser?.()
+    await Promise.all([this._loadLinkedPerson(), this._loadIdentity()])
   }
 
   async _identityUndone() {
     this._welcome = ''
     this._updateAppState({identity: undefined})
-    this.appState.clearCurrentUser?.()
     await Promise.all([this._loadLinkedPerson(), this._loadIdentity()])
     this._handleNav({detail: {path: 'identity', replace: true}})
   }
@@ -1521,7 +1492,6 @@ export class GrampsJs extends LitElement {
   // The site took a relative's word. Their own page opens, and says so.
   async _openOwnPage(person) {
     this._welcome = firstName(person?.first_name || person?.name)
-    this.appState.clearCurrentUser?.()
     await Promise.all([this._loadLinkedPerson(), this._loadIdentity()])
     const id = person?.gramps_id ?? this.appState.linkedPerson?.gramps_id
     if (this.appState.path.page === 'identity' && id) {
@@ -1530,7 +1500,6 @@ export class GrampsJs extends LitElement {
   }
 
   _guestClaimChanged({detail: {claim}}) {
-    this.appState.clearCurrentUser?.()
     this._identityController?.abort()
     this._identityRequest += 1
     this._setGuestIdentity({...this.appState.identity, guest_claim: claim})
@@ -1583,7 +1552,7 @@ export class GrampsJs extends LitElement {
     }
   }
 
-  async _loadIdentity(offer = false, currentProfile) {
+  async _loadIdentity(offer = false) {
     const request = ++this._identityRequest
     const key = this._identityKey()
     this._identityAccount = key
@@ -1601,14 +1570,11 @@ export class GrampsJs extends LitElement {
       await this._loadGuestIdentity(auth, key, signal, isCurrent)
       return
     }
-    const profile =
-      currentProfile ??
-      (await (
-        this.appState.getCompanionProfile?.(!offer) ??
-        companionRequest(auth, '/me', {signal})
-      ).catch(() => null))
+    const profile = await (
+      (offer && this.appState.getCompanionProfile?.()) ||
+      companionRequest(auth, '/me', {signal})
+    ).catch(() => null)
     if (!isCurrent()) return
-    this._identityRefreshedAt = Date.now()
     const remembered = localStorage.getItem(key)
     const introduction = profile?.introduction
     const browsing = offer && this.appState.path?.page !== 'identity'
@@ -1680,7 +1646,6 @@ export class GrampsJs extends LitElement {
       this._openOwnPage(person)
       return
     }
-    this.appState.clearCurrentUser?.()
     this._identityController?.abort()
     this._identityRequest += 1
     this._updateAppState({
@@ -2140,7 +2105,7 @@ export class GrampsJs extends LitElement {
       permissions: {},
       hiddenPhotos: null,
       photoStatus: undefined,
-      path: {page: '', pageId: '', pageId2: ''},
+      path: {page: 'home', pageId: '', pageId2: ''},
     }
     this.appState.clearSessionState()
     clearMediaCaches()

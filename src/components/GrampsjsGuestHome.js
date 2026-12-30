@@ -102,10 +102,9 @@ class GrampsjsGuestHome extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate() {
-    const {auth, path} = this.appState
+    const {auth} = this.appState
     const account = joinAccountKey(auth)
-    if (path?.page !== 'home' || account === this._account) return
-    if (window.location.pathname !== '/') return
+    if (account === this._account) return
     this._account = account
     this._anchors = []
     this._open = ''

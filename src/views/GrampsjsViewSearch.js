@@ -9,7 +9,7 @@ import {
   objectTypeToEndpoint,
   objectIconPath,
   primaryObjectTypes,
-  searchParameters,
+  readSearch,
   SEARCH_PAGE_SIZE,
 } from '../util.js'
 import '@material/web/textfield/outlined-text-field'
@@ -137,10 +137,6 @@ export class GrampsjsViewSearch extends GrampsjsView {
     )
     // Incremented per request; responses of older requests are dropped
     this._searchId = 0
-    // Parameters of the latest request, to skip repeating it
-    this._lastSearch = ''
-    this._boundHandleNav = this._handleNav.bind(this)
-    this._boundHandleQuery = this._handleQuery.bind(this)
     this._resumeReading = ({detail}) => {
       if (
         detail.auth === this.appState.auth &&
@@ -271,11 +267,8 @@ export class GrampsjsViewSearch extends GrampsjsView {
 
   _handleInput(event) {
     this._query = event.target.value
-    if (this._query.trim() === '') {
-      this._clearAll()
-    } else {
-      this._scheduleSearch(MIN_LIVE_QUERY_LENGTH)
-    }
+    if (this._query.trim()) this._scheduleSearch(MIN_LIVE_QUERY_LENGTH)
+    else this._clearAll()
   }
 
   _scheduleSearch(minLength = 0) {
@@ -321,7 +314,6 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._query = ''
     this._data = []
     this._totalCount = -1
-    this._lastSearch = ''
     this._searchId += 1
     this._suggestions = []
     this.loading = false
@@ -375,10 +367,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
   }
 
   _handleSearchKey(event) {
-    if (event.code === 'Enter') {
-      event.preventDefault()
-      this._executeSearch()
-    }
+    if (event.code === 'Enter') this._executeSearch()
     if (event.code === 'Escape') {
       if (this._query === '') {
         this._unfocus()
@@ -388,54 +377,34 @@ export class GrampsjsViewSearch extends GrampsjsView {
     }
   }
 
-  _executeSearch(page = 1, preview) {
+  _getSelectedObjectTypes() {
+    if (!canOpenPage(this.appState, 'people')) return ['person']
+    return Object.keys(this._objectTypes).filter(key => this._objectTypes[key])
+  }
+
+  async _executeSearch(page = 1) {
     clearTimeout(this._searchTimer)
     if (this._query.trim() === '') {
       this._clearAll()
       return
     }
-    const params = searchParameters(
-      this._query,
-      this.appState.i18n.lang,
-      this._getSelectedObjectTypes(),
-      page,
-      page === 1 ? SEARCH_PAGE_SIZE : this._pageSize
-    )
-    if (params === this._lastSearch) return
-    this._lastSearch = params
     if (page === 1) this._pageSize = SEARCH_PAGE_SIZE
     this._page = page
     this._remember()
     this.loading = true
-    const {auth} = this.appState
-    const reuse =
-      preview?.params === params && preview.session === (auth?.session ?? auth)
-    this._fetchData(params, reuse ? preview.result : undefined)
-  }
-
-  _getSelectedObjectTypes() {
-    if (!canOpenPage(this.appState, 'people')) return ['person']
-    if (!Object.values(this._objectTypes).some(Boolean)) {
-      // no filter selected, search for all
-      return Object.keys(this._objectTypes)
-    }
-    // at least one filter selected, search for selected only
-    return Object.keys(this._objectTypes).filter(key => this._objectTypes[key])
-  }
-
-  async _fetchData(params, preview) {
-    this._searchId += 1
-    const searchId = this._searchId
-    const result = await (preview ??
-      this.appState.apiGet(`/api/search/?${params}`))
+    const searchId = ++this._searchId
+    const result = await readSearch(
+      this.appState,
+      this._query,
+      this._getSelectedObjectTypes(),
+      page,
+      this._pageSize
+    )
     const data = visibleResults(result, this.appState.hiddenPhotos)
     if (searchId !== this._searchId) return
     this.loading = false
     this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
-    if (this._interrupted) {
-      this._lastSearch = ''
-      return
-    }
+    if (this._interrupted) return
     if ('data' in data) {
       this.error = false
       const total = parseInt(data.total_count, 10)
@@ -461,8 +430,6 @@ export class GrampsjsViewSearch extends GrampsjsView {
       this._suggestions = []
       if (this._totalCount === 0) this._fetchSuggestions(searchId)
     } else if ('error' in data) {
-      // allow retrying the same search
-      this._lastSearch = ''
       this.error = true
       this._errorMessage = data.error
     }
@@ -484,31 +451,31 @@ export class GrampsjsViewSearch extends GrampsjsView {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('reading:resumed', this._resumeReading)
-    window.addEventListener('nav', this._boundHandleNav)
-    window.addEventListener('search:query', this._boundHandleQuery)
+    window.addEventListener('nav', this._handleNav)
+    window.addEventListener('search:query', this._handleQuery)
   }
 
   disconnectedCallback() {
     clearTimeout(this._searchTimer)
     window.removeEventListener('reading:resumed', this._resumeReading)
-    window.removeEventListener('nav', this._boundHandleNav)
-    window.removeEventListener('search:query', this._boundHandleQuery)
+    window.removeEventListener('nav', this._handleNav)
+    window.removeEventListener('search:query', this._handleQuery)
     super.disconnectedCallback()
   }
 
   // a search submitted from the app bar, with the object types selected there
-  _handleQuery(event) {
-    const {query, types, preview} = event.detail
+  _handleQuery = event => {
+    const {query, types} = event.detail
     if (types) {
       this._objectTypes = Object.fromEntries(
         filtrableObjectTypes.map(key => [key, types.includes(key)])
       )
     }
     this._query = query
-    this._executeSearch(1, preview)
+    this._executeSearch()
   }
 
-  _handleNav(event) {
+  _handleNav = event => {
     if (event.detail.path !== 'search') {
       return
     }

@@ -673,7 +673,8 @@ it('Search counts pages using the effective page size', async () => {
       total_count: '205',
     })
   )
-  await view._fetchData('query=x&page=1&pagesize=20')
+  view._query = 'x'
+  await view._executeSearch()
   expect(view._pages).toBe(21)
 })
 

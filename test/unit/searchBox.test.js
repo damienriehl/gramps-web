@@ -146,29 +146,38 @@ describe('GrampsjsSearchBox', () => {
     expect(el.shadowRoot.getElementById('search-input').value).toBe('')
   })
 
-  it('reuses the live preview when Enter opens the full results', async () => {
+  it('shares a pending preview when Enter opens the full results', async () => {
     const results = Array.from({length: 10}, (_, i) => person(`I${i}`))
-    const apiGet = vi.fn(async url => {
-      const size = new URL(url, 'http://fixture.invalid').searchParams.get(
-        'pagesize'
-      )
-      return {data: results.slice(0, Number(size)), total_count: '10'}
-    })
+    let finish
+    const apiGet = vi.fn(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
     const el = await mount(apiGet)
     const view = await mountSearch(el)
     await type(el, 'Garner')
     await vi.advanceTimersByTimeAsync(300)
-    expect(el._results).toHaveLength(8)
+    expect(apiGet).toHaveBeenCalledTimes(1)
     el.shadowRoot
       .querySelector('form')
       .dispatchEvent(new Event('submit', {cancelable: true}))
     await vi.advanceTimersByTimeAsync(300)
     expect(apiGet).toHaveBeenCalledTimes(1)
+    finish({data: results, total_count: '10'})
+    await vi.advanceTimersByTimeAsync(1)
     expect(view._data).toHaveLength(10)
   })
 
-  it('uses the same search when Enter follows live results on the search page', async () => {
-    const apiGet = vi.fn(async () => ({data: [person('I1')], total_count: '1'}))
+  it('shares a pending live search when Enter is pressed on the search page', async () => {
+    let finish
+    const apiGet = vi.fn(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
     const view = await mountSearch(await mount(apiGet))
     const field = view.shadowRoot.getElementById('search-field')
     field.value = 'Garner'
@@ -177,6 +186,9 @@ describe('GrampsjsSearchBox', () => {
     field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
     await vi.advanceTimersByTimeAsync(300)
     expect(apiGet).toHaveBeenCalledTimes(1)
+    finish({data: [person('I1')], total_count: '1'})
+    await vi.advanceTimersByTimeAsync(1)
+    expect(view._data).toHaveLength(1)
   })
 
   it('keeps the first result page when the server limits its size', async () => {
@@ -188,7 +200,7 @@ describe('GrampsjsSearchBox', () => {
     await vi.advanceTimersByTimeAsync(300)
     field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
     await vi.advanceTimersByTimeAsync(300)
-    expect(apiGet).toHaveBeenCalledTimes(1)
+    expect(apiGet).toHaveBeenCalledTimes(2)
     view._executeSearch(2)
     const url = new URL(apiGet.mock.calls.at(-1)[0], 'http://fixture.invalid')
     expect(url.searchParams.get('pagesize')).toBe('1')

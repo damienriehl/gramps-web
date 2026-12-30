@@ -49,11 +49,8 @@ export function personHandleChange(before, after) {
 export const LINKED_PERSON_KEYS =
   'handle,gramps_id,media_list,extended&extend=media_list'
 
-export function fetchCurrentUser(appState, refresh = false) {
-  return appState.getCurrentUser
-    ? appState.getCurrentUser(refresh)
-    : appState.apiGet('/api/users/-/', {background: true})
-}
+export const fetchCurrentUser = ({apiGet}, refresh = false) =>
+  apiGet('/api/users/-/', {background: true, cachedProfile: !refresh})
 
 // The person the signed-in user is linked to, or null.
 export async function fetchLinkedPerson(appState) {

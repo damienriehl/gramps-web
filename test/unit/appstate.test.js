@@ -196,6 +196,13 @@ describe('appState.apiGet progress counter', () => {
   })
 })
 
+function signedInState() {
+  const state = getInitialAppState()
+  vi.spyOn(state.auth, 'accessToken', 'get').mockReturnValue('fixture')
+  vi.spyOn(state.auth, 'getValidAccessToken').mockResolvedValue('fixture')
+  return state
+}
+
 it('shares the current user between the greeting and the linked person lookup', async () => {
   const fetch = vi.fn(
     async () =>
@@ -205,7 +212,7 @@ it('shares the current user between the greeting and the linked person lookup', 
   )
   vi.stubGlobal('fetch', fetch)
   try {
-    const state = getInitialAppState()
+    const state = signedInState()
     const [user, linked] = await Promise.all([
       fetchCurrentUser(state),
       fetchLinkedPerson(state),
@@ -221,35 +228,58 @@ it('shares the current user between the greeting and the linked person lookup', 
   }
 })
 
-it('invalidates the current user and companion profiles after account settings are saved', async () => {
-  let name = 'Fixture Before'
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (_url, options) => {
-      if (options.method === 'PUT') name = JSON.parse(options.body).full_name
-      return new Response(JSON.stringify({full_name: name}))
-    })
-  )
-  try {
-    const state = getInitialAppState()
-    vi.spyOn(state.auth, 'getValidAccessToken').mockResolvedValue('fixture')
-    await expect(fetchCurrentUser(state)).resolves.toMatchObject({
-      data: {full_name: 'Fixture Before'},
-    })
-    await expect(state.getCompanionProfile()).resolves.toMatchObject({
-      full_name: 'Fixture Before',
-    })
-    await state.apiPut('/api/users/-/', {full_name: 'Fixture After'})
-    await expect(fetchCurrentUser(state)).resolves.toMatchObject({
-      data: {full_name: 'Fixture After'},
-    })
-    await expect(state.getCompanionProfile()).resolves.toMatchObject({
-      full_name: 'Fixture After',
-    })
-  } finally {
-    vi.unstubAllGlobals()
+it.each([true, false])(
+  'invalidates profiles after an account write with dbChanged set to %s',
+  async dbChanged => {
+    let name = 'Fixture Before'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url, options) => {
+        if (options.method === 'PUT') name = JSON.parse(options.body).full_name
+        return new Response(JSON.stringify({full_name: name}))
+      })
+    )
+    let reload
+    const listener = () => {
+      reload = Promise.all([
+        fetchCurrentUser(state),
+        state.getCompanionProfile(),
+      ])
+    }
+    const state = signedInState()
+    window.addEventListener('db:changed', listener)
+    try {
+      await expect(fetchCurrentUser(state)).resolves.toMatchObject({
+        data: {full_name: 'Fixture Before'},
+      })
+      await expect(state.getCompanionProfile()).resolves.toMatchObject({
+        full_name: 'Fixture Before',
+      })
+      await state.apiPut(
+        '/api/users/-/',
+        {full_name: 'Fixture After'},
+        {dbChanged}
+      )
+      if (dbChanged) {
+        await expect(reload).resolves.toMatchObject([
+          {data: {full_name: 'Fixture After'}},
+          {full_name: 'Fixture After'},
+        ])
+      } else {
+        expect(reload).toBeUndefined()
+      }
+      await expect(fetchCurrentUser(state)).resolves.toMatchObject({
+        data: {full_name: 'Fixture After'},
+      })
+      await expect(state.getCompanionProfile()).resolves.toMatchObject({
+        full_name: 'Fixture After',
+      })
+    } finally {
+      window.removeEventListener('db:changed', listener)
+      vi.unstubAllGlobals()
+    }
   }
-})
+)
 
 it('can read an administrator’s new link or unlink after the initial user lookup', async () => {
   let handle = null
@@ -258,7 +288,7 @@ it('can read an administrator’s new link or unlink after the initial user look
     vi.fn(async () => new Response(JSON.stringify({person_handle: handle})))
   )
   try {
-    const state = getInitialAppState()
+    const state = signedInState()
     await fetchCurrentUser(state)
     handle = 'fixture-person'
     await expect(fetchCurrentUser(state, true)).resolves.toMatchObject({
@@ -283,8 +313,7 @@ it('drops the companion profile when an identity claim changes', async () => {
     })
   )
   try {
-    const state = getInitialAppState()
-    vi.spyOn(state.auth, 'getValidAccessToken').mockResolvedValue('fixture')
+    const state = signedInState()
     await expect(state.getCompanionProfile()).resolves.toMatchObject({
       verified_link: false,
     })
@@ -292,6 +321,64 @@ it('drops the companion profile when an identity claim changes', async () => {
     await expect(state.getCompanionProfile()).resolves.toMatchObject({
       verified_link: true,
     })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['account', state => fetchCurrentUser(state)],
+  ['companion', state => state.getCompanionProfile()],
+])(
+  'shares a fresh %s profile for at most five seconds',
+  async (_kind, read) => {
+    const fetch = vi.fn(async () => Response.json({full_name: 'Linden Pine'}))
+    vi.stubGlobal('fetch', fetch)
+    vi.useFakeTimers()
+    try {
+      const state = signedInState()
+      await Promise.all([read(state), read(state)])
+      expect(fetch).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(4999)
+      await read(state)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(1)
+      await read(state)
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  }
+)
+
+it('does not keep late profile responses after an account write', async () => {
+  const pending = []
+  let written = false
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url, {method}) => {
+      if (method === 'PUT') written = true
+      if (written) return Response.json({full_name: 'Reed Pine'})
+      return new Promise(resolve => pending.push(resolve))
+    })
+  )
+  try {
+    const state = signedInState()
+    const original = Promise.all([
+      fetchCurrentUser(state),
+      state.getCompanionProfile(),
+    ])
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    await state.apiPut('/api/users/-/', {full_name: 'Reed Pine'})
+    expect((await fetchCurrentUser(state)).data.full_name).toBe('Reed Pine')
+    expect((await state.getCompanionProfile()).full_name).toBe('Reed Pine')
+    pending.forEach(resolve =>
+      resolve(Response.json({full_name: 'Linden Pine'}))
+    )
+    await original
+    expect((await fetchCurrentUser(state)).data.full_name).toBe('Reed Pine')
+    expect((await state.getCompanionProfile()).full_name).toBe('Reed Pine')
   } finally {
     vi.unstubAllGlobals()
   }

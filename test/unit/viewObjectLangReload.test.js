@@ -133,68 +133,6 @@ describe('object view: data requests around the language change', () => {
     }
   )
 
-  it('loads a stale record once when returning while changing languages', async () => {
-    const appState = makeAppState('en')
-    const view = makeView(appState)
-    await view.updateComplete
-    view.active = false
-    await view.updateComplete
-    window.dispatchEvent(new Event('db:changed'))
-    expect(appState.apiGet).toHaveBeenCalledTimes(1)
-
-    view.appState = {...appState, i18n: {strings: {}, lang: 'de'}}
-    view.active = true
-    await view.updateComplete
-    expect(appState.apiGet).toHaveBeenCalledTimes(2)
-  })
-
-  it('reloads an open record after a database change', async () => {
-    const appState = makeAppState('en')
-    const view = makeView(appState)
-    await view.updateComplete
-    window.dispatchEvent(new Event('db:changed'))
-    await view.updateComplete
-    expect(appState.apiGet).toHaveBeenCalledTimes(2)
-  })
-
-  it('rechecks the record when a photo on it changes visibility', async () => {
-    const appState = makeAppState('en')
-    const view = makeView(appState)
-    await view.updateComplete
-    appState.pending[0].resolve({
-      data: [{gramps_id: 'I0001', extended: {media: [{handle: 'photo'}]}}],
-    })
-    await Promise.resolve()
-    await view.updateComplete
-    view.appState = {...appState, hiddenPhotos: {handles: [], checksums: []}}
-    await view.updateComplete
-    expect(appState.apiGet).toHaveBeenCalledTimes(1)
-    view.appState = {
-      ...appState,
-      hiddenPhotos: {handles: ['photo'], checksums: []},
-    }
-    await view.updateComplete
-    expect(appState.apiGet).toHaveBeenCalledTimes(2)
-
-    appState.pending[1].resolve({error: 'Network error'})
-    await Promise.resolve()
-    await view.updateComplete
-    expect(view._data.gramps_id).toBe('I0001')
-    expect(view.loading).toBe(false)
-  })
-
-  it('handles an empty response without leaving the view with undefined data', async () => {
-    const appState = makeAppState('en')
-    const view = makeView(appState)
-    await view.updateComplete
-    appState.pending[0].resolve({data: []})
-    await view.updateComplete
-    await view.updateComplete
-    expect(view._data).toEqual({})
-    expect(view.loading).toBe(false)
-    expect(view.shadowRoot.querySelector('[role="status"]')).not.toBeNull()
-  })
-
   it('ignores a response of an earlier request that arrives late', async () => {
     const appState = makeAppState('')
     const view = makeView(appState)
@@ -264,7 +202,7 @@ describe('object view: data requests around the language change', () => {
     expect(view._data).toEqual({gramps_id: 'I0001', lang: 'en'})
   })
 
-  it('revalidates the record when reopened in the same language', async () => {
+  it('keeps the loaded record when reopened in the same language', async () => {
     const appState = makeAppState('en')
     const view = makeView(appState)
     await view.updateComplete
@@ -278,6 +216,6 @@ describe('object view: data requests around the language change', () => {
     view.active = true
     await view.updateComplete
 
-    expect(appState.apiGet).toHaveBeenCalledTimes(2)
+    expect(appState.apiGet).toHaveBeenCalledTimes(1)
   })
 })

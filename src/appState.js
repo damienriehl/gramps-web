@@ -11,7 +11,7 @@ import {
   updateTaskStatus,
 } from './api.js'
 import {listReader} from './paging.js'
-import {clearCompanionProfile, fetchCompanionProfile} from './companionApi.js'
+import {companionRequest} from './companionApi.js'
 import {getCurrentTheme} from './theme.js'
 import {fireEvent, makeHandle, translate} from './util.js'
 import {
@@ -31,53 +31,32 @@ const batchPath =
   /^\/api\/(objects(\/(edit-by-handle|delete(-by-handle)?))?|transactions)\/?$/
 const nonRecordPath = /^\/api\/(media\/archive|places\/coordinates)\/?$/
 const currentUserPath = '/api/users/-/'
+let profileCaches = new WeakMap()
+window.addEventListener('db:changed', () => {
+  profileCaches = new WeakMap()
+})
 
 export function getInitialAppState() {
   const auth = new Auth()
-  let userProfile
-  let lastUser
-  const clearCurrentUser = () => {
-    userProfile = undefined
-    clearCompanionProfile(auth)
-  }
-  const readUser = (refresh = false) => {
-    const {session} = auth
-    if (
-      userProfile &&
-      userProfile.session === session &&
-      (userProfile.pending || !refresh)
-    )
-      return userProfile.result
-    const profile = {session, pending: true}
-    profile.result = apiGet(auth, currentUserPath).then(result => {
-      profile.pending = false
-      if (userProfile === profile && auth.isSessionCurrent(session)) {
-        if (result.error) userProfile = undefined
-        else if (result.data) {
-          const before = lastUser
-          const user = result.data
-          lastUser = user
-          if (before) {
-            const linkedPersonChanged =
-              before.person_handle !== user.person_handle
-            if (linkedPersonChanged) clearCompanionProfile(auth)
-            if (
-              linkedPersonChanged ||
-              before.name !== user.name ||
-              before.full_name !== user.full_name ||
-              before.email !== user.email
-            )
-              fireEvent(window, 'user:profile-changed', {
-                auth,
-                linkedPersonChanged: refresh && linkedPersonChanged,
-              })
-          }
-        }
-      }
-      return resultForSession(session, result)
-    })
-    userProfile = profile
-    return profile.result
+  const clearCurrentUser = () => profileCaches.delete(auth.session)
+  auth.onProfileChanged = clearCurrentUser
+  function readProfile(path, load, refresh) {
+    const {accessToken, claims, readingBlock, session} = auth
+    if (!accessToken || readingBlock || claims.exp * 1000 <= Date.now())
+      return load()
+    const profiles = profileCaches.get(session) ?? new Map()
+    profileCaches.set(session, profiles)
+    const profile = profiles.get(path)
+    if (profile && !profile.expires) return profile.result
+    if (!refresh && Date.now() < profile?.expires) return profile.result
+    const entry = {result: load()}
+    profiles.set(path, entry)
+    const discard = () => profiles.delete(path)
+    entry.result.then(result => {
+      if (result?.error) discard()
+      else entry.expires = Date.now() + 5000
+    }, discard)
+    return entry.result
   }
   let activeGetCount = 0
   let activeSaveCount = 0
@@ -347,8 +326,7 @@ export function getInitialAppState() {
   }
 
   function clearSessionState() {
-    userProfile = undefined
-    lastUser = undefined
+    clearCurrentUser()
     activeTasks.clear()
     activeGetCount = 0
     activeSaveCount = 0
@@ -381,13 +359,12 @@ export function getInitialAppState() {
     const recordWrite =
       !nonRecordPath.test(path) &&
       (recordPath.test(path) || batchPath.test(path))
-    const accountWrite = /^\/api\/users(?:\/|$)/.test(path)
     const result = await apiPutPostDelete(
       auth,
       method,
       endpoint,
       payload,
-      accountWrite ? {...options, dbChanged: false} : options
+      options
     )
     if (saving && auth.isSessionCurrent(session)) {
       activeSaveCount = Math.max(0, activeSaveCount - 1)
@@ -396,11 +373,12 @@ export function getInitialAppState() {
       notifyCounters()
     }
     if (!auth.isSessionCurrent(session)) return resultForSession(session)
-    if (accountWrite && !('error' in result)) {
-      clearCurrentUser()
-      if (options.dbChanged !== false) fireEvent(window, 'db:changed')
+    if (!('error' in result)) {
+      if (options.dbChanged === false && /^\/api\/users(\/|$)/.test(path))
+        clearCurrentUser()
+      return result
     }
-    if (!recordWrite || !('error' in result)) return result
+    if (!recordWrite) return result
     const {status, response} = result.errorDetail
     if (
       status === 401 ||
@@ -448,7 +426,7 @@ export function getInitialAppState() {
       lang: '',
     },
     path: {
-      page: '',
+      page: 'home',
       pageId: '',
       pageId2: '',
     },
@@ -461,7 +439,12 @@ export function getInitialAppState() {
           notifyCounters()
         }
         if (!auth.isSessionCurrent(session)) return resultForSession(session)
-        const result = await apiGet(auth, endpoint, options)
+        const load = () => apiGet(auth, endpoint, options)
+        const cached = options.cachedProfile
+        const result = await (endpoint === currentUserPath &&
+        cached !== undefined
+          ? readProfile(endpoint, load, !cached)
+          : load())
         if (!background && auth.isSessionCurrent(session)) {
           activeGetCount = Math.max(0, activeGetCount - 1)
           notifyCounters()
@@ -470,8 +453,13 @@ export function getInitialAppState() {
       },
       auth
     ),
-    getCurrentUser: readUser,
-    getCompanionProfile: refresh => fetchCompanionProfile(auth, refresh),
+    async getCompanionProfile(refresh) {
+      const {session} = auth
+      const load = () => companionRequest(auth, '/me')
+      const result = await readProfile('/me', load, refresh)
+      auth.assertSession(session)
+      return result
+    },
     clearCurrentUser,
     apiPost(...args) {
       return save.call(this, 'POST', ...args)

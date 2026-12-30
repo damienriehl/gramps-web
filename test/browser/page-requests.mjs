@@ -83,10 +83,20 @@ function token(guest) {
   )}.fixture`
 }
 
+function homePersonRead({pathname, searchParams: query}) {
+  return (
+    pathname === '/api/people/' &&
+    query.has('gramps_id') &&
+    query.get('profile') === 'self' &&
+    query.get('extend') === 'media_list'
+  )
+}
+
 function homeRead(url) {
   const {pathname, searchParams: query} = url
   const keys = query.get('keys') ?? ''
   return (
+    homePersonRead(url) ||
     pathname === '/api/news/' ||
     pathname === '/api/anniversaries/home/' ||
     (pathname === '/api/people/' &&
@@ -195,6 +205,9 @@ if (process.argv.includes('--fixture-only')) {
   assert.ok(homeRead(url(newsUrl)))
   assert.ok(homeRead(url('/api/media/?rules=Home%20page')))
   assert.ok(!homeRead(url('/api/people/?gramps_id=I0001&profile=all')))
+  assert.ok(
+    homeRead(url('/api/people/?gramps_id=I0001&profile=self&extend=media_list'))
+  )
   const [record] = fixture(
     url('/api/people/?gramps_id=I0001&profile=all&backlinks=true&extend=all')
   )[1]
@@ -215,7 +228,7 @@ if (process.argv.includes('--fixture-only')) {
   personHidden = true
   assert.equal(fixture(url(newsUrl), {'if-none-match': etag})[2], changedEtag)
   assert.deepEqual(fixture(url('/api/people/?handles=fixture-hidden'))[1], [])
-  console.log('Page request fixture passed (16 assertions)')
+  console.log('Page request fixture passed (17 assertions)')
   process.exit(0)
 }
 
@@ -274,18 +287,25 @@ async function visit(path, run, account = 'member') {
         : route.abort()
     )
     if (account !== 'signed-out') {
-      await context.addInitScript(accessToken => {
-        if (!localStorage.getItem('grampsjs_auth_session')) {
+      await context.addInitScript(
+        ({accessToken, homePerson}) => {
+          if (!localStorage.getItem('grampsjs_auth_session')) {
+            localStorage.setItem(
+              'grampsjs_auth_session',
+              JSON.stringify({
+                id: 'fixture',
+                accessToken,
+                refreshToken: accessToken,
+              })
+            )
+          }
           localStorage.setItem(
-            'grampsjs_auth_session',
-            JSON.stringify({
-              id: 'fixture',
-              accessToken,
-              refreshToken: accessToken,
-            })
+            'grampsjs_settings_tree',
+            JSON.stringify({'fixture-tree': {homePerson}})
           )
-        }
-      }, token(account === 'guest'))
+        },
+        {accessToken: token(account === 'guest'), homePerson: person.gramps_id}
+      )
     }
     const page = await context.newPage()
     page.setDefaultTimeout(timeout)
@@ -344,9 +364,12 @@ const checkProfile = requests => {
   assert.equal(count(requests, '/companion/api/me'), 1)
   assert.equal(count(requests, '/api/users/-/'), 1)
 }
+// The app loads the configured Home person even on another route.
 const noHome = requests =>
   assert.deepEqual(
-    requests.filter(homeRead).map(url => url.pathname + url.search),
+    requests
+      .filter(url => homeRead(url) && !homePersonRead(url))
+      .map(url => url.pathname + url.search),
     []
   )
 const homeNews = page =>
@@ -365,6 +388,7 @@ try {
     ['/person/I0001', 'person', '/api/people/'],
     ['/search', 'search', '/api/search/'],
     ['/identity', 'identity', '/companion/api/me/identity'],
+    ['/help', 'help'],
   ]
   const checkRoute = ([path, name, endpoint]) =>
     visit(path, async (page, requests, quiet) => {
@@ -383,10 +407,11 @@ try {
           .locator(`md-filled-button[href="${personPath}"]`)
           .waitFor()
       await quiet()
-      assert.ok(
-        count(requests, endpoint) > 0,
-        `${path} should read ${endpoint}`
-      )
+      if (endpoint)
+        assert.ok(
+          count(requests, endpoint) > 0,
+          `${path} should read ${endpoint}`
+        )
       if (name === 'person') {
         assert.equal(
           requests.filter(
@@ -399,8 +424,9 @@ try {
           1
         )
       }
-      if (name === 'search') assert.equal(count(requests, endpoint), 1)
+      if (name === 'search') assert.equal(count(requests, endpoint), 2)
       noHome(requests)
+      assert.equal(await page.locator('grampsjs-view-dashboard').count(), 0)
       checkProfile(requests)
     })
   await Promise.all(routes.slice(0, 3).map(checkRoute))
@@ -443,6 +469,47 @@ try {
       [newsUrl]
     )
     assert.equal(unchangedNews, 1)
+
+    await homeNews(page).evaluate(panel =>
+      panel.setAttribute('data-retained', '')
+    )
+    await page.goForward()
+    await view(page, 'people').waitFor()
+    await quiet()
+    let failCheck
+    const held = new Promise(resolve => {
+      failCheck = resolve
+    })
+    const holdNews = async route => {
+      assert.ok(route.request().headers()['if-none-match'])
+      await held
+      await route.fulfill({status: 500, json: {message: 'Unavailable'}})
+    }
+    const newsRequest = url => url.pathname === '/api/news/'
+    await page.route(newsRequest, holdNews)
+    const beforeFailure = requests.length
+    try {
+      const requested = page.waitForRequest(
+        req => new URL(req.url()).pathname === '/api/news/'
+      )
+      await page.goBack()
+      await requested
+      await newsLink(page, hiddenPath).waitFor()
+      assert.equal(await homeNews(page).getAttribute('data-retained'), '')
+    } finally {
+      failCheck()
+    }
+    await quiet()
+    await page.unroute(newsRequest, holdNews)
+    assert.equal(await homeNews(page).getAttribute('data-retained'), '')
+    // The record button refreshes its config when Home is revisited.
+    assert.deepEqual(
+      requests
+        .slice(beforeFailure)
+        .filter(url => url.pathname !== '/recordings/api/config')
+        .map(url => url.pathname + url.search),
+      [newsUrl]
+    )
 
     await page.goForward()
     await view(page, 'people').waitFor()

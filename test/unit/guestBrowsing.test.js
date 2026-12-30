@@ -210,15 +210,13 @@ it('gives a Guest a welcome, a search and the ancestors on offer', async () => {
   expect(fetch).toHaveBeenCalledOnce()
 })
 
-it('does not ask for ancestors before the app has read another address', async () => {
+it('waits for Home to become active before asking for ancestors', async () => {
   const fetch = vi.fn(() => reply({anchors: []}))
   vi.stubGlobal('fetch', fetch)
-  window.history.replaceState(null, '', '/person/I1')
-  const home = mount('grampsjs-guest-home', {appState: guest})
+  const home = mount('grampsjs-view-dashboard', {appState: guest})
   await home.updateComplete
   expect(fetch).not.toHaveBeenCalled()
-  window.history.replaceState(null, '', '/')
-  home.appState = {...guest}
+  home.active = true
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
 })
 

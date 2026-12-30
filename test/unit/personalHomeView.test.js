@@ -1179,7 +1179,7 @@ describe('Home navigation', () => {
       const oldHome = home(dash)
       expect(oldHome.renderRoot.textContent).toContain('Aster Finch')
       await activate(dash, false)
-      expect(home(dash)).toBeNull()
+      expect(home(dash)).toBe(oldHome)
       apiGet.mockClear()
 
       await activate(dash, true)
@@ -1191,7 +1191,7 @@ describe('Home navigation', () => {
   )
 
   it.each(['offline', 'server error', 'reading break'])(
-    'mounts fresh Home panels when revalidation fails with %s',
+    'keeps mounted Home panels when the news check fails with %s',
     async failure => {
       const read = routes({[newsUrl]: async () => ({data: [], etag: '"same"'})})
       apiGet = vi.fn(async (url, options) => {
@@ -1204,20 +1204,39 @@ describe('Home navigation', () => {
       const dash = await openDashboard()
       const oldHome = home(dash)
       await activate(dash, false)
-      const check = dash._checkHome.bind(dash)
-      let finished
-      vi.spyOn(dash, '_checkHome').mockImplementation(() => {
-        finished = check().catch(error => error)
-      })
+      apiGet.mockClear()
       await activate(dash, true)
-      expect(await finished).toBeUndefined()
-      expect(home(dash)).not.toBe(oldHome)
+      expect(home(dash)).toBe(oldHome)
+      expect(apiGet.mock.calls.map(([url]) => url)).toEqual([newsUrl])
       expect(home(dash).renderRoot.textContent).toContain('Aster Finch')
     }
   )
 
+  it('rebuilds Home before displaying it after a role change', async () => {
+    const read = routes({[newsUrl]: async () => ({data: [], etag: '"same"'})})
+    apiGet = vi.fn((url, options) =>
+      url === newsUrl && options?.etag ? {notModified: true} : read(url)
+    )
+    const dash = await openDashboard()
+    const oldHome = home(dash)
+    await activate(dash, false)
+    apiGet.mockClear()
+    const {permissions} = dash.appState
+    dash.appState = {
+      ...dash.appState,
+      permissions: {...permissions, canEdit: !permissions.canEdit},
+    }
+    dash.active = true
+    await dash.updateComplete
+    expect(oldHome.isConnected).toBe(false)
+    await settle(dash)
+    expect(apiGet.mock.calls.filter(([url]) => url === newsUrl)).toEqual([
+      [newsUrl, {background: true}],
+    ])
+  })
+
   it.each([true, false])(
-    'reloads before showing a person hidden while Home was inactive (local notice: %s)',
+    'reloads Home when the tree changed off Home (local notice: %s)',
     async local => {
       let hidden = false
       apiGet = vi.fn(
@@ -1242,9 +1261,7 @@ describe('Home navigation', () => {
 
       dash.active = true
       await dash.updateComplete
-      expect(home(dash)?.renderRoot?.textContent ?? '').not.toContain(
-        'Aster Finch'
-      )
+      if (!local) expect(home(dash)).toBe(oldHome)
       await settle(dash)
       expect(home(dash)).not.toBe(oldHome)
       expect(home(dash).renderRoot.textContent).not.toContain('Aster Finch')
