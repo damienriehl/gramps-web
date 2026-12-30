@@ -5,10 +5,10 @@
 import assert from 'node:assert/strict'
 import {mkdir, readFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
-import {extname, join, resolve, sep} from 'node:path'
+import {extname, join, resolve as resolvePath, sep} from 'node:path'
 import {Readable} from 'node:stream'
 
-const root = resolve(process.env.DIST ?? 'dist')
+const root = resolvePath(process.env.DIST ?? 'dist')
 const [part = 'people', folder = '/tmp/own-family-shots', widthArg, themeArg] =
   process.argv.slice(2)
 const widths = widthArg ? [Number(widthArg)] : [360, 390, 1280]
@@ -379,8 +379,9 @@ const server = createServer(async (request, response) => {
   const referringPath = request.headers.referer
     ? new URL(request.headers.referer).pathname
     : ''
-  const onHome = ['/', '/home'].includes(referringPath)
   const state = active
+  const pagePath = state.currentPath?.()
+  const onHome = ['/', '/home'].includes(pagePath)
   const sub = state?.sub
   const account = accounts[sub]
   const reader = subjects.get(request.headers.authorization)
@@ -420,7 +421,7 @@ const server = createServer(async (request, response) => {
   if (
     pathname === '/companion/api/me/identity/people' &&
     method === 'POST' &&
-    referringPath === '/identity' &&
+    pagePath === '/identity' &&
     reader === 'unlinked'
   ) {
     let query
@@ -575,7 +576,7 @@ const server = createServer(async (request, response) => {
       : json(response, [])
   }
   const file = extname(pathname)
-    ? resolve(root, `.${pathname}`)
+    ? resolvePath(root, `.${pathname}`)
     : join(root, 'index.html')
   const content =
     file.startsWith(root + sep) && (await readFile(file).catch(() => null))
@@ -712,13 +713,14 @@ async function peopleScenario(browser, origin, width, colorScheme, sub) {
   active = state
   let releaseLink
   if (sub === 'linked') {
-    state.linkGate = new Promise(resolveGate => {
-      releaseLink = resolveGate
+    state.linkGate = new Promise(resolve => {
+      releaseLink = resolve
     })
   }
   await runWithCleanup(
     async () => {
       const page = await context.newPage()
+      state.currentPath = () => new URL(page.url()).pathname
       page.setDefaultTimeout(6500)
       const problems = []
       page.on('pageerror', error => problems.push(error.message))
@@ -923,7 +925,7 @@ async function checkFixtures() {
   const serve = server.listeners('request')[0]
   const responseFor = async (
     url,
-    {method = 'GET', sub = active.sub, from = '/map', body} = {}
+    {method = 'GET', sub = active.sub, pagePath = '/map', from, body} = {}
   ) => {
     let status
     let data
@@ -948,10 +950,11 @@ async function checkFixtures() {
       method,
       headers: {
         authorization: `Bearer ${issue(sub)}`,
-        referer: `http://localhost${from}`,
+        ...(from ? {referer: `http://localhost${from}`} : {}),
       },
     })
     active.sub = sub
+    active.currentPath = () => pagePath
     await serve(request, response)
     active.sub = 'linked'
     return {status, data, headers}
@@ -998,7 +1001,7 @@ async function checkFixtures() {
       {
         method: 'POST',
         sub: 'unlinked',
-        from: '/identity',
+        pagePath: '/identity',
         body: {for: 'me', find: ''},
       },
     ],
@@ -1009,14 +1012,14 @@ async function checkFixtures() {
       {
         method: 'POST',
         sub: 'unlinked',
-        from: '/identity',
+        pagePath: '/identity',
         body: {for: 'me', find: 'Rowan'},
       },
     ],
     [
       '/companion/api/me/identity/anchors',
       ({data}) => assert.deepEqual(data, {anchors: [], branches: []}),
-      {sub: 'guest', from: '/'},
+      {sub: 'guest', pagePath: '/'},
     ],
     [
       '/companion/api/tours',
@@ -1057,7 +1060,10 @@ async function checkFixtures() {
   const recentBlog = `/api/sources/?rules=${encodeURIComponent(
     homeBlogRule
   )}&keys=handle,attribute_list,change`
-  cases.push([news, noRows, {from: '/'}], [recentBlog, noRows, {from: '/'}])
+  cases.push(
+    [news, noRows, {pagePath: '/'}],
+    [recentBlog, noRows, {pagePath: '/'}]
+  )
   for (const [url, check, options] of cases) {
     const result = await responseFor(url, options)
     check(result)
@@ -1082,12 +1088,16 @@ async function checkFixtures() {
         body: {for: 'me', find: ''},
       },
     ],
+    ['/companion/api/me/identity/anchors', {sub: 'guest'}],
+    ['/companion/api/me/identity/anchors', {sub: 'guest', from: '/'}],
   ]
   for (const [url, options] of unexpected) {
     assert.equal((await responseFor(url, options)).status, 404)
     assert.equal(
       active.unexpected.at(-1),
-      `${options?.method ?? 'GET'} ${url} from /map`
+      `${options?.method ?? 'GET'} ${url} from ${
+        options?.from ?? '(no referrer)'
+      }`
     )
     console.log(`fixture rejects ${url} on /map passed`)
   }
@@ -1147,6 +1157,7 @@ async function mapScenario(browser, origin, width, colorScheme, name) {
   await runWithCleanup(
     async () => {
       const page = await context.newPage()
+      state.currentPath = () => new URL(page.url()).pathname
       page.setDefaultTimeout(6500)
       page.on('pageerror', error => problems.push(error.message))
       const view = page.locator('grampsjs-view-map')
@@ -1327,8 +1338,8 @@ async function mapScenario(browser, origin, width, colorScheme, name) {
           await search.fill('Finch')
           await view.getByText('Finch Hollow', {exact: true}).waitFor()
           state.phase = 'everyone'
-          state.mapGate = new Promise(resolveGate => {
-            releaseMap = resolveGate
+          state.mapGate = new Promise(resolve => {
+            releaseMap = resolve
           })
           await own.focus()
           await page.keyboard.press('Tab')
@@ -1359,8 +1370,8 @@ async function mapScenario(browser, origin, width, colorScheme, name) {
           await (await late).finished()
           await page.evaluate(
             () =>
-              new Promise(resolveFrame =>
-                requestAnimationFrame(() => requestAnimationFrame(resolveFrame))
+              new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve))
               )
           )
           await hasFamily()
@@ -1385,7 +1396,7 @@ if (part === 'fixtures') {
 } else {
   const {chromium} = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
   await mkdir(folder, {recursive: true})
-  await new Promise(listener => server.listen(0, '127.0.0.1', listener))
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${server.address().port}`
   const runCase = part === 'map' ? mapScenario : peopleScenario
   const cases = part === 'map' ? mapCases : Object.keys(accounts)
@@ -1415,10 +1426,10 @@ if (part === 'fixtures') {
       await runWithCleanup(
         () => browser?.close(),
         () =>
-          new Promise((resolveClose, rejectClose) => {
+          new Promise((resolve, reject) => {
             server.close(error => {
-              if (error) rejectClose(error)
-              else resolveClose()
+              if (error) reject(error)
+              else resolve()
             })
           })
       )
