@@ -21,6 +21,7 @@ import {companionRequest} from '../companionApi.js'
 import {joinAccountKey} from '../companionJoin.js'
 import {hiddenPhoto} from '../photoVisibility.js'
 import {firstName} from '../firstName.js'
+import {fetchCurrentUser} from '../userPersonLink.js'
 import {
   TREE_CONFIG_NEWS_ACCOUNTS,
   mediaChangeHandle,
@@ -39,6 +40,7 @@ import './GrampsjsTimedelta.js'
 const NEWS_SHOWN = 6
 // The history is read until there is a page of news, at most this far back
 const HISTORY_PAGE = 100
+export const FIRST_NEWS_PAGE = `/api/news/?page=1&pagesize=${HISTORY_PAGE}`
 const HISTORY_PAGES = 10
 const MEDIA_BATCH_SIZE = 100
 const MEDIA_BATCHES = 5
@@ -240,6 +242,9 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     this.treeName = ''
     this._reset()
     this._handleDbChanged = () => this._load()
+    this._handleUserChanged = ({detail: {auth}}) => {
+      if (auth === this.appState.auth) this._loadName()
+    }
     this._resumeReading = ({detail}) => {
       if (detail.auth !== this.appState.auth) return
       if (!this._skipNewsResume) this._loadNews()
@@ -264,12 +269,16 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('db:changed', this._handleDbChanged)
+    window.addEventListener('user:profile-changed', this._handleUserChanged)
     window.addEventListener('reading:resumed', this._resumeReading)
+    if (this._session && this.appState.getCurrentUser) this._loadName()
   }
 
   disconnectedCallback() {
     window.removeEventListener('db:changed', this._handleDbChanged)
+    window.removeEventListener('user:profile-changed', this._handleUserChanged)
     window.removeEventListener('reading:resumed', this._resumeReading)
+    this._newsRequest = {}
     super.disconnectedCallback()
   }
 
@@ -302,20 +311,17 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
 
   _load() {
     this._loadName()
-    this._loadNews()
+    if (this.appState.photoStatus !== 'pending') this._loadNews()
     if (this._branchOf) this._loadBranch(this._branchOf)
   }
 
-  async _get(url) {
-    const {_session: session} = this
-    const result = await this.appState.apiGet(url, {background: true})
-    return session === this._session && 'data' in result ? result.data : null
-  }
-
   async _loadName() {
-    const user = await this._get('/api/users/-/')
-    if (user) this._name = user.full_name?.trim() ?? ''
-    return user
+    const session = this._session
+    const request = fetchCurrentUser(this.appState)
+    this._nameRequest = request
+    const {data} = await request
+    if (data && request === this._nameRequest && session === this._session)
+      this._name = data.full_name?.trim() ?? ''
   }
 
   // The people with these handles, in this order
@@ -362,9 +368,14 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const {auth, apiGet} = this.appState
     this._newsRequest = {}
     const current = this._newsCurrent()
-    const result = await readBatches(listReader(apiGet, auth), 'news', get =>
-      this._readNews(get, current)
-    )
+    const read = () =>
+      readBatches(listReader(apiGet, auth), 'news', get =>
+        this._readNews(get, current)
+      )
+    let result = await read()
+    // An edit between offset pages invalidates the whole read. Start at page
+    // one again, with one retry so sustained writes cannot keep us reading.
+    if (result.moved && current()) result = await read()
     if (!current()) return
     this._skipNewsResume =
       result.stalled ||
@@ -452,9 +463,12 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     for (let page = 1; read < HISTORY_PAGE * HISTORY_PAGES; page += 1) {
       // each page tells whether the next is needed
       // eslint-disable-next-line no-await-in-loop
-      const result = await get(`/api/news/?page=${page}&pagesize=${size}`, {
-        background: true,
-      })
+      const result = await get(
+        page === 1
+          ? FIRST_NEWS_PAGE
+          : `/api/news/?page=${page}&pagesize=${size}`,
+        {background: true}
+      )
       const more = result?.data
       if (!current() || !Array.isArray(more))
         return {error: result?.error || incompleteListMessage}
@@ -463,7 +477,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
         if (more.length) size = more.length
       }
       if (Number(result.total_count ?? Infinity) !== total)
-        return {error: incompleteListMessage}
+        return {error: incompleteListMessage, moved: true}
       read += more.length
       complete = read >= total || more.length < size
       if (complete && read < total && total !== Infinity)

@@ -45,6 +45,22 @@ export class CompanionError extends Error {
 }
 
 const unsupportedPhotos = new WeakSet()
+const profiles = new WeakMap()
+
+export function clearCompanionProfile(auth) {
+  profiles.delete(auth.session ?? auth)
+}
+
+export function fetchCompanionProfile(auth, refresh = false) {
+  const session = auth.session ?? auth
+  if (!refresh && profiles.has(session)) return profiles.get(session)
+  const request = companionRequest(auth, '/me').catch(error => {
+    if (profiles.get(session) === request) profiles.delete(session)
+    throw error
+  })
+  profiles.set(session, request)
+  return request
+}
 
 export function photosUnsupported(auth) {
   return Boolean(auth && unsupportedPhotos.has(auth.session ?? auth))
@@ -60,7 +76,18 @@ export async function companionRequest(
   if (path.startsWith('/photos') && photosUnsupported(auth))
     throw new CompanionError(404)
   try {
-    return await request(path, method, body, auth, idempotencyKey, signal, etag)
+    const result = await request(
+      path,
+      method,
+      body,
+      auth,
+      idempotencyKey,
+      signal,
+      etag
+    )
+    if (method !== 'GET' && /^(\/me\/|\/claims\/|\/admins(?:\/|$))/.test(path))
+      profiles.delete(session)
+    return result
   } catch (error) {
     // A person, media handle, or upload receipt can be missing on its own.
     if (

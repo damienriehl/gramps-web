@@ -22,6 +22,7 @@ import {familyProfileName} from '../personName.js'
 import {countRecord} from '../pageCounts.js'
 import {splitTechnical} from '../technicalRecords.js'
 import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 const editTitle = {
   person: 'Edit Person',
@@ -82,7 +83,10 @@ export class GrampsjsViewObject extends GrampsjsView {
     // Reuse one function reference so disconnectedCallback can release it.
     this._boundHandleEditAction = this.handleEditAction.bind(this)
     this._dataRequestId = 0
-    this._dataLang = ''
+    this._markStale = () => {
+      this._isStale = true
+      if (this.active) this.requestUpdate()
+    }
     this._resumeReading = ({detail}) => {
       if (
         detail.auth === this.appState.auth &&
@@ -259,6 +263,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   connectedCallback() {
     super.connectedCallback()
+    window.addEventListener('db:changed', this._markStale)
     window.addEventListener('reading:resumed', this._resumeReading)
     window.addEventListener('edit-mode:off', this._boundDisableEditMode)
     window.addEventListener('edit-mode:delete', this._boundDeleteSelf)
@@ -269,6 +274,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   disconnectedCallback() {
     this._lessExact?.(false)
+    window.removeEventListener('db:changed', this._markStale)
     window.removeEventListener('reading:resumed', this._resumeReading)
     this.removeEventListener('edit:action', this._boundHandleEditAction)
     window.removeEventListener('edit-mode:off', this._boundDisableEditMode)
@@ -278,57 +284,63 @@ export class GrampsjsViewObject extends GrampsjsView {
     super.disconnectedCallback()
   }
 
-  update(changed) {
-    if (
-      changed.has('grampsId') ||
-      (changed.has('appState') &&
-        changed.get('appState')?.auth !== this.appState.auth)
-    ) {
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    const {auth, hiddenPhotos} = this.appState
+    const session = auth?.session ?? auth
+    const readerChanged = this._opened && this._reader !== session
+    if (changed.has('grampsId') || readerChanged) {
       this._lessExact?.(false)
     }
-    super.update(changed)
-    if (this.active && changed.has('grampsId')) {
-      this._updateData()
-    }
-    if (changed.has('active') && this.active) {
-      if (
-        (Object.keys(this._data).length === 0 ||
-          this._data.gramps_id !== this.grampsId) &&
-        !this.loading
-      ) {
-        this._updateData()
-      } else if (this._dataLang !== this.appState.i18n.lang) {
-        // The language changed while the view was inactive.
-        this._updateData(false)
-      }
-    }
-    // Only react to an actual change of the language. The first assignment
-    // of appState has no previous value; the data is fetched via grampsId
-    // or active in that case.
+    if (!this.active || !this.grampsId) return
+    const reopening = changed.has('active') && this._opened
+    this._opened = true
+    this._reader = session
+    if (readerChanged) this._clearData()
+    const previous = changed.get('appState')?.hiddenPhotos
     if (
-      changed.has('appState') &&
-      changed.get('appState') !== undefined &&
-      changed.get('appState').i18n?.lang !== this.appState.i18n.lang
-    ) {
-      this._handleLangChange(this.appState.i18n.lang)
-    }
+      reopening ||
+      this._isStale ||
+      readerChanged ||
+      this.getUrl() !== this._dataUrl ||
+      (changed.has('appState') &&
+        previous !== hiddenPhotos &&
+        this._photoVisibilityChanged(previous, hiddenPhotos))
+    )
+      this._updateData()
+  }
+
+  _photoVisibilityChanged(previous, current) {
+    const media =
+      this._className === 'media' ? [this._data] : this._data.extended?.media
+    return media?.some(
+      ({handle, checksum}) =>
+        hiddenPhoto(previous, handle, checksum) !==
+        hiddenPhoto(current, handle, checksum)
+    )
   }
 
   // Resolves once the response has been handled
   _updateData(clearData = true) {
-    if (this._url === '') {
-      return Promise.resolve()
-    }
-    if (this.grampsId !== undefined && this.grampsId) {
+    const {auth} = this.appState
+    const session = auth?.session ?? auth
+    const {grampsId} = this
+    const url = this.getUrl()
+    if (grampsId && url) {
       if (clearData && this._data?.gramps_id !== this.grampsId) {
         this._clearData()
       }
       this.loading = true
+      this._isStale = false
+      this._dataUrl = url
       this._dataRequestId += 1
       const requestId = this._dataRequestId
-      this._dataLang = this.appState.i18n.lang
-      return this.appState.apiGet(this.getUrl()).then(data => {
-        if (requestId !== this._dataRequestId) {
+      return this.appState.apiGet(url).then(data => {
+        if (
+          requestId !== this._dataRequestId ||
+          grampsId !== this.grampsId ||
+          session !== (this.appState.auth?.session ?? this.appState.auth)
+        ) {
           // A newer request was sent in the meantime (e.g. after the
           // language was loaded); only its response is applied.
           return
@@ -339,8 +351,15 @@ export class GrampsjsViewObject extends GrampsjsView {
         )
         if (this._interrupted) return
         if ('data' in data) {
-          ;[this._data] = data.data
           this.error = false
+          const record = Array.isArray(data.data) && data.data[0]
+          if (!record) {
+            this._clearData()
+            this._missing = true
+            return
+          }
+          this._missing = false
+          this._data = record
           if (this._className !== '') {
             this.dispatchEvent(
               new CustomEvent('object:loaded', {
@@ -353,9 +372,10 @@ export class GrampsjsViewObject extends GrampsjsView {
           }
         } else if ('error' in data) {
           // The server refuses a private record as it refuses an unknown one.
-          this._missing =
-            data.error === 'Not Found' && isGuestIdentity(this.appState)
-          if (!this._missing) {
+          if (data.error === 'Not Found' && isGuestIdentity(this.appState)) {
+            this._clearData()
+            this._missing = true
+          } else {
             this.error = true
             this._errorMessage = data.error
           }
@@ -363,12 +383,6 @@ export class GrampsjsViewObject extends GrampsjsView {
       })
     }
     return Promise.resolve()
-  }
-
-  _handleLangChange(lang) {
-    if (this.active && lang === this.appState.i18n.lang) {
-      this._updateData(false)
-    }
   }
 
   _clearData() {

@@ -94,6 +94,7 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
       homePersonDetails: {type: Object},
       homePersonMissing: {type: Boolean},
       dbInfo: {type: Object},
+      homeReady: {type: Boolean},
     }
   }
 
@@ -103,6 +104,7 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
     this.homePersonDetails = {}
     this.homePersonMissing = false
     this.dbInfo = {}
+    this.homeReady = true
     this._handlePluginsChanged = () => this.requestUpdate()
   }
 
@@ -138,7 +140,7 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
     return html`
       <grampsjs-view-dashboard
         class="page"
-        ?active=${this.appState.path.page === 'home'}
+        ?active=${this.homeReady && this.appState.path.page === 'home'}
         .appState="${this.appState}"
         .dbInfo="${this.dbInfo}"
         .homePersonDetails=${this.homePersonDetails}

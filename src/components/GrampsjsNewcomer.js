@@ -108,9 +108,10 @@ class GrampsjsNewcomer extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  async _ask(auth) {
+  async _ask(auth, refresh = false) {
     try {
-      const me = await companionRequest(auth, '/me')
+      const me = await (this.appState.getCompanionProfile?.(refresh) ??
+        companionRequest(auth, '/me'))
       if (me.may_know_newcomers !== true || auth !== this._auth) return
       const {newcomer} = await companionRequest(auth, '/me/newcomer')
       if (auth === this._auth) this._newcomer = newcomerOf(newcomer)
@@ -146,7 +147,7 @@ class GrampsjsNewcomer extends GrampsjsAppStateMixin(LitElement) {
         this._newcomer = null
         this._said = this._('This has already been taken care of. Thanks.')
         focusCompanionMessage(this, '#newcomer-said')
-        this._ask(auth)
+        this._ask(auth, true)
       } else {
         this._error = companionErrorMessage(error, this._.bind(this))
         focusCompanionMessage(this, '#newcomer-error')

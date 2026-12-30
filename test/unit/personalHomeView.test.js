@@ -1147,3 +1147,110 @@ describe('leaving Home', () => {
     vi.restoreAllMocks()
   })
 })
+
+describe('Home navigation', () => {
+  const newsUrl = '/api/news/?page=1&pagesize=100'
+  const openDashboard = async (active = true) => {
+    const dash = document.createElement('grampsjs-view-dashboard')
+    dash.active = active
+    dash.appState = state()
+    document.body.append(dash)
+    await settle(dash)
+    return dash
+  }
+  const activate = async (dash, active) => {
+    dash.active = active
+    await settle(dash)
+  }
+  const home = dash => dash.renderRoot.querySelector('grampsjs-personal-home')
+
+  it.each([false, true])(
+    'checks news once and keeps Home panels on return (startup visibility event: %s)',
+    async startupEvent => {
+      const read = routes({[newsUrl]: async () => ({data: [], etag: '"same"'})})
+      apiGet = vi.fn((url, options) =>
+        url === newsUrl && options?.etag ? {notModified: true} : read(url)
+      )
+      const dash = await openDashboard(!startupEvent)
+      if (startupEvent) {
+        window.dispatchEvent(new Event('photos:visibility'))
+        await activate(dash, true)
+      }
+      const oldHome = home(dash)
+      expect(oldHome.renderRoot.textContent).toContain('Aster Finch')
+      await activate(dash, false)
+      expect(home(dash)).toBeNull()
+      apiGet.mockClear()
+
+      await activate(dash, true)
+      expect(apiGet.mock.calls).toEqual([
+        [newsUrl, {background: true, etag: '"same"'}],
+      ])
+      expect(home(dash)).toBe(oldHome)
+    }
+  )
+
+  it.each(['offline', 'server error', 'reading break'])(
+    'mounts fresh Home panels when revalidation fails with %s',
+    async failure => {
+      const read = routes({[newsUrl]: async () => ({data: [], etag: '"same"'})})
+      apiGet = vi.fn(async (url, options) => {
+        if (url === newsUrl && options?.etag) {
+          if (failure === 'offline') throw new TypeError('Network error')
+          return {error: failure}
+        }
+        return read(url)
+      })
+      const dash = await openDashboard()
+      const oldHome = home(dash)
+      await activate(dash, false)
+      const check = dash._checkHome.bind(dash)
+      let finished
+      vi.spyOn(dash, '_checkHome').mockImplementation(() => {
+        finished = check().catch(error => error)
+      })
+      await activate(dash, true)
+      expect(await finished).toBeUndefined()
+      expect(home(dash)).not.toBe(oldHome)
+      expect(home(dash).renderRoot.textContent).toContain('Aster Finch')
+    }
+  )
+
+  it.each([true, false])(
+    'reloads before showing a person hidden while Home was inactive (local notice: %s)',
+    async local => {
+      let hidden = false
+      apiGet = vi.fn(
+        routes({
+          [newsUrl]: async () => ({data: [], etag: hidden ? '"new"' : '"old"'}),
+          '/api/people/?handles': async () => ({
+            data: hidden
+              ? [person('p2', 'Reed', false)]
+              : [person('p1', 'Aster', true), person('p2', 'Reed', false)],
+          }),
+        })
+      )
+      const dash = await openDashboard()
+      const oldHome = home(dash)
+      expect(home(dash).renderRoot.textContent).toContain('Aster Finch')
+      await activate(dash, false)
+      apiGet.mockClear()
+      hidden = true
+      if (local) window.dispatchEvent(new Event('db:changed'))
+      await settle(dash)
+      expect(apiGet).not.toHaveBeenCalled()
+
+      dash.active = true
+      await dash.updateComplete
+      expect(home(dash)?.renderRoot?.textContent ?? '').not.toContain(
+        'Aster Finch'
+      )
+      await settle(dash)
+      expect(home(dash)).not.toBe(oldHome)
+      expect(home(dash).renderRoot.textContent).not.toContain('Aster Finch')
+      expect(apiGet.mock.calls.filter(([url]) => url === newsUrl)).toHaveLength(
+        1
+      )
+    }
+  )
+})

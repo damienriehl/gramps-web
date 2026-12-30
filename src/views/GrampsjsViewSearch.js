@@ -8,9 +8,9 @@ import '../components/GrampsjsButtonToggle.js'
 import {
   objectTypeToEndpoint,
   objectIconPath,
-  debounce,
-  prefixSearchQuery,
   primaryObjectTypes,
+  searchParameters,
+  SEARCH_PAGE_SIZE,
 } from '../util.js'
 import '@material/web/textfield/outlined-text-field'
 import '@material/web/button/filled-tonal-button.js'
@@ -27,8 +27,6 @@ function capitalize(string) {
 }
 
 const filtrableObjectTypes = primaryObjectTypes
-
-const PAGE_SIZE = 20
 
 // Shorter queries only run on Enter
 const MIN_LIVE_QUERY_LENGTH = 2
@@ -130,7 +128,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._data = []
     this._totalCount = -1
     this._page = 1
-    this._pageSize = PAGE_SIZE
+    this._pageSize = SEARCH_PAGE_SIZE
     this._pages = -1
     // names close to a query that found nothing
     this._suggestions = []
@@ -141,6 +139,8 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._searchId = 0
     // Parameters of the latest request, to skip repeating it
     this._lastSearch = ''
+    this._boundHandleNav = this._handleNav.bind(this)
+    this._boundHandleQuery = this._handleQuery.bind(this)
     this._resumeReading = ({detail}) => {
       if (
         detail.auth === this.appState.auth &&
@@ -149,13 +149,6 @@ export class GrampsjsViewSearch extends GrampsjsView {
       )
         this._executeSearch(this._page)
     }
-    this._debouncedSearch = debounce(() => this._executeSearch(), 300)
-    // Searches while typing; checks the length when it runs
-    this._debouncedLiveSearch = debounce(() => {
-      if (this._query.trim().length >= MIN_LIVE_QUERY_LENGTH) {
-        this._executeSearch()
-      }
-    }, 300)
   }
 
   renderContent() {
@@ -269,7 +262,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
   _handleFilterToggle(e) {
     const key = e.target.id.split('-', 2)[1]
     this._objectTypes = {...this._objectTypes, [key]: e.detail.checked}
-    this._debouncedSearch()
+    this._scheduleSearch()
   }
 
   _handlePageChanged(event) {
@@ -281,8 +274,16 @@ export class GrampsjsViewSearch extends GrampsjsView {
     if (this._query.trim() === '') {
       this._clearAll()
     } else {
-      this._debouncedLiveSearch()
+      this._scheduleSearch(MIN_LIVE_QUERY_LENGTH)
     }
+  }
+
+  _scheduleSearch(minLength = 0) {
+    clearTimeout(this._searchTimer)
+    this._searchTimer = setTimeout(() => {
+      if (this.active && this._query.trim().length >= minLength)
+        this._executeSearch()
+    }, 300)
   }
 
   _handleClear() {
@@ -316,6 +317,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
   }
 
   _clearAll() {
+    clearTimeout(this._searchTimer)
     this._query = ''
     this._data = []
     this._totalCount = -1
@@ -374,8 +376,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
 
   _handleSearchKey(event) {
     if (event.code === 'Enter') {
-      // repeats an unchanged search, to refresh its results
-      this._lastSearch = ''
+      event.preventDefault()
       this._executeSearch()
     }
     if (event.code === 'Escape') {
@@ -387,25 +388,29 @@ export class GrampsjsViewSearch extends GrampsjsView {
     }
   }
 
-  _executeSearch(page = 1) {
+  _executeSearch(page = 1, preview) {
+    clearTimeout(this._searchTimer)
     if (this._query.trim() === '') {
       this._clearAll()
       return
     }
-    const params = new URLSearchParams({
-      query: prefixSearchQuery(this._query),
-      locale: this.appState.i18n.lang || 'en',
-      profile: 'all',
+    const params = searchParameters(
+      this._query,
+      this.appState.i18n.lang,
+      this._getSelectedObjectTypes(),
       page,
-      pagesize: this._pageSize,
-      type: this._getSelectedObjectTypes().join(','),
-    }).toString()
+      page === 1 ? SEARCH_PAGE_SIZE : this._pageSize
+    )
     if (params === this._lastSearch) return
     this._lastSearch = params
+    if (page === 1) this._pageSize = SEARCH_PAGE_SIZE
     this._page = page
     this._remember()
     this.loading = true
-    this._fetchData(params)
+    const {auth} = this.appState
+    const reuse =
+      preview?.params === params && preview.session === (auth?.session ?? auth)
+    this._fetchData(params, reuse ? preview.result : undefined)
   }
 
   _getSelectedObjectTypes() {
@@ -418,10 +423,11 @@ export class GrampsjsViewSearch extends GrampsjsView {
     return Object.keys(this._objectTypes).filter(key => this._objectTypes[key])
   }
 
-  async _fetchData(params) {
+  async _fetchData(params, preview) {
     this._searchId += 1
     const searchId = this._searchId
-    const result = await this.appState.apiGet(`/api/search/?${params}`)
+    const result = await (preview ??
+      this.appState.apiGet(`/api/search/?${params}`))
     const data = visibleResults(result, this.appState.hiddenPhotos)
     if (searchId !== this._searchId) return
     this.loading = false
@@ -478,26 +484,28 @@ export class GrampsjsViewSearch extends GrampsjsView {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('reading:resumed', this._resumeReading)
-    window.addEventListener('nav', event => this._handleNav(event))
-    window.addEventListener('search:query', event => this._handleQuery(event))
+    window.addEventListener('nav', this._boundHandleNav)
+    window.addEventListener('search:query', this._boundHandleQuery)
   }
 
   disconnectedCallback() {
+    clearTimeout(this._searchTimer)
     window.removeEventListener('reading:resumed', this._resumeReading)
+    window.removeEventListener('nav', this._boundHandleNav)
+    window.removeEventListener('search:query', this._boundHandleQuery)
     super.disconnectedCallback()
   }
 
   // a search submitted from the app bar, with the object types selected there
   _handleQuery(event) {
-    const {query, types} = event.detail
+    const {query, types, preview} = event.detail
     if (types) {
       this._objectTypes = Object.fromEntries(
         filtrableObjectTypes.map(key => [key, types.includes(key)])
       )
     }
     this._query = query
-    this._lastSearch = ''
-    this._executeSearch()
+    this._executeSearch(1, preview)
   }
 
   _handleNav(event) {

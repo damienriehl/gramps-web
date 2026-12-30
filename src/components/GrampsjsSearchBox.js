@@ -18,8 +18,8 @@ import {
   fireEvent,
   objectIconPath,
   objectTypeToEndpoint,
-  prefixSearchQuery,
   primaryObjectTypes,
+  searchParameters,
 } from '../util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsSearchResultList.js'
@@ -430,11 +430,16 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
   // next search
   _openSearchPage() {
     const query = this._query.trim()
+    const preview = this._preview
     this._reset(true)
     this.renderRoot.getElementById('search-input')?.blur()
     fireEvent(this, 'nav', {path: 'search'})
     if (query) {
-      fireEvent(window, 'search:query', {query, types: this._selectedTypes})
+      fireEvent(window, 'search:query', {
+        query,
+        types: this._selectedTypes,
+        preview,
+      })
     }
     fireEvent(this, 'search-box:done')
   }
@@ -444,6 +449,7 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
       this._query = ''
     }
     this._searchId += 1
+    this._preview = null
     this._results = []
     this._total = -1
     this._loading = false
@@ -454,31 +460,37 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
     if (!this._hasQuery) {
       return
     }
-    this._searchId += 1
-    const searchId = this._searchId
-    const params = new URLSearchParams({
-      query: prefixSearchQuery(this._query),
-      locale: this.appState.i18n.lang || 'en',
-      profile: 'all',
-      page: 1,
-      pagesize: RESULT_COUNT,
-      type: (this._selectedTypes.length
-        ? this._selectedTypes
-        : primaryObjectTypes
-      ).join(','),
-    })
-    const data = await this.appState.apiGet(`/api/search/?${params}`)
+    const {auth, i18n} = this.appState
+    const session = auth?.session ?? auth
+    const selected = this._selectedTypes
+    const types = selected.length
+      ? primaryObjectTypes.filter(type => selected.includes(type))
+      : primaryObjectTypes
+    const params = searchParameters(this._query.trim(), i18n.lang, types)
+    if (params === this._preview?.params && session === this._preview.session) {
+      const preview = this._preview
+      await preview.result
+      if (this._preview === preview) this._loading = false
+      return
+    }
+    const searchId = ++this._searchId
+    const result = this.appState.apiGet(`/api/search/?${params}`)
+    this._preview = {params, session, result}
+    const data = await result
     if (searchId !== this._searchId) {
       return
     }
     this._loading = false
     this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
     if ('data' in data) {
-      this._results = data.data
+      this._results = data.data.slice(0, RESULT_COUNT)
       this._total = parseInt(data.total_count, 10)
-    } else if (!this._interrupted) {
-      this._results = []
-      this._total = 0
+    } else {
+      this._preview = null
+      if (!this._interrupted) {
+        this._results = []
+        this._total = 0
+      }
     }
   }
 }

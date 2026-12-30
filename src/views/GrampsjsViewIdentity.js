@@ -25,6 +25,7 @@ import {
   saveIdentityDraft,
 } from '../identityDraft.js'
 import {joinNames, renderOwnName, splitNames} from '../nameFields.js'
+import {fetchCurrentUser} from '../userPersonLink.js'
 import {fireEvent} from '../util.js'
 import '../components/GrampsjsGuestIdentity.js'
 import '../components/GrampsjsIcon.js'
@@ -618,9 +619,9 @@ class GrampsjsViewIdentity extends GrampsjsView {
   // The account knows the name already.
   async _loadName() {
     if (this._names) return
-    const {auth, apiGet} = this.appState
+    const {auth} = this.appState
     try {
-      const profile = await apiGet?.('/api/users/-/', {background: true})
+      const profile = await fetchCurrentUser(this.appState)
       if (this.isConnected && auth === this.appState.auth && !this._names) {
         const name = profile?.data?.full_name?.trim() ?? ''
         this._names = splitNames([...name].slice(0, 200).join(''))

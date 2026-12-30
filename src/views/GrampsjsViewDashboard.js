@@ -1,4 +1,6 @@
-import {html, css} from 'lit'
+import {html, css, nothing} from 'lit'
+import {cache} from 'lit/directives/cache.js'
+import {keyed} from 'lit/directives/keyed.js'
 import {html as staticHtml, unsafeStatic} from 'lit/static-html.js'
 
 import '@material/web/button/text-button'
@@ -15,8 +17,8 @@ import '../components/GrampsjsImg.js'
 import '../components/GrampsjsGetStarted.js'
 import '../components/GrampsjsGuestHome.js'
 import '../components/GrampsjsPolicyNotice.js'
-import '../components/GrampsjsMemberHome.js'
-import '../components/GrampsjsPersonalHome.js'
+import {FIRST_NEWS_PAGE} from '../components/GrampsjsMemberHome.js'
+import {clearPersonalHome} from '../components/GrampsjsPersonalHome.js'
 import '../components/GrampsjsRecordButton.js'
 import {PERSONAL_HOME} from '../personalHome.js'
 import {
@@ -27,6 +29,7 @@ import {
 import {isGuestIdentity} from '../companionJoin.js'
 import {treeIsEmpty} from '../util.js'
 import {getCards} from '../plugins/registry.js'
+import {incompleteListMessage, listReader} from '../paging.js'
 
 export class GrampsjsViewDashboard extends GrampsjsView {
   static get properties() {
@@ -45,16 +48,28 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     this.homePersonMissing = false
     this.homePersonGrampsId = ''
     this._visit = 0
+    this._homeRevision = 0
+    this._homeReads = 0
+    this._homeApiGet = this._getHomeData.bind(this)
     this._handlePluginsChanged = () => this.requestUpdate()
+    this._markHomeStale = () => {
+      if (!this.active || this._homeCheck) this._homeStale = true
+    }
   }
 
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('plugins:changed', this._handlePluginsChanged)
+    window.addEventListener('db:changed', this._markHomeStale)
+    window.addEventListener('history:changed', this._markHomeStale)
+    window.addEventListener('photos:visibility', this._markHomeStale)
   }
 
   disconnectedCallback() {
     window.removeEventListener('plugins:changed', this._handlePluginsChanged)
+    window.removeEventListener('db:changed', this._markHomeStale)
+    window.removeEventListener('history:changed', this._markHomeStale)
+    window.removeEventListener('photos:visibility', this._markHomeStale)
     super.disconnectedCallback()
   }
 
@@ -286,7 +301,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
               <grampsjs-connected-note
                 handle="${noteHandle}"
                 .framed="${false}"
-                .appState="${this.appState}"
+                .appState="${this._homeState}"
               ></grampsjs-connected-note>
             </div>`
           : ''}
@@ -312,7 +327,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
         <div>
           <h3>${this._('Get started')}</h3>
           <grampsjs-get-started
-            .appState="${this.appState}"
+            .appState="${this._homeState}"
           ></grampsjs-get-started>
         </div>
       `
@@ -339,9 +354,106 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     `
   }
 
+  shouldUpdate(changed) {
+    return this.active || changed.has('active')
+  }
+
   willUpdate(changed) {
     super.willUpdate(changed)
-    if (changed.has('active') && this.active) this._visit += 1
+    if (!this.active) {
+      if (this._homeReads) this._homeStale = true
+      this._homeCheck = null
+      return
+    }
+    const {auth} = this.appState
+    const session = auth?.session ?? auth
+    const guest = isGuestIdentity(this.appState)
+    const readerChanged =
+      this._visit &&
+      (this._homeSession !== session || this._homeGuest !== guest)
+    this._homeSession = session
+    this._homeGuest = guest
+    if (this._homeAppState !== this.appState) {
+      this._homeAppState = this.appState
+      this._homeState = {
+        ...this.appState,
+        apiGet: listReader(this._homeApiGet, auth),
+      }
+    }
+    if (readerChanged) {
+      this._homeCheck = null
+      this._discardHome()
+    }
+    if (changed.has('active')) {
+      this._visit += 1
+      if (this._visit === 1) this._homeStale = false
+      else if (!readerChanged) {
+        if (guest || this._homeStale || !this._newsEtag) this._discardHome()
+        else this._checkHome()
+      }
+    }
+  }
+
+  _discardHome() {
+    this._homeRevision += 1
+    this._homeStale = false
+    this._newsEtag = null
+    this._firstNews = null
+    clearPersonalHome()
+  }
+
+  async _checkHome() {
+    const check = {}
+    this._homeCheck = check
+    let result
+    try {
+      result = await this.appState.apiGet(FIRST_NEWS_PAGE, {
+        background: true,
+        etag: this._newsEtag,
+      })
+    } catch {
+      // Let a fresh set of panels handle unavailable data as on first opening.
+    }
+    if (this._homeCheck !== check || !this.active) return
+    if (!result?.notModified || this._homeStale) {
+      const changed = this._homeStale
+      this._discardHome()
+      // The server already sent page one. Use it for the new feed.
+      if (!changed && result?.data) this._firstNews = result
+    }
+    this._homeCheck = null
+    this.requestUpdate()
+  }
+
+  async _getHomeData(url, options) {
+    const inactive = {error: incompleteListMessage}
+    if (!this.active || !this.isConnected || this._homeCheck) return inactive
+    const revision = this._homeRevision
+    this._homeReads += 1
+    try {
+      const result =
+        (url === FIRST_NEWS_PAGE && this._firstNews) ||
+        (await this.appState.apiGet(url, options))
+      if (!this.active || revision !== this._homeRevision) return inactive
+      if (url === FIRST_NEWS_PAGE) {
+        this._firstNews = null
+        this._newsEtag = result.etag
+      }
+      return result
+    } finally {
+      this._homeReads -= 1
+    }
+  }
+
+  render() {
+    // Detach the panels off Home. Restore them only after the tree check,
+    // and drop the cached DOM entirely when its revision is stale.
+    return keyed(
+      this._homeRevision,
+      html`${cache(
+        this.active && !this._homeCheck ? this.renderContent() : nothing
+      )}`
+    )
   }
 
   // Under the greeting, or under the question of who the reader is
@@ -356,7 +468,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     }
     return html`<grampsjs-personal-home
       slot="${inside ? 'welcome' : ''}"
-      .appState="${this.appState}"
+      .appState="${this._homeState}"
       >${this._renderStoryButtons()}</grampsjs-personal-home
     >`
   }
@@ -366,7 +478,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     return html`<div class="tell">
       <a href="/stories">${this._('Stories')}</a>
       <grampsjs-record-button
-        .appState="${this.appState}"
+        .appState="${this._homeState}"
         .visit=${this._visit}
         label="Record a story"
       ></grampsjs-record-button>
@@ -375,12 +487,12 @@ export class GrampsjsViewDashboard extends GrampsjsView {
 
   renderContent() {
     const notice = html`<grampsjs-policy-notice
-      .appState=${this.appState}
+      .appState=${this._homeState}
     ></grampsjs-policy-notice>`
     if (isGuestIdentity(this.appState)) {
       return html`<div class="guest">
         ${notice}<grampsjs-guest-home
-          .appState=${this.appState}
+          .appState=${this._homeState}
         ></grampsjs-guest-home>
       </div>`
     }
@@ -389,7 +501,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
         <div class="dashboard">
           ${notice}
           <grampsjs-member-home
-            .appState="${this.appState}"
+            .appState="${this._homeState}"
             .treeName="${getTreeName(this.appState)}"
             >${this._renderWelcome()}${this._renderPersonalHome(
               true
@@ -410,7 +522,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           <div>
             <grampsjs-view-anniversaries
               id="anniversaries"
-              .appState="${this.appState}"
+              .appState="${this._homeState}"
             >
             </grampsjs-view-anniversaries>
           </div>
@@ -426,7 +538,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           <div>
             <grampsjs-view-recent-blog-posts
               id="recent-blog"
-              .appState="${this.appState}"
+              .appState="${this._homeState}"
             >
             </grampsjs-view-recent-blog-posts>
           </div>
@@ -455,7 +567,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
                 <div>
                   <grampsjs-home-person
                     id="homeperson"
-                    .appState="${this.appState}"
+                    .appState="${this._homeState}"
                     .homePersonDetails=${this.homePersonDetails}
                     .homePersonMissing=${this.homePersonMissing}
                     .homePersonGrampsId=${this.homePersonGrampsId}
@@ -473,7 +585,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
                 <div>
                   <grampsjs-view-recently-changed
                     id="recently-changed"
-                    .appState="${this.appState}"
+                    .appState="${this._homeState}"
                   >
                   </grampsjs-view-recently-changed>
                 </div>
@@ -488,7 +600,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
                   <grampsjs-statistics
                     .data="${this.dbInfo?.object_counts || {}}"
                     id="statistics"
-                    .appState="${this.appState}"
+                    .appState="${this._homeState}"
                   >
                   </grampsjs-statistics>
                 </div>

@@ -872,3 +872,25 @@ it('does not replay the news pages after a person lookup is refused', async () =
   ).toHaveLength(1)
   expect(home._news).toHaveLength(1)
 })
+
+it('restarts Home news when a save moves the pages during the first read', async () => {
+  const row = {
+    timestamp: 1234,
+    changes: [{obj_class: 'Person', trans_type: 1, obj_handle: 'h1'}],
+  }
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce({data: [row], total_count: '2'})
+    .mockResolvedValueOnce({data: [row], total_count: '3'})
+    .mockResolvedValueOnce({data: [row, row, row], total_count: '3'})
+    .mockResolvedValueOnce({data: [rows[1]]})
+  const home = viewFor('grampsjs-member-home', apiGet)
+  await home._loadNews()
+  expect(home._news).toMatchObject([{handle: 'h1', kind: 'page'}])
+  expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
+    '/api/news/?page=1&pagesize=100',
+    '/api/news/?page=2&pagesize=1',
+    '/api/news/?page=1&pagesize=100',
+    expect.stringContaining('profile=name'),
+  ])
+})

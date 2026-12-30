@@ -587,6 +587,25 @@ export function prefixSearchQuery(query) {
   return /[\p{L}\p{N}]$/u.test(query) ? `${query}*` : query
 }
 
+export const SEARCH_PAGE_SIZE = 20
+
+export function searchParameters(
+  query,
+  lang,
+  types,
+  page = 1,
+  pageSize = SEARCH_PAGE_SIZE
+) {
+  return new URLSearchParams({
+    query: prefixSearchQuery(query),
+    locale: lang || 'en',
+    profile: 'all',
+    page,
+    pagesize: pageSize,
+    type: types.join(','),
+  }).toString()
+}
+
 export function debounce(func, wait) {
   let timeout
   return function executedFunction(...args) {

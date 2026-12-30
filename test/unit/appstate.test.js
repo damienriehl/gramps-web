@@ -4,6 +4,8 @@ import {
   getInitialAppState,
   isTaskActive,
 } from '../../src/appState.js'
+import {fetchCurrentUser, fetchLinkedPerson} from '../../src/userPersonLink.js'
+import {companionRequest} from '../../src/companionApi.js'
 
 // Minimal fake JWT with known permissions claims.
 // jwtDecode only base64-decodes the payload — no signature verification needed.
@@ -192,4 +194,105 @@ describe('appState.apiGet progress counter', () => {
   it('skips the counter for a background request', async () => {
     expect(await countCounterEvents({background: true})).to.deep.equal([])
   })
+})
+
+it('shares the current user between the greeting and the linked person lookup', async () => {
+  const fetch = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({full_name: 'Linden Pine', person_handle: null})
+      )
+  )
+  vi.stubGlobal('fetch', fetch)
+  try {
+    const state = getInitialAppState()
+    const [user, linked] = await Promise.all([
+      fetchCurrentUser(state),
+      fetchLinkedPerson(state),
+    ])
+    expect(user.data.full_name).toBe('Linden Pine')
+    expect(linked).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(1)
+    state.clearCurrentUser()
+    await fetchCurrentUser(state)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('invalidates the current user and companion profiles after account settings are saved', async () => {
+  let name = 'Fixture Before'
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url, options) => {
+      if (options.method === 'PUT') name = JSON.parse(options.body).full_name
+      return new Response(JSON.stringify({full_name: name}))
+    })
+  )
+  try {
+    const state = getInitialAppState()
+    vi.spyOn(state.auth, 'getValidAccessToken').mockResolvedValue('fixture')
+    await expect(fetchCurrentUser(state)).resolves.toMatchObject({
+      data: {full_name: 'Fixture Before'},
+    })
+    await expect(state.getCompanionProfile()).resolves.toMatchObject({
+      full_name: 'Fixture Before',
+    })
+    await state.apiPut('/api/users/-/', {full_name: 'Fixture After'})
+    await expect(fetchCurrentUser(state)).resolves.toMatchObject({
+      data: {full_name: 'Fixture After'},
+    })
+    await expect(state.getCompanionProfile()).resolves.toMatchObject({
+      full_name: 'Fixture After',
+    })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('can read an administrator’s new link or unlink after the initial user lookup', async () => {
+  let handle = null
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(JSON.stringify({person_handle: handle})))
+  )
+  try {
+    const state = getInitialAppState()
+    await fetchCurrentUser(state)
+    handle = 'fixture-person'
+    await expect(fetchCurrentUser(state, true)).resolves.toMatchObject({
+      data: {person_handle: handle},
+    })
+    handle = null
+    await expect(fetchCurrentUser(state, true)).resolves.toMatchObject({
+      data: {person_handle: null},
+    })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('drops the companion profile when an identity claim changes', async () => {
+  let linked = false
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url, options) => {
+      if (options.method === 'POST') linked = true
+      return new Response(JSON.stringify({verified_link: linked}))
+    })
+  )
+  try {
+    const state = getInitialAppState()
+    vi.spyOn(state.auth, 'getValidAccessToken').mockResolvedValue('fixture')
+    await expect(state.getCompanionProfile()).resolves.toMatchObject({
+      verified_link: false,
+    })
+    await companionRequest(state.auth, '/me/identity/claim', {method: 'POST'})
+    await expect(state.getCompanionProfile()).resolves.toMatchObject({
+      verified_link: true,
+    })
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })

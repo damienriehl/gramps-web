@@ -1,5 +1,6 @@
 import {describe, it, expect, afterEach, beforeEach, vi} from 'vitest'
 import '../../src/components/GrampsjsSearchBox.js'
+import '../../src/views/GrampsjsViewSearch.js'
 
 vi.mock('tippy.js', () => ({default: () => ({setContent() {}})}))
 
@@ -37,6 +38,16 @@ async function type(el, value) {
   await el.updateComplete
 }
 
+async function mountSearch(el) {
+  const view = document.createElement('grampsjs-view-search')
+  view.appState = el.appState
+  view.active = true
+  document.body.appendChild(view)
+  mounted.push(view)
+  await view.updateComplete
+  return view
+}
+
 function key(el, name) {
   el.shadowRoot
     .getElementById('search-input')
@@ -64,7 +75,7 @@ describe('GrampsjsSearchBox', () => {
     await el.updateComplete
     expect(apiGet).toHaveBeenCalledTimes(1)
     const url = new URL(apiGet.mock.calls[0][0], 'http://x')
-    expect(url.searchParams.get('pagesize')).toBe('8')
+    expect(url.searchParams.get('pagesize')).toBe('20')
     expect(el.shadowRoot.querySelector('.panel')).not.toBeNull()
     expect(
       el.shadowRoot.querySelector('grampsjs-search-result-list').data
@@ -133,6 +144,65 @@ describe('GrampsjsSearchBox', () => {
     expect(queries).toEqual(['Garner'])
     expect(el.events).toContainEqual(['nav', {path: 'search'}])
     expect(el.shadowRoot.getElementById('search-input').value).toBe('')
+  })
+
+  it('reuses the live preview when Enter opens the full results', async () => {
+    const results = Array.from({length: 10}, (_, i) => person(`I${i}`))
+    const apiGet = vi.fn(async url => {
+      const size = new URL(url, 'http://fixture.invalid').searchParams.get(
+        'pagesize'
+      )
+      return {data: results.slice(0, Number(size)), total_count: '10'}
+    })
+    const el = await mount(apiGet)
+    const view = await mountSearch(el)
+    await type(el, 'Garner')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(el._results).toHaveLength(8)
+    el.shadowRoot
+      .querySelector('form')
+      .dispatchEvent(new Event('submit', {cancelable: true}))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(apiGet).toHaveBeenCalledTimes(1)
+    expect(view._data).toHaveLength(10)
+  })
+
+  it('uses the same search when Enter follows live results on the search page', async () => {
+    const apiGet = vi.fn(async () => ({data: [person('I1')], total_count: '1'}))
+    const view = await mountSearch(await mount(apiGet))
+    const field = view.shadowRoot.getElementById('search-field')
+    field.value = 'Garner'
+    field.dispatchEvent(new Event('input'))
+    await vi.advanceTimersByTimeAsync(300)
+    field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(apiGet).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the first result page when the server limits its size', async () => {
+    const apiGet = vi.fn(async () => ({data: [person('I1')], total_count: '2'}))
+    const view = await mountSearch(await mount(apiGet))
+    const field = view.shadowRoot.getElementById('search-field')
+    field.value = 'Garner'
+    field.dispatchEvent(new Event('input'))
+    await vi.advanceTimersByTimeAsync(300)
+    field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(apiGet).toHaveBeenCalledTimes(1)
+    view._executeSearch(2)
+    const url = new URL(apiGet.mock.calls.at(-1)[0], 'http://fixture.invalid')
+    expect(url.searchParams.get('pagesize')).toBe('1')
+  })
+
+  it('cancels a queued live search when Enter runs it and the request fails', async () => {
+    const apiGet = vi.fn(async () => ({error: 'Unavailable'}))
+    const view = await mountSearch(await mount(apiGet))
+    const field = view.shadowRoot.getElementById('search-field')
+    field.value = 'Garner'
+    field.dispatchEvent(new Event('input'))
+    field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(apiGet).toHaveBeenCalledTimes(1)
   })
 
   it('closes the panel on Escape, then clears the field', async () => {
