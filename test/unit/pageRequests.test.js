@@ -2,11 +2,12 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import '../../src/views/GrampsjsViewDashboard.js'
 import '../../src/views/GrampsjsViewNote.js'
 import '../../src/views/GrampsjsViewSearch.js'
+import '../../src/views/GrampsjsViewSettingsUser.js'
 import '../../src/components/GrampsjsSearchBox.js'
 import {GrampsJs} from '../../src/GrampsJs.js'
 import {LOADING_STATE_READY} from '../../src/routing.js'
 import {getInitialAppState} from '../../src/appState.js'
-import {fetchCurrentUser} from '../../src/userPersonLink.js'
+import {fetchLinkedPerson} from '../../src/userPersonLink.js'
 
 vi.mock('tippy.js', () => ({default: () => ({setContent() {}})}))
 const news = '/api/news/?page=1&pagesize=100'
@@ -112,11 +113,12 @@ it('loads news about people while photo visibility is pending', async () => {
   expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(1)
 })
 
-it('keeps expanded news and its links on an ordinary return to Home', async () => {
+it('keeps expanded news and its links when photos settle away from Home', async () => {
   const apiGet = vi.fn(async url => homeData(url))
+  const state = {...makeState(apiGet), photoStatus: 'pending'}
   const dash = await mount('grampsjs-view-dashboard', {
     active: true,
-    appState: makeState(apiGet),
+    appState: state,
   })
   const panel = memberHome(dash)
   panel.shadowRoot.querySelector('#more-news').click()
@@ -125,15 +127,14 @@ it('keeps expanded news and its links on an ordinary return to Home', async () =
   const link = newsRows(dash)[6].querySelector('a')
   dash.active = false
   await settle()
-  apiGet.mockClear()
+  dash.appState = {...state, photoStatus: 'ready'}
+  await settle()
 
   dash.active = true
-  await dash.updateComplete
+  await settle()
   expect(memberHome(dash)).toBe(panel)
   expect(newsRows(dash)).toHaveLength(8)
   expect(newsRows(dash)[6].querySelector('a')).toBe(link)
-  await settle()
-  expect(apiGet).not.toHaveBeenCalled()
 })
 
 it('app-bar submit after a returned preview becomes private', async () => {
@@ -190,10 +191,16 @@ it('Enter refreshes the current search after permissions change', async () => {
   expect(view._data).toEqual([])
 })
 
-it('opening Home after an administrator renamed the account off Home', async () => {
+it('greets with the new account name while the startup lookup is pending', async () => {
+  const pending = deferred()
   let name = 'Aster Fixture'
+  let reads = 0
   const users = vi.fn(async url => {
-    if (url.includes('/api/users/-/')) return Response.json({full_name: name})
+    if (url.includes('/api/users/-/')) {
+      reads += 1
+      if (reads === 1) return pending.promise
+      return Response.json({full_name: name})
+    }
     return Response.json({})
   })
   vi.stubGlobal('fetch', users)
@@ -210,19 +217,26 @@ it('opening Home after an administrator renamed the account off Home', async () 
           })
     ),
     auth: live.auth,
+    linkedPerson: result.object,
   }
-  await fetchCurrentUser(state)
+  const lookup = fetchLinkedPerson(state)
+  await settle()
+  expect(reads).toBe(1)
   name = 'Reed Fixture'
+  const settings = document.createElement('grampsjs-view-settings-user')
+  settings.appState = state
+  await settings._fetchOwnUserDetails()
+  expect(settings._userInfo.full_name).toBe(name)
   const dash = await mount('grampsjs-view-dashboard', {
     active: true,
     appState: state,
   })
-  const panel = dash.shadowRoot.querySelector('grampsjs-member-home')
+  const panel = memberHome(dash)
+  pending.resolve(Response.json({full_name: 'Aster Fixture'}))
+  await lookup
+  await settle()
   expect(panel.shadowRoot.textContent).toContain('Reed')
-  const userReads = users.mock.calls.filter(([url]) =>
-    url.includes('/api/users/-/')
-  )
-  expect(userReads).toHaveLength(2)
+  expect(reads).toBe(3)
 })
 
 it('keeps an unsaved note and its open type form after a database change', async () => {
@@ -320,34 +334,54 @@ it('a reading break ends off Home after interrupting the second news page', asyn
     new CustomEvent('reading:resumed', {detail: {auth: reader}})
   )
   await settle()
-  expect(apiGet).not.toHaveBeenCalled()
+  expect(
+    apiGet.mock.calls.some(([url]) => url.startsWith('/api/news/?page=2'))
+  ).toBe(true)
+  expect(panel()._news?.length).toBeGreaterThan(0)
   dash.active = true
   await settle()
   expect(panel()._news?.length).toBeGreaterThan(0)
 })
 
-it('rejects both warmed profiles once the signed-in session is invalid', async () => {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () =>
-      Response.json({
-        full_name: 'Previous name',
-        introduction: 'Previous introduction',
-      })
-    )
+it('opens Home for the first time with the latest tree and home person', async () => {
+  const apiGet = vi.fn(async url => homeData(url))
+  const state = {...makeState(apiGet), path: {page: ''}}
+  const pages = await mount('grampsjs-pages', {appState: state, page: ''})
+  const dashboard = () =>
+    pages.shadowRoot.querySelector('grampsjs-view-dashboard')
+  pages.appState = {...state, path: {page: 'help'}}
+  pages.page = 'help'
+  await settle()
+  const dbInfo = {object_counts: {people: 8, events: 0}}
+  const latest = {...pages.appState, dbInfo, photoStatus: 'ready'}
+  pages.appState = latest
+  pages.dbInfo = dbInfo
+  pages.homePersonDetails = result.object
+  pages.settings = {homePerson: result.object.gramps_id}
+  window.dispatchEvent(
+    new CustomEvent('photos:visibility', {detail: {hidden: null}})
   )
-  const state = getInitialAppState()
-  vi.spyOn(state.auth, 'getValidAccessToken').mockResolvedValue('fixture')
-  const user = () => fetchCurrentUser(state)
-  const me = () => state.getCompanionProfile()
-  expect((await user()).data.full_name).toBe('Previous name')
-  expect((await me()).introduction).toBe('Previous introduction')
-  state.auth.invalidate()
-  expect(state.auth.isSessionCurrent()).toBe(false)
-  await Promise.all([
-    expect(user()).resolves.toMatchObject({errorDetail: {status: 401}}),
-    expect(me()).rejects.toMatchObject({name: 'AbortError'}),
-  ])
+  await settle()
+  expect(dashboard()).toBeNull()
+  expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(0)
+
+  pages.appState = {...latest, path: {page: 'home'}}
+  pages.page = 'home'
+  await settle()
+  const home = dashboard()
+  expect(home.active).toBe(true)
+  const person = home.shadowRoot.querySelector('grampsjs-home-person')
+  expect(person.homePersonDetails).toBe(result.object)
+  expect(person.homePersonGrampsId).toBe(result.object.gramps_id)
+  expect(home.shadowRoot.querySelector('#statistics').data.people).toBe(8)
+  expect(newsRows(home)).toHaveLength(6)
+  expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(1)
+
+  pages.appState = latest
+  pages.page = 'help'
+  await settle()
+  expect(dashboard()).toBe(home)
+  expect(home.active).toBe(false)
 })
 
 customElements.define('page-requests-app', GrampsJs)

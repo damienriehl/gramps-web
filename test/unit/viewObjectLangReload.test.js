@@ -17,6 +17,10 @@ class TestViewObject extends GrampsjsViewObject {
       this.appState.i18n.lang || 'en'
     }`
   }
+
+  renderElement() {
+    return this._data.name
+  }
 }
 
 if (!window.customElements.get('test-view-object-lang')) {
@@ -109,6 +113,165 @@ describe('object view: data requests around the language change', () => {
     expect(appState.apiGet).toHaveBeenCalledTimes(1)
   })
 
+  it('retries a failed record read when English strings arrive', async () => {
+    const appState = makeAppState()
+    const view = makeView(appState)
+    await view.updateComplete
+    appState.pending[0].resolve({error: 'Temporary server error'})
+    await vi.waitFor(() => expect(view.error).toBe(true))
+
+    view.appState = {...appState, i18n: {strings: {}, lang: 'en'}}
+    await view.updateComplete
+    expect(appState.apiGet).toHaveBeenCalledTimes(2)
+    expect(appState.pending[1].url).toBe(appState.pending[0].url)
+    appState.pending[1].resolve({data: [{gramps_id: 'I0001'}]})
+    await vi.waitFor(() => expect(view.error).toBe(false))
+    expect(view._data.gramps_id).toBe('I0001')
+  })
+
+  it('discards a private reply after demotion and opens the page as a Guest', async () => {
+    const appState = {
+      ...makeAppState(),
+      auth: {session: {}},
+      permissions: {canViewPrivate: true},
+    }
+    const view = makeView(appState)
+    await view.updateComplete
+
+    view.appState = {...appState, permissions: {canViewPrivate: false}}
+    const [before] = appState.pending
+    await view.updateComplete
+    before.resolve({data: [{gramps_id: 'I0001', private: true}]})
+    await Promise.resolve()
+    expect(view._data).toEqual({})
+
+    view.appState = {...view.appState, i18n: {strings: {}, lang: 'en'}}
+    await view.updateComplete
+    expect(appState.apiGet).toHaveBeenCalledTimes(2)
+    const after = appState.pending[1]
+    expect(after.url).toBe(before.url)
+    after.resolve({error: 'Not Found'})
+    await vi.waitFor(() =>
+      expect(view.renderRoot.textContent).toContain(
+        "This page isn't available."
+      )
+    )
+  })
+
+  it('does not reuse a pending read after the session changes', async () => {
+    const appState = {...makeAppState('en'), auth: {session: {}}}
+    const view = makeView(appState)
+    await view.updateComplete
+    view.active = false
+    await view.updateComplete
+
+    appState.auth.session = {}
+    appState.pending[0].resolve({data: [{gramps_id: 'I0001', private: true}]})
+    await Promise.resolve()
+    expect(view._data).toEqual({})
+
+    view.active = true
+    await view.updateComplete
+    expect(appState.apiGet).toHaveBeenCalledTimes(2)
+    expect(appState.pending[1].url).toBe(appState.pending[0].url)
+  })
+
+  it('reads again after a demotion while the record is loading', async () => {
+    const auth = {
+      session: {},
+      claims: {permissions: ['ViewPrivate']},
+      isSessionCurrent: () => true,
+    }
+    const appState = {...makeAppState('en'), auth}
+    const view = makeView(appState)
+    await view.updateComplete
+
+    auth.claims = {permissions: []}
+    appState.pending[0].resolve({
+      data: [{name: 'Private record', private: true}],
+    })
+    await Promise.resolve()
+    await view.updateComplete
+
+    expect(view.renderRoot.textContent).not.toContain('Private record')
+    expect(appState.apiGet).toHaveBeenCalledTimes(2)
+    expect(appState.pending[1].url).toBe(appState.pending[0].url)
+
+    appState.pending[1].resolve({data: [{name: 'Public record'}]})
+    await vi.waitFor(() =>
+      expect(view.renderRoot.textContent).toContain('Public record')
+    )
+    expect(view.loading).toBe(false)
+    expect(appState.apiGet).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits until the view reopens after a demotion while loading', async () => {
+    const appState = {
+      ...makeAppState('en'),
+      auth: {session: {}, isSessionCurrent: () => true},
+      permissions: {canViewPrivate: true},
+    }
+    const view = makeView(appState)
+    await view.updateComplete
+    view.active = false
+    view.appState = {...appState, permissions: {canViewPrivate: false}}
+    await view.updateComplete
+
+    appState.pending[0].resolve({
+      data: [{name: 'Private record', private: true}],
+    })
+    await Promise.resolve()
+    expect(appState.apiGet).toHaveBeenCalledTimes(1)
+    expect(view.loading).toBe(false)
+
+    view.active = true
+    await view.updateComplete
+    expect(appState.apiGet).toHaveBeenCalledTimes(2)
+    expect(view.renderRoot.textContent).not.toContain('Private record')
+  })
+
+  it('stops loading without reading again when the session expires', async () => {
+    const auth = {
+      session: {},
+      claims: {permissions: ['ViewPrivate']},
+      isSessionCurrent: vi.fn(() => true),
+    }
+    const appState = {...makeAppState('en'), auth}
+    const view = makeView(appState)
+    await view.updateComplete
+
+    auth.claims = {permissions: []}
+    auth.isSessionCurrent.mockReturnValue(false)
+    appState.pending[0].resolve({
+      data: [{name: 'Private record', private: true}],
+    })
+    await Promise.resolve()
+    await view.updateComplete
+
+    expect(view.renderRoot.textContent).not.toContain('Private record')
+    expect(appState.apiGet).toHaveBeenCalledTimes(1)
+    expect(view.loading).toBe(false)
+  })
+
+  it('keeps the pending read when a token refresh preserves its rights', async () => {
+    const auth = {
+      session: {},
+      claims: {permissions: ['ViewPrivate', 'EditObject'], exp: 100},
+      isSessionCurrent: () => true,
+    }
+    const appState = {...makeAppState('en'), auth}
+    const view = makeView(appState)
+    await view.updateComplete
+
+    auth.claims = {permissions: ['EditObject', 'ViewPrivate'], exp: 200}
+    appState.pending[0].resolve({data: [{name: 'Current record'}]})
+    await vi.waitFor(() =>
+      expect(view.renderRoot.textContent).toContain('Current record')
+    )
+    expect(view.loading).toBe(false)
+    expect(appState.apiGet).toHaveBeenCalledTimes(1)
+  })
+
   it.each([
     'citation',
     'event',
@@ -133,11 +296,17 @@ describe('object view: data requests around the language change', () => {
     }
   )
 
-  it('ignores a response of an earlier request that arrives late', async () => {
-    const appState = makeAppState('')
+  it('ignores a late reply when a newer request used the changed rights', async () => {
+    const auth = {
+      session: {},
+      claims: {permissions: ['ViewPrivate']},
+      isSessionCurrent: () => true,
+    }
+    const appState = {...makeAppState(''), auth}
     const view = makeView(appState)
     await view.updateComplete
 
+    auth.claims = {permissions: []}
     view.appState = {...appState, i18n: {strings: {}, lang: 'de'}}
     await view.updateComplete
     expect(appState.pending).toHaveLength(2)
@@ -153,6 +322,7 @@ describe('object view: data requests around the language change', () => {
 
     expect(view._data).toEqual({gramps_id: 'I0001', lang: 'de'})
     expect(view.loading).toBe(false)
+    expect(appState.apiGet).toHaveBeenCalledTimes(2)
   })
 
   it('applies the response of the latest request when it arrives last', async () => {

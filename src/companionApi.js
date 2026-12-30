@@ -267,8 +267,6 @@ async function request(
         retryRequired,
       })
     }
-    if (method !== 'GET' && /^(\/me\/|\/claims\/|\/admins(?:\/|$))/.test(path))
-      auth?.onProfileChanged?.()
     if (path === '/photos/hidden')
       return {...data, etag: response.headers.get('ETag')}
     return data

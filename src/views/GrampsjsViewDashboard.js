@@ -1,5 +1,4 @@
 import {html, css} from 'lit'
-import {keyed} from 'lit/directives/keyed.js'
 import {html as staticHtml, unsafeStatic} from 'lit/static-html.js'
 
 import '@material/web/button/text-button'
@@ -17,7 +16,7 @@ import '../components/GrampsjsGetStarted.js'
 import '../components/GrampsjsGuestHome.js'
 import '../components/GrampsjsPolicyNotice.js'
 import '../components/GrampsjsMemberHome.js'
-import {clearPersonalHome} from '../components/GrampsjsPersonalHome.js'
+import '../components/GrampsjsPersonalHome.js'
 import '../components/GrampsjsRecordButton.js'
 import {PERSONAL_HOME} from '../personalHome.js'
 import {
@@ -25,18 +24,9 @@ import {
   TREE_CONFIG_HOME_PAGE_IMAGE,
   getTreeName,
 } from '../api.js'
-import {isGuestIdentity, joinAccountKey} from '../companionJoin.js'
+import {isGuestIdentity} from '../companionJoin.js'
 import {treeIsEmpty} from '../util.js'
 import {getCards} from '../plugins/registry.js'
-import {listReader} from '../paging.js'
-
-const homeEvents = [
-  'plugins:changed',
-  'db:changed',
-  'history:changed',
-  'photos:visibility',
-  'reading:resumed',
-]
 
 export class GrampsjsViewDashboard extends GrampsjsView {
   static get properties() {
@@ -55,25 +45,17 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     this.homePersonMissing = false
     this.homePersonGrampsId = ''
     this._visit = 0
-    this._homeRevision = 0
-    this.addEventListener('grampsjs:error', event => {
-      if (event.detail.message === 'inactive') event.stopPropagation()
-    })
+    this._handlePluginsChanged = () => this.requestUpdate()
   }
 
   connectedCallback() {
     super.connectedCallback()
-    for (const event of homeEvents) window.addEventListener(event, this)
+    window.addEventListener('plugins:changed', this._handlePluginsChanged)
   }
 
   disconnectedCallback() {
-    for (const event of homeEvents) window.removeEventListener(event, this)
+    window.removeEventListener('plugins:changed', this._handlePluginsChanged)
     super.disconnectedCallback()
-  }
-
-  handleEvent({type}) {
-    if (type === 'plugins:changed') return this.requestUpdate()
-    if (this._visit && !this.active) this._homeStale = true
   }
 
   // The registry only accepts valid custom element names, so the tag is
@@ -304,7 +286,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
               <grampsjs-connected-note
                 handle="${noteHandle}"
                 .framed="${false}"
-                .appState="${this._homeState}"
+                .appState="${this.appState}"
               ></grampsjs-connected-note>
             </div>`
           : ''}
@@ -359,48 +341,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
 
   willUpdate(changed) {
     super.willUpdate(changed)
-    const {auth, photoStatus, permissions} = this.appState
-    const session = auth?.session ?? auth
-    const reader = JSON.stringify([
-      joinAccountKey(auth),
-      isGuestIdentity(this.appState),
-      permissions,
-    ])
-    const returning = this._visit && changed.has('active')
-    const sameReader =
-      this._homeSession === session && this._homeReader === reader
-    const stale =
-      this._homeStale || this._homeState?.photoStatus !== photoStatus
-    if (this._visit && (!sameReader || (returning && stale)))
-      this._rebuildHome()
-    if (changed.has('active')) this._visit += 1
-    this._homeSession = session
-    this._homeReader = reader
-    this._homeState = {
-      ...this.appState,
-      apiGet: listReader(this._getHomeData, auth),
-    }
-  }
-
-  _rebuildHome() {
-    this._homeRevision += 1
-    this._homeStale = false
-    clearPersonalHome()
-  }
-
-  _getHomeData = async (url, options) => {
-    if (!this.active || !this.isConnected) {
-      this._homeStale = true
-      return {error: 'inactive'}
-    }
-    const revision = this._homeRevision
-    const result = await this.appState.apiGet(url, options)
-    if (revision !== this._homeRevision) return {error: 'inactive'}
-    return result
-  }
-
-  render() {
-    return keyed(this._homeRevision, this.renderContent())
+    if (changed.has('active') && this.active) this._visit += 1
   }
 
   // Under the greeting, or under the question of who the reader is
@@ -415,7 +356,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     }
     return html`<grampsjs-personal-home
       slot="${inside ? 'welcome' : ''}"
-      .appState="${this._homeState}"
+      .appState="${this.appState}"
       >${this._renderStoryButtons()}</grampsjs-personal-home
     >`
   }
@@ -439,7 +380,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     if (isGuestIdentity(this.appState)) {
       return html`<div class="guest">
         ${notice}<grampsjs-guest-home
-          .appState=${this._homeState}
+          .appState=${this.appState}
         ></grampsjs-guest-home>
       </div>`
     }
@@ -448,7 +389,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
         <div class="dashboard">
           ${notice}
           <grampsjs-member-home
-            .appState="${this._homeState}"
+            .appState="${this.appState}"
             .treeName="${getTreeName(this.appState)}"
             >${this._renderWelcome()}${this._renderPersonalHome(
               true
@@ -469,7 +410,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           <div>
             <grampsjs-view-anniversaries
               id="anniversaries"
-              .appState="${this._homeState}"
+              .appState="${this.appState}"
             >
             </grampsjs-view-anniversaries>
           </div>
@@ -485,7 +426,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
           <div>
             <grampsjs-view-recent-blog-posts
               id="recent-blog"
-              .appState="${this._homeState}"
+              .appState="${this.appState}"
             >
             </grampsjs-view-recent-blog-posts>
           </div>
@@ -514,7 +455,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
                 <div>
                   <grampsjs-home-person
                     id="homeperson"
-                    .appState="${this._homeState}"
+                    .appState="${this.appState}"
                     .homePersonDetails=${this.homePersonDetails}
                     .homePersonMissing=${this.homePersonMissing}
                     .homePersonGrampsId=${this.homePersonGrampsId}
@@ -532,7 +473,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
                 <div>
                   <grampsjs-view-recently-changed
                     id="recently-changed"
-                    .appState="${this._homeState}"
+                    .appState="${this.appState}"
                   >
                   </grampsjs-view-recently-changed>
                 </div>

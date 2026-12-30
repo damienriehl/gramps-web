@@ -12,7 +12,6 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {sharedStyles} from '../SharedStyles.js'
 import {joinAccountKey} from '../companionJoin.js'
 import {personProfileName} from '../personName.js'
-import {fetchCurrentUser} from '../userPersonLink.js'
 import {
   FAMILIES_URL,
   MEDIA_URL,
@@ -49,7 +48,7 @@ const RETRY_WAIT = 4000
 // The choice of this page load, so that Back shows the same pictures
 let visit = null
 
-export const clearPersonalHome = () => {
+const forget = () => {
   visit = null
   try {
     sessionStorage.removeItem(CACHE_KEY)
@@ -66,7 +65,7 @@ let gaveUpFor = null
 // A sign-out on another page clears what Home remembers, mounted or not
 window.addEventListener('local-data:cleared', () => {
   gaveUpFor = null
-  clearPersonalHome()
+  forget()
   clearSeen()
 })
 
@@ -506,7 +505,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
       this._restart()
     }
     this._handleChanged = () => {
-      clearPersonalHome()
+      forget()
       this._restart()
     }
     this._resumeReading = () => {
@@ -914,7 +913,9 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
   // more, and go on only when it answers that no person is linked
   async _unlinked() {
     try {
-      const result = await fetchCurrentUser(this.appState)
+      const result = await this.appState.apiGet('/api/users/-/', {
+        background: true,
+      })
       const data = result && 'data' in result ? result.data : null
       return !!data && typeof data === 'object' && !data.person_handle
     } catch {

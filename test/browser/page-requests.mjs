@@ -352,9 +352,10 @@ async function visit(path, run, account = 'member') {
 const view = (page, name) => page.locator(`grampsjs-view-${name}[active]`)
 const count = (requests, path) =>
   requests.filter(url => url.pathname === path).length
-const checkProfile = requests => {
-  assert.equal(count(requests, '/companion/api/me'), 1)
-  assert.equal(count(requests, '/api/users/-/'), 1)
+const checkProfile = (requests, visitsHome = false) => {
+  const expected = visitsHome ? 2 : 1
+  assert.equal(count(requests, '/companion/api/me'), expected)
+  assert.equal(count(requests, '/api/users/-/'), expected)
 }
 // The app loads the configured Home person even on another route.
 const noHome = requests =>
@@ -428,7 +429,7 @@ try {
     await newsLink(page).waitFor()
     await newsLink(page, hiddenPath).waitFor()
     await quiet()
-    checkProfile(requests)
+    checkProfile(requests, true)
     // Photo visibility can refresh news as its status changes during startup.
     assert.ok(count(requests, '/api/news/') >= 1)
     assert.equal(count(requests, '/api/anniversaries/home/'), 1)
@@ -467,13 +468,14 @@ try {
     const beforeChange = requests.length
     await page.evaluate(() => window.dispatchEvent(new Event('db:changed')))
     await quiet()
-    noHome(requests.slice(beforeChange))
+    assert.equal(count(requests.slice(beforeChange), '/api/news/'), 1)
+    const beforeChangedReturn = requests.length
     await page.goBack()
     await newsLink(page).waitFor()
     await quiet()
     assert.equal(await newsLink(page, hiddenPath).count(), 0)
-    assert.equal(await homeNews(page).getAttribute('data-retained'), null)
-    assert.equal(count(requests.slice(beforeChange), '/api/news/'), 1)
+    assert.equal(await homeNews(page).getAttribute('data-retained'), '')
+    assert.equal(count(requests.slice(beforeChangedReturn), '/api/news/'), 0)
   })
 
   const guestHomes = ['/', '/people'].map(path =>
@@ -483,7 +485,6 @@ try {
         await view(page, 'dashboard').locator('grampsjs-guest-home').waitFor()
         assert.equal(new URL(page.url()).pathname, '/')
         await quiet()
-        noHome(requests)
         assert.equal(count(requests, '/companion/api/me/identity/anchors'), 1)
       },
       'guest'
@@ -497,12 +498,12 @@ try {
       await login.locator('#username').fill('fixture-member')
       await login.locator('#password').fill('fixture-input')
       await quiet()
-      noHome(requests)
+      assert.equal(await page.locator('grampsjs-view-dashboard').count(), 0)
       await login.locator('md-filled-button[type=submit]').click()
       await page.waitForURL(origin + '/')
       await newsLink(page).waitFor()
       await quiet()
-      checkProfile(requests)
+      checkProfile(requests, true)
       assert.ok(count(requests, '/api/news/') >= 1)
     },
     'signed-out'

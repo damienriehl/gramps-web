@@ -39,6 +39,11 @@ function capitalize(string) {
   return string.charAt(0).toUpperCase() + string.slice(1)
 }
 
+function readerGrants(auth) {
+  const permissions = auth?.claims?.permissions
+  return Array.isArray(permissions) ? [...permissions].sort().join(' ') : ''
+}
+
 export class GrampsjsViewObject extends GrampsjsView {
   static get styles() {
     return [
@@ -81,7 +86,6 @@ export class GrampsjsViewObject extends GrampsjsView {
     this._boundToggleEditMode = this._toggleEditMode.bind(this)
     // Reuse one function reference so disconnectedCallback can release it.
     this._boundHandleEditAction = this.handleEditAction.bind(this)
-    this._dataRequestId = 0
     this._resumeReading = ({detail}) => {
       if (
         detail.auth === this.appState.auth &&
@@ -285,20 +289,32 @@ export class GrampsjsViewObject extends GrampsjsView {
     ) {
       this._lessExact?.(false)
     }
-    super.update(changed)
-    if (!this.active) return
-    const activating = changed.has('active')
-    if (
-      changed.has('grampsId') ||
-      (activating && this._data?.gramps_id !== this.grampsId && !this.loading)
-    ) {
-      this._updateData()
-    } else if (
-      (activating || changed.has('appState')) &&
-      this.getUrl() !== this._dataUrl
-    ) {
-      this._updateData(false)
+    const opening = changed.has('active') || changed.has('grampsId')
+    const langChanged =
+      changed.has('appState') &&
+      changed.get('appState')?.i18n?.lang !== this.appState.i18n.lang
+    if (this.active && (opening || langChanged)) {
+      const request = this._dataRequest
+      if (
+        !request ||
+        request.failed ||
+        this.getUrl() !== request.url ||
+        !this._sameReader(request)
+      ) {
+        this._updateData(opening)
+      }
     }
+    super.update(changed)
+  }
+
+  _sameReader(request) {
+    const {auth, permissions} = this.appState
+    return (
+      request.auth === auth &&
+      request.session === auth?.session &&
+      request.permissions === permissions &&
+      request.grants === readerGrants(auth)
+    )
   }
 
   // Resolves once the response has been handled
@@ -307,19 +323,40 @@ export class GrampsjsViewObject extends GrampsjsView {
       return Promise.resolve()
     }
     if (this.grampsId !== undefined && this.grampsId) {
-      if (clearData && this._data?.gramps_id !== this.grampsId) {
+      if (
+        (clearData && this._data?.gramps_id !== this.grampsId) ||
+        (this._dataRequest && !this._sameReader(this._dataRequest))
+      ) {
         this._clearData()
       }
       this.loading = true
-      this._dataRequestId += 1
-      const requestId = this._dataRequestId
-      this._dataUrl = this.getUrl()
-      return this.appState.apiGet(this._dataUrl).then(data => {
-        if (requestId !== this._dataRequestId) {
-          // A newer request was sent in the meantime (e.g. after the
-          // language was loaded); only its response is applied.
+      const {auth, permissions} = this.appState
+      const request = {
+        url: this.getUrl(),
+        auth,
+        session: auth?.session,
+        permissions,
+        grants: readerGrants(auth),
+        failed: false,
+      }
+      this._dataRequest = request
+      return this.appState.apiGet(request.url).then(data => {
+        if (request !== this._dataRequest) return
+        // The token can change before the new app state reaches this view.
+        if (!this._sameReader(request)) {
+          if (
+            this.active &&
+            auth === this.appState.auth &&
+            auth?.isSessionCurrent?.(request.session)
+          ) {
+            return this._updateData()
+          }
+          this._clearData()
+          this.loading = false
+          this._dataRequest = undefined
           return
         }
+        request.failed = 'error' in data
         this.loading = false
         this._interrupted = Boolean(
           data.error && this.appState.auth?.readingBlock

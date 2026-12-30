@@ -168,7 +168,10 @@ export class GrampsJs extends LitElement {
   constructor() {
     super()
     // Read the saved token now, so a Guest never sees the pages of a Member
-    this.appState = appStateUpdatePermissions(getInitialAppState())
+    const initialState = getInitialAppState()
+    // Let the router select the starting page before mounting it.
+    initialState.path.page = ''
+    this.appState = appStateUpdatePermissions(initialState)
     this.progress = false
     this._saving = false
     this._saveComplete = false
@@ -1477,7 +1480,6 @@ export class GrampsJs extends LitElement {
     const linked = profile.verified_link ? profile.person_handle : null
     const known = identity.verified_link ? linkedPerson?.handle : null
     if (linked === (known ?? null)) return
-    this.appState.clearCurrentUser?.()
     await Promise.all([this._loadLinkedPerson(), this._loadIdentity()])
   }
 
@@ -1569,10 +1571,9 @@ export class GrampsJs extends LitElement {
       await this._loadGuestIdentity(auth, key, signal, isCurrent)
       return
     }
-    const profile = await (
-      (offer && this.appState.getCompanionProfile?.()) ||
-      companionRequest(auth, '/me', {signal})
-    ).catch(() => null)
+    const profile = await companionRequest(auth, '/me', {signal}).catch(
+      () => null
+    )
     if (!isCurrent()) return
     const remembered = localStorage.getItem(key)
     const introduction = profile?.introduction

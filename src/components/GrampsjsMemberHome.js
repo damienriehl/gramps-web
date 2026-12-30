@@ -21,7 +21,6 @@ import {companionRequest} from '../companionApi.js'
 import {joinAccountKey} from '../companionJoin.js'
 import {hiddenPhoto} from '../photoVisibility.js'
 import {firstName} from '../firstName.js'
-import {fetchCurrentUser} from '../userPersonLink.js'
 import {
   TREE_CONFIG_NEWS_ACCOUNTS,
   mediaChangeHandle,
@@ -271,7 +270,6 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   disconnectedCallback() {
     window.removeEventListener('db:changed', this._handleDbChanged)
     window.removeEventListener('reading:resumed', this._resumeReading)
-    this._newsRequest = {}
     super.disconnectedCallback()
   }
 
@@ -308,13 +306,16 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     if (this._branchOf) this._loadBranch(this._branchOf)
   }
 
+  async _get(url) {
+    const {_session: session} = this
+    const result = await this.appState.apiGet(url, {background: true})
+    return session === this._session && 'data' in result ? result.data : null
+  }
+
   async _loadName() {
-    const session = this._session
-    const request = fetchCurrentUser(this.appState, true)
-    this._nameRequest = request
-    const {data} = await request
-    if (data && request === this._nameRequest && session === this._session)
-      this._name = data.full_name?.trim() ?? ''
+    const user = await this._get('/api/users/-/')
+    if (user) this._name = user.full_name?.trim() ?? ''
+    return user
   }
 
   // The people with these handles, in this order
