@@ -2,7 +2,7 @@
 Base view for lists of Gramps objects, e.g. people, events, ...
 */
 
-import {fetchPages} from '../paging.js'
+import {fetchPages, incompleteListMessage} from '../paging.js'
 import {html, css} from 'lit'
 import {
   mdiPlus,
@@ -1043,11 +1043,15 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
 
   // The query parameters of the active filters
   get _filterQuery() {
-    const {filters} = this._filters
+    const filters = this._filterRules
     if (filters.length === 0) {
       return ''
     }
     return `&rules=${encodeURIComponent(JSON.stringify({rules: filters}))}`
+  }
+
+  get _filterRules() {
+    return this._filters?.filters ?? []
   }
 
   // The URL of all objects matching the filters, with the keys needed to
@@ -1102,12 +1106,13 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this.error = false
     const url = this._fullUrl
     this._oldUrl = url
-    this.appState.apiGet(url).then(result => {
+    const request = {}
+    this._listRequest = request
+    return this.appState.apiGet(url).then(result => {
+      if (request !== this._listRequest || url !== this._fullUrl) return
       const data = this._visibleRows?.(result) ?? result
-      if (url !== this._oldUrl) return
       this.loading = false
-      if (data.error && this.appState.auth?.readingBlock) return
-      if ('data' in data) {
+      if (Array.isArray(data?.data)) {
         this._errorMessage = ''
         this.error = false
         this._rawData = data.data
@@ -1125,11 +1130,15 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
           this._oldUrl = this._fullUrl
         }
         this._pages = Math.ceil(result.total_count / this._pageSize)
-      } else if ('error' in data) {
-        this.error = true
-        this._errorMessage = data.error
+      } else if (!this.appState.auth?.readingBlock) {
+        this._handleListError({error: data?.error || incompleteListMessage})
       }
     })
+  }
+
+  _handleListError({error}) {
+    this.error = true
+    this._errorMessage = error
   }
 
   // A closed lock for private rows, an open outline lock for public ones

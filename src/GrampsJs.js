@@ -185,6 +185,7 @@ export class GrampsJs extends LitElement {
     this._homePersonMissing = false
     this._homePersonFetchingId = null
     this._homePersonLoadedId = null
+    this._homePersonLoadDeferred = false
     // the tree for which the home person was looked up from the user's link
     this._linkedHomePersonTree = null
     // counts the lookups of the linked person; only the latest one applies
@@ -1148,6 +1149,11 @@ export class GrampsJs extends LitElement {
 
   _loadHomePersonInfo() {
     const grampsId = this.appState.settings.homePerson
+    if (this.appState.path.page === 'people') {
+      this._homePersonLoadDeferred = !!grampsId
+      return
+    }
+    this._homePersonLoadDeferred = false
     if (!grampsId || grampsId === this._homePersonFetchingId) {
       return
     }
@@ -1907,6 +1913,13 @@ export class GrampsJs extends LitElement {
     }
     if (changed.has('appState')) {
       this._applyDocumentLanguage()
+      if (
+        this._homePersonLoadDeferred &&
+        this._metadataConfirmed &&
+        this.appState.path.page !== 'people'
+      ) {
+        this._loadHomePersonInfo()
+      }
     }
     if (changed.has('appState') || changed.has('loadingState'))
       this._updateTitle()
@@ -2029,7 +2042,7 @@ export class GrampsJs extends LitElement {
     clearInterval(this._photoTimer)
     this._photoSession = null
     this._updateAppState({
-      linkedPerson: null,
+      linkedPerson: undefined,
       identity: undefined,
       hiddenPhotos: null,
       photoStatus: undefined,
