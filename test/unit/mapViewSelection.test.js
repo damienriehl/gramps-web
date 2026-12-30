@@ -108,6 +108,21 @@ function makeView() {
   return {view, map, searchbox}
 }
 
+const coordinates = PLACES.map(({handle, profile}) => ({handle, ...profile}))
+
+function readMap(url) {
+  if (url.startsWith('/api/places/coordinates/')) return {data: coordinates}
+  if (url.startsWith('/api/people/?')) return {data: PEOPLE}
+  if (url.startsWith('/api/families/?')) return {data: FAMILIES}
+  if (url.startsWith('/api/events/?keys=')) return {data: EVENTS}
+  return {data: []}
+}
+
+function reloadMap(view) {
+  view.active = true
+  return view._syncMapScope({refresh: true})
+}
+
 async function selectLoadedPerson(view, personData = PERSON_DATA) {
   view.appState.apiGet.mockImplementation(async url => {
     if (url.startsWith('/api/events/?handles=')) {
@@ -163,6 +178,8 @@ describe('map view: places', () => {
 
   it('selects a place opened from another page', async () => {
     const {view} = makeView()
+    view.active = true
+    vi.spyOn(view, '_syncMapScope').mockImplementation(() => {})
     view._handleExternalPlaceSelected({detail: PLACES[1]})
     await vi.waitFor(() =>
       expect(view._selection).to.deep.equal({
@@ -492,6 +509,8 @@ describe('map view: persons', () => {
   it('selects a person opened from another page', async () => {
     const {view} = makeView()
     view.appState.apiGet.mockResolvedValue({data: PERSON_DATA})
+    view.active = true
+    vi.spyOn(view, '_syncMapScope').mockImplementation(() => {})
     view._handleExternalPersonSelected({detail: {person: PERSON}})
     await vi.waitFor(() => expect(routeEvents(view)).to.deep.equal(['E1']))
   })
@@ -508,32 +527,6 @@ describe('map view: whose places', () => {
     return result
   }
 
-  it('starts with the family of the signed-in user and zooms to it once', () => {
-    const {view, map} = makeLinkedView()
-    expect(view._activeGroup.kind).to.equal('mine')
-    expect(visiblePlaces(view)).to.deep.equal(['P1', 'P2'])
-    // Not E5, the event of an unrelated person at the same place.
-    expect(view._eventHandlesByPlace.get('P2')).to.deep.equal(
-      new Set(['E2', 'E3'])
-    )
-    expect(view._countLabel).to.equal('2 places, 3 people.')
-    expect(map.fitBounds.mock.calls[0][0]).to.deep.equal([
-      [8.7, 49.4],
-      [13.4, 52.5],
-    ])
-    setTimeFilter(view, 1900, 1)
-    expect(map.fitBounds).toHaveBeenCalledTimes(1)
-  })
-
-  it('shows nothing until it knows whose places to show', () => {
-    const {view, map} = makeView()
-    view.appState = {...view.appState, linkedPerson: undefined}
-    view._applyPlaceFilter()
-    expect(visiblePlaces(view)).to.deep.equal([])
-    expect(view._shownCount).to.equal(null)
-    expect(map.fitBounds).not.toHaveBeenCalled()
-  })
-
   it('shows everyone to a user without a link', () => {
     const {view} = makeView()
     view._applyPlaceFilter()
@@ -543,13 +536,13 @@ describe('map view: whose places', () => {
 
   it('narrows to descendants, one side, and everyone, and combines with the years', () => {
     const {view} = makeLinkedView()
-    choose(view, {kind: 'mine', scope: 'descendants'})
+    choose(view, {kind: 'person', person: mine.handle, scope: 'descendants'})
     expect(visiblePlaces(view)).to.deep.equal(['P1'])
     choose(view, {kind: 'father'})
     expect(visiblePlaces(view)).to.deep.equal(['P2'])
     expect(view._countLabel).to.equal('1 place, 1 person.')
     expect(view._groupDescription).toContain('Your father')
-    choose(view, {kind: 'mine', scope: 'ancestors'})
+    choose(view, {kind: 'person', person: mine.handle, scope: 'ancestors'})
     setTimeFilter(view, 1830, 1)
     expect(visiblePlaces(view)).to.deep.equal(['P2'])
     expect(view._eventHandlesByPlace.get('P2')).to.deep.equal(new Set(['E3']))
@@ -564,7 +557,7 @@ describe('map view: whose places', () => {
     expect(view._activeGroup).to.deep.equal({kind: 'mother', person: 'I3'})
     // The link to the mother is gone from the tree.
     view._links = buildFamilyLinks(PEOPLE, [])
-    expect(view._activeGroup.kind).to.equal('mine')
+    expect(view._activeGroup.kind).to.equal('all')
   })
 
   it('waits for a hidden map to open before it zooms', () => {
@@ -614,6 +607,7 @@ describe('map view: whose places', () => {
 
   it('explains an empty map and offers everyone', () => {
     const {view} = makeLinkedView()
+    choose(view, {kind: 'person', person: mine.handle, scope: 'both'})
     setTimeFilter(view, 1700, 1)
     const panel = document.createElement('div')
     render(view._renderEmpty(), panel)
@@ -629,8 +623,12 @@ describe('map view: whose places', () => {
 
   it('shows every place if the family links fail to load', async () => {
     const {view} = makeLinkedView()
-    view.appState.apiGet.mockResolvedValue({error: 'Network error'})
-    await view._fetchFamilyLinks()
+    view.appState.apiGet.mockImplementation(async url =>
+      url.startsWith('/api/families/?')
+        ? {error: 'Network error'}
+        : readMap(url)
+    )
+    await reloadMap(view)
     expect(visiblePlaces(view)).to.deep.equal(['P1', 'P2'])
     expect(view._countLabel).to.equal('2 places.')
     expect(view._groupDescription).toContain('could not be loaded')
@@ -638,16 +636,11 @@ describe('map view: whose places', () => {
 
   it('reads the relatives again after the tree changes', async () => {
     const {view} = makeLinkedView()
-    view.appState.apiGet.mockImplementation(async url => {
-      if (url.startsWith('/api/people/?')) return {data: PEOPLE}
-      if (url.startsWith('/api/events/?')) return {data: EVENTS}
-      if (url === '/api/places/coordinates/') {
-        return {
-          data: PLACES.map(({handle, profile}) => ({handle, ...profile})),
-        }
-      }
-      return {data: []}
-    })
+    choose(view, {kind: 'person', person: mine.handle, scope: 'both'})
+    view.active = true
+    view.appState.apiGet.mockImplementation(async url =>
+      url.startsWith('/api/families/?') ? {data: []} : readMap(url)
+    )
     view.handleUpdateStaleData()
     await flushPromises()
     expect(visiblePlaces(view)).to.deep.equal(['P1'])
@@ -655,6 +648,7 @@ describe('map view: whose places', () => {
 
   it('lists places that share a spot, then opens one with its matching events', () => {
     const {view} = makeLinkedView()
+    choose(view, {kind: 'person', person: mine.handle, scope: 'both'})
     view._handleMapClusterClicked({detail: {handles: ['P1', 'P2']}})
     const panel = document.createElement('div')
     render(view._renderPlaceDetails(), panel)
@@ -769,16 +763,16 @@ describe('map view: loading places', () => {
         getNorth: () => north,
       }
     }
-    view._getPlaces = vi.fn().mockResolvedValue({data: PLACES})
-    await view._fetchPlaces()
+    view.appState.apiGet.mockImplementation(async url => readMap(url))
+    await reloadMap(view)
     expect(map.fitBounds).toHaveBeenCalledTimes(fits)
   })
 
   it('does not move the map when a place is selected', async () => {
     const {view, map} = makeView()
     view._handlePlaceSelected(PLACES[0])
-    view._getPlaces = vi.fn().mockResolvedValue({data: PLACES})
-    await view._fetchPlaces()
+    view.appState.apiGet.mockImplementation(async url => readMap(url))
+    await reloadMap(view)
     expect(map.fitBounds).not.toHaveBeenCalled()
   })
 
@@ -788,25 +782,26 @@ describe('map view: loading places', () => {
     seedEvents(view, [])
     const places = deferred()
     const events = deferred()
-    view._getPlaces = vi
-      .fn()
-      .mockReturnValueOnce(places.promise)
-      .mockResolvedValue({data: PLACES})
-    view.appState.apiGet.mockReturnValueOnce(events.promise)
-    const loadEvents = view._fetchEvents()
-    const loadPlaces = view._fetchPlaces()
-    await selectLoadedPerson(view)
+    view.appState.apiGet.mockImplementation(async url => {
+      if (url.startsWith('/api/places/coordinates/')) return places.promise
+      if (url.startsWith('/api/events/?keys=')) return events.promise
+      if (url.startsWith('/api/people/I1')) return {data: PERSON_DATA}
+      return readMap(url)
+    })
+    const load = reloadMap(view)
+    view._handlePersonSelected(PERSON)
+    await flushPromises()
     expect(map.flyTo).not.toHaveBeenCalled()
 
-    places.resolve({data: PLACES})
-    await loadPlaces
+    places.resolve({data: coordinates})
+    await flushPromises()
     expect(map.flyTo).not.toHaveBeenCalled()
     events.resolve({data: EVENTS})
-    await loadEvents
+    await load
     expect(map.flyTo).toHaveBeenCalledWith(49.4, 8.7)
     expect(map.fitBounds).not.toHaveBeenCalled()
 
-    await view._fetchPlaces()
+    await reloadMap(view)
     expect(map.flyTo).toHaveBeenCalledTimes(1)
   })
 })
@@ -893,15 +888,19 @@ describe('map view: filters', () => {
 
   it('lists the event types of the tree, most frequent first', async () => {
     const {view} = makeView()
-    view.appState.apiGet.mockResolvedValue({
-      data: [
-        {handle: 'E1', place: 'P1', type: 'Death'},
-        {handle: 'E2', place: 'P1', type: 'Birth'},
-        {handle: 'E3', place: 'P2', type: 'Birth'},
-        {handle: 'E4', place: '', type: 'Census'},
-      ],
-    })
-    await view._fetchEvents()
+    view.appState.apiGet.mockImplementation(async url =>
+      url.startsWith('/api/events/?keys=')
+        ? {
+            data: [
+              {handle: 'E1', place: 'P1', type: 'Death'},
+              {handle: 'E2', place: 'P1', type: 'Birth'},
+              {handle: 'E3', place: 'P2', type: 'Birth'},
+              {handle: 'E4', place: '', type: 'Census'},
+            ],
+          }
+        : readMap(url)
+    )
+    await reloadMap(view)
     expect(view.appState.apiGet).toHaveBeenCalledWith(
       '/api/events/?keys=date,handle,place,type'
     )

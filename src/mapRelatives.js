@@ -5,7 +5,6 @@ families of the tree with their links and events, so that switching between
 choices needs no further request.
 */
 
-export const GROUP_MINE = 'mine'
 export const GROUP_PERSON = 'person'
 export const GROUP_FATHER = 'father'
 export const GROUP_MOTHER = 'mother'

@@ -364,6 +364,7 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
       tours: {attribute: false},
       // {key, index}; see getTourPlace
       place: {attribute: false},
+      status: {type: String},
     }
   }
 
@@ -484,6 +485,20 @@ class GrampsjsMapTours extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderList() {
+    if (this.status === 'loading') {
+      return html`<p role="status">${this._('Loading…')}</p>`
+    }
+    if (this.status === 'error') {
+      return html`<p role="alert">
+          ${this._('Your tour could not be loaded.')}
+        </p>
+        <md-text-button @click=${() => fireEvent(this, 'map:tour-retry')}
+          >${this._('Try again')}</md-text-button
+        >`
+    }
+    if (this.status === 'empty') {
+      return html`<p role="status">${this._('No tours to show.')}</p>`
+    }
     return html`<ul>
       ${this.tours.map(
         tour => html`<li>

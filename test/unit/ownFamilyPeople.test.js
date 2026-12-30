@@ -60,18 +60,20 @@ function open({
   return {view, apiGet}
 }
 
+const scopeRoot = view =>
+  view.renderRoot.querySelector('grampsjs-own-family-scope')?.renderRoot
 const controls = view => [
-  ...view.renderRoot.querySelectorAll('.family-buttons button'),
+  ...(scopeRoot(view)?.querySelectorAll('.family-buttons button') ?? []),
 ]
 const own = view => controls(view)[0]
 const everyone = view => controls(view)[1]
 const names = view => view._data.map(person => person.given)
 const status = view =>
-  view.renderRoot.querySelector('.family-scope [role="status"]')?.textContent
+  scopeRoot(view)?.querySelector('.family-scope [role="status"]')?.textContent
 const retry = view =>
-  view.renderRoot.querySelector('.family-scope md-text-button:not([href])')
+  scopeRoot(view)?.querySelector('.family-scope md-text-button:not([href])')
 const alert = view =>
-  view.renderRoot.querySelector('.family-scope [role="alert"]')?.textContent
+  scopeRoot(view)?.querySelector('.family-scope [role="alert"]')?.textContent
 const last = mock => mock.mock.lastCall[0]
 
 async function paint(view) {
@@ -153,7 +155,7 @@ describe('the People family scope', () => {
     expect(own(view).disabled).toBe(true)
     expect(everyone(view).getAttribute('aria-pressed')).toBe('true')
     expect(
-      view.renderRoot
+      scopeRoot(view)
         .querySelector('.family-scope [href="/identity"]')
         .textContent.trim()
     ).toBe('Choose a person')
@@ -313,7 +315,7 @@ describe('the People family scope', () => {
     ])
   })
 
-  it('defers the separate home-person lookup until leaving People', async () => {
+  it('loads the configured home person on Home after skipping it on People', async () => {
     const load = GrampsJs.prototype._loadHomePersonInfo
     const apiGet = vi.fn(async () => payload([outsider]))
     const app = {

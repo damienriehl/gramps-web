@@ -17,7 +17,6 @@ import {fireEvent} from '../util.js'
 import {
   GROUP_ALL,
   GROUP_FATHER,
-  GROUP_MINE,
   GROUP_MOTHER,
   GROUP_PERSON,
   SCOPE_ANCESTORS,
@@ -208,6 +207,10 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
           color: var(--md-sys-color-on-surface-variant);
         }
 
+        .status[hidden] {
+          display: none;
+        }
+
         .status p {
           margin: 0;
         }
@@ -285,6 +288,7 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
       mother: {type: Boolean},
       // whether the user is linked to a person in the tree
       linked: {type: Boolean},
+      ownScope: {type: Boolean},
       // the name of the chosen person
       personName: {type: String},
       picking: {type: Boolean},
@@ -344,9 +348,6 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
               aria-label="${this._('Whose places to show')}"
               @scroll="${this._updateMore}"
             >
-              ${this.linked
-                ? this._renderGroup(this._('My family'), {kind: GROUP_MINE})
-                : ''}
               ${this.father
                 ? this._renderGroup(this._("Father's side"), {
                     kind: GROUP_FATHER,
@@ -357,7 +358,9 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
                     kind: GROUP_MOTHER,
                   })
                 : ''}
-              ${this._renderGroup(this._('Everyone'), {kind: GROUP_ALL})}
+              ${!this.ownScope && this.group && this.group.kind !== GROUP_ALL
+                ? this._renderGroup(this._('Clear'), {kind: GROUP_ALL})
+                : ''}
               ${this._renderPersonButton()}
             </div>
             ${this._moreStart ? this._renderMore('start', mdiChevronLeft) : ''}
@@ -368,11 +371,16 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
         </div>
         ${this._renderScopes()}
       </div>
-      <div class="status">
-        <p role="status">
-          ${this.count ? html`<strong>${this.count}</strong>` : ''}
-          ${this.description}
-        </p>
+      <div
+        class="status"
+        ?hidden=${!this.count && !this.description && !this.canList}
+      >
+        ${this.count || this.description
+          ? html`<p role="status">
+              ${this.count ? html`<strong>${this.count}</strong>` : ''}
+              ${this.description}
+            </p>`
+          : ''}
         ${this.canList
           ? html`<button
               class="list"
@@ -408,16 +416,20 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
   // Shows the chosen person; another click chooses someone else.
   _renderPersonButton() {
     const selected = this.group?.kind === GROUP_PERSON
+    const label = this._(
+      this.ownScope ? 'Show a person’s family' : 'Choose a person'
+    )
     return html`
       <button
         class="${classMap({
           group: true,
           selected,
           picking: this.picking,
-          suggested: this.available && !this.linked && !selected,
+          suggested:
+            this.available && !this.ownScope && !this.linked && !selected,
         })}"
         aria-pressed="${selected}"
-        title="${this._('Choose a person')}"
+        title="${label}"
         ?disabled="${!this.available}"
         @click="${() => fireEvent(this, 'map:pick-person')}"
       >
@@ -428,11 +440,7 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
           width="20"
           aria-hidden="true"
         ></grampsjs-icon>
-        <span
-          >${selected && this.personName
-            ? this.personName
-            : this._('Choose a person')}</span
-        >
+        <span>${selected && this.personName ? this.personName : label}</span>
       </button>
     `
   }
@@ -471,7 +479,7 @@ class GrampsjsMapFamilyFilter extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderScopes() {
-    if (![GROUP_MINE, GROUP_PERSON].includes(this.group?.kind)) return ''
+    if (this.group?.kind !== GROUP_PERSON) return ''
     return html`
       <div
         class="scopes"

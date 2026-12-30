@@ -1991,5 +1991,9 @@
   "Your change was not saved.": "Your change was not saved.",
   "We could not reach the site, so we do not know whether your change was saved.": "We could not reach the site, so we do not know whether your change was saved.",
   "This was already saved. Please check it.": "This was already saved. Please check it.",
-  "The first version was saved. Your later changes were not.": "The first version was saved. Your later changes were not."
+  "The first version was saved. Your later changes were not.": "The first version was saved. Your later changes were not.",
+  "Show a person’s family": "Show a person’s family",
+  "Showing everyone for this map selection.": "Showing everyone for this map selection.",
+  "Your family has no places on the map yet.": "Your family has no places on the map yet.",
+  "No tours to show.": "No tours to show."
 }

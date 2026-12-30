@@ -121,6 +121,14 @@ import {CONSENT_STORAGE_KEY, getConsent} from './plugins/install.js'
 const MINIMUM_API_VERSION = '3.24.0'
 // The pages that show the Guest bar
 const GUEST_BAR_PAGES = ['home', 'tree', 'person']
+const HOME_PERSON_PAGES = new Set([
+  'home',
+  'person',
+  'dna-matches',
+  'dna-chromosome',
+  'ydna',
+  'import',
+])
 // How long a page may take to get back to its length after Back
 const SCROLL_RETURN_TIMEOUT = 4000
 const IDENTITY_REFRESH = 5000
@@ -881,13 +889,29 @@ export class GrampsJs extends LitElement {
       if (this._metadataConfirmed) this.setPermissions()
     })
 
-    if (window.location.pathname.includes('/oidc/complete')) {
+    // A saved session can render immediately. Resolve the URL before the
+    // first render so Home can't start loading for a different page.
+    const {pathname} = window.location
+    if (!this._routerInstalled) {
+      this._routerInstalled = true
+      installRouter((location, event) => {
+        if (event?.type === 'popstate') this._returnToScroll()
+        this._loadPage(location.pathname)
+        // A link opens at the top. Back and forward restore the old position.
+        if (event?.type === 'click') window.scrollTo(0, 0)
+      })
+    }
+
+    if (
+      pathname.includes('/oidc/callback') ||
+      pathname.includes('/oidc/complete')
+    ) {
       return
     }
 
     if (
       !this._sessionExpired &&
-      !['invite', 'join'].includes(window.location.pathname.split('/')[1])
+      !['invite', 'join'].includes(pathname.split('/')[1])
     ) {
       if (this.appState.auth.refreshToken) {
         this.loadingState = LOADING_STATE_READY
@@ -940,15 +964,6 @@ export class GrampsJs extends LitElement {
   firstUpdated() {
     window.addEventListener('scroll', () => this._rememberScroll(), {
       passive: true,
-    })
-    installRouter((location, event) => {
-      if (event?.type === 'popstate') this._returnToScroll()
-      this._loadPage(location.pathname)
-      // a link opens its page at the top; back and forward keep the
-      // position the browser restores
-      if (event?.type === 'click') {
-        window.scrollTo(0, 0)
-      }
     })
     // Another sign-up link opened in this tab changes only the fragment.
     window.addEventListener('hashchange', () => {
@@ -1149,7 +1164,7 @@ export class GrampsJs extends LitElement {
 
   _loadHomePersonInfo() {
     const grampsId = this.appState.settings.homePerson
-    if (this.appState.path.page === 'people') {
+    if (!HOME_PERSON_PAGES.has(this.appState.path.page)) {
       this._homePersonLoadDeferred = !!grampsId
       return
     }
@@ -1916,7 +1931,8 @@ export class GrampsJs extends LitElement {
       if (
         this._homePersonLoadDeferred &&
         this._metadataConfirmed &&
-        this.appState.path.page !== 'people'
+        changed.get('appState')?.path?.page !== this.appState.path.page &&
+        HOME_PERSON_PAGES.has(this.appState.path.page)
       ) {
         this._loadHomePersonInfo()
       }

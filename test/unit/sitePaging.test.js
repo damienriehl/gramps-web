@@ -88,8 +88,10 @@ it('Map gets all family events', async () => {
 
 it('Map highlights include the last story', async () => {
   const view = viewFor(GrampsjsViewMap)
-  await view._fetchHighlights(rows)
-  expect(view._highlights.size).toBe(handles.length)
+  const tags = await view._loadMapHighlights(rows, null, view.appState.apiGet, {
+    scope: 'everyone',
+  })
+  expect(tags).toHaveLength(handles.length)
 })
 
 it('Map layers include the last media record', async () => {

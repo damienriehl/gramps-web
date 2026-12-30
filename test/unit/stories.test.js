@@ -133,7 +133,7 @@ it('shows the tagged stories first, and all of them on request', async () => {
   expect(pins(view._storiesForMap)).toEqual(['farm', 'wreck'])
   expect(pins(view._placesForMap)).toEqual(['mill', 'town'])
   // with a branch, only the stories of its people
-  view._setGroup({kind: 'mine', person: 'me', scope: 'both'})
+  view._setGroup({kind: 'person', person: 'me', scope: 'both'})
   await view.updateComplete
   expect(pins(view._storiesForMap)).toEqual(['farm'])
 })
@@ -185,27 +185,9 @@ it('describes everyone before the family links have come', async () => {
   expect(view._groupDescription).toContain('Every place in the tree.')
 })
 
-it('widens an untouched family choice to everyone, and back', async () => {
-  const view = await openMap()
-  const kind = () => view._activeGroup.kind
-  expect(kind()).toBe('mine')
-  view._handleStoriesToggle()
-  await view.updateComplete
-  expect(kind()).toBe('all')
-  expect(pins(view._storiesForMap)).toEqual(['farm', 'wreck'])
-  view._handleStoriesToggle()
-  expect(kind()).toBe('mine')
-  // a choice made meanwhile is the reader's own
-  view._handleStoriesToggle()
-  view._setGroup({kind: 'mine', person: 'me', scope: 'ancestors'})
-  expect(pins(view._storiesForMap)).toEqual(['farm'])
-  view._handleStoriesToggle()
-  view._handleStoriesToggle()
-  expect(view._activeGroup.scope).toBe('ancestors')
-})
-
 it('lists a family whose only place is that of a story', async () => {
   const view = await openMap([story('sod', 'farm')])
+  view._setGroup({kind: 'person', person: 'me', scope: 'both'})
   await view.updateComplete
   const filter = view.renderRoot.querySelector('grampsjs-map-family-filter')
   await filter.updateComplete

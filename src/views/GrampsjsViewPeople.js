@@ -3,6 +3,7 @@ People list view
 */
 
 import {css, html, nothing} from 'lit'
+import '../components/GrampsjsOwnFamilyScope.js'
 import {
   GrampsjsViewObjectsBase,
   privacyColumn,
@@ -35,48 +36,9 @@ export class GrampsjsViewPeople extends GrampsjsViewObjectsBase {
     return [
       super.styles,
       css`
-        .family-scope {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 4px 12px;
+        grampsjs-own-family-scope {
+          display: block;
           margin-bottom: 12px;
-        }
-
-        .family-buttons {
-          display: inline-flex;
-          border: 1px solid var(--md-sys-color-outline);
-          border-radius: 9999px;
-          overflow: hidden;
-        }
-
-        .family-buttons button {
-          min-height: 44px;
-          padding: 0 16px;
-          border: 0;
-          background: transparent;
-          color: var(--md-sys-color-on-surface);
-          font: inherit;
-          cursor: pointer;
-        }
-
-        .family-buttons button + button {
-          border-inline-start: 1px solid var(--md-sys-color-outline);
-        }
-
-        .family-buttons button[aria-pressed='true'] {
-          background: var(--md-sys-color-primary);
-          color: var(--md-sys-color-on-primary);
-        }
-
-        .family-buttons button:focus-visible {
-          outline: 2px solid currentColor;
-          outline-offset: -4px;
-        }
-
-        .family-buttons button:disabled {
-          opacity: 0.5;
-          cursor: default;
         }
       `,
     ]
@@ -210,59 +172,20 @@ export class GrampsjsViewPeople extends GrampsjsViewObjectsBase {
 
   _renderFamilyScope() {
     if (!this._familyKey) return nothing
-    const scope = this._familyScope
     return html`
-      <div class="family-scope">
-        <div
-          class="family-buttons"
-          role="group"
-          aria-label=${this._('People to show')}
-        >
-          <button
-            type="button"
-            aria-pressed=${scope === MY_FAMILY}
-            ?disabled=${!this._linkedFamilyId}
-            @click=${() => this._chooseFamilyScope(MY_FAMILY)}
-          >
-            ${this._('My family')}
-          </button>
-          <button
-            type="button"
-            aria-pressed=${scope === EVERYONE}
-            @click=${() => this._chooseFamilyScope(EVERYONE)}
-          >
-            ${this._('Everyone')}
-          </button>
-        </div>
-        ${this._renderFamilyStatus()}
-      </div>
+      <grampsjs-own-family-scope
+        .appState=${this.appState}
+        .label=${this._('People to show')}
+        .linkedId=${this._linkedFamilyId}
+        .scope=${this._familyScope}
+        ?loading=${this.loading && this._familyScope !== EVERYONE}
+        ?failed=${this._familyError}
+        .count=${Number(this._totalCount)}
+        @family:scope-change=${({detail}) =>
+          this._chooseFamilyScope(detail.scope)}
+        @family:retry=${this._fetchData}
+      ></grampsjs-own-family-scope>
     `
-  }
-
-  _renderFamilyStatus() {
-    if (this._linkedFamilyId === null) {
-      return html`<md-text-button href="/identity"
-        >${this._('Choose a person')}</md-text-button
-      >`
-    }
-    if (this._familyError) {
-      return html`
-        <span role="alert">${this._('Could not load your family.')}</span>
-        <md-text-button @click=${this._fetchData}
-          >${this._('Try again')}</md-text-button
-        >
-      `
-    }
-    if (this._familyScope === EVERYONE) return nothing
-    if (this.loading) {
-      return html`<span role="status">${this._('Loading…')}</span>`
-    }
-    if (this._totalCount < 0) return nothing
-    const count = Number(this._totalCount)
-    const people = this._(count === 1 ? '1 person' : '%s people', count)
-    return html`<span role="status"
-      >${this._('Showing your own family (%s).', people)}</span
-    >`
   }
 
   get _supportsMerge() {
