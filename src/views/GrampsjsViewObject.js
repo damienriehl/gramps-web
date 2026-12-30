@@ -86,6 +86,8 @@ export class GrampsjsViewObject extends GrampsjsView {
     this._boundToggleEditMode = this._toggleEditMode.bind(this)
     // Reuse one function reference so disconnectedCallback can release it.
     this._boundHandleEditAction = this.handleEditAction.bind(this)
+    this._dataRequestId = 0
+    this._dataLang = ''
     this._resumeReading = ({detail}) => {
       if (
         detail.auth === this.appState.auth &&
@@ -289,32 +291,32 @@ export class GrampsjsViewObject extends GrampsjsView {
     ) {
       this._lessExact?.(false)
     }
-    const opening = changed.has('active') || changed.has('grampsId')
-    const langChanged =
-      changed.has('appState') &&
-      changed.get('appState')?.i18n?.lang !== this.appState.i18n.lang
-    if (this.active && (opening || langChanged)) {
-      const request = this._dataRequest
+    super.update(changed)
+    if (this.active && changed.has('grampsId')) {
+      this._updateData()
+    }
+    if (changed.has('active') && this.active) {
       if (
-        !request ||
-        request.failed ||
-        this.getUrl() !== request.url ||
-        !this._sameReader(request)
+        (Object.keys(this._data).length === 0 ||
+          this._data.gramps_id !== this.grampsId) &&
+        !this.loading
       ) {
-        this._updateData(opening)
+        this._updateData()
+      } else if (this._dataLang !== this.appState.i18n.lang) {
+        // The language changed while the view was inactive.
+        this._handleLangChange(this.appState.i18n.lang)
       }
     }
-    super.update(changed)
-  }
-
-  _sameReader(request) {
-    const {auth, permissions} = this.appState
-    return (
-      request.auth === auth &&
-      request.session === auth?.session &&
-      request.permissions === permissions &&
-      request.grants === readerGrants(auth)
-    )
+    // Only react to an actual change of the language. The first assignment
+    // of appState has no previous value; the data is fetched via grampsId
+    // or active in that case.
+    if (
+      changed.has('appState') &&
+      changed.get('appState') !== undefined &&
+      changed.get('appState').i18n?.lang !== this.appState.i18n.lang
+    ) {
+      this._handleLangChange(this.appState.i18n.lang)
+    }
   }
 
   // Resolves once the response has been handled
@@ -323,13 +325,13 @@ export class GrampsjsViewObject extends GrampsjsView {
       return Promise.resolve()
     }
     if (this.grampsId !== undefined && this.grampsId) {
-      if (
-        (clearData && this._data?.gramps_id !== this.grampsId) ||
-        (this._dataRequest && !this._sameReader(this._dataRequest))
-      ) {
+      if (clearData && this._data?.gramps_id !== this.grampsId) {
         this._clearData()
       }
       this.loading = true
+      this._dataRequestId += 1
+      const requestId = this._dataRequestId
+      this._dataLang = this.appState.i18n.lang
       const {auth, permissions} = this.appState
       const request = {
         url: this.getUrl(),
@@ -337,26 +339,22 @@ export class GrampsjsViewObject extends GrampsjsView {
         session: auth?.session,
         permissions,
         grants: readerGrants(auth),
-        failed: false,
       }
       this._dataRequest = request
       return this.appState.apiGet(request.url).then(data => {
-        if (request !== this._dataRequest) return
-        // The token can change before the new app state reaches this view.
-        if (!this._sameReader(request)) {
-          if (
-            this.active &&
-            auth === this.appState.auth &&
-            auth?.isSessionCurrent?.(request.session)
-          ) {
-            return this._updateData()
-          }
-          this._clearData()
-          this.loading = false
-          this._dataRequest = undefined
+        if (requestId !== this._dataRequestId) {
+          // A newer request was sent in the meantime (e.g. after the
+          // language was loaded); only its response is applied.
           return
         }
         request.failed = 'error' in data
+        if (
+          request.failed &&
+          request.retryOnError &&
+          request.url === this.getUrl()
+        ) {
+          return this._updateData(false)
+        }
         this.loading = false
         this._interrupted = Boolean(
           data.error && this.appState.auth?.readingBlock
@@ -387,6 +385,28 @@ export class GrampsjsViewObject extends GrampsjsView {
       })
     }
     return Promise.resolve()
+  }
+
+  _handleLangChange(lang) {
+    if (this.active && lang === this.appState.i18n.lang) {
+      const request = this._dataRequest
+      const {auth, permissions} = this.appState
+      if (
+        request &&
+        !request.failed &&
+        request.url === this.getUrl() &&
+        request.auth === auth &&
+        request.session === auth?.session &&
+        request.permissions === permissions &&
+        request.grants === readerGrants(auth)
+      ) {
+        this._dataLang = lang
+        // If the shared read fails, send the read this language change would have made.
+        request.retryOnError = true
+      } else {
+        this._updateData(false)
+      }
+    }
   }
 
   _clearData() {

@@ -386,6 +386,119 @@ it('opens Home for the first time with the latest tree and home person', async (
 
 customElements.define('page-requests-app', GrampsJs)
 
+it('reads the person again and shows the restored name on return after undo', async () => {
+  let name = 'Aster'
+  let personReads = 0
+  const fetch = vi.fn(async (url, options) => {
+    const {pathname, searchParams} = new URL(url, 'http://fixture.invalid')
+    if (pathname.startsWith('/lang/')) return Response.json({})
+    if (pathname === '/api/metadata/')
+      return Response.json({
+        gramps_webapi: {version: '3.27.0'},
+        database: {schema: '21.0.0', actual_schema: '21', name: 'Fixture'},
+        object_counts: {people: 1, events: 0},
+        search: {},
+      })
+    if (pathname === '/api/users/-/')
+      return Response.json({person_handle: null})
+    if (pathname === '/api/people/' && searchParams.get('gramps_id') === 'I1') {
+      personReads += 1
+      return Response.json([
+        {
+          ...result.object,
+          primary_name: {first_name: name, surname_list: []},
+          alternate_names: [],
+          profile: {name_given: name, families: []},
+          extended: {events: []},
+          backlinks: {},
+        },
+      ])
+    }
+    if (pathname.startsWith('/api/transactions/history/42/undo')) {
+      if (options.method === 'POST') {
+        name = 'Reed'
+        return Response.json({})
+      }
+      return Response.json({can_undo_without_force: true})
+    }
+    if (/^\/api\/transactions\/history\/42\/?$/.test(pathname))
+      return Response.json({
+        id: 42,
+        description: 'Edit Person',
+        timestamp: 1700000000,
+        connection: {user: {name: 'Fixture'}},
+        changes: [],
+      })
+    if (pathname === '/companion/api/me')
+      return Response.json({verified_link: true})
+    if (pathname.startsWith('/companion/'))
+      return Response.json({verified_link: false, required: false})
+    if (pathname.startsWith('/api/trees/-/config')) return Response.json({})
+    return Response.json([])
+  })
+  vi.stubGlobal('fetch', fetch)
+  const claims = btoa(
+    JSON.stringify({
+      sub: 'fixture',
+      tree: 'fixture-tree',
+      exp: 9999999999,
+      permissions: ['ViewPrivate', 'EditOwnUser', 'EditObject'],
+    })
+  )
+  const sessionKey = 'grampsjs_auth_session'
+  localStorage.setItem(
+    sessionKey,
+    JSON.stringify({
+      id: 'fixture',
+      accessToken: `fixture.${claims}.fixture`,
+      refreshToken: 'fixture-refresh',
+    })
+  )
+  const previousUrl = window.location.href
+  const previousState = window.history.state
+  window.history.replaceState({}, '', '/person/I1')
+  const app = document.createElement('page-requests-app')
+  app.appState = {
+    ...app.appState,
+    frontendConfig: {},
+    settings: {...app.appState.settings, lang: 'en'},
+  }
+  try {
+    document.body.append(app)
+    await settle()
+    const pages = app.shadowRoot.querySelector('grampsjs-pages').shadowRoot
+    const person = pages.querySelector('grampsjs-view-person')
+    const shownName = () =>
+      person.shadowRoot
+        .querySelector('grampsjs-person')
+        ?.shadowRoot.querySelector('h2:not(#headline)')?.textContent
+    expect(shownName()).toContain('Aster')
+    expect(personReads).toBe(1)
+
+    app.dispatchEvent(new CustomEvent('nav', {detail: {path: 'revision/42'}}))
+    await settle()
+    expect(person.active).toBe(false)
+    const revision = pages.querySelector('grampsjs-view-revision')
+    expect(revision.active).toBe(true)
+    await revision._handleUndoClick()
+    expect(revision._undoDialogOpen).toBe(true)
+    await revision._handleUndoConfirm()
+    await settle()
+    expect(window.location.pathname).toBe('/revisions')
+    expect(personReads).toBe(1)
+
+    window.history.replaceState({}, '', '/person/I1')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await settle()
+    expect(personReads).toBe(2)
+    expect(shownName()).toContain('Reed')
+  } finally {
+    app.remove()
+    localStorage.removeItem(sessionKey)
+    window.history.replaceState(previousState, '', previousUrl)
+  }
+})
+
 it('shows Home while startup metadata is pending and after a 429', async () => {
   vi.stubGlobal(
     'fetch',
