@@ -587,32 +587,6 @@ export function prefixSearchQuery(query) {
   return /[\p{L}\p{N}]$/u.test(query) ? `${query}*` : query
 }
 
-export const SEARCH_PAGE_SIZE = 20
-
-const pendingSearches = new WeakMap()
-
-export function readSearch(state, query, types, page = 1, pageSize) {
-  const {apiGet, auth, i18n} = state
-  const url = `/api/search/?${new URLSearchParams({
-    query: prefixSearchQuery(query),
-    locale: i18n.lang || 'en',
-    profile: 'all',
-    page,
-    pagesize: pageSize ?? SEARCH_PAGE_SIZE,
-    type: [...(types.length ? types : primaryObjectTypes)].sort().join(','),
-  })}`
-  const session = auth?.session ?? apiGet
-  if (auth?.isSessionCurrent?.(session) === false) return apiGet(url)
-  const requests = pendingSearches.get(session) ?? new Map()
-  pendingSearches.set(session, requests)
-  if (requests.has(url)) return requests.get(url)
-  const request = Promise.resolve(apiGet(url)).finally(() =>
-    requests.delete(url)
-  )
-  requests.set(url, request)
-  return request
-}
-
 export function debounce(func, wait) {
   let timeout
   return function executedFunction(...args) {

@@ -762,7 +762,6 @@ export class GrampsJs extends LitElement {
             ></grampsjs-dna-tab-bar>
             <grampsjs-pages
               .appState="${this.appState}"
-              .homeReady=${this._metadataConfirmed}
               .dbInfo="${this.appState.dbInfo}"
               .homePersonDetails=${this._homePersonDetails}
               .homePersonMissing=${this._homePersonMissing}

@@ -40,7 +40,6 @@ import './GrampsjsTimedelta.js'
 const NEWS_SHOWN = 6
 // The history is read until there is a page of news, at most this far back
 const HISTORY_PAGE = 100
-export const FIRST_NEWS_PAGE = `/api/news/?page=1&pagesize=${HISTORY_PAGE}`
 const HISTORY_PAGES = 10
 const MEDIA_BATCH_SIZE = 100
 const MEDIA_BATCHES = 5
@@ -305,7 +304,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
 
   _load() {
     this._loadName()
-    if (this.appState.photoStatus !== 'pending') this._loadNews()
+    this._loadNews()
     if (this._branchOf) this._loadBranch(this._branchOf)
   }
 

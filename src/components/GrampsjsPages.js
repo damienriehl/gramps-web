@@ -94,7 +94,6 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
       homePersonDetails: {type: Object},
       homePersonMissing: {type: Boolean},
       dbInfo: {type: Object},
-      homeReady: {type: Boolean},
     }
   }
 
@@ -104,7 +103,6 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
     this.homePersonDetails = {}
     this.homePersonMissing = false
     this.dbInfo = {}
-    this.homeReady = true
     this._handlePluginsChanged = () => this.requestUpdate()
   }
 
@@ -137,7 +135,7 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
-    const showHome = this.homeReady && this.appState.path.page === 'home'
+    const showHome = this.appState.path.page === 'home'
     this._visitedHome ||= showHome
     return html`
       ${this._visitedHome

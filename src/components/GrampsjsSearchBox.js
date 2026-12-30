@@ -18,8 +18,8 @@ import {
   fireEvent,
   objectIconPath,
   objectTypeToEndpoint,
+  prefixSearchQuery,
   primaryObjectTypes,
-  readSearch,
 } from '../util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsSearchResultList.js'
@@ -454,19 +454,27 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
     if (!this._hasQuery) {
       return
     }
-    const searchId = ++this._searchId
-    const data = await readSearch(
-      this.appState,
-      this._query.trim(),
-      this._selectedTypes
-    )
+    this._searchId += 1
+    const searchId = this._searchId
+    const params = new URLSearchParams({
+      query: prefixSearchQuery(this._query),
+      locale: this.appState.i18n.lang || 'en',
+      profile: 'all',
+      page: 1,
+      pagesize: RESULT_COUNT,
+      type: (this._selectedTypes.length
+        ? this._selectedTypes
+        : primaryObjectTypes
+      ).join(','),
+    })
+    const data = await this.appState.apiGet(`/api/search/?${params}`)
     if (searchId !== this._searchId) {
       return
     }
     this._loading = false
     this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
     if ('data' in data) {
-      this._results = data.data.slice(0, RESULT_COUNT)
+      this._results = data.data
       this._total = parseInt(data.total_count, 10)
     } else if (!this._interrupted) {
       this._results = []

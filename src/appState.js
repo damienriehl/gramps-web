@@ -426,7 +426,7 @@ export function getInitialAppState() {
       lang: '',
     },
     path: {
-      page: 'home',
+      page: '',
       pageId: '',
       pageId2: '',
     },

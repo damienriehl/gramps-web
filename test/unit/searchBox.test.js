@@ -75,7 +75,7 @@ describe('GrampsjsSearchBox', () => {
     await el.updateComplete
     expect(apiGet).toHaveBeenCalledTimes(1)
     const url = new URL(apiGet.mock.calls[0][0], 'http://x')
-    expect(url.searchParams.get('pagesize')).toBe('20')
+    expect(url.searchParams.get('pagesize')).toBe('8')
     expect(el.shadowRoot.querySelector('.panel')).not.toBeNull()
     expect(
       el.shadowRoot.querySelector('grampsjs-search-result-list').data
@@ -146,49 +146,71 @@ describe('GrampsjsSearchBox', () => {
     expect(el.shadowRoot.getElementById('search-input').value).toBe('')
   })
 
-  it('shares a pending preview when Enter opens the full results', async () => {
-    const results = Array.from({length: 10}, (_, i) => person(`I${i}`))
-    let finish
-    const apiGet = vi.fn(
-      () =>
-        new Promise(resolve => {
-          finish = resolve
-        })
-    )
+  it('does not show a person made private while their preview is pending', async () => {
+    const beforeWrite = person('I1')
+    let hidePerson = false
+    let finishPreview
+    const preview = new Promise(resolve => {
+      finishPreview = resolve
+    })
+    const apiGet = vi.fn(async url => {
+      if (!url.startsWith('/api/search/?')) return {data: []}
+      return hidePerson ? {data: [], total_count: '0'} : preview
+    })
     const el = await mount(apiGet)
     const view = await mountSearch(el)
     await type(el, 'Garner')
     await vi.advanceTimersByTimeAsync(300)
     expect(apiGet).toHaveBeenCalledTimes(1)
+
+    hidePerson = true
+    window.dispatchEvent(new Event('db:changed'))
     el.shadowRoot
       .querySelector('form')
       .dispatchEvent(new Event('submit', {cancelable: true}))
+    finishPreview({data: [beforeWrite], total_count: '1'})
     await vi.advanceTimersByTimeAsync(300)
-    expect(apiGet).toHaveBeenCalledTimes(1)
-    finish({data: results, total_count: '10'})
-    await vi.advanceTimersByTimeAsync(1)
-    expect(view._data).toHaveLength(10)
+
+    const searches = apiGet.mock.calls.filter(([url]) =>
+      url.startsWith('/api/search/?')
+    )
+    expect(searches).toHaveLength(2)
+    expect(view._data).toEqual([])
+    expect(view._totalCount).toBe(0)
   })
 
-  it('shares a pending live search when Enter is pressed on the search page', async () => {
-    let finish
-    const apiGet = vi.fn(
-      () =>
-        new Promise(resolve => {
-          finish = resolve
-        })
-    )
-    const view = await mountSearch(await mount(apiGet))
-    const field = view.shadowRoot.getElementById('search-field')
-    field.value = 'Garner'
-    field.dispatchEvent(new Event('input'))
-    await vi.advanceTimersByTimeAsync(300)
-    field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
-    await vi.advanceTimersByTimeAsync(300)
-    expect(apiGet).toHaveBeenCalledTimes(1)
-    finish({data: [person('I1')], total_count: '1'})
-    await vi.advanceTimersByTimeAsync(1)
-    expect(view._data).toHaveLength(1)
+  it('returns to displayed search results without another request', async () => {
+    const previousUrl = window.location.href
+    const previousState = window.history.state
+    const search = {query: 'Garner', types: ['person'], page: 1}
+    window.history.replaceState({search}, '', '/search')
+    try {
+      const apiGet = vi.fn(async () => ({
+        data: [person('I1')],
+        total_count: '1',
+      }))
+      const view = await mountSearch(await mount(apiGet))
+      await vi.advanceTimersByTimeAsync(300)
+      const displayed = () =>
+        view.shadowRoot
+          .querySelector('grampsjs-search-result-list')
+          ?.shadowRoot.querySelector('[href="/person/I1"]')
+      const row = displayed()
+      expect(row).not.toBeNull()
+      expect(apiGet).toHaveBeenCalledTimes(1)
+
+      window.history.replaceState({}, '', '/person/I1')
+      view.active = false
+      await view.updateComplete
+      window.history.replaceState({search}, '', '/search')
+      view.active = true
+      await view.updateComplete
+      expect(displayed()).toBe(row)
+      expect(view.loading).toBe(false)
+      expect(apiGet).toHaveBeenCalledTimes(1)
+    } finally {
+      window.history.replaceState(previousState, '', previousUrl)
+    }
   })
 
   it('keeps the first result page when the server limits its size', async () => {
@@ -215,6 +237,29 @@ describe('GrampsjsSearchBox', () => {
     field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
     await vi.advanceTimersByTimeAsync(300)
     expect(apiGet).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends a fresh search on Enter when the live request was already sent', async () => {
+    let finishLiveSearch
+    const liveSearch = new Promise(resolve => {
+      finishLiveSearch = resolve
+    })
+    const apiGet = vi
+      .fn()
+      .mockReturnValueOnce(liveSearch)
+      .mockResolvedValueOnce({data: [person('I2')], total_count: '1'})
+    const view = await mountSearch(await mount(apiGet))
+    const field = view.shadowRoot.getElementById('search-field')
+    field.value = 'Garner'
+    field.dispatchEvent(new Event('input'))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(apiGet).toHaveBeenCalledTimes(1)
+
+    field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
+    finishLiveSearch({data: [person('I1')], total_count: '1'})
+    await vi.advanceTimersByTimeAsync(300)
+    expect(apiGet).toHaveBeenCalledTimes(2)
+    expect(view._data).toEqual([person('I2')])
   })
 
   it('closes the panel on Escape, then clears the field', async () => {

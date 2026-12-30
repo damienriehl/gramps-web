@@ -3,6 +3,8 @@ import '../../src/views/GrampsjsViewDashboard.js'
 import '../../src/views/GrampsjsViewNote.js'
 import '../../src/views/GrampsjsViewSearch.js'
 import '../../src/components/GrampsjsSearchBox.js'
+import {GrampsJs} from '../../src/GrampsJs.js'
+import {LOADING_STATE_READY} from '../../src/routing.js'
 import {getInitialAppState} from '../../src/appState.js'
 import {fetchCurrentUser} from '../../src/userPersonLink.js'
 
@@ -76,34 +78,62 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('Home while news hangs and then fails', async () => {
-  const pending = deferred()
-  const apiGet = vi.fn(async (url, options) => {
-    if (url === news && options?.etag) return pending.promise
-    if (url === news) return {data: [], etag: '"v1"'}
-    if (url.startsWith('/api/anniversaries/'))
-      return {data: {today: [], birthdays: []}}
-    if (url === '/api/users/-/') return {data: {full_name: 'Aster Fixture'}}
-    return {data: []}
+const people = Array.from({length: 8}, (_, index) => ({
+  ...result.object,
+  handle: `p${index}`,
+  gramps_id: `I${index}`,
+  profile: {name_given: `Aster ${index}`},
+}))
+const homeData = url => {
+  if (url === news)
+    return {
+      data: people.map(({handle}, index) => ({
+        timestamp: 1700000000 - index * 100000,
+        changes: [{obj_class: 'Person', obj_handle: handle, trans_type: 1}],
+      })),
+      total_count: String(people.length),
+    }
+  if (url.startsWith('/api/people/?handles=')) return {data: people}
+  if (url.startsWith('/api/anniversaries/'))
+    return {data: {today: [], birthdays: []}}
+  return {data: []}
+}
+const memberHome = dash => dash.shadowRoot.querySelector('grampsjs-member-home')
+const newsRows = dash =>
+  memberHome(dash).shadowRoot.querySelectorAll('#news li')
+
+it('loads news about people while photo visibility is pending', async () => {
+  const apiGet = vi.fn(async url => homeData(url))
+  const dash = await mount('grampsjs-view-dashboard', {
+    active: true,
+    appState: {...makeState(apiGet), photoStatus: 'pending'},
   })
+  expect(newsRows(dash)).toHaveLength(6)
+  expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(1)
+})
+
+it('keeps expanded news and its links on an ordinary return to Home', async () => {
+  const apiGet = vi.fn(async url => homeData(url))
   const dash = await mount('grampsjs-view-dashboard', {
     active: true,
     appState: makeState(apiGet),
   })
-  const panel = () => dash.shadowRoot.querySelector('grampsjs-member-home')
-  const old = panel()
-  expect(old.shadowRoot.textContent).toContain('Aster')
+  const panel = memberHome(dash)
+  panel.shadowRoot.querySelector('#more-news').click()
+  await settle()
+  expect(newsRows(dash)).toHaveLength(8)
+  const link = newsRows(dash)[6].querySelector('a')
   dash.active = false
   await settle()
   apiGet.mockClear()
+
   dash.active = true
+  await dash.updateComplete
+  expect(memberHome(dash)).toBe(panel)
+  expect(newsRows(dash)).toHaveLength(8)
+  expect(newsRows(dash)[6].querySelector('a')).toBe(link)
   await settle()
-  expect(panel()).toBe(old)
-  expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(1)
-  pending.resolve({error: 'Server failure', errorDetail: {status: 500}})
-  await settle()
-  expect(panel()).toBe(old)
-  expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(1)
+  expect(apiGet).not.toHaveBeenCalled()
 })
 
 it('app-bar submit after a returned preview becomes private', async () => {
@@ -263,11 +293,8 @@ it('a reading break ends off Home after interrupting the second news page', asyn
     changes: [{obj_class: 'Person', obj_handle: 'p1', trans_type: 1}],
   }
   const older = {...newest, timestamp: 1699900000}
-  const apiGet = vi.fn(async (url, options) => {
-    if (url === news)
-      return options?.etag
-        ? {notModified: true}
-        : {data: [newest], total_count: '2', etag: '"stable"'}
+  const apiGet = vi.fn(async url => {
+    if (url === news) return {data: [newest], total_count: '2'}
     if (url.startsWith('/api/news/?page=2'))
       return reader.readingBlock
         ? {error: 'Break', errorDetail: {status: 429}}
@@ -321,4 +348,60 @@ it('rejects both warmed profiles once the signed-in session is invalid', async (
     expect(user()).resolves.toMatchObject({errorDetail: {status: 401}}),
     expect(me()).rejects.toMatchObject({name: 'AbortError'}),
   ])
+})
+
+customElements.define('page-requests-app', GrampsJs)
+
+it('shows Home while startup metadata is pending and after a 429', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async url => {
+      if (String(url).includes('/lang/')) return Response.json({})
+      throw new Error('Fixture has no matching response')
+    })
+  )
+  const metadata = deferred()
+  const apiGet = vi.fn(async url =>
+    url === '/api/metadata/' ? metadata.promise : homeData(url)
+  )
+  const previousUrl = window.location.href
+  const previousState = window.history.state
+  window.history.replaceState({}, '', '/')
+  try {
+    const app = document.createElement('page-requests-app')
+    app.appState = {
+      ...app.appState,
+      ...makeState(apiGet),
+      path: app.appState.path,
+      auth: {
+        ...auth,
+        refreshToken: 'fixture',
+        isSessionCurrent: () => true,
+        bindToTab() {},
+        unbindFromTab() {},
+      },
+      settings: {...app.appState.settings, lang: 'en'},
+    }
+    document.body.append(app)
+    await settle()
+    const dash = () =>
+      app.shadowRoot
+        .querySelector('grampsjs-pages')
+        ?.shadowRoot.querySelector('grampsjs-view-dashboard')
+    expect(app.loadingState).toBe(LOADING_STATE_READY)
+    expect(apiGet.mock.calls.some(([url]) => url === '/api/metadata/')).toBe(
+      true
+    )
+    expect(dash()?.active).toBe(true)
+    const panel = memberHome(dash())
+    expect(newsRows(dash())).toHaveLength(6)
+
+    metadata.resolve({error: 'Rate limited', errorDetail: {status: 429}})
+    await settle()
+    expect(app.loadingState).toBe(LOADING_STATE_READY)
+    expect(memberHome(dash())).toBe(panel)
+    expect(newsRows(dash())).toHaveLength(6)
+  } finally {
+    window.history.replaceState(previousState, '', previousUrl)
+  }
 })

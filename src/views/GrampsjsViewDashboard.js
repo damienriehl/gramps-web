@@ -16,7 +16,7 @@ import '../components/GrampsjsImg.js'
 import '../components/GrampsjsGetStarted.js'
 import '../components/GrampsjsGuestHome.js'
 import '../components/GrampsjsPolicyNotice.js'
-import {FIRST_NEWS_PAGE} from '../components/GrampsjsMemberHome.js'
+import '../components/GrampsjsMemberHome.js'
 import {clearPersonalHome} from '../components/GrampsjsPersonalHome.js'
 import '../components/GrampsjsRecordButton.js'
 import {PERSONAL_HOME} from '../personalHome.js'
@@ -68,13 +68,11 @@ export class GrampsjsViewDashboard extends GrampsjsView {
 
   disconnectedCallback() {
     for (const event of homeEvents) window.removeEventListener(event, this)
-    this._homeCheck = null
     super.disconnectedCallback()
   }
 
   handleEvent({type}) {
     if (type === 'plugins:changed') return this.requestUpdate()
-    this._homeCheck = null
     if (this._visit && !this.active) this._homeStale = true
   }
 
@@ -375,7 +373,6 @@ export class GrampsjsViewDashboard extends GrampsjsView {
       this._homeStale || this._homeState?.photoStatus !== photoStatus
     if (this._visit && (!sameReader || (returning && stale)))
       this._rebuildHome()
-    else if (returning && this._newsEtag) this._checkHome()
     if (changed.has('active')) this._visit += 1
     this._homeSession = session
     this._homeReader = reader
@@ -385,27 +382,10 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     }
   }
 
-  _rebuildHome(firstNews = null) {
+  _rebuildHome() {
     this._homeRevision += 1
     this._homeStale = false
-    this._homeCheck = null
-    this._firstNews = firstNews
-    this._newsEtag = null
     clearPersonalHome()
-  }
-
-  async _checkHome() {
-    const {apiGet} = this.appState
-    const check = apiGet(FIRST_NEWS_PAGE, {
-      background: true,
-      etag: this._newsEtag,
-    })
-    this._homeCheck = check
-    const result = await Promise.resolve(check).catch(() => null)
-    if (this._homeCheck !== check || !this.active) return
-    if (!Array.isArray(result?.data)) return
-    this._rebuildHome(result)
-    this.requestUpdate()
   }
 
   _getHomeData = async (url, options) => {
@@ -414,14 +394,8 @@ export class GrampsjsViewDashboard extends GrampsjsView {
       return {error: 'inactive'}
     }
     const revision = this._homeRevision
-    const result =
-      (url === FIRST_NEWS_PAGE && this._firstNews) ||
-      (await this.appState.apiGet(url, options))
+    const result = await this.appState.apiGet(url, options)
     if (revision !== this._homeRevision) return {error: 'inactive'}
-    if (url === FIRST_NEWS_PAGE) {
-      this._firstNews = null
-      if (Array.isArray(result.data)) this._newsEtag = result.etag
-    }
     return result
   }
 

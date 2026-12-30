@@ -406,7 +406,7 @@ it('keeps search results and resumes the interrupted query once', async () => {
   search._data = [{object_type: 'person'}]
   search._totalCount = 1
   fetch.mockImplementationOnce(limit).mockImplementation(() => reply([]))
-  await search._executeSearch()
+  await search._fetchData('query=fixture')
   expect(search._data).toHaveLength(1)
   expect(search.error).toBe(false)
   auth.readingBlock = null
