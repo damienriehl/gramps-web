@@ -260,10 +260,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     const options = await companionRequest(
       auth,
       `/photos/options?person=${person}`,
-      {
-        signal: request.signal,
-        checkPhotoSupport: photoStatus !== 'unsupported',
-      }
+      {signal: request.signal}
     ).catch(() => null)
     if (request !== this._request) return
     if (options || !this._options) this._options = options

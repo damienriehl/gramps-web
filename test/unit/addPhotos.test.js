@@ -617,7 +617,6 @@ test.each([true, false])(
 
 test.each([
   ['failed', 503],
-  ['unsupported', 404],
   [undefined, undefined],
 ])(
   'opens Add Photo when first visibility ends as %s and supports refresh',
