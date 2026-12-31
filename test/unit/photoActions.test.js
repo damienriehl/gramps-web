@@ -1479,6 +1479,64 @@ test('Home retries a photo lookup interrupted before an optional MIME refusal', 
   ])
 })
 
+test('the first visibility deadline ends even while authentication is waiting', async () => {
+  const deadline = new AbortController()
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+  const auth = {
+    ...appState.auth,
+    session: {},
+    getValidAccessToken: () => new Promise(() => {}),
+  }
+  const root = Object.create(GrampsJs.prototype)
+  root.appState = {...appState, auth, photoStatus: 'pending'}
+  root._photoSession = auth.session
+  root._refreshHiddenPhotos()
+  deadline.abort()
+  await vi.waitFor(() => expect(root.appState.photoStatus).toBe('failed'))
+})
+
+test.each([true, false])(
+  'discards first visibility from the previous session (sign-out: %s)',
+  async signOut => {
+    const claims = {sub: 'first', tree: 'tree', permissions: ['ViewPrivate']}
+    localStorage.setItem(
+      'access_token',
+      'x.' + btoa(JSON.stringify(claims)) + '.x'
+    )
+    const auth = {...appState.auth, session: {}, unpinTree: vi.fn()}
+    const root = Object.create(GrampsJs.prototype)
+    root.appState = {...appState, auth}
+    root._noteRole = vi.fn()
+    root._historyPoller = {stop: vi.fn()}
+    const stale = Promise.withResolvers()
+    const fetch = vi.fn(() => reply({handles: ['M2'], checksums: []}))
+    fetch.mockImplementationOnce(() => stale.promise)
+    vi.stubGlobal('fetch', fetch)
+    root.setPermissions()
+    const first = root._refreshHiddenPhotos()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    expect(root.appState.photoStatus).toBe('pending')
+    if (signOut) root._handleLogout()
+    else {
+      const next = {...claims, sub: 'second'}
+      localStorage.setItem(
+        'access_token',
+        'x.' + btoa(JSON.stringify(next)) + '.x'
+      )
+      auth.session = {}
+      root.setPermissions()
+      await root._refreshHiddenPhotos()
+    }
+    stale.resolve(reply({handles: ['M1'], checksums: []}))
+    await first
+    expect(root.appState.photoStatus).toBe(signOut ? undefined : 'ready')
+    expect(root.appState.hiddenPhotos?.handles).toEqual(
+      signOut ? undefined : ['M2']
+    )
+    clearInterval(root._photoTimer)
+  }
+)
+
 test('a failed visibility read stays retryable, a missing route stops the session', async () => {
   const auth = {...appState.auth, session: {}}
   const root = Object.create(GrampsJs.prototype)

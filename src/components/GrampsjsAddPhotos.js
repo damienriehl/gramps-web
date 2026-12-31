@@ -212,7 +212,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
-    const {auth, permissions} = this.appState
+    const {auth, permissions, hiddenPhotos} = this.appState
     const session = permissions?.canViewPrivate && (auth?.session ?? auth)
     const previous = changed.get('appState')
     if (session !== this._session || this.person !== this._person) {
@@ -227,18 +227,12 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this._options = undefined
       this._suggestions = []
       this._load()
-    } else if (previous && previous.permissions !== permissions) {
-      this._options = undefined
-      this._suggestions = []
-      this._load()
     } else if (
-      previous &&
-      // Initial visibility hydration does not invalidate this live load.
-      previous.photoStatus !== 'pending' &&
-      previous.hiddenPhotos !== this.appState.hiddenPhotos
-    ) {
+      changed.has('appState') &&
+      (previous?.photoStatus === 'pending' ||
+        previous?.hiddenPhotos !== hiddenPhotos)
+    )
       this._load()
-    }
   }
 
   _record() {
@@ -251,8 +245,14 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _load() {
-    const {auth, permissions} = this.appState
-    if (!auth || !permissions?.canViewPrivate || !this.person) return
+    const {auth, permissions, photoStatus} = this.appState
+    if (
+      !auth ||
+      !permissions?.canViewPrivate ||
+      !this.person ||
+      photoStatus === 'pending'
+    )
+      return
     this._request?.abort()
     const request = new AbortController()
     this._request = request
@@ -260,7 +260,10 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     const options = await companionRequest(
       auth,
       `/photos/options?person=${person}`,
-      {signal: request.signal}
+      {
+        signal: request.signal,
+        checkPhotoSupport: photoStatus !== 'unsupported',
+      }
     ).catch(() => null)
     if (request !== this._request) return
     if (options || !this._options) this._options = options

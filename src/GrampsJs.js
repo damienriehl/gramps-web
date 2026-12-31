@@ -2256,7 +2256,8 @@ export class GrampsJs extends LitElement {
     if (
       !this._photoSession ||
       !this.appState.permissions?.canViewPrivate ||
-      this.appState.auth.readingBlock ||
+      (this.appState.auth.readingBlock &&
+        this.appState.photoStatus !== 'pending') ||
       this.appState.photoStatus === 'unsupported'
     )
       return

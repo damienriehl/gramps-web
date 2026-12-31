@@ -50,17 +50,14 @@ export function photosUnsupported(auth) {
   return Boolean(auth && unsupportedPhotos.has(auth.session ?? auth))
 }
 
-export async function companionRequest(
-  auth,
-  path,
-  {method = 'GET', body, idempotencyKey, signal, etag} = {}
-) {
+export async function companionRequest(auth, path, options = {}) {
   if (!auth) throw new CompanionError(401)
   const session = auth.session ?? auth
-  if (path.startsWith('/photos') && photosUnsupported(auth))
-    throw new CompanionError(404)
+  const requiresPhotos =
+    options.checkPhotoSupport !== false && path.startsWith('/photos')
+  if (requiresPhotos && photosUnsupported(auth)) throw new CompanionError(404)
   try {
-    return await request(path, method, body, auth, idempotencyKey, signal, etag)
+    return await request(auth, path, options, requiresPhotos)
   } catch (error) {
     // A person, media handle, or upload receipt can be missing on its own.
     if (
@@ -197,13 +194,10 @@ async function requestWithLink(path, body, options = {}) {
 }
 
 async function request(
-  path,
-  method,
-  body,
   auth,
-  idempotencyKey,
-  pageSignal,
-  etag
+  path,
+  {method = 'GET', body, idempotencyKey, signal: pageSignal, etag},
+  requiresPhotos
 ) {
   const binary = body instanceof Blob
   const payload = binary ? body : JSON.stringify(body)
@@ -216,7 +210,7 @@ async function request(
       auth,
       async accessToken => {
         signal?.throwIfAborted()
-        if (path.startsWith('/photos') && photosUnsupported(auth))
+        if (requiresPhotos && photosUnsupported(auth))
           throw new CompanionError(404)
         if (auth && !accessToken) throw new CompanionError(401)
         if (
