@@ -214,6 +214,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   willUpdate(changed) {
     const {auth, permissions} = this.appState
     const session = permissions?.canViewPrivate && (auth?.session ?? auth)
+    const previous = changed.get('appState')
     if (session !== this._session || this.person !== this._person) {
       this._reset()
       this._session = session
@@ -226,11 +227,18 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this._options = undefined
       this._suggestions = []
       this._load()
-    } else if (
-      changed.has('appState') &&
-      changed.get('appState')?.hiddenPhotos !== this.appState.hiddenPhotos
-    )
+    } else if (previous && previous.permissions !== permissions) {
+      this._options = undefined
+      this._suggestions = []
       this._load()
+    } else if (
+      previous &&
+      // Initial visibility hydration does not invalidate this live load.
+      previous.photoStatus !== 'pending' &&
+      previous.hiddenPhotos !== this.appState.hiddenPhotos
+    ) {
+      this._load()
+    }
   }
 
   _record() {

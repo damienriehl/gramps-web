@@ -540,6 +540,93 @@ test('a guest never reads photo options and a role change cancels outstanding re
   expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
 })
 
+test.each([true, false])(
+  'loads options once through initial photo visibility (options already answered: %s)',
+  async answered => {
+    const response = Promise.withResolvers()
+    const fetch = vi.fn(url =>
+      url.includes('/options?') ? response.promise : reply({photos: []})
+    )
+    vi.stubGlobal('fetch', fetch)
+    const initial = {...appState, hiddenPhotos: null, photoStatus: 'pending'}
+    const sheet = mount('grampsjs-add-photos', {
+      person: 'P1',
+      appState: initial,
+    })
+    const button = () => sheet.renderRoot.querySelector('#add')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+    if (answered) {
+      response.resolve(reply(options))
+      await vi.waitFor(() => expect(button()).toBeTruthy())
+    }
+    sheet.appState = {
+      ...initial,
+      hiddenPhotos: {handles: ['M1'], checksums: []},
+      photoStatus: 'ready',
+    }
+    await sheet.updateComplete
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(false)
+    response.resolve(reply(options))
+    await vi.waitFor(() => expect(button()).toBeTruthy())
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/companion/api/photos/options?person=P1',
+      '/companion/api/photos?person=P1&state=suggested',
+    ])
+  }
+)
+
+test('refreshes options for the new person, account and rights and ignores old replies', async () => {
+  const requests = []
+  const fetch = vi.fn((url, {signal}) => {
+    if (!url.includes('/options?')) return reply({photos: []})
+    const response = Promise.withResolvers()
+    requests.push({url, signal, ...response})
+    return response.promise
+  })
+  vi.stubGlobal('fetch', fetch)
+  const sheet = mount('grampsjs-add-photos', {person: 'P1'})
+  await vi.waitFor(() => expect(requests).toHaveLength(1))
+  sheet.person = 'P2'
+  await vi.waitFor(() => expect(requests).toHaveLength(2))
+  const nextReader = {
+    ...appState,
+    auth: {getValidAccessToken: async () => 'other-synthetic-token'},
+  }
+  sheet.appState = nextReader
+  await vi.waitFor(() => expect(requests).toHaveLength(3))
+  sheet.appState = {
+    ...nextReader,
+    permissions: {...appState.permissions, canEdit: true},
+  }
+  await vi.waitFor(() => expect(requests).toHaveLength(4))
+  expect(requests.map(({url}) => new URL(url, location.href).search)).toEqual([
+    '?person=P1',
+    '?person=P2',
+    '?person=P2',
+    '?person=P2',
+  ])
+  expect(requests.map(({signal}) => signal.aborted)).toEqual([
+    true,
+    true,
+    true,
+    false,
+  ])
+  requests[3].resolve(
+    reply({...options, can_add: false, reason: 'daily_limit'})
+  )
+  await vi.waitFor(() =>
+    expect(sheet.renderRoot.querySelector('#reason')).toBeTruthy()
+  )
+  requests.slice(0, 3).forEach(({resolve}) => resolve(reply(options)))
+  // Let the canceled transport replies finish after the current answer.
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(sheet.renderRoot.querySelector('#add')).toBeNull()
+  expect(sheet.renderRoot.querySelector('#reason')).toBeTruthy()
+  expect(
+    fetch.mock.calls.filter(([url]) => url.includes('state=suggested'))
+  ).toHaveLength(1)
+})
+
 test('a late reply after closing cannot send the next file or announce the previous one', async () => {
   let finish
   const send = vi.fn(
