@@ -40,16 +40,10 @@ export function clearHiddenPhotos() {
 
 export async function loadHiddenPhotos(auth, previous = null, reportStatus) {
   try {
-    const signal = AbortSignal.timeout(10000)
-    // Token acquisition can outlast the fetch deadline.
-    const data = await Promise.race([
-      companionRequest(auth, '/photos/hidden', {etag: previous?.etag, signal}),
-      new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), {
-          once: true,
-        })
-      }),
-    ])
+    const data = await companionRequest(auth, '/photos/hidden', {
+      etag: previous?.etag,
+      signal: AbortSignal.timeout(10000),
+    })
     if (data === null && previous) {
       reportStatus?.('ready')
       return previous

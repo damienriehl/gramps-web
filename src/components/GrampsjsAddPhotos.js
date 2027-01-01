@@ -6,7 +6,11 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/textfield/outlined-text-field.js'
 import {getThumbnailUrl} from '../api.js'
-import {companionRequest, uploadPhoto} from '../companionApi.js'
+import {
+  companionRequest,
+  photosUnsupported,
+  uploadPhoto,
+} from '../companionApi.js'
 import {
   photoReceiptKey,
   photoReceipts,
@@ -253,7 +257,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this._interrupted = receipt.rows
       this._receiptName = receipt.name
       this._options = undefined
-      this._optionsStatus = undefined
+      this._optionsFailed = false
       this._retried = false
       this._suggestions = []
       this._load()
@@ -265,7 +269,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
           !this._request) ||
         (previous.photoStatus !== 'ready' &&
           photoStatus === 'ready' &&
-          this._optionsStatus === 'failed'))
+          this._optionsFailed))
     )
       this._load()
   }
@@ -280,7 +284,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _retryOptions() {
-    if (this._optionsStatus === 'failed') this._load()
+    if (this._optionsFailed) this._load()
   }
 
   async _load(skipVisibility = false) {
@@ -292,8 +296,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this.person !== this._person ||
       !session ||
       session !== this._session ||
-      session.signal?.aborted ||
-      this._optionsStatus === 'unsupported'
+      session.signal?.aborted
     )
       return
     if (photoStatus === 'pending' && !this._request && !skipVisibility) {
@@ -305,32 +308,31 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     this._request?.abort()
     const request = new AbortController()
     this._request = request
-    this._optionsStatus = undefined
+    this._optionsFailed = false
     const current = () =>
       this._request === request &&
       this.person === this._person &&
       this._photoSession === session
     const person = encodeURIComponent(this.person)
-    let unsupported
+    let missing = false
     const options = await companionRequest(
       auth,
       `/photos/options?person=${person}`,
       {signal: request.signal}
     ).catch(error => {
-      unsupported = error?.status === 404
+      missing = error?.status === 404
       return null
     })
     if (!current()) return
-    if (unsupported) {
-      this._optionsStatus = 'unsupported'
+    if (photosUnsupported(auth)) {
       this._options = null
       this._suggestions = []
       return
     }
     if (typeof options?.enabled !== 'boolean') {
-      this._optionsStatus = 'failed'
+      this._optionsFailed = true
       this._options ??= null
-      if (!this._retried) {
+      if (!missing && !this._retried) {
         this._loadTimer = setTimeout(() => {
           this._retried = true
           this._retryOptions()
