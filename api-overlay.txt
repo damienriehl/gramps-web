@@ -61,3 +61,9 @@ api/search/indexer.py
 api/search/schema.py
 dbloader.py
 tree_changes.py
+api/resources/emit.py
+api/resources/families.py
+api/resources/filters.py
+api/resources/own_family.py
+api/resources/people.py
+api/resources/places.py
