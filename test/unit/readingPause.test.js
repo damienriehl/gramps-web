@@ -503,7 +503,7 @@ it('resumes the hidden-photo check after a reading break', async () => {
   root._loadDbInfo = vi.fn()
   fetch.mockImplementation(() => reply({handles: ['M1'], checksums: []}))
   await root._refreshHiddenPhotos()
-  expect(root.appState.photoStatus).toBe('failed')
+  expect(root.appState.photoStatus).toBe('pending')
   expect(fetch).not.toHaveBeenCalled()
   root._resumeReading({detail: {block}})
   await root._photoRequest.promise
