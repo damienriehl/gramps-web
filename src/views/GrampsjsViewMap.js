@@ -404,6 +404,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     // map keeps the last view if it still shows any of them.
     this._fitPending = true
     this._keepViewport = getMapViewport() !== null
+    this._instantFirstPlacement = !this._keepViewport
     // A place the person panel points at while a person is selected.
     this._hoveredPlace = ''
     // Intentionally non-reactive: only read on filter-change events, never
@@ -740,14 +741,15 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   renderContent() {
-    const center = this._getMapCenter()
     const saved = getMapViewport()
+    const center = saved ? [saved.lat, saved.lng] : this._getMapCenter()
     const zoom = saved ? saved.zoom : DEFAULT_ZOOM
     return html`<div class="page">
         ${this._isTouring ? '' : this._renderFamilyFilter()}
         <div class="stage ${this._isTouring ? 'touring' : ''}">
           <grampsjs-map
             .appState="${this.appState}"
+            .instantFirstPlacement="${this._instantFirstPlacement}"
             layerSwitcher
             locateControl
             width="100%"

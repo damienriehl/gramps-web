@@ -283,6 +283,7 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       year: {type: Number},
       mapid: {type: String},
       zoom: {type: Number},
+      instantFirstPlacement: {type: Boolean},
       latMin: {type: Number},
       latMax: {type: Number},
       longMin: {type: Number},
@@ -413,10 +414,14 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
     this._map.on('load', () => {
       this._mapInitialLoadFired = true
       if (this.latMin !== 0 || this.latMax !== 0) {
-        this._map.fitBounds([
-          [this.longMin, this.latMin],
-          [this.longMax, this.latMax],
-        ])
+        this._placed = true
+        this._map.fitBounds(
+          [
+            [this.longMin, this.latMin],
+            [this.longMax, this.latMax],
+          ],
+          {animate: false}
+        )
       }
       this._slottedChildren
         .filter(el => typeof el.addToMap === 'function')
@@ -482,18 +487,31 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
 
   fitBounds(bounds, options = {}) {
     if (this._map !== undefined) {
-      this._map.fitBounds(bounds, {padding: 60, maxZoom: 14, ...options})
+      const instant = this._takeInstantPlacement()
+      this._map.fitBounds(bounds, {
+        padding: 60,
+        maxZoom: 14,
+        ...options,
+        ...(instant ? {animate: false} : {}),
+      })
     }
   }
 
   flyTo(latitude, longitude) {
     if (this._map !== undefined) {
-      this._map.flyTo({
+      const camera = {
         center: [longitude, latitude],
         zoom: Math.max(this._map.getZoom(), 14),
-        speed: 2.5,
-      })
+      }
+      if (this._takeInstantPlacement()) this._map.jumpTo(camera)
+      else this._map.flyTo({...camera, speed: 2.5})
     }
+  }
+
+  _takeInstantPlacement() {
+    if (!this.instantFirstPlacement || this._placed) return false
+    this._placed = true
+    return true
   }
 
   updated(changed) {
