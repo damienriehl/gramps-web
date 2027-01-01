@@ -4,28 +4,48 @@ import {isGuestIdentity} from './companionJoin.js'
 
 export function companionGrant(appState) {
   const {auth, permissions, identity, linkedPerson} = appState
+  const {sub, tree, permissions: claimsPermissions} = auth?.claims ?? {}
+  const tokenPermissions = Array.isArray(claimsPermissions)
+    ? claimsPermissions
+    : []
   return [
     auth,
     auth?.session,
+    sub,
+    tree,
     permissions?.canViewPrivate,
     permissions?.canEdit,
     permissions?.canAdd,
+    tokenPermissions.includes('ViewPrivate'),
+    tokenPermissions.includes('EditObject'),
+    tokenPermissions.includes('AddObject'),
     isGuestIdentity(appState),
-    identity?.verified_link !== false ? linkedPerson?.handle : undefined,
+    identity?.verified_link === false || linkedPerson === null
+      ? null
+      : linkedPerson?.handle,
   ]
 }
 
-export const hasCompanionGrant = (appState, grant) =>
-  Boolean(
-    grant && companionGrant(appState).every((part, i) => part === grant[i])
-  )
+const sameCompanionGrant = (previous, current) =>
+  Boolean(previous && current.every((part, i) => part === previous[i]))
 
-// Settling the first link leaves the reader and their tree permissions intact.
-export const gainsCompanionLink = (previous, current) =>
+export const hasCompanionGrant = (appState, grant) =>
+  sameCompanionGrant(grant, companionGrant(appState))
+
+// An unresolved link can settle without changing the reader's access.
+export const settlesCompanionLink = (previous, current) =>
   previous &&
-  !previous.at(-1) &&
-  Boolean(current.at(-1)) &&
+  previous.at(-1) === undefined &&
+  current.at(-1) !== undefined &&
   previous.slice(0, -1).every((part, i) => part === current[i])
+
+export function canKeepCompanionGrant(appState, previous) {
+  const current = companionGrant(appState)
+  return (
+    sameCompanionGrant(previous, current) ||
+    settlesCompanionLink(previous, current)
+  )
+}
 
 export const isAppliedCompanionResult = ({applied, item}) =>
   applied || ['applied', 'validated'].includes(item.state)

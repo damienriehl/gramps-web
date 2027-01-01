@@ -132,6 +132,51 @@ it('loads the configured home person when entering Home after startup', async ()
   )
 })
 
+it.each([{handle: 'elm', gramps_id: 'I7'}, null])(
+  'opens a direct person URL while the account link is pending, then keeps the same read (%j)',
+  async linkedPerson => {
+    const {app, apiGet} = startAt('/person/I7')
+    const read = Promise.withResolvers()
+    const profileReads = () =>
+      apiGet.mock.calls.filter(([url]) =>
+        url.startsWith('/api/people/?gramps_id=I7&')
+      )
+    apiGet.mockImplementation(url =>
+      url.startsWith('/api/people/?gramps_id=I7&')
+        ? read.promise
+        : Promise.resolve({data: [], total_count: '0'})
+    )
+    app._updateAppState({linkedPerson: undefined})
+    await vi.waitFor(() => expect(profileReads()).toHaveLength(1))
+    expect(app.loadingState).toBe(LOADING_STATE_READY)
+
+    app._updateAppState({linkedPerson})
+    await app.updateComplete
+    const pages = app.renderRoot.querySelector('grampsjs-pages')
+    await pages.updateComplete
+    const view = pages.renderRoot.querySelector('grampsjs-view-person')
+    await view.updateComplete
+    expect(profileReads()).toHaveLength(1)
+    expect(view.loading).toBe(true)
+
+    read.resolve({
+      data: [
+        {
+          handle: 'elm',
+          gramps_id: 'I7',
+          primary_name: {first_name: 'Elm', surname_list: []},
+          profile: {name_given: 'Elm', name_surname: 'Birch'},
+          alternate_names: [],
+          extended: {},
+          backlinks: {},
+        },
+      ],
+    })
+    await vi.waitFor(() => expect(document.title).toContain('Elm Birch'))
+    expect(profileReads()).toHaveLength(1)
+  }
+)
+
 it.each([
   ['person', 'I9'],
   ['family', 'F9'],

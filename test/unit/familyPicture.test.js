@@ -89,6 +89,105 @@ async function openPerson({
   }
 }
 
+test.each([
+  [{picture: true}, [], false],
+  [{picture: true, placement: true}, [], true],
+  [
+    {picture: true},
+    [
+      proposal({
+        kind: 'parent',
+        parent_role: 'father',
+        proposed: 'Rowan Birch',
+      }),
+    ],
+    true,
+  ],
+  [
+    {picture: true},
+    [proposal({kind: 'parent', proposed: 'Rowan Birch'})],
+    true,
+  ],
+])(
+  'shows the Parents section only for available content (%j, %j)',
+  async (features, items, visible) => {
+    stubCompanion(() => reply({items}))
+    const {picture} = await openPerson({features})
+    await vi.waitFor(() => expect(picture.items).toEqual(items))
+    const parents = picture.renderRoot.querySelector(
+      'section[aria-label="Parents"]'
+    )
+    expect(Boolean(parents)).toBe(visible)
+    if (items.length) expect(parents.textContent).toContain('Rowan Birch')
+  }
+)
+
+test.each([{handle: 'MATEO'}, null])(
+  'keeps the open family editor on first link settlement to %j and clears it on a tree change',
+  async linkedPerson => {
+    const family = {
+      handle: 'F1',
+      gramps_id: 'F1',
+      profile: {...couple, father: {...mateo, name_given: 'Cedar'}},
+      child_ref_list: [],
+      extended: {},
+      backlinks: {},
+    }
+    const reread = Promise.withResolvers()
+    const readFamily = vi
+      .fn()
+      .mockResolvedValueOnce({data: [family]})
+      .mockReturnValueOnce(reread.promise)
+    const apiGet = url =>
+      url.startsWith('/api/families/?')
+        ? readFamily()
+        : Promise.resolve({data: []})
+    const auth = {
+      ...appState.auth,
+      claims: {sub: 'cedar-account', tree: 'cedar-tree'},
+    }
+    const view = mount('grampsjs-view-family', {
+      active: true,
+      grampsId: 'F1',
+      appState: {
+        ...appState,
+        auth,
+        apiGet,
+        path: {page: 'family', pageId: 'F1'},
+        permissions: {canViewPrivate: true, canEdit: true},
+        companionFeatures: {picture: true},
+      },
+    })
+    const titles = []
+    view.addEventListener('page-title:changed', event =>
+      titles.push(event.detail.title)
+    )
+    const profile = () => view.renderRoot.querySelector('grampsjs-family')
+    await vi.waitFor(() => expect(titles.at(-1)).toContain('Cedar'))
+    view._activateEditMode()
+    await view.updateComplete
+    const editor = profile()
+    expect(editor.edit).toBe(true)
+
+    view.appState = {...view.appState, linkedPerson}
+    await view.updateComplete
+    expect(readFamily).toHaveBeenCalledOnce()
+    expect(profile()).toBe(editor)
+    expect(editor.edit).toBe(true)
+
+    auth.claims.tree = 'birch-tree'
+    view.appState = {...view.appState}
+    await view.updateComplete
+    expect(readFamily).toHaveBeenCalledTimes(2)
+    expect(editor.isConnected).toBe(false)
+    expect(titles.at(-1)).toBe('')
+    const publicFamily = {...family, profile: {}}
+    reread.resolve({data: [publicFamily]})
+    await vi.waitFor(() => expect(profile()?.data.profile).toEqual({}))
+    expect(profile().edit).toBe(false)
+  }
+)
+
 test.each([undefined, false, 'true'])(
   'hides unsafe placement actions without the server guarantee (%s)',
   async placement => {

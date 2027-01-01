@@ -489,7 +489,7 @@ const shell = (extra = {}) => ({
   ...extra,
 })
 
-it.each([undefined, {picture: false}])(
+it.each([undefined, {picture: false}, {picture: true}])(
   'offers identity on sign-in while the link is still loading with switches %j',
   async features => {
     const linked = Promise.withResolvers()

@@ -824,10 +824,20 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderParents(families) {
+    const pending = this._pending.filter(item => item.kind === 'parent')
+    const groups = families.length ? families : [{}]
+    if (
+      !pending.length &&
+      !groups.some(
+        family =>
+          parentHandles(family).length ||
+          canAddAtPlacement(this.appState, 'parent', family.handle)
+      )
+    )
+      return nothing
     const handles = new Set(
       families.map(family => family.handle).filter(Boolean)
     )
-    const groups = families.length ? families : [{}]
     const parents = this._('Parents')
     return html`<section aria-label=${parents}>
       <h4>${parents}</h4>
@@ -866,11 +876,8 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
           ${this._familyDetails(family, title)}
         </div>`
       })}
-      ${this._pending
-        .filter(
-          item =>
-            item.kind === 'parent' && !parentRoles.includes(item.parent_role)
-        )
+      ${pending
+        .filter(item => !parentRoles.includes(item.parent_role))
         .map(item => this._pendingSlot(item))}
     </section>`
   }

@@ -16,10 +16,9 @@ import {
   readHalfSiblingFamilies,
 } from '../components/GrampsjsFamilyPicture.js'
 import {
+  canKeepCompanionGrant,
   canShowFamilyPicture,
   companionGrant,
-  gainsCompanionLink,
-  hasCompanionGrant,
   isAppliedCompanionResult,
   isOpenCompanionState,
 } from '../companionDisplay.js'
@@ -68,6 +67,10 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     document.removeEventListener('visibilitychange', this._onVisibilityChange)
     this._clearCompanionSave()
     this._syncHalfSiblings(null)
+    this._timelineRequest?.abort()
+    this._timelineRequest = null
+    this._timelineData = []
+    this._timelineLoading = false
     this.removeEventListener(
       'person:timeline-needed',
       this._boundHandleTimelineNeeded
@@ -77,9 +80,12 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
 
   _clearData() {
     super._clearData()
+    this._timelineRequest?.abort()
+    this._timelineRequest = null
     this._timelineData = []
     this._timelineLoading = false
-    this._timelineRequest = null
+    this._clearCompanionSave()
+    this._syncHalfSiblings(null)
   }
 
   _refreshAfterCompanionSlotSave(afterNavigation) {
@@ -96,19 +102,23 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
   _fetchTimeline() {
     const handle = this._data?.handle
     if (!handle) return
-    const grant = this._grant
-    const request = {}
+    const grant = companionGrant(this.appState)
+    const {apiGet} = this.appState
+    this._timelineRequest?.abort()
+    const request = new AbortController()
     this._timelineRequest = request
     this._timelineLoading = true
-    const url = `/api/people/${handle}/timeline?locale=${
+    const url = `/api/people/${encodeURIComponent(handle)}/timeline?locale=${
       this.appState.i18n.lang || 'en'
     }&precision=1`
-    fetchPages(this.appState.apiGet, url).then(result => {
+    // Request-local paging keeps interrupted results out of the shared cache.
+    fetchPages((...args) => apiGet(...args), url, {
+      signal: request.signal,
+    }).then(result => {
       if (
         this._timelineRequest !== request ||
         this._data?.handle !== handle ||
-        (!hasCompanionGrant(this.appState, grant) &&
-          !gainsCompanionLink(grant, companionGrant(this.appState)))
+        !canKeepCompanionGrant(this.appState, grant)
       )
         return
       this._timelineLoading = false
@@ -130,30 +140,10 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     }&profile=all&backlinks=true&extend=all&precision=1`
   }
 
-  shouldUpdate(changed) {
-    return this.active || changed.get('active') === true
-  }
-
   willUpdate(changed) {
     super.willUpdate(changed)
-    const grantChanged = !this._hasCurrentGrant()
-    if (grantChanged) {
-      const grant = companionGrant(this.appState)
-      if (this._grant) {
-        // The previous profile and relationship reads used a different grant.
-        this._dataRequestId += 1
-        // An initial link can arrive while the profile's photo form is open.
-        // A newly available link cannot expose data read under the old grant.
-        const initialLink = gainsCompanionLink(this._grant, grant)
-        if (!initialLink) this._clearData()
-        this._syncHalfSiblings(null)
-        this.loading = false
-        if (this.active && !changed.has('grampsId')) this._updateData(false)
-      }
-      this._grant = grant
-    }
+    this._syncCompanionGrant(changed)
     if (
-      grantChanged ||
       changed.has('grampsId') ||
       !this.active ||
       !canShowFamilyPicture(this.appState)
@@ -225,7 +215,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         this.active &&
         this.isConnected &&
         this._kinCheck === request &&
-        this._hasCurrentGrant() &&
+        this._canKeepGrant() &&
         this._data === request.person &&
         this.appState.identity === identity &&
         canShowFamilyPicture(this.appState) &&
@@ -239,8 +229,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     }
   }
 
-  _hasCurrentGrant() {
-    return hasCompanionGrant(this.appState, this._grant)
+  _canKeepGrant() {
+    return canKeepCompanionGrant(this.appState, this._grant)
   }
 
   _clearHalfSiblings() {
@@ -258,10 +248,14 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     )
       this._halfSiblingFamilies = []
     this._halfSiblingPerson = person
+    const grant = this._grant
     const request = person && readHalfSiblingFamilies(person, this.appState)
     this._halfSiblingRequest = request
     request?.then(({families}) => {
-      if (request === this._halfSiblingRequest && this._hasCurrentGrant())
+      if (
+        request === this._halfSiblingRequest &&
+        canKeepCompanionGrant(this.appState, grant)
+      )
         this._halfSiblingFamilies = families
     })
     return request
@@ -285,7 +279,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     if (
       this.active &&
       this._data?.gramps_id === this.grampsId &&
-      this._hasCurrentGrant() &&
+      this._canKeepGrant() &&
       canShowFamilyPicture(this.appState)
     )
       this._companionItems.sync(
@@ -300,7 +294,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     if (
       !this.active ||
       this._data?.gramps_id !== this.grampsId ||
-      !this._hasCurrentGrant() ||
+      !this._canKeepGrant() ||
       !canShowFamilyPicture(this.appState)
     )
       return
@@ -329,7 +323,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     const previous = this._data
     if (
       !currentTarget.isConnected ||
-      !this._hasCurrentGrant() ||
+      !this._canKeepGrant() ||
       slot.person !== previous?.handle
     )
       return
@@ -360,9 +354,13 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
   }
 
   async _onCompanionItem(event) {
-    if (!event.currentTarget.isConnected || !this._hasCurrentGrant()) return
+    if (!event.currentTarget.isConnected || !this._canKeepGrant()) return
     const {item, undoMessage} = event.detail
     this._companionItems.apply(item)
+    const refresh =
+      event.type === 'companion:item-updated' &&
+      ['applied', 'validated', 'reversed'].includes(item.state)
+    if (refresh && this._timelineRequest) this._fetchTimeline()
     const saved = this._companionSaved
     if (saved?.item.id === item.id) {
       const receipt = {...saved, item, undoMessage}
@@ -372,11 +370,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         this._companionSaved = receipt
       else this._clearCompanionSave()
     }
-    if (
-      event.type === 'companion:item-updated' &&
-      ['applied', 'validated', 'reversed'].includes(item.state)
-    )
-      await this._updateData(false)
+    if (refresh) await this._updateData(false)
   }
 
   async _refreshPicture(saved, retryRelationships = false) {
@@ -387,8 +381,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     const sameReceipt = () =>
       this.active &&
       this.grampsId === grampsId &&
-      this._grant === grant &&
-      this._hasCurrentGrant() &&
+      canKeepCompanionGrant(this.appState, grant) &&
+      this._canKeepGrant() &&
       this._saveRequest === request
     this._companionSaved = {
       ...saved,

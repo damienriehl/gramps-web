@@ -49,13 +49,14 @@ import {CompanionPersonItems} from '../companionPersonItems.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {
   canAddAtPlacement,
+  canKeepCompanionGrant,
   canShowFamilyPicture,
   companionGrant,
   focusCompanionMessage,
-  gainsCompanionLink,
   hasCompanionGrant,
   isAppliedCompanionResult,
   isOpenCompanionState,
+  settlesCompanionLink,
 } from '../companionDisplay.js'
 import {
   hasMissingPartner,
@@ -426,7 +427,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._usesFamilySlots &&
       !this._chartTooLarge &&
       context?.grant === this._grant &&
-      hasCompanionGrant(this.appState, this._grant) &&
+      canKeepCompanionGrant(this.appState, this._grant) &&
       context?.grampsId === this.grampsId &&
       context?.chart === this.chart
     )
@@ -468,7 +469,13 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   shouldUpdate(changed) {
-    return this.active || changed.get('active') === true
+    return (
+      this.active ||
+      changed.get('active') === true ||
+      (this._grant &&
+        changed.has('appState') &&
+        !hasCompanionGrant(this.appState, this._grant))
+    )
   }
 
   willUpdate(changed) {
@@ -478,7 +485,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
     if (!hasCompanionGrant(this.appState, this._grant)) {
       const grant = companionGrant(this.appState)
-      const initialLink = gainsCompanionLink(this._grant, grant)
+      const initialLink = settlesCompanionLink(this._grant, grant)
       // The first link should not reset the chart or its open editor.
       if (!initialLink) this._chartGrant = grant
       if (initialLink) {
@@ -491,6 +498,8 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         this._dataUrl = ''
         this._data = []
         this._selectedPerson = undefined
+        this._history = []
+        this._backTo = undefined
         this._chartState = {}
         this._chartTooLarge = false
         this._branches.clear()
@@ -500,6 +509,10 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         this._slotDraft = null
         this._slotSave = null
         this._focusedSave = null
+        if (this._editMode) {
+          this._disableEditMode()
+          fireEvent(this, 'edit-mode:off', {})
+        }
       }
       this._grant = grant
     }
@@ -533,7 +546,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     // The selected person shown below the chart, who stays until the people
     // of a newly selected person arrive
     const selected = this._data.find(p => p.gramps_id === this.grampsId)
-    if (selected) {
+    if (selected || changed.has('_data')) {
       this._selectedPerson = selected
     }
     this._syncCompanionItems()
@@ -578,7 +591,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       this.isConnected &&
       this.active &&
       !isGuestIdentity(this.appState) &&
-      hasCompanionGrant(this.appState, this._grant) &&
+      canKeepCompanionGrant(this.appState, this._grant) &&
       this._selectedPerson?.gramps_id === this.grampsId
         ? this._selectedPerson.handle
         : ''
@@ -630,8 +643,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     const data = await this.appState.apiGet(url, {signal: request.signal})
     if (
       request.signal.aborted ||
-      (!hasCompanionGrant(this.appState, grant) &&
-        !gainsCompanionLink(grant, companionGrant(this.appState)))
+      !canKeepCompanionGrant(this.appState, grant)
     ) {
       return
     }
@@ -739,7 +751,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   _onCompanionItem(event) {
     if (
       !event.currentTarget.isConnected ||
-      !hasCompanionGrant(this.appState, this._grant)
+      !canKeepCompanionGrant(this.appState, this._grant)
     )
       return
     const {item, undoMessage} = event.detail
@@ -876,7 +888,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       !canAddAtPlacement(this.appState, slot.kind, slot.family) ||
       this._slotDraft ||
       this.error ||
-      !hasCompanionGrant(this.appState, this._grant)
+      !canKeepCompanionGrant(this.appState, this._grant)
     )
       return
     this._slotDraft = {
@@ -1549,6 +1561,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         ? this.appState.dbInfo?.default_person
         : null
     const {auth} = this.appState
+    const grant = this._grant
     if (
       handle &&
       this._defaultPersonRequest?.handle === handle &&
@@ -1571,7 +1584,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       if (
         this._defaultPersonRequest === request &&
         !controller.signal.aborted &&
-        hasCompanionGrant(this.appState, this._grant)
+        canKeepCompanionGrant(this.appState, grant)
       )
         this._defaultPerson = data
     } catch {
