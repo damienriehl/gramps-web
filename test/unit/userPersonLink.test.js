@@ -112,6 +112,23 @@ describe('fetchLinkedPerson', () => {
     expect(LINKED_PERSON_KEYS).toContain('media_list')
   })
 
+  it('shares an in-flight lookup, then rereads after a database change', async () => {
+    const user = Promise.withResolvers()
+    const person = {handle: 'H1', gramps_id: 'I0044'}
+    const state = appState({user: user.promise, people: {data: [person]}})
+    const first = fetchLinkedPerson(state)
+    const second = fetchLinkedPerson(state)
+    expect(state.apiGet).toHaveBeenCalledOnce()
+    user.resolve({data: {person_handle: 'H1'}})
+    expect(await Promise.all([first, second])).toEqual([person, person])
+    expect(state.apiGet).toHaveBeenCalledTimes(2)
+
+    window.dispatchEvent(new Event('db:changed'))
+    state.apiGet.mockResolvedValueOnce({data: {person_handle: null}})
+    expect(await fetchLinkedPerson(state)).toBeNull()
+    expect(state.apiGet).toHaveBeenCalledTimes(3)
+  })
+
   it('returns null without a link', async () => {
     const state = appState({user: {data: {name: 'a', person_handle: null}}})
     expect(await fetchLinkedPerson(state)).toBeNull()
@@ -131,8 +148,16 @@ describe('fetchLinkedPerson', () => {
     expect(await fetchLinkedPerson(state)).toBeNull()
   })
 
-  it('returns null when the user request fails', async () => {
+  it('leaves the link unknown when the user request fails', async () => {
     const state = appState({user: {error: 'Network error'}})
-    expect(await fetchLinkedPerson(state)).toBeNull()
+    expect(await fetchLinkedPerson(state)).toBeUndefined()
+  })
+
+  it('leaves the link unknown when the linked person request fails', async () => {
+    const state = appState({
+      user: {data: {person_handle: 'H1'}},
+      people: {error: 'Network error'},
+    })
+    expect(await fetchLinkedPerson(state)).toBeUndefined()
   })
 })

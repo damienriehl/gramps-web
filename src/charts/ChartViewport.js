@@ -71,7 +71,9 @@ export class ChartViewport {
     fit = false,
     newLayout = false,
   }) {
-    // A new layout stops an animated zoom or pan
+    // A redraw stops the animation. Finish an interrupted fit using the new
+    // bounds and size when the chart is still showing the same root.
+    const finishFit = this._pendingFit
     this._svg.interrupt('viewport')
     this._bounds = bounds
     const previous = {
@@ -84,6 +86,7 @@ export class ChartViewport {
       viewBoxStart(0, bounds.yMin, bounds.yMax, size[1]),
     ]
     this._size = size
+    this._pendingFit = finishFit && !this._hasSize()
     this._svg.attr('viewBox', [...this._viewStart, ...size])
     const {transform, keptKey} = this._transformFor(previous, {
       bounds,
@@ -92,6 +95,7 @@ export class ChartViewport {
       candidates,
       positions,
       fit,
+      finishFit,
       newLayout,
     })
     if (transform !== previous.transform) {
@@ -142,19 +146,34 @@ export class ChartViewport {
   // it
   fit({duration = 0} = {}) {
     if (!this._hasSize() || !this._bounds) {
+      this._pendingFit = true
       return
     }
-    this._animateTo(this._fitTransform(this._bounds, this._size), duration)
+    const transition = this._animateTo(
+      this._fitTransform(this._bounds, this._size),
+      duration
+    )
+    this._pendingFit = Boolean(transition)
+    transition?.on('end.fit interrupt.fit cancel.fit', () => {
+      this._pendingFit = false
+    })
   }
 
   // Centres the root person in the view, keeping the zoom level
-  centreRoot({duration = 0} = {}) {
+  centreRoot(options) {
+    this.centreOn(0, 0, options)
+  }
+
+  centreOn(x, y, {duration = 0} = {}) {
     if (!this._hasSize()) {
       return
     }
     const {k} = zoomTransform(this._svg.node())
     const [cx, cy] = this._viewCentre()
-    this._animateTo(zoomIdentity.translate(cx, cy).scale(k), duration)
+    this._animateTo(
+      zoomIdentity.translate(cx - x * k, cy - y * k).scale(k),
+      duration
+    )
   }
 
   _hasSize() {
@@ -173,24 +192,31 @@ export class ChartViewport {
   _animateTo(transform, duration) {
     this._svg.interrupt('viewport')
     if (duration > 0) {
-      this._svg
+      return this._svg
         .transition('viewport')
         .duration(duration)
         .call(this._zoom.transform, transform)
-    } else {
-      this._svg.call(this._zoom.transform, transform)
     }
+    this._svg.call(this._zoom.transform, transform)
+    return undefined
   }
 
   // Returns the zoom transform for a new layout, and the key of the node kept
   // in place, as described for `show`
   _transformFor(
     previous,
-    {bounds, size, rootHandle, candidates, positions, fit, newLayout}
+    {bounds, size, rootHandle, candidates, positions, fit, finishFit, newLayout}
   ) {
     const {transform} = previous
     if (!size.every(value => value > 0)) {
       return {transform}
+    }
+    if (
+      finishFit &&
+      (this._rootHandle === undefined || rootHandle === this._rootHandle)
+    ) {
+      this._rootHandle = rootHandle
+      return {transform: this._fitTransform(bounds, size)}
     }
     if (rootHandle === this._rootHandle) {
       if (!newLayout) {

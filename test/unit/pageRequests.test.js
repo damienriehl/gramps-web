@@ -157,57 +157,73 @@ it('keeps expanded news and its links when photos settle away from Home', async 
   expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(1)
 })
 
-it('reads new history when photo visibility changes after startup', async () => {
-  let added = false
-  const apiGet = vi.fn(async url => {
-    const original = homeData(url)
-    if (!added) return original
-    if (url === news) {
-      return {
-        data: [
-          {
-            timestamp: 1700100000,
-            changes: [
-              {obj_class: 'Person', obj_handle: 'p-new', trans_type: 1},
-            ],
-          },
-          ...original.data,
-        ],
-        total_count: '9',
+it.each(['photo visibility changes', 'a relative is added away from Home'])(
+  'reads new history once when %s',
+  async change => {
+    let added = false
+    const apiGet = vi.fn(async url => {
+      const original = homeData(url)
+      if (!added) return original
+      if (url === news) {
+        return {
+          data: [
+            {
+              timestamp: 1700100000,
+              changes: [
+                {obj_class: 'Person', obj_handle: 'p-new', trans_type: 1},
+              ],
+            },
+            ...original.data,
+          ],
+          total_count: '9',
+        }
       }
-    }
-    if (url.startsWith('/api/people/?handles=')) {
-      return {
-        data: [
-          ...original.data,
-          {
-            ...result.object,
-            handle: 'p-new',
-            gramps_id: 'I19',
-            profile: {name_given: 'Tansy'},
-          },
-        ],
+      if (url.startsWith('/api/people/?handles=')) {
+        return {
+          data: [
+            ...original.data,
+            {
+              ...result.object,
+              handle: 'p-new',
+              gramps_id: 'I19',
+              profile: {name_given: 'Tansy'},
+            },
+          ],
+        }
       }
-    }
-    return original
-  })
-  const state = {...makeState(apiGet), photoStatus: 'ready'}
-  const dash = await mount('grampsjs-view-dashboard', {
-    active: true,
-    appState: state,
-  })
-  expect(newsRows(dash)[0].textContent).toContain('Aster 0')
+      return original
+    })
+    const state = {...makeState(apiGet), photoStatus: 'ready'}
+    const dash = await mount('grampsjs-view-dashboard', {
+      active: true,
+      appState: state,
+    })
+    expect(newsRows(dash)[0].textContent).toContain('Aster 0')
 
-  added = true
-  dash.appState = {
-    ...state,
-    hiddenPhotos: {handles: ['invented-photo'], checksums: [], managed: []},
+    if (change === 'photo visibility changes') {
+      added = true
+      dash.appState = {
+        ...state,
+        hiddenPhotos: {handles: ['invented-photo'], checksums: [], managed: []},
+      }
+    } else {
+      dash.active = false
+      await settle()
+      added = true
+      window.dispatchEvent(new Event('db:changed'))
+      await settle()
+      expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(1)
+      dash.active = true
+    }
+    await settle()
+
+    expect(newsRows(dash)[0].textContent).toContain('Tansy')
+    expect(newsRows(dash)[0].querySelector('a').getAttribute('href')).toBe(
+      '/person/I19'
+    )
+    expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(2)
   }
-  await settle()
-
-  expect(newsRows(dash)[0].textContent).toContain('Tansy')
-  expect(apiGet.mock.calls.filter(([url]) => url === news)).toHaveLength(2)
-})
+)
 
 it('refreshes Home news once on Back after an Undo away from Home', async () => {
   let undone = false

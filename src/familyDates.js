@@ -179,5 +179,7 @@ export function readFamilyDate(typed, now = new Date()) {
     shown: `${quality} ${shown}`.trim(),
     ambiguous: days.some(day => day.ambiguous),
     dateval: days.flatMap(day => day.dateval),
+    modifier,
+    quality,
   }
 }

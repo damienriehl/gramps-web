@@ -10,6 +10,7 @@ import {
   companionErrorMessage,
   companionStyles,
   focusCompanionMessage,
+  guardsFamilyPlacement,
 } from '../companionDisplay.js'
 import {
   introductionRelationships,
@@ -197,7 +198,11 @@ class GrampsjsCompanionIntroduction extends GrampsjsAppStateMixin(LitElement) {
       ${this._likely?.length === 0
         ? html`<p role="status">${this._('No likely match in the tree.')}</p>`
         : nothing}
-      ${add && this._relativeHref && this._likely && !this._receipt
+      ${add &&
+      (add !== 'parent' || guardsFamilyPlacement(this.appState)) &&
+      this._relativeHref &&
+      this._likely &&
+      !this._receipt
         ? renderAddLink(
             this,
             {

@@ -16,9 +16,11 @@ import {
   toWritableObject,
 } from '../util.js'
 import {isGuestIdentity} from '../companionJoin.js'
+import {canShowFamilyPicture} from '../companionDisplay.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
 import {familyProfileName} from '../personName.js'
+import {FAMILY_RECORD_TITLES} from '../routing.js'
 import {countRecord} from '../pageCounts.js'
 import {splitTechnical} from '../technicalRecords.js'
 import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
@@ -201,8 +203,7 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
   }
 
-  // The name of the record for the app bar. Relatives see it in place of the
-  // Gramps ID, which stays where there is no name.
+  // The name of the record for the app bar.
   _pageTitle() {
     const {profile, name, desc, title} = this._data ?? {}
     switch (this._className) {
@@ -242,7 +243,11 @@ export class GrampsjsViewObject extends GrampsjsView {
         if (endpoint && handle)
           fireEvent(this, 'record:opened', `/api/${endpoint}/${handle}`)
       }
-      const title = !this.appState.permissions?.canEdit ? this._pageTitle() : ''
+      const useRecordName =
+        !this.appState.permissions?.canEdit ||
+        (Object.hasOwn(FAMILY_RECORD_TITLES, this._className) &&
+          canShowFamilyPicture(this.appState))
+      const title = useRecordName ? this._pageTitle() : ''
       if (
         !changed.has('active') &&
         this._reportedTitle?.pageId === this.grampsId &&
@@ -319,8 +324,8 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
   }
 
-  // Resolves once the response has been handled
-  _updateData(clearData = true) {
+  // Resolves with the record from a successful, current response.
+  _updateData(clearData = true, expectedHandle) {
     if (this._url === '') {
       return Promise.resolve()
     }
@@ -361,6 +366,8 @@ export class GrampsjsViewObject extends GrampsjsView {
         )
         if (this._interrupted) return
         if ('data' in data) {
+          if (expectedHandle && data.data?.[0]?.handle !== expectedHandle)
+            return
           ;[this._data] = data.data
           this.error = false
           if (this._className !== '') {
@@ -373,6 +380,7 @@ export class GrampsjsViewObject extends GrampsjsView {
             )
             this._handleObjectLoaded(this._data)
           }
+          return this._data
         } else if ('error' in data) {
           // The server refuses a private record as it refuses an unknown one.
           this._missing =

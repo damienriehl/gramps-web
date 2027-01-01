@@ -87,6 +87,31 @@ const setZoom = (chart, transform) =>
   select(chart.node).call(zoom().transform, transform)
 
 describe('TreeChart', () => {
+  it('updates the highlighted card when a receipt is added or cleared', () => {
+    const chart = new TreeChart()
+    const layout = layoutAncestors(graph, 'R', {depth: 3})
+    const marked = {
+      ...size,
+      justAdded: 'F',
+      justAddedLabel: 'Just added',
+      justAddedName: person => person.profile.name_given,
+    }
+    chart.update(layout, marked)
+    const card = nodeWithKey(chart, 'pf').querySelector('.person-card')
+    expect(card.getAttribute('aria-label')).toBe('GivenF · Just added')
+    expect(card.querySelector('.just-added-outline')).toBeTruthy()
+    expect(card.querySelector('.just-added-label').textContent).toBe(
+      'Just added'
+    )
+    expect(chart.node.querySelectorAll('.just-added-badge')).toHaveLength(1)
+    chart.update(layout, {...marked, interactive: false})
+    expect(card.querySelector('.just-added-badge')).toBeNull()
+    chart.update(layout, marked)
+    chart.update(layout, size)
+    expect(card.querySelector('.just-added-badge')).toBeNull()
+    expect(card.hasAttribute('tabindex')).toBe(false)
+  })
+
   it('draws people without link elements, which the app styles underline', () => {
     const chart = new TreeChart()
     chart.update(layoutAncestors(graph, 'R', {depth: 3}), size)

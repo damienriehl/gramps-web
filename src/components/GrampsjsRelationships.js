@@ -1,4 +1,4 @@
-import {LitElement, css, html} from 'lit'
+import {LitElement, css, html, nothing} from 'lit'
 import '@material/web/button/outlined-button'
 import '@material/web/button/filled-tonal-button.js'
 import '@material/web/iconbutton/icon-button.js'
@@ -21,6 +21,7 @@ import './GrampsjsFormNewPartnerFamily.js'
 import './GrampsjsIcon.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
+import {canShowFamilyPicture} from '../companionDisplay.js'
 
 export class GrampsjsRelationships extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
@@ -187,7 +188,12 @@ export class GrampsjsRelationships extends GrampsjsAppStateMixin(LitElement) {
 
   _renderRemoveButton(onClick, title) {
     return html`
-      <md-icon-button class="edit" @click="${onClick}" title="${title}">
+      <md-icon-button
+        class="edit"
+        @click="${onClick}"
+        title="${title}"
+        aria-label="${canShowFamilyPicture(this.appState) ? title : nothing}"
+      >
         <grampsjs-icon
           path="${mdiLinkOff}"
           color="var(--mdc-theme-secondary)"
@@ -344,6 +350,9 @@ export class GrampsjsRelationships extends GrampsjsAppStateMixin(LitElement) {
           ?disabled="${index === 0}"
           @click="${onUp}"
           title="${this._('Move Up')}"
+          aria-label="${canShowFamilyPicture(this.appState)
+            ? this._('Move Up')
+            : nothing}"
         >
           <grampsjs-icon
             path="${mdiArrowUp}"
@@ -356,6 +365,9 @@ export class GrampsjsRelationships extends GrampsjsAppStateMixin(LitElement) {
           ?disabled="${index === total - 1}"
           @click="${onDown}"
           title="${this._('Move Down')}"
+          aria-label="${canShowFamilyPicture(this.appState)
+            ? this._('Move Down')
+            : nothing}"
         >
           <grampsjs-icon
             path="${mdiArrowDown}"

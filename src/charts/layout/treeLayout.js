@@ -14,6 +14,53 @@ export const treeLayoutDefaults = {
   padding: 20, // padding beyond the outermost generations
 }
 
+export function missingParentSlots(person) {
+  if (!person?.handle || !person.extended) return []
+  const {primary_parent_family: family} = person.extended
+  // A reference without an expanded family may point to a private record.
+  if (!family?.handle) {
+    if (
+      person.parent_family_list?.length ||
+      person.profile?.primary_parent_family?.handle
+    )
+      return []
+    if (
+      !Object.hasOwn(person.extended, 'primary_parent_family') &&
+      !Array.isArray(person.parent_family_list)
+    )
+      return []
+  }
+  return ['father', 'mother']
+    .filter(role => {
+      if (person.profile?.primary_parent_family?.[role]?.handle) return false
+      if (!family?.handle) return true
+      const field = `${role}_handle`
+      return family[field] === '' || family[field] === null
+    })
+    .map(role => ({
+      kind: 'parent',
+      person: person.handle,
+      role,
+      family: family?.handle,
+    }))
+}
+
+export function hasMissingPartner(person) {
+  if (!Array.isArray(person.family_list)) return false
+  const families = person.extended?.families ?? []
+  return person.family_list.every(handle => {
+    const family = families.find(entry => entry?.handle === handle)
+    if (!family) return false
+    const other =
+      family.father_handle === person.handle
+        ? family.mother_handle
+        : family.mother_handle === person.handle
+        ? family.father_handle
+        : undefined
+    return other === '' || other === null
+  })
+}
+
 // Lays out a tree from `getTree` or `getDescendantTree` with the root person
 // at the origin. Generations are placed in columns to the right for
 // `direction` 1 and to the left for -1, or with `vertical`, in rows above for

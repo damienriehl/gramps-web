@@ -360,6 +360,7 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     }
     return html`<grampsjs-personal-home
       slot="${inside ? 'welcome' : ''}"
+      .active=${this.active}
       .appState="${this.appState}"
       >${this._renderStoryButtons()}</grampsjs-personal-home
     >`

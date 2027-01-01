@@ -51,7 +51,7 @@ import {recordingsVisit} from './recordings/api.js'
 import {whenRecordingIsOver} from './recordings/busy.js'
 import {draftAccount} from './recordings/drafts.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
-import {isOpenCompanionState} from './companionDisplay.js'
+import {canShowFamilyPicture, isOpenCompanionState} from './companionDisplay.js'
 import {
   guestClaimStatus,
   isGuestIdentity,
@@ -59,11 +59,7 @@ import {
 } from './companionJoin.js'
 import {countSection} from './pageCounts.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
-import {
-  fetchLinkedPerson,
-  readLinkedPerson,
-  supportsPersonLink,
-} from './userPersonLink.js'
+import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {firstName} from './firstName.js'
 import {clearAllIdentityDrafts} from './identityDraft.js'
 import {forgetTours} from './tours.js'
@@ -82,6 +78,7 @@ import {
   OBJECT_PAGES,
   PAGE_TITLES,
   pageTitleDetail,
+  pageTitleParts,
   signInHeading,
 } from './routing.js'
 import './components/GrampsjsAppBar.js'
@@ -136,6 +133,26 @@ const HOME_PERSON_PAGES = new Set([
 // How long a page may take to get back to its length after Back
 const SCROLL_RETURN_TIMEOUT = 4000
 const IDENTITY_REFRESH = 5000
+
+function updateCompanionFeatures(app, features) {
+  if (
+    JSON.stringify(features) !== JSON.stringify(app.appState.companionFeatures)
+  )
+    app._updateAppState({companionFeatures: features})
+}
+
+function startCompanionProfileRead(app, auth) {
+  const request = {}
+  const {session, claims} = auth
+  const {sub, tree} = claims ?? {}
+  app._companionProfileRequest = request
+  return () =>
+    app._companionProfileRequest === request &&
+    app.appState.auth === auth &&
+    auth.session === session &&
+    auth.claims?.sub === sub &&
+    auth.claims?.tree === tree
+}
 const SESSION_EXPIRED_KEY = 'grampsjs_session_expired'
 
 // Take a sign-up token out of the address bar at once. The history entry
@@ -1069,14 +1086,15 @@ export class GrampsJs extends LitElement {
           }
           return
         }
+        if (!setReady) {
+          if (data.errorDetail?.status >= 500) this._showError(data.error)
+          return
+        }
         if (data.error === 'Network error') {
           this.loadingState = LOADING_STATE_UNAUTHORIZED_NOCONNECTION
         } else if (data.errorDetail?.status >= 500) {
           this._showError(data.error)
-          // A failed background refresh keeps the loaded app usable
-          if (setReady) {
-            this.loadingState = LOADING_STATE_UNAUTHORIZED_NOCONNECTION
-          }
+          this.loadingState = LOADING_STATE_UNAUTHORIZED_NOCONNECTION
         } else if (data.errorDetail?.status === 403 && !getTreeId()) {
           this.setPermissions()
           this.loadingState = LOADING_STATE_NO_TREE
@@ -1100,9 +1118,10 @@ export class GrampsJs extends LitElement {
         }
         if (setReady) {
           this._setReady()
+        } else {
+          this._loadLinkedPerson()
         }
         this._loadHomePersonInfo()
-        this._loadLinkedPerson()
       }
     })
   }
@@ -1221,26 +1240,29 @@ export class GrampsJs extends LitElement {
   // button shows. Looked up again with the metadata after every edit, which
   // includes changing the link, so a new link or picture shows at once.
   async _loadLinkedPerson({checkVersion = true} = {}) {
-    this._linkedPersonGeneration += 1
-    const generation = this._linkedPersonGeneration
+    const generation = ++this._linkedPersonGeneration
     const tree = getTreeId()
-    const result =
+    const {auth} = this.appState
+    const session = auth.session
+    const person =
       !checkVersion || supportsPersonLink(this.appState.dbInfo)
-        ? await readLinkedPerson(this.appState)
-        : {data: null}
-    // a later lookup or a logout came meanwhile
+        ? await fetchLinkedPerson(this.appState)
+        : null
     if (
       generation !== this._linkedPersonGeneration ||
-      this.appState.auth.readingBlock
+      auth !== this.appState.auth ||
+      auth.session !== session ||
+      auth.readingBlock
     ) {
       return
     }
-    if (result.error) {
+    if (person === undefined) {
+      // An interrupted lookup leaves the previous link and scope in place.
       this._updateAppState({linkedPersonError: true})
       return
     }
-    this._setHomePersonFromLink(result.data, tree)
-    this._updateAppState({linkedPerson: result.data, linkedPersonError: false})
+    this._setHomePersonFromLink(person, tree)
+    this._updateAppState({linkedPerson: person, linkedPersonError: false})
   }
 
   // Without a home person on this device, the person the user is linked to
@@ -1257,12 +1279,23 @@ export class GrampsJs extends LitElement {
   }
 
   _setReady() {
+    const {auth} = this.appState
+    const session = auth.session
     this._metadataConfirmed = true
     this.loadingState = LOADING_STATE_READY
     this.progress = false
     this.setPermissions()
-    this.updateComplete.then(() => {
-      if (this.isConnected && this._metadataConfirmed) this._loadIdentity(true)
+    // The linked handle is part of the views' companion grant. Publish the
+    // initial feature switches after it resolves so opening a form cannot
+    // race the initial grant change and lose the draft.
+    Promise.all([this.updateComplete, this._loadLinkedPerson()]).then(() => {
+      if (
+        this.isConnected &&
+        this._metadataConfirmed &&
+        this.appState.auth === auth &&
+        auth.session === session
+      )
+        this._loadIdentity(true)
     })
     this._loadTreeConfig()
     this.appState.loadActiveTasks()
@@ -1514,8 +1547,10 @@ export class GrampsJs extends LitElement {
     )
       return
     this._identityRefreshedAt = now
+    const isCurrent = startCompanionProfileRead(this, auth)
     const profile = await companionRequest(auth, '/me').catch(() => null)
-    if (!profile || this.appState.auth !== auth) return
+    if (!profile || !isCurrent() || this.appState.identity !== identity) return
+    updateCompanionFeatures(this, profile.features)
     const linked = profile.verified_link ? profile.person_handle : null
     const known = identity.verified_link ? linkedPerson?.handle : null
     if (linked === (known ?? null)) return
@@ -1607,13 +1642,21 @@ export class GrampsJs extends LitElement {
       key === this._identityKey()
     const {auth} = this.appState
     if (isGuestIdentity(this.appState)) {
+      this._companionProfileRequest = null
+      updateCompanionFeatures(this, undefined)
       await this._loadGuestIdentity(auth, key, signal, isCurrent)
       return
     }
+    const isCurrentProfile = startCompanionProfileRead(this, auth)
     const profile = await companionRequest(auth, '/me', {signal}).catch(
       () => null
     )
     if (!isCurrent()) return
+    const publishIdentity = identity => {
+      if (profile && isCurrentProfile())
+        updateCompanionFeatures(this, profile.features)
+      this._updateAppState({identity})
+    }
     const remembered = localStorage.getItem(key)
     const introduction = profile?.introduction
     const browsing = offer && this.appState.path?.page !== 'identity'
@@ -1623,7 +1666,7 @@ export class GrampsJs extends LitElement {
       : await companionRequest(auth, '/me/identity', {signal}).catch(() => null)
     if (!isCurrent()) return
     if (identity?.reading && identity.confirmed) {
-      this._updateAppState({identity: {...identity, required: false}})
+      publishIdentity({...identity, required: false})
       return
     }
     const eligible = identity?.verified_link === false && !identity.claim
@@ -1668,14 +1711,14 @@ export class GrampsJs extends LitElement {
     ) {
       localStorage.setItem(key, 'seen')
     }
-    this._updateAppState({
-      identity: (identity || introduction) && {
+    publishIdentity(
+      (identity || introduction) && {
         ...(identity ?? {verified_link: profile.verified_link}),
         introduction,
         writeInPending,
         writeInState,
-      },
-    })
+      }
+    )
   }
 
   _identitySubmitted({detail: {claim, introduction, person}}) {
@@ -1723,13 +1766,16 @@ export class GrampsJs extends LitElement {
       return
     }
     const suffix = getTreeName(this.appState)
+    const detail = pageTitleDetail(this.appState.path, this._pageTitle)
     if (OBJECT_PAGES.has(page) && pageId) {
-      document.title = `${
-        pageTitleDetail(this.appState.path, this._pageTitle) || pageId
-      } · ${suffix}`
+      const {title, literal} = pageTitleParts(
+        this.appState.path,
+        detail,
+        canShowFamilyPicture(this.appState)
+      ).at(-1)
+      document.title = `${literal ? title : this._(title)} · ${suffix}`
       return
     }
-    const detail = pageTitleDetail(this.appState.path, this._pageTitle)
     if (detail) {
       document.title = `${this._(detail)} · ${suffix}`
       return
@@ -2082,6 +2128,7 @@ export class GrampsJs extends LitElement {
       linkedPerson: undefined,
       linkedPersonError: false,
       identity: undefined,
+      companionFeatures: undefined,
       hiddenPhotos: null,
       photoStatus: undefined,
     })
@@ -2149,6 +2196,7 @@ export class GrampsJs extends LitElement {
       dbInfo: {},
       treeConfig: {},
       identity: undefined,
+      companionFeatures: undefined,
       linkedPerson: null,
       permissions: {},
       hiddenPhotos: null,

@@ -1,5 +1,34 @@
 import {css, html} from 'lit'
 import {rateLimitBusy} from './api.js'
+import {isGuestIdentity} from './companionJoin.js'
+
+export function companionGrant(appState) {
+  const {auth, permissions, identity, linkedPerson} = appState
+  return [
+    auth,
+    auth?.session,
+    permissions?.canViewPrivate,
+    permissions?.canEdit,
+    permissions?.canAdd,
+    isGuestIdentity(appState),
+    identity?.verified_link !== false ? linkedPerson?.handle : undefined,
+  ]
+}
+
+export const hasCompanionGrant = (appState, grant) =>
+  Boolean(
+    grant && companionGrant(appState).every((part, i) => part === grant[i])
+  )
+
+// Settling the first link leaves the reader and their tree permissions intact.
+export const gainsCompanionLink = (previous, current) =>
+  previous &&
+  !previous.at(-1) &&
+  Boolean(current.at(-1)) &&
+  previous.slice(0, -1).every((part, i) => part === current[i])
+
+export const isAppliedCompanionResult = ({applied, item}) =>
+  applied || ['applied', 'validated'].includes(item.state)
 
 const kinds = {
   birth: 'Birth',
@@ -175,8 +204,22 @@ export function renderCompanionPlacementGuidance(placement, translate) {
   </p>`
 }
 
-export const canSuggestCompanionChange = ({auth, permissions}) =>
-  !!auth && !!permissions?.canViewPrivate && !permissions.canEdit
+export const canShowFamilyPicture = ({auth, permissions, companionFeatures}) =>
+  !!auth && !!permissions?.canViewPrivate && companionFeatures?.picture === true
+
+export const guardsFamilyPlacement = appState =>
+  appState.companionFeatures?.placement === true
+
+export const canAddAtPlacement = (appState, kind, family) =>
+  guardsFamilyPlacement(appState) ||
+  ((kind !== 'parent' || Boolean(family)) &&
+    (!['birth', 'adoption'].includes(kind) || !family))
+
+export const canSuggestCompanionChange = appState =>
+  canShowFamilyPicture(appState) ||
+  (!!appState.auth &&
+    !!appState.permissions?.canViewPrivate &&
+    !appState.permissions.canEdit)
 
 const photoErrors = {
   not_close_family: 'Only close family can add photos of living relatives.',
@@ -209,6 +252,8 @@ export function companionAuthorName(author, translate) {
 
 export function companionErrorMessage(error, translate) {
   if (error.status === 429) return translate(rateLimitBusy)
+  if (error.code === 'placement_changed')
+    return translate('Reopen the form to check the family.')
   if (error.retryRequired) return translate('Try again')
   const fallback = translate(
     errors[error.status] ?? 'Could not reach the suggestion service. Try again.'

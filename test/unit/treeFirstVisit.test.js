@@ -54,7 +54,7 @@ test('offers the named default and starts its chart when selected', async () => 
   )
   expect(view.appState.apiGet).toHaveBeenCalledExactlyOnceWith(
     '/api/people/aster-person?profile=self',
-    {background: true}
+    {background: true, signal: expect.any(AbortSignal)}
   )
   button().click()
   expect(navigate.mock.lastCall[0].detail.path).toBe('tree/ancestor/I1')

@@ -196,3 +196,16 @@ it('loads the selected family when startup metadata is temporarily rate limited'
     )
   )
 })
+
+it('keeps the signed-in pages mounted when save-triggered metadata is offline', async () => {
+  const {app, apiGet} = startAt('/people')
+  await app.updateComplete
+  const pages = app.shadowRoot.querySelector('grampsjs-pages')
+  expect(pages).toBeTruthy()
+  apiGet.mockResolvedValue({error: 'Network error'})
+  GrampsJs.prototype._loadDbInfo.call(app, false)
+  await Promise.resolve()
+  await app.updateComplete
+  expect(app.loadingState).toBe(LOADING_STATE_READY)
+  expect(app.shadowRoot.querySelector('grampsjs-pages')).toBe(pages)
+})
