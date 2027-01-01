@@ -142,8 +142,13 @@ export class GrampsjsViewSearch extends GrampsjsView {
     // Parameters of the latest request, to skip repeating it
     this._lastSearch = ''
     this._refreshPhotoResults = () => {
+      const previous = new URLSearchParams(this._lastSearch)
       this._lastSearch = ''
-      if (this.active && this._query.trim()) this._executeSearch(this._page)
+      if (
+        this.active &&
+        previous.get('query') === prefixSearchQuery(this._query)
+      )
+        this._executeSearch(this._page)
     }
     this._resumeReading = ({detail}) => {
       if (

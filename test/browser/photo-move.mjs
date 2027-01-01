@@ -18,6 +18,13 @@ const recipient = {
   partners: [],
 }
 
+const tapHeight = locator =>
+  locator.evaluate(
+    control =>
+      (control.querySelector('.touch') ?? control).getBoundingClientRect()
+        .height
+  )
+
 const browser = await chromium.launch()
 try {
   const page = await browser.newPage({viewport: {width: 360, height: 740}})
@@ -30,6 +37,7 @@ try {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Move a photo tag</title><link rel="stylesheet" href="/global.css">
 <grampsjs-photo-actions></grampsjs-photo-actions>
+<script>globalThis.process = {env: {NODE_ENV: "production"}}</script>
 <script type="module">
   import '/src/components/GrampsjsPhotoActions.js'
   Object.assign(document.querySelector('grampsjs-photo-actions'), {
@@ -59,7 +67,7 @@ try {
   await page.goto(`${origin}/fixture/photo-move`)
   const opener = page.getByRole('button', {name: 'Move to another person'})
   await opener.waitFor()
-  assert((await opener.boundingBox()).height >= 44)
+  assert((await tapHeight(opener)) >= 44)
   await opener.press('Enter')
   const dialog = page.getByRole('dialog', {name: 'Move to another person'})
   await dialog.getByRole('textbox', {name: 'Search for someone else'}).waitFor()
@@ -75,11 +83,8 @@ try {
   await page.keyboard.press('Enter')
   const person = dialog.getByRole('button', {name: /Zella Brindlefern/})
   await person.waitFor()
-  assert((await person.boundingBox()).height >= 44)
-  assert(
-    (await dialog.getByRole('button', {name: 'Cancel'}).boundingBox()).height >=
-      44
-  )
+  assert((await tapHeight(person)) >= 44)
+  assert((await tapHeight(dialog.getByRole('button', {name: 'Cancel'}))) >= 44)
   assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth))
   await page.keyboard.press('Tab')
   assert(await person.evaluate(button => button.matches(':focus')))
@@ -90,7 +95,7 @@ try {
   const confirm = confirmation.getByRole('button', {name: 'Move tag'})
   await confirm.waitFor()
   assert.equal(writes.length, 0)
-  assert((await confirm.boundingBox()).height >= 44)
+  assert((await tapHeight(confirm)) >= 44)
   assert(
     await confirmation.evaluate(node => node.scrollWidth <= node.clientWidth)
   )
