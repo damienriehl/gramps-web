@@ -75,6 +75,33 @@ test.each([false, true])(
   }
 )
 
+test('delivers a pending timeline when the initial account link arrives', async () => {
+  stubCompanion(() => reply({items: []}))
+  const timeline = Promise.withResolvers()
+  const state = {
+    ...personState(false),
+    companionFeatures: undefined,
+    apiGet: vi.fn(url =>
+      url.includes('/timeline')
+        ? timeline.promise
+        : Promise.resolve({data: [person]})
+    ),
+  }
+  const {view} = await openPerson(false, state)
+  const profile = view.renderRoot.querySelector('grampsjs-person')
+  profile.dispatchEvent(
+    new Event('person:timeline-needed', {bubbles: true, composed: true})
+  )
+  expect(view._timelineLoading).toBe(true)
+
+  view.appState = {...state, linkedPerson: {handle: 'reader'}}
+  await view.updateComplete
+  const birth = {handle: 'synthetic-birth', type: 'Birth'}
+  timeline.resolve({data: [birth]})
+  await vi.waitFor(() => expect(profile.timelineData).toEqual([birth]))
+  expect(view._timelineLoading).toBe(false)
+})
+
 test('renders a loaded person even when the response has no birth date', async () => {
   stubCompanion(vi.fn(() => reply({items: []})))
   const profile = {...person.profile, birth: undefined}
@@ -172,6 +199,73 @@ function submit(formRoot, fields) {
     .querySelector('form')
     .dispatchEvent(new Event('submit', {cancelable: true}))
 }
+
+test.each([undefined, {picture: false}])(
+  'keeps the live parent and existing-family child suggestion flows with switches %j',
+  async companionFeatures => {
+    const send = vi.fn((url, {body, method}) => {
+      if (method !== 'POST') return reply({items: []})
+      return url.endsWith('/validate')
+        ? reply({})
+        : reply({item: item({kind: JSON.parse(body).kind})}, 201)
+    })
+    stubCompanion(send)
+    const state = {...personState(false), companionFeatures}
+    const {root} = await openPerson(false, state)
+    const suggest = root.querySelector('grampsjs-companion-suggest')
+    const formRoot = await openForm(root, 'birth')
+    submit(formRoot, {given: 'Vela', surname: 'Finch', source: 'Tree notes'})
+    const posts = () =>
+      send.mock.calls
+        .filter(
+          ([url, {method}]) => method === 'POST' && url.endsWith('/items')
+        )
+        .map(([, {body}]) => JSON.parse(body))
+    await vi.waitFor(() => expect(posts()).toHaveLength(1))
+    expect(posts()[0]).toMatchObject({kind: 'birth', family: 'F1'})
+    expect(posts()[0]).not.toHaveProperty('expected_placement')
+
+    formRoot.querySelector('#suggest').click()
+    await suggest.updateComplete
+    const parent = formRoot.querySelector('[data-kind="parent"]')
+    expect(parent).toBeTruthy()
+    parent.click()
+    await suggest.updateComplete
+    formRoot.querySelector('[data-parent-role="father"]').click()
+    await suggest.updateComplete
+    submit(formRoot, {given: 'Orin', surname: 'Finch', source: 'Tree notes'})
+    await vi.waitFor(() => expect(posts()).toHaveLength(2))
+    expect(posts()[1]).toMatchObject({kind: 'parent', field: 'parent'})
+    expect(posts()[1]).not.toHaveProperty('expected_placement')
+  }
+)
+
+test('keeps a legacy parent draft if the picture switch arrives during typing', async () => {
+  stubCompanion(() => reply({items: []}))
+  const state = {...personState(false), companionFeatures: undefined}
+  const {view, root} = await openPerson(false, state)
+  const form = await openForm(root, 'parent')
+  const given = () => form.querySelector('[name="given"]')
+  given().value = 'Orin'
+  given().dispatchEvent(new Event('input', {bubbles: true, composed: true}))
+
+  view.appState = {...state, companionFeatures: {picture: true}}
+  await vi.waitFor(() =>
+    expect(form.host.appState.companionFeatures).toEqual({picture: true})
+  )
+  await form.host.updateComplete
+  expect(given()?.value).toBe('Orin')
+  expect(form.querySelector('[type="submit"]').disabled).toBe(true)
+
+  view.appState = {
+    ...state,
+    companionFeatures: {picture: true, placement: true},
+  }
+  await vi.waitFor(() =>
+    expect(form.querySelector('[type="submit"]')?.disabled).toBe(false)
+  )
+  expect(given().value).toBe('Orin')
+})
 
 test.each([false, true])(
   'keeps a focused, announced submission confirmation until dismissed (applied=%s)',

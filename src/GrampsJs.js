@@ -1285,17 +1285,15 @@ export class GrampsJs extends LitElement {
     this.loadingState = LOADING_STATE_READY
     this.progress = false
     this.setPermissions()
-    // The linked handle is part of the views' companion grant. Publish the
-    // initial feature switches after it resolves so opening a form cannot
-    // race the initial grant change and lose the draft.
-    Promise.all([this.updateComplete, this._loadLinkedPerson()]).then(() => {
+    const linkedPersonRead = this._loadLinkedPerson()
+    this.updateComplete.then(() => {
       if (
         this.isConnected &&
         this._metadataConfirmed &&
         this.appState.auth === auth &&
         auth.session === session
       )
-        this._loadIdentity(true)
+        this._loadIdentity(true, linkedPersonRead)
     })
     this._loadTreeConfig()
     this.appState.loadActiveTasks()
@@ -1627,7 +1625,7 @@ export class GrampsJs extends LitElement {
     }
   }
 
-  async _loadIdentity(offer = false) {
+  async _loadIdentity(offer = false, linkedPersonRead) {
     const request = ++this._identityRequest
     const key = this._identityKey()
     this._identityAccount = key
@@ -1652,10 +1650,14 @@ export class GrampsJs extends LitElement {
       () => null
     )
     if (!isCurrent()) return
-    const publishIdentity = identity => {
-      if (profile && isCurrentProfile())
-        updateCompanionFeatures(this, profile.features)
+    const publishIdentity = async identity => {
       this._updateAppState({identity})
+      // Sign-in can offer identity while the linked-person lookup is pending.
+      // Show the new forms only after the initial companion grant settles.
+      if (profile?.features?.picture === true && linkedPersonRead)
+        await linkedPersonRead
+      if (profile && isCurrent() && isCurrentProfile())
+        updateCompanionFeatures(this, profile.features)
     }
     const remembered = localStorage.getItem(key)
     const introduction = profile?.introduction
@@ -1666,8 +1668,7 @@ export class GrampsJs extends LitElement {
       : await companionRequest(auth, '/me/identity', {signal}).catch(() => null)
     if (!isCurrent()) return
     if (identity?.reading && identity.confirmed) {
-      publishIdentity({...identity, required: false})
-      return
+      return publishIdentity({...identity, required: false})
     }
     const eligible = identity?.verified_link === false && !identity.claim
     let writeInPending = eligible && !!remembered?.startsWith('write-in:')
@@ -1711,7 +1712,7 @@ export class GrampsJs extends LitElement {
     ) {
       localStorage.setItem(key, 'seen')
     }
-    publishIdentity(
+    return publishIdentity(
       (identity || introduction) && {
         ...(identity ?? {verified_link: profile.verified_link}),
         introduction,

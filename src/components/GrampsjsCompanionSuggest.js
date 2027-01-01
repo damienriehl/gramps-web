@@ -20,6 +20,7 @@ import {
 import {
   adminReviewMessage,
   canAddAtPlacement,
+  canShowFamilyPicture,
   canSuggestCompanionChange,
   choiceChipStyles,
   companionErrorMessage,
@@ -476,7 +477,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
 
   render() {
     if (!this.person?.handle || !this._canSend) return ''
-    const open = this._open && this._placementAvailable
+    const open = this._open
     if (this.introduction)
       return open
         ? this._renderForm()
@@ -577,6 +578,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
             </div>`
           : ''}
         ${this._showOutcome &&
+        this._placementAvailable &&
         !this._question &&
         (!this.introduction || this._outcome === 'admin')
           ? html`<p class="outcome" id="outcome" role="status">
@@ -590,6 +592,11 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
                 : ''}
             </p>`
           : nothing}
+        ${this._placementAvailable
+          ? nothing
+          : html`<p role="status">
+              ${this._('This suggestion is unavailable.')}
+            </p>`}
         ${this._renderOutcomeDetails()}
         ${this._question && !recovering
           ? keyed(this._question.people, this._renderQuestion())
@@ -598,7 +605,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
                 ? html`<md-filled-button
                     id="edit-draft"
                     type="button"
-                    ?disabled=${this._busy}
+                    ?disabled=${this._submitDisabled}
                     @click=${() => this._send()}
                   >
                     ${this._('Check if it was saved')}
@@ -608,7 +615,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
                     id="confirm-family"
                     type="button"
                     aria-describedby="shared-family"
-                    ?disabled=${this._busy}
+                    ?disabled=${this._submitDisabled}
                     @click=${this._confirmFamily}
                     >${this._('Yes, send suggestion')}</md-filled-button
                   >`
@@ -654,12 +661,12 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   }
 
   get _submitDisabled() {
-    return this._busy
+    return this._busy || !this._placementAvailable
   }
 
   _renderDraftFields() {
     const options = Object.entries(kindLabels).filter(
-      ([kind]) => kind !== 'parent' || guardsFamilyPlacement(this.appState)
+      ([kind]) => kind !== 'parent' || this._canUsePlacement('parent')
     )
     return html`
       ${this.introduction
@@ -934,7 +941,9 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   // child whose other parent is new to the tree.
   get _otherParentOptions() {
     const families = this._draftChildFamilies ?? this._families
-    const allowed = guardsFamilyPlacement(this.appState) ? families : []
+    const allowed = families.filter(({handle}) =>
+      this._canUsePlacement('birth', handle)
+    )
     const options = allowed.map(family => [
       family.handle,
       this._partner(family)
@@ -969,10 +978,16 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   }
 
   get _placementAvailable() {
-    return canAddAtPlacement(
-      this.appState,
+    return this._canUsePlacement(
       this._kind,
       this._kind === 'parent' ? this._parentFamily : this._selectedChildFamily
+    )
+  }
+
+  _canUsePlacement(kind, family) {
+    return (
+      !canShowFamilyPicture(this.appState) ||
+      canAddAtPlacement(this.appState, kind, family)
     )
   }
 
@@ -1594,10 +1609,11 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
           const selected = this._childFamilyRecord
           if (!selected) return null
           body.family = this._selectedChildFamily
-          body.expected_placement = [
-            selected.father?.handle ?? null,
-            selected.mother?.handle ?? null,
-          ]
+          if (guardsFamilyPlacement(this.appState))
+            body.expected_placement = [
+              selected.father?.handle ?? null,
+              selected.mother?.handle ?? null,
+            ]
         }
         if (!name) return missing('[name="given"]', 'Enter the child’s name.')
         body.kind = form.querySelector('[name=adopted]')?.checked
@@ -1728,7 +1744,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       answers = pending.answers
     }
     const placementAvailable = () =>
-      canAddAtPlacement(this.appState, body.kind, body.family) &&
+      this._canUsePlacement(body.kind, body.family) &&
       (!Object.hasOwn(body, 'expected_placement') ||
         guardsFamilyPlacement(this.appState))
     if (!placementAvailable()) return
@@ -1799,7 +1815,10 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
             auth.claims?.tree === tree &&
             isAppliedCompanionResult(result)
           )
-            fireEvent(window, 'db:changed')
+            fireEvent(window, 'db:changed', {
+              companionSlotSaved: true,
+              afterNavigation: true,
+            })
         } else if (this._outstanding) {
           this._outstanding = {...this._outstanding, needsRecovery: true}
         }
@@ -1815,7 +1834,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       if (this._onSaved(result, body)) {
         // A route change can detach the slot before its view hears the save.
         if (auth.session === session && isAppliedCompanionResult(result))
-          fireEvent(window, 'db:changed')
+          fireEvent(window, 'db:changed', {companionSlotSaved: true})
         this._clearDraft()
         return
       }

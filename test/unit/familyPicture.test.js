@@ -691,6 +691,121 @@ test('refreshes and focuses a named save status, adds a badge, and undo refreshe
   })
 })
 
+test('refreshes an open person timeline after adding a child', async () => {
+  const {load} = stubChild(true)
+  const olderEvent = {handle: 'earlier-birth', type: 'Birth'}
+  const newEvent = {handle: 'lucas-birth', type: 'Birth'}
+  const {view, picture} = await openPerson({
+    apiGet: async url => {
+      const person = load()
+      if (url.includes('/timeline'))
+        return {data: person === nora ? [olderEvent] : [olderEvent, newEvent]}
+      return {data: url.startsWith('/api/people/?') ? [person] : person}
+    },
+  })
+  const profile = view.renderRoot.querySelector('grampsjs-person')
+  profile.dispatchEvent(
+    new Event('person:timeline-needed', {bubbles: true, composed: true})
+  )
+  await vi.waitFor(() => expect(profile.timelineData).toEqual([olderEvent]))
+  await saveChild(picture)
+  await vi.waitFor(() =>
+    expect(profile.timelineData).toEqual([olderEvent, newEvent])
+  )
+})
+
+test('refreshes the reopened profile when its detached child save finishes', async () => {
+  const response = Promise.withResolvers()
+  const send = vi.fn(() => response.promise)
+  stubCompanion((url, options) => {
+    if (url.endsWith('/items/validate')) return reply({})
+    if (options.method === 'POST') return send()
+    return reply({items: []})
+  })
+  let person = nora
+  const {view, picture} = await openPerson({load: () => person})
+  await saveChild(picture)
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+
+  view.active = false
+  view.grampsId = ''
+  await view.updateComplete
+  expect(picture.isConnected).toBe(false)
+  view.grampsId = nora.gramps_id
+  view.active = true
+  const reopened = () =>
+    view.renderRoot
+      .querySelector('grampsjs-person')
+      ?.renderRoot?.querySelector('grampsjs-family-picture')
+  await vi.waitFor(() => expect(reopened()).toBeTruthy())
+  expect(reopened().renderRoot.querySelector('[href="/person/I3"]')).toBeNull()
+
+  person = {
+    ...nora,
+    profile: {...nora.profile, families: [{...couple, children: [lucas]}]},
+  }
+  response.resolve(
+    await reply({
+      item: proposal({kind: 'birth', state: 'applied'}),
+      applied: true,
+    })
+  )
+  await vi.waitFor(() =>
+    expect(
+      reopened().renderRoot.querySelector('[href="/person/I3"]')
+    ).toBeTruthy()
+  )
+})
+
+test('refreshes a family record opened while its child addition is still saving', async () => {
+  const response = Promise.withResolvers()
+  const send = vi.fn(() => response.promise)
+  stubCompanion((url, options) => {
+    if (url.endsWith('/items/validate')) return reply({})
+    if (options.method === 'POST') return send()
+    return reply({items: []})
+  })
+  const {view, picture} = await openPerson()
+  await saveChild(picture)
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  view.active = false
+  await view.updateComplete
+  expect(picture.isConnected).toBe(false)
+
+  let data = {
+    handle: 'F1',
+    gramps_id: 'F1',
+    profile: couple,
+    child_ref_list: [],
+    backlinks: {},
+    extended: {},
+  }
+  const family = mount('grampsjs-view-family', {
+    active: true,
+    grampsId: data.gramps_id,
+    appState: {
+      ...view.appState,
+      path: {page: 'family', pageId: data.gramps_id},
+      apiGet: vi.fn(async () => ({data: [data]})),
+    },
+  })
+  const children = () =>
+    family.renderRoot.querySelector('grampsjs-family')?.data.profile.children
+  await vi.waitFor(() => expect(children()).toEqual([]))
+  data = {
+    ...data,
+    profile: {...couple, children: [lucas]},
+    child_ref_list: [{ref: lucas.handle}],
+  }
+  response.resolve(
+    await reply({
+      item: proposal({kind: 'birth', state: 'applied'}),
+      applied: true,
+    })
+  )
+  await vi.waitFor(() => expect(children()).toEqual([lucas]))
+})
+
 test.each([
   ['birth', 'Add a child of Nora and Mateo'],
   ['partner', 'Add a partner for Nora'],

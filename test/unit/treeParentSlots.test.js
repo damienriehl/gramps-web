@@ -212,6 +212,47 @@ test('keeps typed tree form fields when the initial account link is retried', as
   expect(view.appState.apiGet).toHaveBeenCalledOnce()
 })
 
+test('keeps the open legacy tree form when the first account link settles', async () => {
+  stubCompanion(() => reply({items: []}))
+  const view = openTree({
+    companionFeatures: {picture: false},
+    permissions: {canEdit: true, canViewPrivate: true},
+    linkedPerson: undefined,
+  })
+  await vi.waitFor(() => expect(chart(view)?.data).toContain(aster))
+  const editor = () =>
+    view.renderRoot.querySelector('grampsjs-tree-chart-add-person')
+  const original = editor()
+  original.open(aster)
+  await original.updateComplete
+  original.renderRoot
+    .querySelector('.relation-row md-icon-button:nth-of-type(2)')
+    .click()
+  await original.updateComplete
+  const parentForm = original.renderRoot.querySelector(
+    'grampsjs-form-new-person'
+  )
+  expect(parentForm).toBeTruthy()
+  const nameInput = () =>
+    parentForm.renderRoot
+      ?.querySelector('grampsjs-form-name')
+      ?.renderRoot?.querySelector('#first_name')
+      ?.renderRoot?.querySelector('md-filled-text-field')
+  await vi.waitFor(() => expect(nameInput()).toBeTruthy())
+  const name = nameInput()
+  name.value = 'Orin'
+  name.dispatchEvent(new Event('input', {bubbles: true, composed: true}))
+  await vi.waitFor(() =>
+    expect(parentForm.data.primary_name?.first_name).toBe('Orin')
+  )
+
+  view.appState = {...view.appState, linkedPerson: {handle: aster.handle}}
+  await view.updateComplete
+  expect(editor() === original).toBe(true)
+  expect(parentForm.isConnected).toBe(true)
+  expect(nameInput().value).toBe('Orin')
+})
+
 test('reads only the new chart root on return after a save', async () => {
   stubCompanion(() => reply({items: []}))
   const view = openTree()

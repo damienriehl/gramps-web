@@ -478,7 +478,10 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
     if (!hasCompanionGrant(this.appState, this._grant)) {
       const grant = companionGrant(this.appState)
-      if (gainsCompanionLink(this._grant, grant)) {
+      const initialLink = gainsCompanionLink(this._grant, grant)
+      // The first link should not reset the chart or its open editor.
+      if (!initialLink) this._chartGrant = grant
+      if (initialLink) {
         if (this._slotDraft) this._slotDraft = {...this._slotDraft, grant}
         if (this._slotSave) this._slotSave = {...this._slotSave, grant}
       } else if (this._grant) {
@@ -679,7 +682,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         <div class="chart-area">
           <div id="controls">${this.renderControls()}</div>
           <div id="chart" @pedigree:expand-branch=${this._expandBranch}>
-            ${keyed(this._grant, this.renderChart())}
+            ${keyed(this._chartGrant, this.renderChart())}
           </div>
           ${this.renderSelectedPerson()}
         </div>
@@ -691,7 +694,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         : ''}
       ${editable
         ? keyed(
-            this._grant,
+            this._chartGrant,
             html`<grampsjs-tree-chart-add-person
               .appState="${this.appState}"
             ></grampsjs-tree-chart-add-person>`

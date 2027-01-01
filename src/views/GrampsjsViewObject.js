@@ -99,6 +99,10 @@ export class GrampsjsViewObject extends GrampsjsView {
       )
         this._updateData(false)
     }
+    this._onCompanionSlotSave = ({detail}) => {
+      if (detail?.companionSlotSaved && this.active && !this.edit)
+        this._refreshAfterCompanionSlotSave(detail.afterNavigation)
+    }
   }
 
   get canEdit() {
@@ -269,6 +273,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   connectedCallback() {
     super.connectedCallback()
+    window.addEventListener('db:changed', this._onCompanionSlotSave)
     window.addEventListener('reading:resumed', this._resumeReading)
     window.addEventListener('edit-mode:off', this._boundDisableEditMode)
     window.addEventListener('edit-mode:delete', this._boundDeleteSelf)
@@ -279,6 +284,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   disconnectedCallback() {
     this._lessExact?.(false)
+    window.removeEventListener('db:changed', this._onCompanionSlotSave)
     window.removeEventListener('reading:resumed', this._resumeReading)
     this.removeEventListener('edit:action', this._boundHandleEditAction)
     window.removeEventListener('edit-mode:off', this._boundDisableEditMode)
@@ -286,6 +292,11 @@ export class GrampsjsViewObject extends GrampsjsView {
     window.removeEventListener('edit-mode:delete-check', this._boundCheckDelete)
     window.removeEventListener('edit-mode:toggle', this._boundToggleEditMode)
     super.disconnectedCallback()
+  }
+
+  _refreshAfterCompanionSlotSave(afterNavigation) {
+    // An attached form's save handler already refreshes its record.
+    if (afterNavigation) this._updateData(false)
   }
 
   update(changed) {
@@ -418,6 +429,10 @@ export class GrampsjsViewObject extends GrampsjsView {
   }
 
   _clearData() {
+    const title = this._reportedTitle
+    this._reportedTitle = null
+    if (this.active && title?.title && title.pageId === this.grampsId)
+      fireEvent(this, 'page-title:changed', {...title, title: ''})
     this._missing = false
     this._data = {}
   }

@@ -489,26 +489,74 @@ const shell = (extra = {}) => ({
   ...extra,
 })
 
+it.each([undefined, {picture: false}])(
+  'offers identity on sign-in while the link is still loading with switches %j',
+  async features => {
+    const linked = Promise.withResolvers()
+    vi.stubGlobal('fetch', url =>
+      url.endsWith('/me')
+        ? reply({verified_link: false, features})
+        : reply({verified_link: false, required: true})
+    )
+    const app = shell({
+      isConnected: true,
+      updateComplete: Promise.resolve(),
+      setPermissions: vi.fn(),
+      _loadTreeConfig: vi.fn(),
+      _loadLinkedPerson: () => linked.promise,
+      _loadIdentity: GrampsJs.prototype._loadIdentity,
+      appState: {
+        ...member,
+        path: {page: 'home'},
+        identity: undefined,
+        linkedPerson: undefined,
+        loadActiveTasks: vi.fn(),
+      },
+    })
+    GrampsJs.prototype._setReady.call(app)
+    try {
+      await vi.waitFor(() =>
+        expect(app._handleNav).toHaveBeenCalledWith({
+          detail: {path: 'identity'},
+        })
+      )
+      expect(app.appState.linkedPerson).toBeUndefined()
+    } finally {
+      app.isConnected = false
+      linked.resolve()
+    }
+  }
+)
+
 it('loads the initial linked person before publishing family picture features', async () => {
   const linked = Promise.withResolvers()
+  vi.stubGlobal('fetch', url =>
+    url.endsWith('/me')
+      ? reply({verified_link: false, features: {picture: true}})
+      : reply({verified_link: false, required: false})
+  )
   const app = shell({
     isConnected: true,
     updateComplete: Promise.resolve(),
     setPermissions: vi.fn(),
     _loadTreeConfig: vi.fn(),
-    appState: {...member, loadActiveTasks: vi.fn()},
+    appState: {...member, identity: undefined, loadActiveTasks: vi.fn()},
     async _loadLinkedPerson() {
       this._updateAppState({linkedPerson: await linked.promise})
     },
+    _loadIdentity: GrampsJs.prototype._loadIdentity,
   })
-  app._loadIdentity.mockImplementation(() => app.appState.linkedPerson)
 
   GrampsJs.prototype._setReady.call(app)
-  await app.updateComplete
-  expect(app._loadIdentity).not.toHaveBeenCalled()
+  await vi.waitFor(() =>
+    expect(app.appState.identity?.verified_link).toBe(false)
+  )
+  expect(app.appState.companionFeatures).toBeUndefined()
   linked.resolve(older)
-  await vi.waitFor(() => expect(app._loadIdentity).toHaveBeenCalledWith(true))
-  expect(app._loadIdentity).toHaveReturnedWith(older)
+  await vi.waitFor(() =>
+    expect(app.appState.companionFeatures).toEqual({picture: true})
+  )
+  expect(app.appState.linkedPerson).toBe(older)
 })
 
 it('publishes initial picture features together with the settled identity grant', async () => {

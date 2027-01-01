@@ -132,6 +132,63 @@ it('loads the configured home person when entering Home after startup', async ()
   )
 })
 
+it.each([
+  ['person', 'I9'],
+  ['family', 'F9'],
+])(
+  'clears a private %s title when the signed-in reader loses access',
+  async (page, id) => {
+    const {app, apiGet} = startAt(`/${page}/${id}`)
+    const name = 'Orin Vela'
+    const parent = {
+      handle: 'orin',
+      gramps_id: 'I9',
+      name_given: 'Orin',
+      name_surname: 'Vela',
+    }
+    let allowed = true
+    apiGet.mockImplementation(async url => {
+      if (!url.includes(`gramps_id=${id}`)) return {data: [], total_count: '0'}
+      if (!allowed) return {error: 'Not Found', errorDetail: {status: 404}}
+      return {
+        data: [
+          {
+            handle: 'private-fixture',
+            gramps_id: id,
+            private: true,
+            profile: page === 'person' ? parent : {father: parent},
+            child_ref_list: [],
+            primary_name: {first_name: 'Orin', surname_list: []},
+            alternate_names: [],
+            extended: {},
+            backlinks: {},
+          },
+        ],
+      }
+    })
+    app._updateAppState({
+      companionFeatures: {picture: true},
+      permissions: {canViewPrivate: true, canEdit: true},
+      addNotification: vi.fn(),
+    })
+    const title = () =>
+      app.renderRoot
+        .querySelector('grampsjs-app-bar')
+        ?.renderRoot.querySelector('[aria-current]')
+        ?.textContent.trim()
+    await vi.waitFor(() => {
+      expect(title()).toContain(name)
+      expect(document.title).toContain(name)
+    })
+    allowed = false
+    app._updateAppState({permissions: {canEdit: false, canViewPrivate: false}})
+    await vi.waitFor(() => {
+      expect(title()).toBe(id)
+      expect(document.title).not.toContain(name)
+    })
+  }
+)
+
 it('retries a failed account link lookup before requesting the default family list', async () => {
   const {app, apiGet} = startAt('/people')
   const person = {handle: 'finch', gramps_id: 'I3'}

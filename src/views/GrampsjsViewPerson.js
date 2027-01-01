@@ -79,6 +79,12 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     super._clearData()
     this._timelineData = []
     this._timelineLoading = false
+    this._timelineRequest = null
+  }
+
+  _refreshAfterCompanionSlotSave(afterNavigation) {
+    super._refreshAfterCompanionSlotSave(afterNavigation)
+    if (this._timelineRequest) this._fetchTimeline()
   }
 
   _handleTimelineNeeded() {
@@ -91,15 +97,18 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     const handle = this._data?.handle
     if (!handle) return
     const grant = this._grant
+    const request = {}
+    this._timelineRequest = request
     this._timelineLoading = true
     const url = `/api/people/${handle}/timeline?locale=${
       this.appState.i18n.lang || 'en'
     }&precision=1`
     fetchPages(this.appState.apiGet, url).then(result => {
       if (
+        this._timelineRequest !== request ||
         this._data?.handle !== handle ||
-        this._grant !== grant ||
-        (grant && !this._hasCurrentGrant())
+        (!hasCompanionGrant(this.appState, grant) &&
+          !gainsCompanionLink(grant, companionGrant(this.appState)))
       )
         return
       this._timelineLoading = false

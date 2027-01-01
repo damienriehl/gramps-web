@@ -1,6 +1,11 @@
 import {html} from 'lit'
 
-import {canShowFamilyPicture} from '../companionDisplay.js'
+import {
+  canShowFamilyPicture,
+  companionGrant,
+  gainsCompanionLink,
+  hasCompanionGrant,
+} from '../companionDisplay.js'
 import {GrampsjsViewObject} from './GrampsjsViewObject.js'
 import '../components/GrampsjsFamily.js'
 
@@ -14,6 +19,21 @@ export class GrampsjsViewFamily extends GrampsjsViewObject {
     return `/api/families/?gramps_id=${this.grampsId}&locale=${
       this.appState.i18n.lang || 'en'
     }&profile=all&backlinks=true&extend=all&precision=1`
+  }
+
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (hasCompanionGrant(this.appState, this._grant)) return
+    const previous = this._grant
+    this._grant = companionGrant(this.appState)
+    if (!previous || gainsCompanionLink(previous, this._grant)) return
+
+    this._dataRequestId += 1
+    this._clearData()
+    this.loading = false
+    this._disableEditMode()
+    if (!changed.has('active') && !changed.has('grampsId'))
+      this._updateData(false)
   }
 
   updated(changed) {
