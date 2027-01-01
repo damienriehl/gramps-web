@@ -57,6 +57,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       treeName: {type: String},
+      active: {type: Boolean},
       _name: {state: true},
       _me: {state: true},
       _parents: {state: true},
@@ -238,15 +239,24 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   constructor() {
     super()
     this.treeName = ''
+    this.active = true
     this._reset()
-    this._handleDbChanged = () => this._load()
+    this._handleDbChanged = () => {
+      if (this.active) this._load()
+      else this._needsRefresh = true
+    }
     this._resumeReading = ({detail}) => {
       if (detail.auth !== this.appState.auth) return
-      if (!this._skipNewsResume) this._loadNews()
-      else if (this._allNews && this._deferredPhotos.length) this._showAllNews()
-      else this._loadDeferredPhotos()
-      if (this._branchOf) this._loadBranch(this._branchOf)
+      if (this.active) this._resume()
+      else this._needsResume = true
     }
+  }
+
+  _resume() {
+    if (!this._skipNewsResume) this._loadNews()
+    else if (this._allNews && this._deferredPhotos.length) this._showAllNews()
+    else this._loadDeferredPhotos()
+    if (this._branchOf) this._loadBranch(this._branchOf)
   }
 
   _reset() {
@@ -274,24 +284,38 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   }
 
   willUpdate(changed) {
+    if (!this.active) return
     const {auth} = this.appState
     const session = auth?.session ?? auth
     const account = joinAccountKey(auth)
     const accountChanged =
       this._account !== undefined && account !== this._account
     this._account = account
-    if (session !== this._session || accountChanged) {
+    const sessionChanged = session !== this._session || accountChanged
+    const previousState = changed.get('appState')
+    const resume = this._needsResume
+    this._needsResume = false
+    if (sessionChanged) {
       this._session = session
       this._reset()
       this._branchOf = undefined
+    }
+    if (sessionChanged || this._needsRefresh) {
+      this._needsRefresh = false
       if (session) this._load()
     } else if (
-      changed.get('appState') &&
-      (changed.get('appState').hiddenPhotos !== this.appState.hiddenPhotos ||
-        changed.get('appState').photoStatus !== this.appState.photoStatus)
+      previousState &&
+      (previousState.hiddenPhotos !== this.appState.hiddenPhotos ||
+        previousState.photoStatus !== this.appState.photoStatus)
     ) {
       this._deferredPhotos = []
-      this._loadNews()
+      const settlingPhotoStatus =
+        previousState.photoStatus === 'pending' ||
+        this.appState.photoStatus === 'pending'
+      this._loadNews(settlingPhotoStatus)
+      if (resume && this._branchOf) this._loadBranch(this._branchOf)
+    } else if (resume) {
+      this._resume()
     }
     const handle = this.appState.linkedPerson?.handle
     if (handle !== this._branchOf) {
@@ -358,13 +382,21 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
   }
 
   // A day of research fills many pages of the history but is a few lines of news
-  async _loadNews() {
+  async _loadNews(reuseHistory = false) {
     const {auth, apiGet} = this.appState
+    if (!reuseHistory || !this._newsPages) this._newsPages = new Map()
+    const pages = this._newsPages
     this._newsRequest = {}
     const current = this._newsCurrent()
-    const result = await readBatches(listReader(apiGet, auth), 'news', get =>
-      this._readNews(get, current)
-    )
+    const reader = listReader(apiGet, auth)
+    const read = () =>
+      readBatches(reader, 'news', get => this._readNews(get, current, pages))
+    let result = await read()
+    // A changed total invalidates the offset pages already read.
+    if (result.moved && current()) {
+      pages.clear()
+      result = await read()
+    }
     if (!current()) return
     this._skipNewsResume =
       result.stalled ||
@@ -425,7 +457,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     return {mediaTypes, mediaRefused: false}
   }
 
-  async _readNews(get, current = this._newsCurrent()) {
+  async _readNews(get, current = this._newsCurrent(), pages = new Map()) {
     const accounts = parseNewsAccounts(
       this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS]
     )
@@ -450,12 +482,14 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     let total
     let complete
     for (let page = 1; read < HISTORY_PAGE * HISTORY_PAGES; page += 1) {
+      const url = `/api/news/?page=${page}&pagesize=${size}`
+      // Photo visibility can change the projection while the history is in flight.
+      if (!pages.has(url)) pages.set(url, get(url, {background: true}))
       // each page tells whether the next is needed
       // eslint-disable-next-line no-await-in-loop
-      const result = await get(`/api/news/?page=${page}&pagesize=${size}`, {
-        background: true,
-      })
+      const result = await pages.get(url)
       const more = result?.data
+      if (!Array.isArray(more)) pages.delete(url)
       if (!current() || !Array.isArray(more))
         return {error: result?.error || incompleteListMessage}
       if (page === 1) {
@@ -463,7 +497,7 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
         if (more.length) size = more.length
       }
       if (Number(result.total_count ?? Infinity) !== total)
-        return {error: incompleteListMessage}
+        return {error: incompleteListMessage, moved: true}
       read += more.length
       complete = read >= total || more.length < size
       if (complete && read < total && total !== Infinity)

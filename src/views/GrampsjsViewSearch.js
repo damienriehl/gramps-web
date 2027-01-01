@@ -150,12 +150,6 @@ export class GrampsjsViewSearch extends GrampsjsView {
         this._executeSearch(this._page)
     }
     this._debouncedSearch = debounce(() => this._executeSearch(), 300)
-    // Searches while typing; checks the length when it runs
-    this._debouncedLiveSearch = debounce(() => {
-      if (this._query.trim().length >= MIN_LIVE_QUERY_LENGTH) {
-        this._executeSearch()
-      }
-    }, 300)
   }
 
   renderContent() {
@@ -281,7 +275,12 @@ export class GrampsjsViewSearch extends GrampsjsView {
     if (this._query.trim() === '') {
       this._clearAll()
     } else {
-      this._debouncedLiveSearch()
+      clearTimeout(this._liveSearchTimer)
+      this._liveSearchTimer = setTimeout(() => {
+        if (this._query.trim().length >= MIN_LIVE_QUERY_LENGTH) {
+          this._executeSearch()
+        }
+      }, 300)
     }
   }
 
@@ -374,6 +373,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
 
   _handleSearchKey(event) {
     if (event.code === 'Enter') {
+      clearTimeout(this._liveSearchTimer)
       // repeats an unchanged search, to refresh its results
       this._lastSearch = ''
       this._executeSearch()

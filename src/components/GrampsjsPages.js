@@ -135,16 +135,20 @@ class GrampsjsPages extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
+    const showHome = this.appState.path.page === 'home'
+    this._visitedHome ||= showHome
     return html`
-      <grampsjs-view-dashboard
-        class="page"
-        ?active=${this.appState.path.page === 'home'}
-        .appState="${this.appState}"
-        .dbInfo="${this.dbInfo}"
-        .homePersonDetails=${this.homePersonDetails}
-        .homePersonMissing=${this.homePersonMissing}
-        .homePersonGrampsId=${this.settings.homePerson ?? ''}
-      ></grampsjs-view-dashboard>
+      ${this._visitedHome
+        ? html`<grampsjs-view-dashboard
+            class="page"
+            ?active=${showHome}
+            .appState="${this.appState}"
+            .dbInfo="${this.dbInfo}"
+            .homePersonDetails=${this.homePersonDetails}
+            .homePersonMissing=${this.homePersonMissing}
+            .homePersonGrampsId=${this.settings.homePerson ?? ''}
+          ></grampsjs-view-dashboard>`
+        : ''}
       <grampsjs-view-blog
         class="page"
         ?active=${this.appState.path.page === 'blog' &&

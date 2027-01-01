@@ -1,11 +1,14 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {GrampsJs} from '../../src/GrampsJs.js'
+import {saveMapGroup} from '../../src/api.js'
 import {GrampsjsViewMap} from '../../src/views/GrampsjsViewMap.js'
 import {GrampsjsViewPeople} from '../../src/views/GrampsjsViewPeople.js'
 import {
+  EVERYONE,
   MY_FAMILY,
   ownFamilyPreferenceKey,
   readOwnFamilyChoice,
+  rememberOwnFamilyChoice,
 } from '../../src/ownFamily.js'
 import {reply} from './companionFixtures.js'
 
@@ -373,6 +376,112 @@ describe('the Map family scope', () => {
     await Promise.resolve()
     expect(view._mapFailure).toBe(false)
     expect(pins(view)).toContain(places[2].handle)
+  })
+
+  it('loads the newly chosen scope once on Back after an Undo invalidates the map', async () => {
+    const {view, apiGet} = open()
+    await ready(view)
+    view.active = false
+    await view.updateComplete
+
+    const peopleView = new GrampsjsViewPeople()
+    peopleView.appState = {
+      ...view.appState,
+      apiGet: async () => payload([]),
+    }
+    peopleView.active = true
+    document.body.append(peopleView)
+    await peopleView.updateComplete
+    await peopleView.renderRoot.querySelector('grampsjs-own-family-scope')
+      .updateComplete
+    buttons(peopleView)[1].click()
+    peopleView.active = false
+    await peopleView.updateComplete
+
+    // A successful history Undo emits this invalidation while Map is inactive.
+    window.dispatchEvent(new Event('db:changed'))
+    view.appState = {...view.appState, i18n: {lang: 'fr', strings: {}}}
+    apiGet.mockClear()
+    view.active = true
+    await ready(view)
+    expect(pins(view)).toContain(places[2].handle)
+    for (const url of apiUrls.slice(0, 4)) {
+      expect(urls(apiGet).filter(call => call === url)).toHaveLength(1)
+    }
+    expect(urls(apiGet).every(url => scopeFor(url) === null)).toBe(true)
+  })
+
+  it('restores the Everyone pins on return after clearing a temporary person selection', async () => {
+    const auth = member()
+    rememberOwnFamilyChoice(ownFamilyPreferenceKey({auth}), EVERYONE)
+    const {view, apiGet} = open({auth})
+    await ready(view)
+    const allPins = pins(view)
+    view._handlePersonSelected(outsider)
+    await vi.waitFor(() => expect(pins(view)).toEqual([places[2].handle]))
+
+    view.active = false
+    await view.updateComplete
+    apiGet.mockClear()
+    view.active = true
+    await view.updateComplete
+
+    expect(view._personSelection).toBeNull()
+    expect(pins(view)).toEqual(allPins)
+    expect(urls(apiGet)).not.toContain(coordinates)
+  })
+
+  it('applies a saved parent filter when the account link arrives after the Everyone pins', async () => {
+    const auth = member()
+    rememberOwnFamilyChoice(ownFamilyPreferenceKey({auth}), EVERYONE)
+    saveMapGroup({kind: 'father'})
+    const {view, apiGet} = open({auth, linkedPerson: undefined})
+    await ready(view)
+    expect(pins(view)).toContain(places[2].handle)
+
+    apiGet.mockClear()
+    view.appState = {...view.appState, linkedPerson: me}
+    await view.updateComplete
+
+    expect(view._activeGroup.kind).toBe('father')
+    expect(pins(view)).not.toContain(places[2].handle)
+    expect(urls(apiGet)).not.toContain(coordinates)
+  })
+
+  it('opens the new place created from a building while the family map refreshes', async () => {
+    const {view} = open()
+    await ready(view)
+    view._handleWikidataClicked({detail: {qid: 'Q1', label: 'Finch Mill'}})
+    window.dispatchEvent(new Event('db:changed'))
+    view._handleWikidataPlaceSelected({
+      detail: {handle: 'finch-mill', name: 'Finch Mill'},
+    })
+    await ready(view)
+
+    expect(view._familyScope).toBe(EVERYONE)
+    expect(view._selection).toMatchObject({type: 'place', handle: 'finch-mill'})
+    expect(view.renderRoot.querySelector('grampsjs-place-box').handle).toBe(
+      'finch-mill'
+    )
+  })
+
+  it('refreshes the map files for a selected place without coordinates after an edit', async () => {
+    const {view, apiGet} = open()
+    await ready(view)
+    view._handlePlaceSelected(
+      {handle: 'reed-barn', profile: {name: 'Reed Barn'}},
+      {outside: true, flyTo: false}
+    )
+    await ready(view)
+    const vectorUrl = '/api/places/reed-barn?extend=media_list'
+    expect(urls(apiGet)).toContain(vectorUrl)
+    apiGet.mockClear()
+
+    window.dispatchEvent(new Event('db:changed'))
+    await ready(view)
+
+    expect(urls(apiGet)).toContain(vectorUrl)
+    expect(view._selection).toMatchObject({type: 'place', handle: 'reed-barn'})
   })
 
   it('never opens a full place or search response from outside the scope until explicitly requested', async () => {

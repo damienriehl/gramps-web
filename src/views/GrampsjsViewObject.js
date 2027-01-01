@@ -39,6 +39,11 @@ function capitalize(string) {
   return string.charAt(0).toUpperCase() + string.slice(1)
 }
 
+function readerGrants(auth) {
+  const permissions = auth?.claims?.permissions
+  return Array.isArray(permissions) ? [...permissions].sort().join(' ') : ''
+}
+
 export class GrampsjsViewObject extends GrampsjsView {
   static get styles() {
     return [
@@ -299,7 +304,7 @@ export class GrampsjsViewObject extends GrampsjsView {
         this._updateData()
       } else if (this._dataLang !== this.appState.i18n.lang) {
         // The language changed while the view was inactive.
-        this._updateData(false)
+        this._handleLangChange(this.appState.i18n.lang)
       }
     }
     // Only react to an actual change of the language. The first assignment
@@ -327,11 +332,28 @@ export class GrampsjsViewObject extends GrampsjsView {
       this._dataRequestId += 1
       const requestId = this._dataRequestId
       this._dataLang = this.appState.i18n.lang
-      return this.appState.apiGet(this.getUrl()).then(data => {
+      const {auth, permissions} = this.appState
+      const request = {
+        url: this.getUrl(),
+        auth,
+        session: auth?.session,
+        permissions,
+        grants: readerGrants(auth),
+      }
+      this._dataRequest = request
+      return this.appState.apiGet(request.url).then(data => {
         if (requestId !== this._dataRequestId) {
           // A newer request was sent in the meantime (e.g. after the
           // language was loaded); only its response is applied.
           return
+        }
+        request.failed = 'error' in data
+        if (
+          request.failed &&
+          request.retryOnError &&
+          request.url === this.getUrl()
+        ) {
+          return this._updateData(false)
         }
         this.loading = false
         this._interrupted = Boolean(
@@ -367,7 +389,23 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   _handleLangChange(lang) {
     if (this.active && lang === this.appState.i18n.lang) {
-      this._updateData(false)
+      const request = this._dataRequest
+      const {auth, permissions} = this.appState
+      if (
+        request &&
+        !request.failed &&
+        request.url === this.getUrl() &&
+        request.auth === auth &&
+        request.session === auth?.session &&
+        request.permissions === permissions &&
+        request.grants === readerGrants(auth)
+      ) {
+        this._dataLang = lang
+        // If the shared read fails, send the read this language change would have made.
+        request.retryOnError = true
+      } else {
+        this._updateData(false)
+      }
     }
   }
 

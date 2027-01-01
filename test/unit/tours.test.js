@@ -51,6 +51,11 @@ const places = [
 let tours
 beforeEach(() => {
   tours = [KITES, SHORT]
+  // Tour tests do not need the map search field's deferred focus retry.
+  vi.spyOn(
+    customElements.get('grampsjs-map-searchbox').prototype,
+    'focus'
+  ).mockImplementation(() => {})
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => reply({tours}))
@@ -60,6 +65,7 @@ afterEach(() => {
   sessionStorage.clear()
   localStorage.removeItem('grampsjs_map_viewport')
   document.body.replaceChildren()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
