@@ -8,6 +8,18 @@ const DOCUMENT_WORDS =
 const isDocument = media =>
   !media?.mime?.startsWith('image/') || DOCUMENT_WORDS.test(media.desc ?? '')
 
+export const isMainPicture = ref =>
+  ref?.attribute_list?.some(
+    ({type, value, private: isPrivate}) =>
+      isPrivate && (type?.string ?? type) === 'Main picture' && value === '1'
+  )
+
+export const hasCompanionCrop = ref =>
+  ref?.attribute_list?.some(
+    ({type, private: isPrivate}) =>
+      isPrivate && (type?.string ?? type) === 'Companion main picture crop'
+  )
+
 // The index of the picture for a person's portrait: the first one, unless it is
 // a document and a photo follows. A link that marks a part of the picture was
 // made to show the person, whatever the picture is.
@@ -15,14 +27,7 @@ export function mainPictureIndex(mediaRefs = [], media = [], hidden) {
   if (!mediaRefs.length) return 0
   const visible = (ref, i) => !hiddenPhoto(hidden, ref.ref, media[i]?.checksum)
   const main = mediaRefs.findIndex(
-    (ref, i) =>
-      visible(ref, i) &&
-      ref.attribute_list?.some(
-        ({type, value, private: isPrivate}) =>
-          isPrivate &&
-          (type?.string ?? type) === 'Main picture' &&
-          value === '1'
-      )
+    (ref, i) => visible(ref, i) && isMainPicture(ref)
   )
   if (main >= 0) return main
   const suits = i => mediaRefs[i]?.rect?.length > 0 || !isDocument(media[i])

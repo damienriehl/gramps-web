@@ -24,7 +24,7 @@ import {fireEvent} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {DragReorderController} from '../dragReorderController.js'
 import {renderIcon, renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
-import {distinctPictures} from '../pictures.js'
+import {distinctPictures, hasCompanionCrop} from '../pictures.js'
 import {hiddenPhoto} from '../photoVisibility.js'
 
 // what a media link applies to, by the endpoint of the object it is on
@@ -81,6 +81,22 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
         .tile grampsjs-img {
           position: absolute;
           inset: 0;
+        }
+
+        .open-photo {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          padding: 0;
+          border: 0;
+          background: none;
+          color: inherit;
+          cursor: pointer;
+        }
+
+        .open-photo:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: -3px;
         }
 
         .first-tile-badge {
@@ -185,6 +201,14 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     })
   }
 
+  willUpdate(changed) {
+    if (!changed.has('media') || this.edit || this.linkedTo !== 'people') return
+    const handle = changed.get('media')?.[this._lightboxSelected]?.handle
+    if (!handle) return
+    const index = this.media.findIndex(item => item?.handle === handle)
+    if (index >= 0) this._lightboxSelected = index
+  }
+
   updated(changed) {
     if (changed.has('edit') || changed.has('media')) {
       // the tiles under an ongoing drag may have changed
@@ -278,6 +302,9 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
         @lightbox:right="${this._handleRight}"
         @rect:clicked="${this._handleRectClick}"
         handle="${this.media[this._lightboxSelected]?.handle}"
+        .person=${!this.edit && this.linkedTo === 'people'
+          ? this.linkedHandle
+          : ''}
         ?hideLeftArrow="${pictures[0]?.index === this._lightboxSelected}"
         ?hideRightArrow="${pictures[pictures.length - 1]?.index ===
         this._lightboxSelected}"
@@ -302,25 +329,41 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderThumbnail({index: i, all}, firstTileIndex) {
-    const {handle, mime, checksum} = this.media[i]
+    const {handle, mime, checksum, desc} = this.media[i]
     const {rect} = this.mediaRef[i]
+    const whole =
+      this.linkedTo === 'people' &&
+      all.some(index => hasCompanionCrop(this.mediaRef[index]))
     const privacyIcon = renderPrivacyIcon(
       rowPrivacy(this.media[i], this.mediaRef[i]),
       this.appState,
       {inline: false}
     )
+    const keyboard = !this.edit && this.linkedTo === 'people'
+    const open = () => this._handleClick(i)
+    const image = html`<grampsjs-img
+      ?square=${!whole}
+      cover
+      ?contain=${whole}
+      handle="${handle}"
+      size="300"
+      .rect="${whole ? [] : rect || []}"
+      mime="${mime}"
+      checksum="${checksum}"
+      @click=${keyboard ? null : open}
+    ></grampsjs-img>`
     return html`
       <div class="tile">
-        <grampsjs-img
-          square
-          cover
-          handle="${handle}"
-          size="300"
-          .rect="${rect || []}"
-          mime="${mime}"
-          checksum="${checksum}"
-          @click="${() => this._handleClick(i)}"
-        ></grampsjs-img>
+        ${keyboard
+          ? html`<button
+              class="open-photo"
+              type="button"
+              aria-label=${desc?.trim() || this._('Photo')}
+              @click=${open}
+            >
+              ${image}
+            </button>`
+          : image}
         ${this.edit && this.firstTileLabel && i === firstTileIndex
           ? html`<span class="first-tile-badge">${this.firstTileLabel}</span>`
           : ''}

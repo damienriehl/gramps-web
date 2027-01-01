@@ -40,7 +40,7 @@ import {personName, personProfileName} from '../personName.js'
 import {canOpenPage} from '../routing.js'
 import {displayDate} from '../displayDate.js'
 import {birthDateNote} from '../birthDates.js'
-import {mainPictureIndex} from '../pictures.js'
+import {isMainPicture, mainPictureIndex} from '../pictures.js'
 
 export class GrampsjsPerson extends GrampsjsObject {
   static get styles() {
@@ -220,7 +220,20 @@ export class GrampsjsPerson extends GrampsjsObject {
 
   renderPicture() {
     if (this.data?.media_list?.length) {
-      return super.renderPicture()
+      const picture = super.renderPicture()
+      const ref = this.data.media_list[this._pictureIndex()]
+      return this.companionEnabled &&
+        !this.edit &&
+        !this.preview &&
+        isMainPicture(ref)
+        ? html`${picture}
+            <grampsjs-photo-actions
+              portraitOnly
+              .appState=${this.appState}
+              .handle=${ref.ref}
+              .person=${this.data.handle}
+            ></grampsjs-photo-actions>`
+        : picture
     }
     if (!this.edit || this.preview) {
       return html``

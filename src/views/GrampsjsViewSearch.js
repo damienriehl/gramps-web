@@ -141,6 +141,10 @@ export class GrampsjsViewSearch extends GrampsjsView {
     this._searchId = 0
     // Parameters of the latest request, to skip repeating it
     this._lastSearch = ''
+    this._refreshPhotoResults = () => {
+      this._lastSearch = ''
+      if (this.active && this._query.trim()) this._executeSearch(this._page)
+    }
     this._resumeReading = ({detail}) => {
       if (
         detail.auth === this.appState.auth &&
@@ -478,12 +482,14 @@ export class GrampsjsViewSearch extends GrampsjsView {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('reading:resumed', this._resumeReading)
+    window.addEventListener('photo:updated', this._refreshPhotoResults)
     window.addEventListener('nav', event => this._handleNav(event))
     window.addEventListener('search:query', event => this._handleQuery(event))
   }
 
   disconnectedCallback() {
     window.removeEventListener('reading:resumed', this._resumeReading)
+    window.removeEventListener('photo:updated', this._refreshPhotoResults)
     super.disconnectedCallback()
   }
 
