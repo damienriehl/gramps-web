@@ -346,6 +346,94 @@ test('clears a private person, title, editor and pending timeline when access ch
   expect(titles.at(-1)).toBe('')
 })
 
+test('clears a verified profile and rejects its late timeline if the link is revoked before its handle arrives', async () => {
+  stubCompanion(() => reply({items: []}))
+  const timeline = Promise.withResolvers()
+  const apiGet = vi.fn(url =>
+    url.includes('/timeline')
+      ? timeline.promise
+      : Promise.resolve({data: [person]})
+  )
+  const {view} = await openPerson(false, {
+    ...personState(false),
+    identity: {verified_link: true},
+    linkedPerson: undefined,
+    apiGet,
+  })
+  const profile = view.renderRoot.querySelector('grampsjs-person')
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  const signal = apiGet.mock.lastCall[1].signal
+  apiGet.mockResolvedValueOnce({data: []})
+  view.appState = {...view.appState, identity: {verified_link: false}}
+  await view.updateComplete
+  expect(signal.aborted).toBe(true)
+  expect(profile.isConnected).toBe(false)
+  timeline.resolve({data: [{handle: 'private-birth', type: 'Birth'}]})
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain("This page isn't available.")
+  )
+  expect(view._timelineData).toEqual([])
+})
+
+test('shows an unavailable page when an open member profile is refused on refresh', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {view} = await openPerson()
+  view.appState.apiGet.mockResolvedValue({
+    error: 'Forbidden',
+    errorDetail: {status: 403},
+  })
+  window.dispatchEvent(
+    new CustomEvent('db:changed', {
+      detail: {companionSlotSaved: true, afterNavigation: true},
+    })
+  )
+  await vi.waitFor(() => expect(view._data).toEqual({}))
+  expect(view.renderRoot.textContent).toContain("This page isn't available.")
+})
+
+test('closes a private profile editor when the refreshed result omits the record', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {view} = await openPerson(true)
+  view._activateEditMode()
+  await view.updateComplete
+  expect(view.edit).toBe(true)
+  view.appState.apiGet.mockResolvedValue({data: []})
+  view.appState = {...view.appState, i18n: {...view.appState.i18n, lang: 'de'}}
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain("This page isn't available.")
+  )
+  expect(view.edit).toBe(false)
+})
+
+test('removes the old timeline when the server refuses a refresh without changing the profile', async () => {
+  stubCompanion(() => reply({items: []}))
+  const getTimeline = vi
+    .fn()
+    .mockResolvedValueOnce({data: [{handle: 'private-birth', type: 'Birth'}]})
+    .mockResolvedValueOnce({error: 'Forbidden', errorDetail: {status: 403}})
+  const apiGet = vi.fn(url =>
+    url.includes('/timeline')
+      ? getTimeline()
+      : Promise.resolve({data: [person]})
+  )
+  const {view} = await openPerson(false, {...personState(false), apiGet})
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  await vi.waitFor(() => expect(view._timelineData).toHaveLength(1))
+  window.dispatchEvent(
+    new CustomEvent('db:changed', {
+      detail: {companionSlotSaved: true},
+    })
+  )
+  await vi.waitFor(() => {
+    expect(getTimeline).toHaveBeenCalledTimes(2)
+    expect(view._timelineLoading).toBe(false)
+  })
+  expect(view._timelineData).toEqual([])
+  expect(view.renderRoot.querySelector('grampsjs-person').timelineData).toEqual(
+    []
+  )
+})
+
 test('reads timeline pages again instead of reusing a private page after access changes', async () => {
   stubCompanion(() => reply({items: []}))
   const auth = {...appState.auth, session: {}}
@@ -544,7 +632,12 @@ function submit(formRoot, fields) {
     .dispatchEvent(new Event('submit', {cancelable: true}))
 }
 
-test.each([undefined, {picture: false}])(
+test.each([
+  undefined,
+  {picture: false},
+  {placement: true},
+  {picture: false, placement: true},
+])(
   'keeps the live parent and existing-family child suggestion flows with switches %j',
   async companionFeatures => {
     const send = vi.fn((url, {body, method}) => {
@@ -968,7 +1061,13 @@ test.each([
         : reply({item: item({mine: true}), applied: false}, 201)
     )
     stubCompanion(fetch)
-    const {root} = await openPerson()
+    const state = Object.hasOwn(body, 'expected_placement')
+      ? {
+          ...personState(false),
+          companionFeatures: {picture: true, placement: true},
+        }
+      : personState(false)
+    const {root} = await openPerson(false, state)
     const form = await openForm(
       root,
       body.kind === 'adoption' ? 'birth' : body.kind
@@ -1084,7 +1183,10 @@ test('keeps the form input available after an unsuccessful request', async () =>
 async function openParentForm() {
   const suggest = mount('grampsjs-companion-suggest', {
     person: {...person, parent_family_list: ['Fparent', 'Fother']},
-    appState: {...appState, companionFeatures: {placement: true}},
+    appState: {
+      ...appState,
+      companionFeatures: {picture: true, placement: true},
+    },
   })
   await suggest.updateComplete
   const root = suggest.renderRoot

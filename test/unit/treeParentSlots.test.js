@@ -449,6 +449,21 @@ test('clears the editor grant, aborts both reads, and skips companion reads as a
   expect(list).toHaveBeenCalledTimes(calls)
 })
 
+test('removes the displayed chart and selection when the server withdraws access', async () => {
+  stubCompanion(() => reply({items: []}))
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce({data: [aster, eden]})
+    .mockResolvedValueOnce({error: 'Forbidden', errorDetail: {status: 403}})
+  const view = openTree({apiGet})
+  await vi.waitFor(() => expect(chart(view)?.data).toEqual([aster, eden]))
+  expect(view.renderRoot.querySelector('#selected-person')).toBeTruthy()
+  changeDatabase()
+  await vi.waitFor(() => expect(view.error).toBe(true))
+  expect(chart(view)).toBeNull()
+  expect(view.renderRoot.querySelector('#selected-person')).toBeNull()
+})
+
 test('restarts selected-person reads when a verified link is removed', async () => {
   const linkedPerson = {handle: aster.handle}
   const list = vi.fn(() => reply({items: []}))

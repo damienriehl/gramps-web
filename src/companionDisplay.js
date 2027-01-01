@@ -2,6 +2,8 @@ import {css, html} from 'lit'
 import {rateLimitBusy} from './api.js'
 import {isGuestIdentity} from './companionJoin.js'
 
+const verifiedLinkPending = Symbol('Verified link awaiting its handle')
+
 export function companionGrant(appState) {
   const {auth, permissions, identity, linkedPerson} = appState
   const {sub, tree, permissions: claimsPermissions} = auth?.claims ?? {}
@@ -22,7 +24,8 @@ export function companionGrant(appState) {
     isGuestIdentity(appState),
     identity?.verified_link === false || linkedPerson === null
       ? null
-      : linkedPerson?.handle,
+      : linkedPerson?.handle ??
+        (identity?.verified_link === true ? verifiedLinkPending : undefined),
   ]
 }
 
@@ -33,11 +36,16 @@ export const hasCompanionGrant = (appState, grant) =>
   sameCompanionGrant(grant, companionGrant(appState))
 
 // An unresolved link can settle without changing the reader's access.
-export const settlesCompanionLink = (previous, current) =>
-  previous &&
-  previous.at(-1) === undefined &&
-  current.at(-1) !== undefined &&
-  previous.slice(0, -1).every((part, i) => part === current[i])
+export function settlesCompanionLink(previous, current) {
+  if (!previous) return false
+  const previousLink = previous.at(-1)
+  const link = current.at(-1)
+  return (
+    ((previousLink === undefined && link !== undefined) ||
+      (previousLink === verifiedLinkPending && typeof link === 'string')) &&
+    previous.slice(0, -1).every((part, i) => part === current[i])
+  )
+}
 
 export function canKeepCompanionGrant(appState, previous) {
   const current = companionGrant(appState)
@@ -46,6 +54,9 @@ export function canKeepCompanionGrant(appState, previous) {
     settlesCompanionLink(previous, current)
   )
 }
+
+export const isRecordUnavailable = ({error, errorDetail}) =>
+  error === 'Not Found' || [401, 403, 404].includes(errorDetail?.status)
 
 export const isAppliedCompanionResult = ({applied, item}) =>
   applied || ['applied', 'validated'].includes(item.state)

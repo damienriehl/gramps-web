@@ -1014,6 +1014,8 @@ export class GrampsJs extends LitElement {
     })
     this.addEventListener('record:opened', this._handleRecordOpened.bind(this))
     this.addEventListener('page-title:changed', event => {
+      const {page, pageId} = this.appState.path
+      if (event.detail.page !== page || event.detail.pageId !== pageId) return
       this._pageTitle = event.detail
       this._updateTitle()
     })
@@ -1557,7 +1559,11 @@ export class GrampsJs extends LitElement {
 
   async _identityUndone() {
     this._welcome = ''
-    this._updateAppState({identity: undefined})
+    this._updateAppState({
+      identity: {verified_link: false},
+      linkedPerson: null,
+      linkedPersonError: false,
+    })
     await Promise.all([this._loadLinkedPerson(), this._loadIdentity()])
     this._handleNav({detail: {path: 'identity', replace: true}})
   }
@@ -1656,7 +1662,9 @@ export class GrampsJs extends LitElement {
       // Show the new forms only after the initial companion grant settles.
       if (profile?.features?.picture === true && linkedPersonRead)
         await linkedPersonRead
-      if (profile && isCurrent() && isCurrentProfile())
+      // Leaving the identity page cancels its form, but these switches belong
+      // to the current account's profile.
+      if (profile && isCurrentProfile())
         updateCompanionFeatures(this, profile.features)
     }
     const remembered = localStorage.getItem(key)
@@ -1977,6 +1985,15 @@ export class GrampsJs extends LitElement {
     }
   }
 
+  willUpdate(changed) {
+    if (
+      changed.has('appState') &&
+      this._pageTitle &&
+      !pageTitleDetail(this.appState.path, this._pageTitle)
+    )
+      this._pageTitle = null
+  }
+
   updated(changed) {
     if (
       (changed.has('appState') || changed.has('loadingState')) &&
@@ -2113,6 +2130,7 @@ export class GrampsJs extends LitElement {
 
   _handleLogout(e) {
     this.shadowRoot?.getElementById('app-snackbar')?.clearCreates()
+    this._pageTitle = null
     clearReadingBlock(this.appState.auth)
     this._historyPoller.stop()
     this.appState.clearSessionState?.()

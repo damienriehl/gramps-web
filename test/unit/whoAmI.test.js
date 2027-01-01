@@ -559,6 +559,51 @@ it('loads the initial linked person before publishing family picture features', 
   expect(app.appState.linkedPerson).toBe(older)
 })
 
+it('enables the picture after the reader leaves identity while their link is loading', async () => {
+  const linked = Promise.withResolvers()
+  vi.stubGlobal('fetch', url =>
+    url.endsWith('/me')
+      ? reply({verified_link: false, features: {picture: true}})
+      : reply({verified_link: false, required: true})
+  )
+  const app = shell({
+    isConnected: true,
+    updateComplete: Promise.resolve(),
+    setPermissions: vi.fn(),
+    _loadTreeConfig: vi.fn(),
+    _disableEditMode: vi.fn(),
+    _closeDrawer: vi.fn(),
+    _loadIdentity: GrampsJs.prototype._loadIdentity,
+    async _loadLinkedPerson() {
+      this._updateAppState({linkedPerson: await linked.promise})
+    },
+    _handleNav({detail: {path}}) {
+      GrampsJs.prototype._loadPage.call(
+        this,
+        path === 'home' ? '/' : '/' + path
+      )
+    },
+    appState: {
+      ...member,
+      path: {page: 'home'},
+      identity: undefined,
+      linkedPerson: undefined,
+      loadActiveTasks: vi.fn(),
+    },
+  })
+  GrampsJs.prototype._setReady.call(app)
+  await vi.waitFor(() => {
+    expect(app.appState.path.page).toBe('identity')
+    expect(app.appState.identity?.verified_link).toBe(false)
+  })
+  GrampsJs.prototype._leaveIdentity.call(app)
+  expect(app.appState.path.page).toBe('home')
+  linked.resolve(null)
+  await vi.waitFor(() =>
+    expect(app.appState.companionFeatures).toEqual({picture: true})
+  )
+})
+
 it('publishes initial picture features together with the settled identity grant', async () => {
   const identity = Promise.withResolvers()
   const readIdentity = vi.fn(() => identity.promise)
@@ -659,6 +704,26 @@ it('opens the own page with a welcome, and takes it back', async () => {
   expect(app._handleNav).toHaveBeenLastCalledWith({
     detail: {path: 'identity', replace: true},
   })
+})
+
+it('retires the withdrawn link before the follow-up reads finish', async () => {
+  const read = Promise.withResolvers()
+  const app = shell({
+    appState: {
+      ...member,
+      linkedPerson: older,
+      identity: {verified_link: true},
+    },
+    _loadLinkedPerson: () => read.promise,
+  })
+  const withdraw = GrampsJs.prototype._identityUndone.call(app)
+  try {
+    expect(app.appState.identity?.verified_link).toBe(false)
+    expect(app.appState.linkedPerson).toBeNull()
+  } finally {
+    read.resolve()
+    await withdraw
+  }
 })
 
 it('offers That’s not me on the own page while it still counts', () => {

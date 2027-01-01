@@ -21,6 +21,7 @@ import {
   canShowFamilyPicture,
   companionGrant,
   hasCompanionGrant,
+  isRecordUnavailable,
   settlesCompanionLink,
 } from '../companionDisplay.js'
 import {clearDraftsWithPrefix} from '../api.js'
@@ -327,13 +328,7 @@ export class GrampsjsViewObject extends GrampsjsView {
     this.loading = false
     this.error = false
     this._errorMessage = ''
-    this._clearData()
-    this._lessExact?.(false)
-    this.editDialogContent = ''
-    if (this.edit) {
-      this._disableEditMode()
-      if (this.active) fireEvent(this, 'edit-mode:off', {})
-    }
+    this._clearAccessData()
     // The usual update starts the read when the record or the active page changes.
     if (this.active && !changed.has('grampsId') && !changed.has('active'))
       this._updateData(false)
@@ -424,7 +419,7 @@ export class GrampsjsViewObject extends GrampsjsView {
           const record = data.data?.[0]
           this.error = false
           if (!record) {
-            this._clearData()
+            this._clearAccessData()
             this._missing = true
             return
           }
@@ -446,11 +441,10 @@ export class GrampsjsViewObject extends GrampsjsView {
           // The server refuses a private record as it refuses an unknown one.
           const notFound = data.error === 'Not Found'
           const unavailable =
-            request.companionGrant &&
-            (notFound || [403, 404].includes(data.errorDetail?.status))
+            request.companionGrant && isRecordUnavailable(data)
           const missing =
-            (notFound || unavailable) && isGuestIdentity(this.appState)
-          if (missing || unavailable) this._clearData()
+            unavailable || (notFound && isGuestIdentity(this.appState))
+          if (missing) this._clearAccessData()
           this._missing = Boolean(missing)
           this.error = !missing
           if (this.error) this._errorMessage = data.error
@@ -491,6 +485,16 @@ export class GrampsjsViewObject extends GrampsjsView {
     this._data = {}
     this._splitData = null
     this._splitResult = null
+  }
+
+  _clearAccessData() {
+    this._clearData()
+    this._lessExact?.(false)
+    this.editDialogContent = ''
+    if (this.edit) {
+      this._disableEditMode()
+      if (this.active) fireEvent(this, 'edit-mode:off', {})
+    }
   }
 
   _handleObjectLoaded() {}

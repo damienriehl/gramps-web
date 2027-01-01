@@ -21,6 +21,7 @@ import {
   companionGrant,
   isAppliedCompanionResult,
   isOpenCompanionState,
+  isRecordUnavailable,
 } from '../companionDisplay.js'
 import '../components/GrampsjsStories.js'
 import {isTechnicalType} from '../technicalRecords.js'
@@ -127,6 +128,7 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
           event => !isTechnicalType(event.type)
         )
       } else if ('error' in result) {
+        if (isRecordUnavailable(result)) this._timelineData = []
         fireEvent(this, 'grampsjs:error', {message: result.error})
       }
     })

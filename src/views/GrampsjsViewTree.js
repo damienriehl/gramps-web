@@ -56,6 +56,7 @@ import {
   hasCompanionGrant,
   isAppliedCompanionResult,
   isOpenCompanionState,
+  isRecordUnavailable,
   settlesCompanionLink,
 } from '../companionDisplay.js'
 import {
@@ -496,23 +497,12 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         this._defaultPersonRequest?.controller.abort()
         this._defaultPersonRequest = null
         this._dataUrl = ''
-        this._data = []
-        this._selectedPerson = undefined
         this._history = []
         this._backTo = undefined
-        this._chartState = {}
-        this._chartTooLarge = false
         this._branches.clear()
-        this._expanded = new Set()
         this.loading = false
         this.error = false
-        this._slotDraft = null
-        this._slotSave = null
-        this._focusedSave = null
-        if (this._editMode) {
-          this._disableEditMode()
-          fireEvent(this, 'edit-mode:off', {})
-        }
+        this._clearChartData()
       }
       this._grant = grant
     }
@@ -662,8 +652,24 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._data = data.data
       this._expanded = expanded
     } else if ('error' in data) {
+      if (isRecordUnavailable(data)) this._clearChartData()
       this.error = true
       this._errorMessage = data.error
+    }
+  }
+
+  _clearChartData() {
+    this._data = []
+    this._selectedPerson = undefined
+    this._chartState = {}
+    this._chartTooLarge = false
+    this._expanded = new Set()
+    this._slotDraft = null
+    this._slotSave = null
+    this._focusedSave = null
+    if (this._editMode) {
+      this._disableEditMode()
+      fireEvent(this, 'edit-mode:off', {})
     }
   }
 
@@ -1135,6 +1141,9 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   renderChart() {
     if (this._chartTooLarge) {
       return html`<p role="alert">${this._(chartLimitMessage)}</p>`
+    }
+    if (this.error && !this._data.length) {
+      return html`<p role="status">${this._("This page isn't available.")}</p>`
     }
     const {definition} = this
     const chart = keyed(
