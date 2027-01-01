@@ -62,7 +62,7 @@ export const companionKind = kind => kinds[kind] ?? 'Change'
 export const photoProblems = {
   wrong_person: 'Wrong person',
   wrong_caption: 'Wrong caption',
-  hide: 'Please hide',
+  hide: 'Hide this photo',
 }
 
 export const parentRoles = {father: 'Father', mother: 'Mother'}
@@ -90,12 +90,17 @@ export const acceptConflictMessage =
 export const votesRestartMessage =
   'Earlier votes were for the old version, so they start again.'
 
-export const suggestionConfirmation = (applied, translate) =>
-  translate(
-    applied
-      ? 'Thank you. The tree has been updated.'
-      : 'Thank you. Your suggestion was sent. The tree changes when one other relative agrees, or when an admin accepts it.'
-  )
+export const adminReviewMessage =
+  'An admin will review this before the tree changes.'
+
+export const suggestionConfirmation = (applied, translate, adminReview) =>
+  adminReview
+    ? translate(adminReviewMessage)
+    : translate(
+        applied
+          ? 'Thank you. The tree has been updated.'
+          : 'Thank you. Your suggestion was sent. The tree changes when one other relative agrees, or when an admin accepts it.'
+      )
 
 function childName({name, birth_year: year}, translate) {
   if (!name?.trim()) return translate('Unknown')
@@ -173,6 +178,30 @@ export function renderCompanionPlacementGuidance(placement, translate) {
 export const canSuggestCompanionChange = ({auth, permissions}) =>
   !!auth && !!permissions?.canViewPrivate && !permissions.canEdit
 
+const photoErrors = {
+  not_close_family: 'Only close family can add photos of living relatives.',
+  no_room: "There's no more room for photos right now. The family admins know.",
+  daily_limit: "You've added all the photos you can today.",
+  too_large: 'Choose a photo up to 25 MB.',
+  not_a_picture: 'We could not read this picture.',
+  taken_down: 'This photo was taken down. Talk to a family admin.',
+  cleaner_unavailable: 'We could not prepare this photo right now.',
+  upload_conflict: 'Choose this photo again.',
+  invalid_input: 'Check the details and try again.',
+  case_changed: 'Somebody else asked for this too. Please look again.',
+}
+
+export function photoError(code, translate) {
+  return translate(photoErrors[code] ?? 'We could not save this photo.')
+}
+
+export function photoResult(state, translate) {
+  if (state === 'shown') return translate('On the page now')
+  if (state === 'suggested')
+    return translate('Waiting for one relative to agree')
+  return translate('This photo has been taken down.')
+}
+
 export function companionAuthorName(author, translate) {
   const name = author?.display_name
   return (typeof name === 'string' && name.trim()) || translate('A relative')
@@ -198,7 +227,9 @@ const hasEnoughAgreements = ({state, agreements}) =>
   state === 'tentative' && agreements?.count >= agreements?.needed
 
 export const companionStateLabel = item =>
-  hasEnoughAgreements(item)
+  item.closed_reason === 'already_in_tree'
+    ? 'Already in the tree'
+    : hasEnoughAgreements(item)
     ? 'A relative agreed earlier. One more Agree puts it in the tree.'
     : states[item.state] ?? 'Unknown'
 
@@ -263,6 +294,8 @@ export const companionStyles = css`
     --companion-muted: var(--md-sys-color-on-surface-variant);
     --companion-surface: var(--md-sys-color-surface-container-low);
     --companion-accent: var(--md-sys-color-primary);
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
   }
   .companion-state {
     display: inline-block;
@@ -296,7 +329,7 @@ export const companionStyles = css`
   .placement-guidance {
     margin-block: 8px 0;
   }
-  [tabindex='-1']:is([role='alert'], [role='status']):focus {
+  [tabindex='-1']:is([role='alert'], [role='status']):focus-visible {
     outline: 2px solid var(--companion-accent);
     outline-offset: 2px;
   }
@@ -308,6 +341,9 @@ export const companionStyles = css`
     --md-text-button-container-height: 44px;
     min-inline-size: 44px;
     min-block-size: 44px;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   md-outlined-button,
   grampsjs-form-select-object {
@@ -319,10 +355,15 @@ export const companionStyles = css`
     );
   }
   md-text-button {
+    --md-text-button-leading-space: 12px;
+    --md-text-button-trailing-space: 12px;
     --md-text-button-label-text-color: var(--md-sys-color-on-surface);
     --md-text-button-focus-label-text-color: var(--md-sys-color-on-surface);
     --md-text-button-hover-label-text-color: var(--md-sys-color-on-surface);
     --md-text-button-pressed-label-text-color: var(--md-sys-color-on-surface);
+  }
+  md-text-button:first-child {
+    --md-text-button-leading-space: 0px;
   }
   md-filled-button,
   grampsjs-form-select-object[primary] {
@@ -336,6 +377,15 @@ export const companionStyles = css`
     --md-filled-button-pressed-label-text-color: var(--companion-filled-text);
     --md-filled-button-hover-state-layer-color: var(--companion-filled-text);
     --md-filled-button-pressed-state-layer-color: var(--companion-filled-text);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none;
+      transition: none;
+      scroll-behavior: auto;
+    }
   }
   :focus-visible {
     outline: 2px solid var(--companion-accent);

@@ -70,7 +70,16 @@ async function openMap(state = {}) {
   const view = mount('grampsjs-view-map', {
     active: true,
     // no person of the tree belongs to this account
-    appState: {...appState, apiGet, linkedPerson: null, ...state},
+    appState: {
+      ...appState,
+      apiGet,
+      linkedPerson: null,
+      auth: {
+        ...appState.auth,
+        claims: {sub: 'reed', permissions: ['ViewPrivate']},
+      },
+      ...state,
+    },
   })
   await vi.waitFor(() => expect(view._dataPlaces.length).toBe(3))
   await new Promise(resolve => setTimeout(resolve, 10))
@@ -297,18 +306,18 @@ describe('the tours on the map', () => {
     const shown = vi.spyOn(view._tourHistory, 'show')
     await view._fetchTours()
     await view.updateComplete
-    const line = view.renderRoot.querySelector('.tours-missing')
+    const line = panel(view).renderRoot.querySelector('.body')
     expect(text(line)).toBe('Your tour could not be loaded. Try again')
     expect(shown).toHaveBeenLastCalledWith(null)
     fetch.mockImplementation(async () => reply({tours}))
     line.querySelector('md-text-button').click()
-    await vi.waitFor(() => expect(panel(view)).not.toBeNull())
-    await panel(view).updateComplete
-    expect(text(panel(view).renderRoot.querySelector('h2'))).toBe(
-      'Name of mill'
+    await vi.waitFor(() =>
+      expect(text(panel(view).renderRoot.querySelector('h2'))).toBe(
+        'Name of mill'
+      )
     )
     expect(shown).toHaveBeenLastCalledWith({key: 'kites', index: 1})
-    expect(view.renderRoot.querySelector('.tours-missing')).toBeNull()
+    expect(panel(view).renderRoot.querySelector('[role=alert]')).toBeNull()
   })
 
   it('does not ask on behalf of a person who is not confirmed', async () => {

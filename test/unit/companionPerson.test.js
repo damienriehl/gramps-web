@@ -93,6 +93,8 @@ test('renders an empty Member suggestion list and looks up claims later, in sile
   const endpoints = {
     '/companion/api/people/P1/items': {items: []},
     '/companion/api/people/P1/claims': {claims: []},
+    '/companion/api/photos/options?person=P1': {enabled: false},
+    '/companion/api/photos?person=P1&state=suggested': {photos: []},
   }
   const fetch = vi.fn(url => reply(endpoints[url], endpoints[url] ? 200 : 404))
   stubCompanion(fetch)
@@ -104,6 +106,8 @@ test('renders an empty Member suggestion list and looks up claims later, in sile
     await vi.waitFor(() =>
       expect(fetch.mock.calls.map(([url]) => url)).toEqual([
         '/companion/api/people/P1/items',
+        '/companion/api/photos/options?person=P1',
+        '/companion/api/photos?person=P1&state=suggested',
       ])
     )
     await claims.updateComplete
@@ -225,6 +229,7 @@ test.each([false, true])(
       kind: 'death',
       person: 'P1',
       field: 'died',
+      ask_namesakes: true,
       value: {date: 'about 1992'},
       source: 'Family register',
     })
@@ -537,6 +542,7 @@ test.each([
       )
       expect(post && JSON.parse(post[1].body)).toEqual({
         ...body,
+        ask_namesakes: true,
         person: 'P1',
         source: 'Family register',
       })
@@ -769,6 +775,7 @@ test.each([
       )
     )
     const payload = {
+      ask_namesakes: true,
       kind: 'parent',
       person: 'P1',
       field: 'parent',
@@ -974,6 +981,7 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
   expect(toggle.textContent.trim()).toBe('Disagreements (1)')
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     '/companion/api/people/P1/items',
+    '/companion/api/photos/options?person=P1',
   ])
   toggle.click()
   await discussion.updateComplete
@@ -999,6 +1007,7 @@ test('offers inline Disagree beside Agree and loads the comment thread from the 
   )
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     '/companion/api/people/P1/items',
+    '/companion/api/photos/options?person=P1',
     '/companion/api/items/synthetic',
   ])
   discussion.renderRoot.querySelector('[data-comment-action=cancel]').click()
@@ -1230,7 +1239,7 @@ test('keeps both suggestion entry points off the Guest person page and standalon
   expect(standalone.renderRoot.querySelector('[data-kind=parent]')).toBeNull()
 })
 
-test('loads only one companion read after the person content and aborts it when leaving', async () => {
+test('loads the items and photo options once after the person content and aborts both when leaving', async () => {
   const headings = []
   const fetch = vi.fn(() => {
     headings.push(
@@ -1246,17 +1255,20 @@ test('loads only one companion read after the person content and aborts it when 
     grampsId: 'I1',
     appState: personState(false),
   })
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
-  expect(headings[0]).toContain('Aster')
-  const [[url, {signal}]] = fetch.mock.calls
-  expect(url).toBe('/companion/api/people/P1/items')
-  expect(signal.aborted).toBe(false)
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  expect(headings.every(heading => heading.includes('Aster'))).toBe(true)
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/people/P1/items',
+    '/companion/api/photos/options?person=P1',
+  ])
+  const signals = fetch.mock.calls.map(([, options]) => options.signal)
+  expect(signals.every(signal => !signal.aborted)).toBe(true)
   view.appState = {...view.appState}
   await view.updateComplete
-  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledTimes(2)
   view.active = false
   await view.updateComplete
-  expect(signal.aborted).toBe(true)
+  expect(signals.every(signal => signal.aborted)).toBe(true)
 })
 
 test('keeps the person visible, offers a manual retry, and backs off repeated failures', async () => {
@@ -1267,9 +1279,13 @@ test('keeps the person visible, offers a manual retry, and backs off repeated fa
       .mockImplementationOnce(() => reply({}, 503))
       .mockImplementationOnce(() => reply({}, 503))
       .mockImplementation(() => reply({items: []}))
-    // the later look for claims is not part of this
+    // Claims and photo options have their own endpoints.
     vi.stubGlobal('fetch', (url, options) =>
-      url.endsWith('/claims') ? reply({claims: []}) : fetch(url, options)
+      url.endsWith('/claims')
+        ? reply({claims: []})
+        : url.endsWith('/photos/options?person=P1')
+        ? reply({}, 404)
+        : fetch(url, options)
     )
     const view = mount('grampsjs-view-person', {
       active: true,

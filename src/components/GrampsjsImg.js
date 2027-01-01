@@ -11,12 +11,14 @@ import {mdiImageBroken, mdiPlayCircle} from '@mdi/js'
 import {sharedStyles} from '../SharedStyles.js'
 import {
   captureTabSession,
+  checkImageReading,
   getMediaUrl,
   getThumbnailUrl,
   getThumbnailUrlCropped,
 } from '../api.js'
-import {hasThumbnail, mediaIconPath, normalizeRect} from '../util.js'
+import {fireEvent, hasThumbnail, mediaIconPath, normalizeRect} from '../util.js'
 import './GrampsjsIcon.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 class GrampsjsImg extends LitElement {
   static get styles() {
@@ -135,16 +137,27 @@ class GrampsjsImg extends LitElement {
     this._error = false
     this._imgGeneration = 0
     this._handleTokenRefreshed = this._handleTokenRefreshed.bind(this)
+    this._visibility = ({detail}) => {
+      this._hiddenPhotos = detail.hidden
+      this.requestUpdate()
+    }
   }
 
   connectedCallback() {
     super.connectedCallback()
+    fireEvent(this, 'photos:read-visibility', hidden => {
+      this._hiddenPhotos = hidden
+    })
+    window.addEventListener('photos:visibility', this._visibility)
     window.addEventListener('token:refreshed', this._handleTokenRefreshed)
+    window.addEventListener('reading:resumed', this._resumeReading)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
+    window.removeEventListener('photos:visibility', this._visibility)
     window.removeEventListener('token:refreshed', this._handleTokenRefreshed)
+    window.removeEventListener('reading:resumed', this._resumeReading)
   }
 
   _renderImageFull() {
@@ -383,6 +396,8 @@ class GrampsjsImg extends LitElement {
   }
 
   render() {
+    if (hiddenPhoto(this._hiddenPhotos, this.handle, this.checksum))
+      return html``
     if (this._error) {
       return this.renderBrokenImage()
     }
@@ -426,10 +441,19 @@ class GrampsjsImg extends LitElement {
     this._imgGeneration++
   }
 
+  _resumeReading = ({detail}) => {
+    if (
+      this._error &&
+      (!this.appState?.auth || this.appState.auth === detail.auth)
+    )
+      this._handleTokenRefreshed()
+  }
+
   _errorHandler(e) {
     const gen = parseInt(e.currentTarget.dataset.gen, 10)
     if (gen === this._imgGeneration) {
       this._error = true
+      checkImageReading(this.appState)
     }
   }
 }

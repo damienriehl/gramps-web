@@ -1,0 +1,225 @@
+import {afterEach, expect, it, vi} from 'vitest'
+import english from '../../lang/en.json'
+import {GrampsJs} from '../../src/GrampsJs.js'
+import {LOADING_STATE_READY} from '../../src/routing.js'
+import {apiResponse, fixture, issue} from '../browser/open-questions.mjs'
+import {
+  FAMILIES_URL,
+  MEDIA_URL,
+  PEOPLE_URL,
+  STORIES_URL,
+  TAGS_URL,
+} from '../../src/personalHome.js'
+
+class StartupTestApp extends GrampsJs {}
+customElements.define('grampsjs-startup-test', StartupTestApp)
+
+afterEach(() => {
+  document.body.replaceChildren()
+  localStorage.clear()
+  window.history.replaceState(null, '', '/')
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function startAt(
+  path,
+  fetch = vi.fn(async () => new Response('{}')),
+  permissions = ['ViewPrivate']
+) {
+  window.history.replaceState(null, '', path)
+  const claims = {sub: 'reader', tree: 'fixture', permissions}
+  localStorage.setItem(
+    'grampsjs_auth_session',
+    JSON.stringify({
+      id: 'fixture',
+      accessToken: `fixture.${btoa(JSON.stringify(claims))}.fixture`,
+      refreshToken: 'fixture',
+    })
+  )
+  const app = document.createElement('grampsjs-startup-test')
+  const apiGet = vi.fn(async () => ({data: [], total_count: '0'}))
+  vi.stubGlobal('fetch', fetch)
+  vi.spyOn(
+    customElements.get('grampsjs-map').prototype,
+    '_createMap'
+  ).mockImplementation(() => {})
+  Object.assign(app.appState, {
+    apiGet,
+    dbInfo: {object_counts: {people: 1}},
+    frontendConfig: {},
+    linkedPerson: {handle: 'linked', gramps_id: 'I1'},
+    settings: {lang: 'en', homePerson: 'I2'},
+  })
+  vi.spyOn(app, '_loadFrontendStrings').mockResolvedValue()
+  vi.spyOn(app, '_shouldLoadStrings').mockReturnValue(false)
+  const loadMetadata = vi
+    .spyOn(app, '_loadDbInfo')
+    .mockImplementation(() => app.appState.path.page)
+  const renderedPages = []
+  vi.spyOn(app, 'renderContent').mockImplementation(() => {
+    renderedPages.push(app.appState.path.page)
+    return GrampsJs.prototype.renderContent.call(app)
+  })
+  document.body.append(app)
+  return {app, apiGet, renderedPages, loadMetadata}
+}
+
+it.each(['/map', '/people', '/sources', '/open-questions'])(
+  'opens %s before the signed-in shell renders or starts Home reads',
+  async path => {
+    const {app, apiGet, renderedPages, loadMetadata} = startAt(path)
+    await app.updateComplete
+    const pages = app.renderRoot.querySelector('grampsjs-pages')
+    await pages.updateComplete
+    app._loadHomePersonInfo()
+    const dashboard = pages.renderRoot.querySelector('grampsjs-view-dashboard')
+    await dashboard.updateComplete
+    const homeReads = apiGet.mock.calls
+      .map(([url]) => url)
+      .filter(
+        url =>
+          url.startsWith('/api/news/') ||
+          url.startsWith('/api/anniversaries/home/') ||
+          url.includes('keys=handle,attribute_list,change') ||
+          url.includes('gramps_id=I2') ||
+          [PEOPLE_URL, FAMILIES_URL, TAGS_URL, MEDIA_URL, STORIES_URL].includes(
+            url
+          )
+      )
+    expect(homeReads).toEqual([])
+    expect(dashboard.active).toBe(false)
+    expect(
+      dashboard.renderRoot?.querySelector('grampsjs-member-home')
+    ).toBeFalsy()
+    expect(renderedPages[0]).toBe(path.slice(1))
+    expect(loadMetadata).toHaveReturnedWith(path.slice(1))
+  }
+)
+
+it('sends a Guest opening a shared question to Home before the first render', async () => {
+  const fetch = vi.fn(async () => new Response('{}'))
+  const {app, renderedPages, loadMetadata} = startAt(
+    '/open-questions/orchard',
+    fetch,
+    ['EditOwnUser']
+  )
+  await app.updateComplete
+  const pages = app.renderRoot.querySelector('grampsjs-pages')
+  await pages.updateComplete
+  const questions = pages.renderRoot.querySelector(
+    'grampsjs-view-open-questions'
+  )
+  await questions.updateComplete
+  expect(window.location.pathname).toBe('/')
+  expect(renderedPages[0]).toBe('home')
+  expect(loadMetadata).toHaveReturnedWith('home')
+  expect(questions.active).toBe(false)
+  expect(fetch.mock.calls.some(([url]) => url.includes('/questions'))).toBe(
+    false
+  )
+})
+
+it.each([
+  ['member-linked', '/bookmarks', 0],
+  ['member-unlinked', '/open-questions', 1],
+  ['admin', '/open-questions/orchard', 3],
+  ['guest', '/open-questions/orchard', 0],
+])(
+  'answers the actual app startup for the %s browser fixture',
+  async (name, path, reads) => {
+    window.history.replaceState(null, '', path)
+    const state = fixture(name, () => window.location.pathname)
+    const token = issue(state.sub)
+    localStorage.setItem(
+      'grampsjs_auth_session',
+      JSON.stringify({id: 'fixture', accessToken: token, refreshToken: token})
+    )
+    localStorage.setItem('grampsjs_settings', JSON.stringify({lang: 'en'}))
+    localStorage.setItem(
+      'grampsjs:identity:["invented-tree","unlinked"]',
+      'seen'
+    )
+    const fetch = vi.fn(async (address, options = {}) => {
+      const url = new URL(address, window.location.origin)
+      if (url.pathname === '/lang/en.json') return Response.json(english)
+      const {status, data} = apiResponse(
+        state,
+        url,
+        options.method ?? 'GET',
+        new Headers(options.headers).get('Authorization'),
+        options.body ? JSON.parse(options.body) : undefined
+      )
+      return Response.json(data, {
+        status,
+        headers: {'X-Total-Count': String(data.length ?? 1)},
+      })
+    })
+    vi.stubGlobal('fetch', fetch)
+    const tooltip = customElements.get('grampsjs-tooltip').prototype
+    // The shell's tooltips need DOM positioning that happy-dom does not provide.
+    vi.spyOn(tooltip, '_initTippy').mockImplementation(() => {})
+    vi.spyOn(tooltip, 'updated').mockImplementation(() => {})
+    const app = document.createElement('grampsjs-startup-test')
+    app.appState = {...app.appState, frontendConfig: {}}
+    document.body.append(app)
+    await vi.waitFor(() => {
+      expect(app.appState.identity).toBeTruthy()
+      expect(app.appState.linkedPerson?.handle ?? null).toBe(
+        state.account.handle
+      )
+      expect(state.calls).toHaveLength(reads)
+      if (name !== 'guest') expect(app.appState.photoStatus).toBe('ready')
+      if (name === 'admin') {
+        expect(fetch).toHaveBeenCalledWith(
+          expect.stringContaining('/api/transactions/history/'),
+          expect.anything()
+        )
+      }
+    })
+    expect(state.unexpected).toEqual([])
+  }
+)
+
+it('renders Home and starts its news while metadata is still pending', async () => {
+  const {app, apiGet} = startAt('/')
+  expect(app.loadingState).toBe(LOADING_STATE_READY)
+  await vi.waitFor(() =>
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/api\/news\//),
+      expect.anything()
+    )
+  )
+  expect(app._metadataConfirmed).toBe(false)
+})
+
+it.each([
+  ['/oidc/callback?code=fixture', '/api/oidc/callback/'],
+  ['/oidc/complete#code=fixture', '/api/oidc/tokens/'],
+])('does not open Home during the exchange at %s', async (path, endpoint) => {
+  const fetch = vi.fn(() => new Promise(() => {}))
+  const {app, loadMetadata} = startAt(path, fetch)
+  await app.updateComplete
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining(endpoint),
+    expect.anything()
+  )
+  expect(loadMetadata).not.toHaveBeenCalled()
+  expect(app.renderRoot.querySelector('grampsjs-pages')).toBeNull()
+})
+
+it('loads the configured home person when entering Home after startup', async () => {
+  const {app, apiGet} = startAt('/sources')
+  await app.updateComplete
+  app._metadataConfirmed = true
+  app._loadHomePersonInfo()
+  expect(apiGet.mock.calls.some(([url]) => url.includes('gramps_id=I2'))).toBe(
+    false
+  )
+  app._handleNav({detail: {path: 'home'}})
+  await vi.waitFor(() =>
+    expect(apiGet).toHaveBeenCalledWith(
+      '/api/people/?gramps_id=I2&profile=self&extend=media_list'
+    )
+  )
+})

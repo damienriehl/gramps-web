@@ -237,7 +237,7 @@ export class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
       // each generation needs the father found in the previous one
       // eslint-disable-next-line no-await-in-loop
       const res = await this.appState.apiGet(
-        `/api/people/${handle}?extend=event_ref_list,parent_family_list`
+        `/api/people/${handle}?extend=event_ref_list,parent_family_list,media_list`
       )
       if (seq !== this._ancestorSeq) return
       if ('error' in res) {
@@ -256,7 +256,8 @@ export class GrampsjsYtreeLineage extends GrampsjsAppStateMixin(LitElement) {
     const chartData = this.getChartData()
     if (chartData.length > 0) {
       svgNode = YtreeLineageChart(chartData, {
-        getImageUrl: d => getImageUrl(d?.person || {}, 100),
+        getImageUrl: d =>
+          getImageUrl(d?.person || {}, 100, this.appState.hiddenPhotos),
         onClick: d =>
           fireEvent(this, 'nav', {path: `person/${d.person.gramps_id}`}),
       })

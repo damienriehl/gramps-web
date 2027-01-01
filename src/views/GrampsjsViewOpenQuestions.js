@@ -7,6 +7,7 @@ import {
   companionErrorMessage,
   focusCompanionMessage,
 } from '../companionDisplay.js'
+import {canOpenPage} from '../routing.js'
 import {fireEvent} from '../util.js'
 import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsPagination.js'
@@ -238,9 +239,8 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
   willUpdate(changed) {
     const {auth, permissions, path} = this.appState
     const admin = !!permissions?.canEdit
-    const allowed = permissions?.canViewPrivate ?? admin
     const reader =
-      this.isConnected && allowed && !auth?.session?.signal?.aborted
+      this.isConnected && canOpenPage(this.appState, 'open-questions')
         ? auth
         : null
     const changedReader =
@@ -323,11 +323,12 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       })
     try {
       if (!this._list) {
-        this._list = await read(`?page=${this._page}&size=${size}`)
-        if (this._page > 1 && !this._list.questions.length) {
+        let list = await read(`?page=${this._page}&size=${size}`)
+        if (this._page > 1 && !list.questions.length) {
           this._page = 1
-          this._list = await read(`?page=1&size=${size}`)
+          list = await read(`?page=1&size=${size}`)
         }
+        this._list = list
       }
       if (this._id) {
         const path = '/' + encodeURIComponent(this._id)
@@ -457,7 +458,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
   renderContent() {
     if (!this.active) return nothing
     if (!this._auth) return html`<p>${this._('No access')}</p>`
-    if (this._error && this._errorStatus === 503) {
+    if (!this._detail && this._error && this._errorStatus === 503) {
       return this._renderError()
     }
     const questions = this._list?.questions ?? []

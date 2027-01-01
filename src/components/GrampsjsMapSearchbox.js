@@ -281,6 +281,7 @@ class GrampsjsMapSearchbox extends GrampsjsAppStateMixin(LitElement) {
       selectedEventTypes: {type: Array},
       // whether the next selected person sets whose places the map shows
       pickingPerson: {type: Boolean},
+      familyOnly: {type: Boolean},
       _activeFilter: {type: String},
       _panelState: {type: String},
       _collapsed: {type: Boolean},
@@ -482,12 +483,16 @@ class GrampsjsMapSearchbox extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderFilterPills() {
+    const filter =
+      this.familyOnly && this._activeFilter !== TYPE_EXTERNAL
+        ? TYPE_PLACE
+        : this._activeFilter
     return html`
       <div id="filter-pills">
         <grampsjs-button-toggle
           label="${this._('Places')}"
           .iconPath="${mdiMapMarker}"
-          ?checked="${this._activeFilter.split(',').includes(TYPE_PLACE)}"
+          ?checked="${filter.split(',').includes(TYPE_PLACE)}"
           .appState="${this.appState}"
           @grampsjs-button-toggle:toggle="${() =>
             this._handleFilterToggle(TYPE_PLACE)}"
@@ -495,7 +500,7 @@ class GrampsjsMapSearchbox extends GrampsjsAppStateMixin(LitElement) {
         <grampsjs-button-toggle
           label="${this._('People')}"
           .iconPath="${mdiAccount}"
-          ?checked="${this._activeFilter.split(',').includes(TYPE_PERSON)}"
+          ?checked="${filter.split(',').includes(TYPE_PERSON)}"
           .appState="${this.appState}"
           @grampsjs-button-toggle:toggle="${() =>
             this._handleFilterToggle(TYPE_PERSON)}"
@@ -514,7 +519,9 @@ class GrampsjsMapSearchbox extends GrampsjsAppStateMixin(LitElement) {
 
   _handleFilterToggle(type) {
     let filter
-    if (type === TYPE_EXTERNAL) {
+    if (this.familyOnly && type !== TYPE_EXTERNAL) {
+      filter = type
+    } else if (type === TYPE_EXTERNAL) {
       filter =
         this._activeFilter === TYPE_EXTERNAL
           ? DEFAULT_SEARCH_FILTER

@@ -1,4 +1,5 @@
 // Which pictures a page shows, without changing which ones are linked
+import {hiddenPhoto} from './photoVisibility.js'
 
 // Words in the titles of scans and gravestones, which make a poor portrait
 const DOCUMENT_WORDS =
@@ -10,10 +11,25 @@ const isDocument = media =>
 // The index of the picture for a person's portrait: the first one, unless it is
 // a document and a photo follows. A link that marks a part of the picture was
 // made to show the person, whatever the picture is.
-export function mainPictureIndex(mediaRefs = [], media = []) {
+export function mainPictureIndex(mediaRefs = [], media = [], hidden) {
+  if (!mediaRefs.length) return 0
+  const visible = (ref, i) => !hiddenPhoto(hidden, ref.ref, media[i]?.checksum)
+  const main = mediaRefs.findIndex(
+    (ref, i) =>
+      visible(ref, i) &&
+      ref.attribute_list?.some(
+        ({type, value, private: isPrivate}) =>
+          isPrivate &&
+          (type?.string ?? type) === 'Main picture' &&
+          value === '1'
+      )
+  )
+  if (main >= 0) return main
   const suits = i => mediaRefs[i]?.rect?.length > 0 || !isDocument(media[i])
-  const index = mediaRefs.findIndex((_, i) => media[i] && suits(i))
-  return index === -1 ? 0 : index
+  const index = mediaRefs.findIndex(
+    (ref, i) => media[i] && visible(ref, i) && suits(i)
+  )
+  return index === -1 ? mediaRefs.findIndex(visible) : index
 }
 
 // The indices of the pictures to show, each file once, with the indices of all

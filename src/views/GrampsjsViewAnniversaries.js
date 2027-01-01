@@ -1,13 +1,22 @@
 import {html, css} from 'lit'
 import '@material/web/list/list'
 import '@material/web/list/list-item'
+import '@material/web/button/text-button.js'
 
 import '../components/GrampsjsTimedelta.js'
 import {GrampsjsConnectedComponent} from '../components/GrampsjsConnectedComponent.js'
-import {eventTitleFromProfile} from '../util.js'
+import {fireEvent} from '../util.js'
+import {monthBirthDates} from '../birthDates.js'
+import {localIsoDate} from '../blog.js'
 import {displayDate} from '../displayDate.js'
 
+const MOST = 10
+
 export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
+  static get properties() {
+    return {...super.properties, _showingAll: {state: true}}
+  }
+
   static get styles() {
     return [
       super.styles,
@@ -65,22 +74,121 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
       </md-list>`
   }
 
+  updated(changed) {
+    super.updated(changed)
+    if (
+      changed.has('appState') &&
+      this._monthEnabled !== monthBirthDates(this.appState)
+    ) {
+      this._updateData()
+    }
+  }
+
+  async _updateData(clearData = true) {
+    const url = this.getUrl()
+    if (clearData || url !== this._oldUrl) this._clearData()
+    this._oldUrl = url
+    this._monthEnabled = monthBirthDates(this.appState)
+    this._showingAll = false
+    this.loading = true
+    this._interrupted = false
+    const request = this.appState.apiGet(url, {background: true})
+    this._request = request
+    const result = await request
+    if (this._request !== request || !this.isConnected) return
+    if (url !== this.getUrl()) return this._updateData()
+    this.loading = false
+    this._interrupted = Boolean(
+      result.error && this.appState.auth?.readingBlock
+    )
+    if (result.data) {
+      this.error = false
+      this._data = {data: result.data}
+      this._fireUpdateEvent()
+    } else if (result.error && !this._interrupted) {
+      this.error = true
+      this._errorMessage = result.error
+      this._errorDetail = result.errorDetail ?? {}
+    }
+  }
+
   renderContent() {
+    const {today, birthdays} = this._data.data
+    const events = today.slice(0, MOST)
     return html`<h3>${this._('Anniversaries')}</h3>
-      ${this._data.data.length === 0
+      ${events.length === 0
         ? html`<p>${this._('None')}.</p>`
         : html`
             <md-list class="large">
-              ${this._data.data.map(event => this._renderEvent(event))}
+              ${events.map(event => this._renderEvent(event))}
             </md-list>
-          `} `
+          `}
+      ${birthdays ? this._renderBirthdays() : ''}`
+  }
+
+  _renderBirthdays() {
+    const {birthdays, birthdays_total: total} = this._data.data
+    return html`<h3>${this._('Birthdays this month')}</h3>
+      ${birthdays.length
+        ? html`<md-list class="large birthdays">
+            ${birthdays.map(
+              ({gramps_id: id, name, date}) => html`
+                <md-list-item
+                  type="link"
+                  href="/event/${id}"
+                  @keydown=${this._handleKeyDown}
+                >
+                  <span slot="headline">${name}</span>
+                  <span slot="supporting-text">${displayDate(date)}</span>
+                </md-list-item>
+              `
+            )}
+          </md-list>`
+        : html`<p>${this._('None')}.</p>`}
+      ${birthdays.length < total
+        ? html`<md-text-button
+            id="all-birthdays"
+            ?disabled=${this._showingAll}
+            @click=${this._showBirthdays}
+            >${this._('Show all %s', total)}</md-text-button
+          >`
+        : ''}`
+  }
+
+  async _showBirthdays() {
+    if (this._showingAll || this.loading) return
+    const url = this._oldUrl
+    if (url !== this.getUrl()) return this._updateData()
+    this._showingAll = true
+    const request = this.appState.apiGet(url + '&birthdays=all', {
+      background: true,
+    })
+    this._request = request
+    const result = await request
+    if (this._request !== request || !this.isConnected) return
+    this._showingAll = false
+    if (url !== this.getUrl()) return this._updateData()
+    if (result.error) {
+      fireEvent(this, 'grampsjs:error', {
+        message: result.error,
+        detail: result.errorDetail,
+      })
+      return
+    }
+    this._data = {data: result.data}
+    await this.updateComplete
+    // The button is gone. Go on at the first name that it brought.
+    if (this._request === request && this.isConnected)
+      this.renderRoot.querySelectorAll('.birthdays md-list-item')[MOST]?.focus()
   }
 
   _renderEvent(event) {
-    let date = new Date()
-    date = new Date(event.date.year, date.getMonth(), date.getDate())
+    const now = new Date()
+    const {year} = event
+    if (!year) return ''
+    const date = new Date(year, now.getMonth(), now.getDate())
     const timestamp = date.getTime() / 1000
-    const years = new Date().getFullYear() - date.getFullYear()
+    const years = now.getFullYear() - date.getFullYear()
     if (years < 1) {
       return ''
     }
@@ -90,17 +198,15 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
         href="/event/${event.gramps_id}"
         @keydown="${this._handleKeyDown}"
       >
-        <span slot="headline"
-          >${eventTitleFromProfile(event.profile, false)}</span
-        >
+        <span slot="headline">${event.title}</span>
         <span slot="start" class="years">${years}</span>
         <span slot="supporting-text">
           <grampsjs-timedelta
             timestamp="${timestamp}"
             locale="${this.appState.i18n.lang}"
           ></grampsjs-timedelta>
-          (${displayDate(event.profile.date)})${event?.profile?.place
-            ? html` · ${event.profile.place_name || event.profile.place}`
+          (${displayDate(event.date)})${event.place
+            ? html` · ${event.place}`
             : ''}
         </span>
       </md-list-item>
@@ -109,6 +215,7 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
 
   connectedCallback() {
     super.connectedCallback()
+    this.requestUpdate()
     this._boundHandleVisibility = () => {
       if (!document.hidden && this.getUrl() !== this._oldUrl) {
         this._updateData()
@@ -118,6 +225,9 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
   }
 
   disconnectedCallback() {
+    this._request = null
+    if (this.loading) this._oldUrl = ''
+    this._showingAll = false
     document.removeEventListener(
       'visibilitychange',
       this._boundHandleVisibility
@@ -135,12 +245,10 @@ export class GrampsjsViewAnniversaries extends GrampsjsConnectedComponent {
   }
 
   getUrl() {
-    const now = new Date()
-    const m = now.getMonth() + 1
-    const d = now.getDate()
-    return `/api/events/?dates=*/${m}/${d}&profile=all&sort=-date&locale=${
-      this.appState.i18n.lang || 'en'
-    }&pagesize=10&page=1`
+    const lang = this.appState.i18n.lang || 'en'
+    return `/api/anniversaries/home/?date=${localIsoDate()}&locale=${encodeURIComponent(
+      lang
+    )}`
   }
 }
 

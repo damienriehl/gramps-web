@@ -4,6 +4,7 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
 import {companionRequest} from '../companionApi.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 import {introductionRelationships} from '../companionIntroduction.js'
 import {
   companionErrorMessage,
@@ -12,6 +13,7 @@ import {
   companionStyles,
   focusCompanionMessage,
   renderCompanionParentImpact,
+  adminReviewMessage,
   renderCompanionState,
   renderParkNotice,
 } from '../companionDisplay.js'
@@ -206,9 +208,16 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
   _renderReport(report) {
     const translate = this._.bind(this)
     const {media} = report.content_report
+    const title = hiddenPhoto(
+      this.appState.hiddenPhotos,
+      media?.handle,
+      media?.checksum
+    )
+      ? ''
+      : media?.title
     return html`<article>
       <h2>
-        ${report.person?.name || media?.title || this._('Photo')} ·
+        ${report.person?.name || title || this._('Photo')} ·
         ${this._(companionKind(report.kind))}
       </h2>
       ${renderCompanionState(
@@ -272,6 +281,7 @@ class GrampsjsViewMySuggestions extends GrampsjsView {
           ${proposal || translate(companionKind(item.kind))}
         </h2>
         ${renderCompanionState(item, translate)}
+        ${item.admin_review ? html`<p>${this._(adminReviewMessage)}</p>` : ''}
         ${proposal ? '' : html`<p>${item.proposed}</p>`}
         ${renderCompanionParentImpact(item, translate)}
         ${renderParkNotice(item.parked, translate)}

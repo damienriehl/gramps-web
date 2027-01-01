@@ -2,7 +2,7 @@
 // language; Americans read August 4, 1950.
 
 const ISO_DATE =
-  /(?<![\d-])(\d{4})-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?(?![\d-])/g
+  /(?<![\d-])(\d{4})-(0[1-9]|1[0-2])(?:-(0[0-9]|[12]\d|3[01]))?(?![\d-])/g
 const MONTHS =
   'January February March April May June July August September October November December'.split(
     ' '
@@ -13,7 +13,7 @@ export function displayDate(date, lang = document.documentElement.lang) {
   if (typeof date !== 'string' || !['en', 'en-US'].includes(lang)) return date
   return date.replace(ISO_DATE, (_, year, month, day) => {
     const name = MONTHS[month - 1]
-    return day ? `${name} ${Number(day)}, ${year}` : `${name} ${year}`
+    return Number(day) ? `${name} ${Number(day)}, ${year}` : `${name} ${year}`
   })
 }
 

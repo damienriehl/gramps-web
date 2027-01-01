@@ -98,15 +98,21 @@
           start: quiet ? '2026-12-01' : '2026-12-19',
           end: '2026-12-25',
           visits: {
-            '2026-12-19': 4,
-            '2026-12-20': 9,
-            '2026-12-21': 0,
-            '2026-12-22': 14,
-            '2026-12-23': 5,
-            '2026-12-24': 7,
-            '2026-12-25': 12,
+            '2026-12-19': '<5',
+            '2026-12-20': '5+',
+            '2026-12-21': '0',
+            '2026-12-22': '10+',
+            '2026-12-23': '5+',
+            '2026-12-24': '5+',
+            '2026-12-25': '10+',
           },
-          sections: {home: 32, tree: 18, stories: 11, photos: 9, map: 6},
+          sections: {
+            home: '25+',
+            tree: '10+',
+            stories: '10+',
+            photos: '5+',
+            map: '<5',
+          },
           pages: quiet
             ? []
             : [
@@ -145,6 +151,7 @@
           shared: '<5',
         },
         '/activity/invitations': snapshot,
+        '/activity/reading': {mode: 'off', accounts: []},
         '/activity/waiting': {sign_ups: 1, suggestions: 4, reports: 0},
         '/activity/joins': {
           joins: [{name: names[2], person: 'branch-2', at: at(24)}],

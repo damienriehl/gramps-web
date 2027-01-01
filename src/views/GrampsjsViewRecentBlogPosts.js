@@ -1,3 +1,4 @@
+import {fetchPages} from '../paging.js'
 import {html, css} from 'lit'
 
 import {GrampsjsConnectedComponent} from '../components/GrampsjsConnectedComponent.js'
@@ -69,7 +70,8 @@ export class GrampsjsViewRecentBlogPosts extends GrampsjsConnectedComponent {
   // all posts, sorts them here and then fetches the latest post with its
   // media.
   async _updateGetData(url) {
-    const list = await this.appState.apiGet(url)
+    const list = await fetchPages(this.appState.apiGet, url)
+    this._readingStalled = list.stalled
     if ('error' in list) {
       this._setError(list)
       return

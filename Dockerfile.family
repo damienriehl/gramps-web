@@ -30,9 +30,21 @@
 #           newcomers, photo reports, the family link card and the gray theme; it needs companion rc3.14.
 # family.22 also carries the cards of "Which one is you?", which count at once; it needs companion rc3.15.
 # family.24 also carries sign-up without a wait, the answer page and "Who joined"; it needs companion rc3.15.1.
-# family.26 also carries tours, voices beside stories, contact details for admins, accounts for relatives who share
+# family.32 also carries tours, voices beside stories, contact details for admins, accounts for relatives who share
 #           an email address, and the question about a
 #           newcomer; it needs companion rc3.16.
+# family.33 also leaves sounds out of Photos until somebody filters for them; it needs companion rc3.16.
+# family.34 also carries birthdays by month for living relatives; it needs the companion of the birth date release.
+# family.35 also carries the activity page, the reading limits for members, the Review queue and the question about
+#           people with the same name; it needs the companion of the same release.
+# family.36 also asks one short route for Home; it needs the companion that writes version 2 of its list of readers.
+# family.37 also shows the words of a story to the accounts on the list of the recordings service.
+# family.38 also checks the mail server before it sends, and sends a reset mail again after a short trouble.
+# family.39 also closes the days behind a merge or a child link without proof; it needs the companion of the same release.
+# family.40 also lets an admin take one text or one name out of the words of a story.
+# family.41 also says honestly whether a save was stored; it needs the setting GRAMPSWEB_ALLOW_TREE_IMPORT of its release.
+# family.42 also lets relatives add photos, for the accounts that the companion lists; it needs companion rc3.22.
+# family.43 also keeps the Stories page still while its settings arrive, and explains the text of recordings in the policy.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -42,10 +54,28 @@
 # 31e5c71: the tree's history is for editors and above; Members read /api/news/, which holds no old or new value
 # 139eecf: the site's blue in e-mails and on the password page
 # aff22d7: reports need the export permission, and the export setting is read strictly
+# 7baa5c9: living people's birth dates with month and year for everybody below Editor, except for confirmed relatives
+#          (GRAMPSWEB_LIVING_BIRTH_DATES); it needs the companion that publishes the list of confirmed relatives
+# 9ed8ffa2: limit bulk reading by relatives, allow admin decisions and cap large answers
+# 7379954: both together
+# d75d829: one short answer for both lists on Home, a limit of its own for calendar links, a lower price for the
+#          companion's checks, and reading records that end after a year or with the account
+# f46cb71: a relative reads the day that they typed, and one new parent closes no whole family. It needs the companion
+#          that writes version 2 of its list.
+# efcfc56: both together
+# 7e329dd: account mail goes only to a server with a valid certificate, a reset mail gets two more tries, and admins can
+#          count the ones that were lost
+# 35112fb: a merge of doubles, or a brother or sister without proof, opens no birth day. It needs the companion that writes
+#          version 3 of its list.
+# ce438aa: hiding a record takes effect at once, and tree imports and restores are refused unless GRAMPSWEB_ALLOW_TREE_IMPORT
+#          says true
+# api-overlay.txt lists the API files that this image takes. Run scripts/check-api-overlay.sh before each build.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=aff22d7
+ARG API_PATCH_REV=ce438aa
+
+FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62 AS stock
 
 FROM debian:trixie-slim AS api-patch
 RUN apt-get update \
@@ -53,28 +83,18 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=aff22d7b07349c15d20a48e2de8f99d43c23dc1c
+ARG API_PATCH_REF=ce438aac63dceae4df7a6982cf1fb40af868db78
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
+COPY api-overlay.txt /api-overlay.txt
 WORKDIR /apisrc/gramps_webapi
 RUN set -eu; \
-    mkdir -p /api-overlay/api/access /api-overlay/api/resources /api-overlay/api/search /api-overlay/auth \
-        /api-overlay/locale /api-overlay/templates /api-overlay/util; \
-    cp app.py config.py site_pages.py /api-overlay/; \
-    cp api/__init__.py api/artifacts.py api/auth.py api/cache.py api/emails.py api/guest.py api/guest_limits.py \
-        api/media.py api/tasks.py api/util.py /api-overlay/api/; \
-    cp api/access/db.py api/access/policy.py /api-overlay/api/access/; \
-    cp api/resources/anniversaries.py api/resources/base.py api/resources/events.py \
-        api/resources/export_media.py api/resources/exporters.py api/resources/face_detection.py \
-        api/resources/guest_reading.py \
-        api/resources/history.py api/resources/metadata.py api/resources/reports.py api/resources/schemas.py \
-        api/resources/search.py api/resources/tasks.py \
-        api/resources/token.py api/resources/transactions.py api/resources/user.py /api-overlay/api/resources/; \
-    cp api/search/suggest.py /api-overlay/api/search/; \
-    cp auth/__init__.py /api-overlay/auth/; \
+    mkdir -p /api-overlay/locale /api-overlay/templates; \
+    while IFS= read -r file; do \
+        cp --parents "$file" /api-overlay/; \
+    done < /api-overlay.txt; \
     cp templates/reset_password_base.html /api-overlay/templates/; \
-    cp util/task_state.py /api-overlay/util/; \
     cp locale/gramps-webapi.pot /api-overlay/locale/; \
     for lang in bg cs de es fr hr it ja nl pt_BR pt_PT ru sk sv; do \
         messages="locale/$lang/LC_MESSAGES"; \
@@ -83,7 +103,17 @@ RUN set -eu; \
         msgfmt --check -o "/api-overlay/$messages/gramps-webapi.mo" "$messages/gramps-webapi.po"; \
     done
 
-FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62
+# Compare the fork with the API shipped in the pinned image. The frontend
+# supplies reset_password.html below. The catalogs are rebuilt from their PO files.
+COPY --from=stock /venv/lib/python3.13/site-packages/gramps_webapi/ /stock-api/
+RUN set -eu; \
+    find . -type f ! -path './templates/reset_password.html' -print | while read -r file; do \
+        if ! cmp -s "$file" "/stock-api/$file" && ! test -f "/api-overlay/$file"; then \
+            echo "Missing from the API overlay: $file" >&2; exit 1; \
+        fi; \
+    done
+
+FROM stock
 
 RUN find /app/static -mindepth 1 -delete
 COPY dist /app/static
@@ -91,8 +121,8 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.26
-ARG API_PATCH_REV=aff22d7
+ARG FAMILY_VERSION=26.12.0-family.43
+ARG API_PATCH_REV=ce438aa
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \

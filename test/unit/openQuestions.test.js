@@ -1,8 +1,9 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import '../../src/views/GrampsjsViewOpenQuestions.js'
 import '../../src/components/GrampsjsMainMenu.js'
+import {companionRequest} from '../../src/companionApi.js'
 import {countSection, countPage, countRecord} from '../../src/pageCounts.js'
-import {isGuestPage, pageTitleParts} from '../../src/routing.js'
+import {canOpenPage, isGuestPage, pageTitleParts} from '../../src/routing.js'
 import {appState, mount, reply} from './companionFixtures.js'
 
 const question = (id, fields = {}) => ({
@@ -35,6 +36,7 @@ const answer = {
 const page = 'open-questions'
 const base = '/companion/api/questions'
 const route = (pageId = '') => ({page, pageId})
+const token = claims => `fixture.${btoa(JSON.stringify(claims))}.fixture`
 let rows, view, root, state, requests, answers
 
 beforeEach(() => {
@@ -43,7 +45,12 @@ beforeEach(() => {
   requests = []
   state = {
     ...appState,
-    auth: {...appState.auth, claims: {sub: 'ash'}, session: {}},
+    auth: {
+      ...appState.auth,
+      claims: {sub: 'ash', permissions: ['EditOwnUser', 'ViewPrivate']},
+      getValidAccessToken: async () => token(state.auth.claims),
+      session: {},
+    },
     frontendConfig: {},
     path: route(),
   }
@@ -128,6 +135,7 @@ it.each([false, true])(
 
 it('refuses a Guest before fetching the list or a shared question', async () => {
   state.permissions = {canViewPrivate: false}
+  state.auth.claims.permissions = ['EditOwnUser']
   const menu = mount('grampsjs-main-menu', {appState: state})
   await menu.updateComplete
   expect(menu.renderRoot.querySelector('a[href="/open-questions"]')).toBeNull()
@@ -137,13 +145,65 @@ it('refuses a Guest before fetching the list or a shared question', async () => 
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it.each([{scope: 'reading'}, {limited_scope: false}, {permissions: []}])(
+  'hides and refuses open questions with limited claims %j',
+  async claims => {
+    Object.assign(state.auth.claims, claims)
+    const menu = mount('grampsjs-main-menu', {appState: state})
+    await menu.updateComplete
+    expect(
+      menu.renderRoot.querySelector('a[href="/open-questions"]')
+    ).toBeNull()
+    expect(canOpenPage(state, page, 'orchard')).toBe(false)
+    await show('orchard')
+    expect(words()).toContain('No access')
+    expect(fetch).not.toHaveBeenCalled()
+  }
+)
+
+it.each([
+  ['/questions/orchard', 'Guest', ['EditOwnUser']],
+  ['/questions/orchard/answers', 'Member', ['EditOwnUser', 'ViewPrivate']],
+])(
+  'does not replay %s with a refreshed %s token',
+  async (path, role, permissions) => {
+    const before = token({
+      ...state.auth.claims,
+      permissions: [...state.auth.claims.permissions, 'EditObject'],
+    })
+    const after = token({...state.auth.claims, permissions})
+    state.auth.getValidAccessToken = async force => (force ? after : before)
+    fetch.mockResolvedValueOnce(await reply({}, 401))
+    await expect(companionRequest(state.auth, path)).rejects.toMatchObject({
+      status: 403,
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch.mock.calls[0][1].headers.Authorization).toBe(
+      `Bearer ${before}`
+    )
+  }
+)
+
+it('does not fetch questions while the view is inactive', async () => {
+  view = mount('grampsjs-view-open-questions', {
+    appState: {...state, path: {page: 'bookmarks'}},
+  })
+  root = view.renderRoot
+  await view.updateComplete
+  expect(fetch).not.toHaveBeenCalled()
+  changeRoute('')
+  view.active = true
+  await wait('The farm orchard')
+  expect(requests.map(r => r.path)).toEqual(['?page=1&size=20'])
+})
+
 it('opens in place, replaces the open entry, and restores the list on Back', async () => {
   window.history.replaceState({}, '', '/open-questions')
   await show()
   await wait('The farm orchard')
   expect(requests.map(r => r.path)).toEqual(['?page=1&size=20'])
   expect(fetch.mock.calls[0][1].headers.Authorization).toBe(
-    'Bearer synthetic-token'
+    `Bearer ${token(state.auth.claims)}`
   )
   toggle(0).click()
   await wait('What do you know?')
@@ -268,6 +328,22 @@ it('shows only the unavailable message on 503', async () => {
   expect(words()).toBe('Open questions are not available right now.')
 })
 
+it('leaves an answer visible and sendable when the service returns 503 during submission', async () => {
+  await show('orchard')
+  await wait('Send answer')
+  type(answer.text)
+  fetch.mockResolvedValueOnce(
+    await reply({error: 'questions_unavailable'}, 503)
+  )
+  submit()
+  await wait('Open questions are not available right now.')
+  expect(select('#answer').value).toBe(answer.text)
+  expect(select('button.send').disabled).toBe(false)
+  submit()
+  await wait('Answer sent.')
+  expect(select('#answer').value).toBe('')
+})
+
 it('removes an unavailable question on 404 and leaves the other usable', async () => {
   await show()
   await wait('The farm hill')
@@ -281,6 +357,7 @@ it('removes an unavailable question on 404 and leaves the other usable', async (
 
 it('cancels late detail responses and clears drafts, answers and admin access on session change', async () => {
   state.permissions = {canEdit: true, canViewPrivate: true}
+  state.auth.claims.permissions.push('EditObject')
   await show('orchard')
   await wait('Another letter')
   type('Private draft')
@@ -295,6 +372,7 @@ it('cancels late detail responses and clears drafts, answers and admin access on
   await vi.waitFor(() => expect(finish).toBeDefined())
   const signal = fetch.mock.calls.at(-1)[1].signal
   state.auth.session = {}
+  state.auth.claims.permissions.pop()
   view.appState = {
     ...view.appState,
     permissions: {canViewPrivate: true},
@@ -312,6 +390,7 @@ it('cancels late detail responses and clears drafts, answers and admin access on
 
 it('lists counts and all answers, requires both closure fields and reopens in place', async () => {
   state.permissions = {canEdit: true, canViewPrivate: true}
+  state.auth.claims.permissions.push('EditObject')
   rows[0].answer_count = 1
   rows[1].answer_count = 0
   await show('orchard')
@@ -362,6 +441,27 @@ it('uses the shared pager and handles an empty list', async () => {
   rows = []
   view.appState = {...state, auth: {...state.auth}}
   await wait('No open questions right now.')
+})
+
+it('retries page one when a now-empty later page could not return to the first page', async () => {
+  fetch.mockResolvedValueOnce(
+    await reply({questions: rows, total: 21, page: 1, size: 20})
+  )
+  await show()
+  await wait('The farm hill')
+  fetch
+    .mockResolvedValueOnce(
+      await reply({questions: [], total: 2, page: 2, size: 20})
+    )
+    .mockResolvedValueOnce(await reply({}, 500))
+  select('grampsjs-pagination').dispatchEvent(
+    new CustomEvent('page:changed', {detail: {page: 2}})
+  )
+  await wait('Retry')
+  expect(fetch.mock.calls.at(-1)[0]).toBe(base + '?page=1&size=20')
+  select('#question-error + button').click()
+  await wait('The farm hill')
+  expect(requests.at(-1).path).toBe('?page=1&size=20')
 })
 
 it('sends no activity report and saves no page count for the list, an ID or Back', async () => {

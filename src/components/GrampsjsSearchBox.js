@@ -23,6 +23,7 @@ import {
 } from '../util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsSearchResultList.js'
+import {visibleResults} from '../photoVisibility.js'
 
 function capitalize(string) {
   return `${string.charAt(0).toUpperCase()}${string.slice(1)}`
@@ -211,6 +212,20 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
     // Incremented per request; responses of older requests are dropped
     this._searchId = 0
     this._debouncedSearch = debounce(() => this._search(), 300)
+    this._resumeReading = ({detail}) => {
+      if (detail.auth === this.appState.auth && this._open && this._interrupted)
+        this._search()
+    }
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('reading:resumed', this._resumeReading)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('reading:resumed', this._resumeReading)
+    super.disconnectedCallback()
   }
 
   render() {
@@ -248,6 +263,10 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderPanel() {
+    const {data: results, total_count: total} = visibleResults(
+      {data: this._results, total_count: this._total},
+      this.appState.hiddenPhotos
+    )
     return html`
       <div
         class="panel"
@@ -260,16 +279,16 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
       >
         ${this.people ? '' : this._renderTypes()}
         <grampsjs-search-result-list
-          .data="${this._results}"
+          .data="${results}"
           .appState="${this.appState}"
-          ?loading="${this._loading && this._results.length === 0}"
+          ?loading="${this._loading && results.length === 0}"
           numberLoading="3"
-          textEmpty="${this._total === 0 ? this._('None') : ''}"
+          textEmpty="${total === 0 ? this._('None') : ''}"
           linked
         ></grampsjs-search-result-list>
-        ${this._total > this._results.length
+        ${total > results.length
           ? html`<a class="all" href="/search" @click="${this._handleShowAll}"
-              >${this._('Show all')} (${this._total})</a
+              >${this._('Show all')} (${total})</a
             >`
           : ''}
       </div>
@@ -453,10 +472,11 @@ export class GrampsjsSearchBox extends GrampsjsAppStateMixin(LitElement) {
       return
     }
     this._loading = false
+    this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
     if ('data' in data) {
       this._results = data.data
       this._total = parseInt(data.total_count, 10)
-    } else {
+    } else if (!this._interrupted) {
       this._results = []
       this._total = 0
     }

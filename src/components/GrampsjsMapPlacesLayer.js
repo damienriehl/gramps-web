@@ -125,6 +125,16 @@ class GrampsjsMapPlacesLayer extends LitElement {
     }
   }
 
+  clearForScopeChange() {
+    this.places = []
+    this.stories = []
+    this.highlightedHandles = []
+    this._popup?.remove()
+    // Replacing the sources drops old tiles immediately. setData alone
+    // leaves the previous tiles visible until the worker finishes.
+    if (this._map?.getSource(SOURCE_ID)) this.addToMap(this._map)
+  }
+
   _addHandlers(map) {
     this._popup = new maplibregl.Popup({
       closeButton: false,
@@ -199,11 +209,13 @@ class GrampsjsMapPlacesLayer extends LitElement {
     const {cluster_id: id, point_count: count} = feature.properties
     try {
       const zoom = await source.getClusterExpansionZoom(id)
+      if (source !== this._map.getSource(sourceId)) return
       if (zoom <= max) {
         this._map.easeTo({center: feature.geometry.coordinates, zoom})
         return
       }
       const leaves = await source.getClusterLeaves(id, count, 0)
+      if (source !== this._map.getSource(sourceId)) return
       fireEvent(this, 'map:cluster-clicked', {
         handles: leaves.map(leaf => leaf.properties.handle),
       })

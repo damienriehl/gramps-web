@@ -22,6 +22,8 @@ import {isPlayableMime} from '../components/GrampsjsMediaPlayer.js'
 import {getMediaUrl} from '../api.js'
 import {fireEvent, getMediaRegions} from '../util.js'
 import {displayDate} from '../displayDate.js'
+import {hiddenPhoto} from '../photoVisibility.js'
+import '../components/GrampsjsPhotoActions.js'
 
 // Make sure to synchronize this with the CSS variable --grampsjs-lightbox-toolbar-height in GrampsjsLightbox.js
 const LIGHTBOX_TOOLBAR_HEIGHT = 70
@@ -103,6 +105,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
       hideRightArrow: {type: Boolean},
       rectHidden: {type: Boolean},
       _zoom: {type: Number},
+      _photoStatus: {state: true},
     }
   }
 
@@ -132,73 +135,107 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     this._dragStartPanX = 0
     this._dragStartPanY = 0
     this._handleDbChanged = this._updateData.bind(this)
+    this._resumeReading = ({detail}) => {
+      if (detail.auth === this.appState.auth && this._interrupted)
+        this._updateData()
+    }
   }
 
   renderContent() {
+    const hidden =
+      hiddenPhoto(
+        this.appState.hiddenPhotos,
+        this.handle,
+        this._data?.checksum
+      ) ||
+      (this._photoStatus?.handle === this.handle &&
+        this._photoStatus?.media?.down)
     return html`
       <grampsjs-lightbox
         id="gallery-lightbox"
         ?hideLeftArrow=${this.hideLeftArrow}
         ?hideRightArrow=${this.hideRightArrow}
       >
-        <div slot="image">${this._innerContainerContent()}</div>
+        <div slot="image">
+          ${hidden
+            ? html`<p role="status">
+                ${this._('This photo has been taken down.')}
+              </p>`
+            : this._innerContainerContent()}
+        </div>
         <span slot="description"
-          >${this._data?.desc || ''}
-          ${this._data?.profile?.date
+          >${hidden ? '' : this._data?.desc || ''}
+          ${!hidden && this._data?.profile?.date
             ? html`<span class="date"
                 >${displayDate(this._data.profile.date)}</span
               >`
             : ''}</span
         >
         <span slot="button">
-          <md-icon-button
-            id="btn-toggle-rect"
-            aria-label="${this._('Toggle region outlines')}"
-            ?disabled="${this._zoom > 1}"
-            @click="${this._handleToggleRectButtonClick}"
-          >
-            <grampsjs-icon
-              path="${this.rectHidden ? mdiSelect : mdiSelectOff}"
-              color="var(--mdc-theme-primary)"
-            ></grampsjs-icon>
-          </md-icon-button>
-          <grampsjs-tooltip for="btn-toggle-rect"
-            >${this._('Toggle region outlines')}</grampsjs-tooltip
-          >
-          <md-icon-button
-            aria-label="${this._('Zoom in')}"
-            @click="${this._handleZoomIn}"
-          >
-            <grampsjs-icon
-              path="${mdiMagnifyPlus}"
-              color="var(--mdc-theme-primary)"
-            ></grampsjs-icon>
-          </md-icon-button>
-          <md-icon-button
-            aria-label="${this._('Zoom out')}"
-            ?disabled="${this._zoom <= 1}"
-            @click="${this._handleZoomOut}"
-          >
-            <grampsjs-icon
-              path="${mdiMagnifyMinus}"
-              color="var(--mdc-theme-primary)"
-            ></grampsjs-icon>
-          </md-icon-button>
-          <md-icon-button
-            aria-label="${this._('Download')}"
-            @click="${this._handleDownload}"
-          >
-            <grampsjs-icon
-              path="${mdiDownload}"
-              color="var(--mdc-theme-primary)"
-            ></grampsjs-icon>
-          </md-icon-button>
-          <md-filled-button
-            href="/media/${this._data?.gramps_id}"
-            @click="${this._handleButtonClick}"
-          >
-            ${this._('Details')}
-          </md-filled-button>
+          ${!hidden &&
+          this._data?.mime?.startsWith('image/') &&
+          this.renderRoot.querySelector('grampsjs-lightbox')?.open
+            ? html`<grampsjs-photo-actions
+                compact
+                .appState=${this.appState}
+                .handle=${this.handle}
+                @photo:loaded=${event => {
+                  this._photoStatus = event.detail
+                }}
+              ></grampsjs-photo-actions>`
+            : ''}
+          ${hidden
+            ? ''
+            : html`
+                <md-icon-button
+                  id="btn-toggle-rect"
+                  aria-label="${this._('Toggle region outlines')}"
+                  ?disabled="${this._zoom > 1}"
+                  @click="${this._handleToggleRectButtonClick}"
+                >
+                  <grampsjs-icon
+                    path="${this.rectHidden ? mdiSelect : mdiSelectOff}"
+                    color="var(--mdc-theme-primary)"
+                  ></grampsjs-icon>
+                </md-icon-button>
+                <grampsjs-tooltip for="btn-toggle-rect"
+                  >${this._('Toggle region outlines')}</grampsjs-tooltip
+                >
+                <md-icon-button
+                  aria-label="${this._('Zoom in')}"
+                  @click="${this._handleZoomIn}"
+                >
+                  <grampsjs-icon
+                    path="${mdiMagnifyPlus}"
+                    color="var(--mdc-theme-primary)"
+                  ></grampsjs-icon>
+                </md-icon-button>
+                <md-icon-button
+                  aria-label="${this._('Zoom out')}"
+                  ?disabled="${this._zoom <= 1}"
+                  @click="${this._handleZoomOut}"
+                >
+                  <grampsjs-icon
+                    path="${mdiMagnifyMinus}"
+                    color="var(--mdc-theme-primary)"
+                  ></grampsjs-icon>
+                </md-icon-button>
+                <md-icon-button
+                  aria-label="${this._('Download')}"
+                  @click="${this._handleDownload}"
+                >
+                  <grampsjs-icon
+                    path="${mdiDownload}"
+                    color="var(--mdc-theme-primary)"
+                  ></grampsjs-icon>
+                </md-icon-button>
+                <md-filled-button
+                  href="/media/${this._data?.gramps_id}"
+                  @click="${this._handleButtonClick}"
+                >
+                  ${this._('Details')}
+                </md-filled-button>
+              `}
         </span>
       </grampsjs-lightbox>
     `
@@ -208,6 +245,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
     const lightBox = this.shadowRoot.getElementById('gallery-lightbox')
     if (lightBox) {
       lightBox.open = true
+      this.requestUpdate()
     }
   }
 
@@ -579,8 +617,24 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   update(changed) {
     super.update(changed)
     if (changed.has('handle')) {
+      this._photoStatus = null
       this._updateData()
       this._resetZoom()
+    } else if (
+      changed.has('appState') &&
+      changed.get('appState')?.hiddenPhotos !== this.appState.hiddenPhotos
+    ) {
+      const previous = changed.get('appState')?.hiddenPhotos
+      if (
+        hiddenPhoto(previous, this.handle, this._data?.checksum) &&
+        !hiddenPhoto(
+          this.appState.hiddenPhotos,
+          this.handle,
+          this._data?.checksum
+        )
+      )
+        this._photoStatus = null
+      this._updateData()
     }
   }
 
@@ -593,10 +647,15 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   _updateData() {
     if (this.handle !== undefined && this.handle) {
       const {handle} = this
-      this._data = {}
+      if (hiddenPhoto(this.appState.hiddenPhotos, handle)) return
+      if (this._data?.handle !== handle) this._data = {}
       this.appState.apiGet(this.getUrl()).then(data => {
         // a response for a media shown earlier must not replace the current one
         if (handle !== this.handle) return
+        this._interrupted = Boolean(
+          data.error && this.appState.auth?.readingBlock
+        )
+        if (this._interrupted) return
         if ('data' in data) {
           this.error = false
           this._data = data.data
@@ -615,12 +674,14 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('db:changed', this._handleDbChanged)
+    window.addEventListener('reading:resumed', this._resumeReading)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
     clearTimeout(this._sharpenTimer)
     window.removeEventListener('db:changed', this._handleDbChanged)
+    window.removeEventListener('reading:resumed', this._resumeReading)
   }
 }
 

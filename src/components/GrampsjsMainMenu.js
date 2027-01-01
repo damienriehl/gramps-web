@@ -46,7 +46,7 @@ import {
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {isGuestIdentity} from '../companionJoin.js'
-import {canExport, LISTS_PAGES} from '../routing.js'
+import {canExport, canOpenPage, LISTS_PAGES} from '../routing.js'
 import {TREE_CONFIG_PLUGIN_MENU} from '../api.js'
 import {getViews, translate} from '../plugins/registry.js'
 import './GrampsjsIcon.js'
@@ -343,8 +343,8 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
     if (isGuestIdentity(this.appState)) {
       return ['home', 'tree', 'bookmarks'].includes(id)
     }
-    if (id === 'my-suggestions' || id === 'open-questions')
-      return !!this.appState.auth
+    if (id === 'open-questions') return canOpenPage(this.appState, id)
+    if (id === 'my-suggestions') return !!this.appState.auth
     if (id === 'export' || id === 'reports') return canExport(this.appState)
     if (id === 'chat') return this.canUseChat
     if (id === 'dna' && this.appState.frontendConfig?.hideDNALink) return false

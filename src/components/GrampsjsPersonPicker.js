@@ -12,6 +12,8 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 
 import {companionRequest} from '../companionApi.js'
+import {displayDate} from '../displayDate.js'
+import {monthBirthDates} from '../birthDates.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsIcon.js'
@@ -364,10 +366,13 @@ class GrampsjsPersonPicker extends GrampsjsAppStateMixin(LitElement) {
       ? _('Ask us to look again')
       : this.confirmLabel
     const and = names => names.join(_(' and '))
+    const born = monthBirthDates(this.appState)
+      ? displayDate(person.born)
+      : person.born
     let life = ''
-    if (person.born && person.dead && person.died) {
-      life = _('Born %s, died %s', person.born, person.died)
-    } else if (person.born) life = _('Born %s', person.born)
+    if (born && person.dead && person.died) {
+      life = _('Born %s, died %s', born, person.died)
+    } else if (born) life = _('Born %s', born)
     else if (person.died) life = _('Died %s', person.died)
     return html`<li class=${chosen ? 'selected' : ''}>
       <button

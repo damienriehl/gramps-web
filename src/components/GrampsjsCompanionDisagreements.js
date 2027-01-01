@@ -6,6 +6,7 @@ import '@material/web/button/text-button.js'
 
 import {companionItemPath, companionRequest} from '../companionApi.js'
 import {
+  companionAuthorName,
   companionErrorMessage,
   companionStyles,
   focusCompanionMessage,
@@ -17,6 +18,8 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       item: {attribute: false},
+      review: {type: Boolean},
+      hideDisagree: {type: Boolean, attribute: 'hide-disagree'},
       disagreements: {attribute: false},
       capabilities: {attribute: false},
       _capabilities: {state: true},
@@ -51,8 +54,13 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           padding-block: 8px;
           border-bottom: 1px solid var(--companion-border);
         }
-        p {
+        p,
+        blockquote {
+          margin-inline: 0;
           margin-block: 6px;
+        }
+        #disagreement-thread {
+          margin-block-end: 16px;
         }
         li p {
           white-space: pre-wrap;
@@ -90,8 +98,9 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           flex-wrap: wrap;
           gap: 8px;
         }
-        [role='alert'] {
-          color: var(--md-sys-color-error);
+        .side {
+          text-align: start;
+          white-space: pre-wrap;
         }
       `,
     ]
@@ -167,6 +176,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     const count = this._comments?.length ?? this.item.open_disagreements ?? 0
     const comments = this._show ? this._comments ?? [] : []
     const open = comments.filter(comment => comment.state === 'open')
+    const review = this.review && open.length > 0
     const resolved = comments.filter(comment => comment.state === 'resolved')
     const canToggle = count > 0 || !this.disagreements
     const empty =
@@ -183,7 +193,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       empty ||
       loading
     return html`
-      ${this._capabilities?.can_post
+      ${!this.hideDisagree && this._capabilities?.can_post
         ? html`<md-outlined-button
             id="disagree"
             aria-expanded=${this._form?.mode === 'post'}
@@ -200,7 +210,10 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
             ?disabled=${this._busy || !!this._form}
             @click=${this._toggleComments}
             >${count > 0
-              ? this._('Disagreements (%s)', count)
+              ? this._(
+                  this.review ? 'Disagreement (%s)' : 'Disagreements (%s)',
+                  this.review && open.length ? open.length : count
+                )
               : this._('View discussion')}</md-text-button
           >`
         : ''}
@@ -225,9 +238,15 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
             </p>`
           : ''}
         ${open.length
-          ? html`<ul>
-              ${this._renderComments(open)}
-            </ul>`
+          ? html`${review
+                ? this._side(
+                    companionAuthorName(this.item.author, this._.bind(this)),
+                    this.item.proposed
+                  )
+                : nothing}
+              <ul>
+                ${this._renderComments(open)}
+              </ul>`
           : ''}
         ${resolved.length
           ? html`<details>
@@ -241,14 +260,25 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
+  _side(author, text, id) {
+    const name = html`<strong>${author}</strong>`
+    return html`<p class="side" id=${id ?? nothing}>${name}: ${text}</p>`
+  }
+
   _renderComments(comments) {
     return repeat(
       comments,
       comment => comment.id,
       comment => html`<li>
-        <strong>${comment.author || this._('A relative')}</strong>
-        · ${this._renderDate(comment.created_at)}
-        <p id="reason-${comment.id}">${comment.reason}</p>
+        ${this.review && comment.state === 'open'
+          ? this._side(
+              comment.author || this._('A relative'),
+              comment.reason,
+              'reason-' + comment.id
+            )
+          : html`<strong>${comment.author || this._('A relative')}</strong> ·
+              ${this._renderDate(comment.created_at)}
+              <p id="reason-${comment.id}">${comment.reason}</p>`}
         ${comment.state === 'open'
           ? this._renderControls(comment)
           : html`
@@ -339,9 +369,13 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
           >`
         : ''}
       <div class="controls">
-        <md-filled-button type="submit" ?disabled=${this._busy}>
-          ${this._(resolving ? 'Mark resolved' : 'Send')}
-        </md-filled-button>
+        ${this.review
+          ? html`<md-text-button type="submit" ?disabled=${this._busy}>
+              ${this._(resolving ? 'Mark resolved' : 'Send')}
+            </md-text-button>`
+          : html`<md-filled-button type="submit" ?disabled=${this._busy}>
+              ${this._(resolving ? 'Mark resolved' : 'Send')}
+            </md-filled-button>`}
         <md-text-button
           data-comment-action="cancel"
           type="button"

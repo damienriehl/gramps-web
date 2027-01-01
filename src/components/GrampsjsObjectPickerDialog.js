@@ -18,6 +18,7 @@ import {
   prefixSearchQuery,
 } from '../util.js'
 import {getRecentObjects, getTreeBookmarks} from '../api.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 import './GrampsjsSearchResultList.js'
 import './GrampsjsButtonToggle.js'
 import './GrampsjsIcon.js'
@@ -490,7 +491,7 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
       .reverse()
       .map(obj => ({
         object_type: obj.className?.toLowerCase(),
-        object: {gramps_id: obj.grampsId},
+        object: {gramps_id: obj.grampsId, handle: obj.handle},
         loading: true,
       }))
     const query = filtered
@@ -609,7 +610,17 @@ class GrampsjsObjectPickerDialog extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _handleSelected(e) {
-    if (e.detail.loading) return
+    const {object_type: type, object, handle, loading} = e.detail
+    if (
+      loading ||
+      (type === 'media' &&
+        hiddenPhoto(
+          this.appState.hiddenPhotos,
+          object?.handle ?? handle,
+          object?.checksum
+        ))
+    )
+      return
     this._close()
     fireEvent(this, 'select-object:selected', e.detail)
   }

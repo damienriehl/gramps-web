@@ -1,3 +1,4 @@
+import {fetchList} from './paging.js'
 import {mainPictureIndex} from './pictures.js'
 import {apiVersionAtLeast} from './util.js'
 
@@ -24,7 +25,8 @@ export async function fetchLinkedPeople(
   if (unique.length === 0) {
     return {}
   }
-  const res = await appState.apiGet(
+  const res = await fetchList(
+    appState.apiGet,
     `/api/people/?handles=${unique.join(',')}&keys=${keys}`,
     {background: true}
   )

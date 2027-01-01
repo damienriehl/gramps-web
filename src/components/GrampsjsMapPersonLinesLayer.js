@@ -68,6 +68,13 @@ class GrampsjsMapPersonLinesLayer extends LitElement {
     map.addLayer(this._arrowsLayerDef())
   }
 
+  clearForScopeChange() {
+    if (!this.events.length) return
+    this.events = []
+    this.places = []
+    if (this._map?.getSource(SOURCE_ID)) this.addToMap(this._map)
+  }
+
   getTransformStyleContribution(_prev, next) {
     return {
       ...next,

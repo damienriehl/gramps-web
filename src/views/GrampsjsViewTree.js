@@ -1,4 +1,5 @@
 import {css, html, nothing} from 'lit'
+import {chartLimitMessage, chartTooLarge} from '../chartLimit.js'
 import {keyed} from 'lit/directives/keyed.js'
 import {map} from 'lit/directives/map.js'
 import {repeat} from 'lit/directives/repeat.js'
@@ -281,7 +282,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
 
         md-fab {
           position: fixed;
-          bottom: 32px;
+          bottom: max(32px, var(--snackbar-room, 0px));
           right: 32px;
         }
       `,
@@ -474,6 +475,15 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
       return
     }
     this.loading = false
+    if (data.error && this.appState.auth?.readingBlock) return
+    this._chartTooLarge = chartTooLarge(data)
+    if (this._chartTooLarge) {
+      this.error = false
+      this._data = []
+      this._branches.clear()
+      this._expanded = new Set()
+      return
+    }
     if ('data' in data) {
       this.error = false
       this._data = data.data
@@ -595,6 +605,9 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   renderChart() {
+    if (this._chartTooLarge) {
+      return html`<p role="alert">${this._(chartLimitMessage)}</p>`
+    }
     const {definition} = this
     const chart = keyed(
       this.chart,

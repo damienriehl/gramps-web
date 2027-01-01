@@ -2,6 +2,7 @@ import {html} from 'lit'
 
 import {GrampsjsViewObject} from './GrampsjsViewObject.js'
 import '../components/GrampsjsMediaObject.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 import {
   objectTypeToEndpoint,
@@ -18,6 +19,7 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
   static get properties() {
     return {
       dbInfo: {type: Object},
+      _photoStatus: {state: true},
     }
   }
 
@@ -33,15 +35,53 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     }&backlinks=true&extend=all&profile=all`
   }
 
+  get _hidden() {
+    return (
+      hiddenPhoto(
+        this.appState.hiddenPhotos,
+        this._data?.handle,
+        this._data?.checksum
+      ) ||
+      (this._photoStatus?.handle === this._data?.handle &&
+        this._photoStatus?.media?.down)
+    )
+  }
+
+  get canEdit() {
+    return (
+      super.canEdit &&
+      !this._hidden &&
+      !(
+        this._photoStatus?.handle === this._data?.handle &&
+        this._photoStatus?.media?.photo
+      )
+    )
+  }
+
   renderElement() {
+    if (this._hidden)
+      return html` <p role="status">
+          ${this._('This photo is no longer available.')}
+        </p>
+        <grampsjs-photo-actions
+          hideNotice
+          .handle=${this._data.handle}
+          .appState=${this.appState}
+          @photo:loaded=${event => {
+            this._photoStatus = event.detail
+          }}
+        ></grampsjs-photo-actions>`
     return html`
       <grampsjs-media-object
         .data=${this._data}
         .appState="${this.appState}"
-        .actions="${this.renderActions()}"
+        .actions="${this.canEdit ? this.renderActions() : ''}"
         .dbInfo=${this.dbInfo}
         ?canEdit="${this.canEdit}"
         ?edit="${this.edit}"
+        @photo:loaded=${event => {
+          this._photoStatus = event.detail
+        }}
         @region:link="${this._handleRegionLink}"
         @region:update="${this._handleRegionUpdate}"
         @rect:delete="${this._handleDeleteRect}"

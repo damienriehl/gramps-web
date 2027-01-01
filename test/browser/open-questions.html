@@ -127,8 +127,20 @@
           path: {page: 'open-questions', pageId: location.hash.slice(1)},
         }
       }
+      const claims = {
+        sub: 'preview',
+        permissions: [
+          'EditOwnUser',
+          'ViewPrivate',
+          ...(admin ? ['EditObject'] : []),
+        ],
+      }
       view.appState = {
-        auth: {getValidAccessToken: async () => 'preview'},
+        auth: {
+          claims,
+          getValidAccessToken: async () =>
+            'fixture.' + btoa(JSON.stringify(claims)) + '.fixture',
+        },
         permissions: {canViewPrivate: true, canEdit: admin},
         i18n: {lang: 'en', strings: {}},
       }

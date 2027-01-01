@@ -2,7 +2,13 @@ import {css, html, LitElement, nothing} from 'lit'
 import {repeat} from 'lit/directives/repeat.js'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {loadStories, recordingsConfig} from '../recordings/api.js'
+import {
+  loadStories,
+  LONG_PATIENCE,
+  recordingsConfig,
+  recordingsVisit,
+} from '../recordings/api.js'
+import {draftAccount} from '../recordings/drafts.js'
 import {recordingStyles} from '../recordings/styles.js'
 import './GrampsjsRecordButton.js'
 import './GrampsjsStoryCard.js'
@@ -43,7 +49,7 @@ class GrampsjsStories extends GrampsjsAppStateMixin(LitElement) {
       person: {type: String},
       spark: {type: String},
       _stories: {state: true},
-      _on: {state: true},
+      _config: {state: true},
     }
   }
 
@@ -52,50 +58,80 @@ class GrampsjsStories extends GrampsjsAppStateMixin(LitElement) {
     this.person = ''
     this.spark = ''
     this._stories = []
-    this._on = false
+    this._config = null
     this.hidden = true
+    this._resumeReading = ({detail}) => {
+      if (detail.auth === this.appState.auth && this._interrupted) this._load()
+    }
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('reading:resumed', this._resumeReading)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('reading:resumed', this._resumeReading)
+    super.disconnectedCallback()
   }
 
   willUpdate(changed) {
-    const account = this.appState.auth?.claims?.sub
+    const {auth} = this.appState
+    const account = draftAccount(auth)
+    const visit = recordingsVisit()
     if (
       changed.has('person') ||
       changed.has('spark') ||
-      account !== this._account
+      account !== this._account ||
+      auth?.session !== this._session ||
+      visit !== this._visit
     ) {
       this._account = account
+      this._session = auth?.session
+      this._visit = visit
       this._load()
     }
   }
 
   async _load() {
-    const {person, spark, _account: account} = this
-    const current = () =>
-      this.person === person &&
-      this.spark === spark &&
-      this._account === account
-    this._stories = []
-    this._on = false
-    if (!person && !spark) return
+    const {person, spark} = this
     const {auth} = this.appState
-    if (!(await recordingsConfig(auth)) || !current()) return
-    this._on = true
+    const turn = {}
+    this._turn = turn
+    const current = () => this._turn === turn && this.isConnected
+    this._stories = []
+    this._config = null
+    this._interrupted = false
+    if (!person && !spark) return
+    let config = await recordingsConfig(auth)
+    if (!current()) return
+    if (!config) {
+      config = await recordingsConfig(auth, {patience: LONG_PATIENCE})
+      // The whole section is hidden. Only add it late below the viewport.
+      const before = this.previousElementSibling?.getBoundingClientRect()
+      const top =
+        before?.bottom ?? this.parentElement?.getBoundingClientRect().top
+      if (!(top >= window.innerHeight)) return
+    }
+    if (!config || !current()) return
+    this._config = config
     try {
       const stories = await loadStories(auth, person ? {person} : {spark})
       if (current()) {
         this._stories = stories.filter(({state}) => state === 'saved')
       }
     } catch {
+      this._interrupted = Boolean(auth.readingBlock)
       // The Record button still works, and the page is whole without them.
     }
   }
 
   updated() {
-    this.hidden = !this._on
+    this.hidden = !this._config
   }
 
   render() {
-    if (!this._on) return nothing
+    if (!this._config) return nothing
     return html`
       <section aria-labelledby="stories">
         <h2 id="stories">${this._('Recorded stories')}</h2>
@@ -113,6 +149,7 @@ class GrampsjsStories extends GrampsjsAppStateMixin(LitElement) {
                   <grampsjs-story-card
                     .appState=${this.appState}
                     .story=${story}
+                    .features=${this._config.features}
                     page=${this.person}
                   ></grampsjs-story-card>
                 </li>`

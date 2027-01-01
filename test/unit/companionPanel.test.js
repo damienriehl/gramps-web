@@ -1119,3 +1119,1182 @@ test.each([
     })
   }
 )
+
+function closedMatch(change) {
+  return reply({
+    item: {
+      ...change,
+      state: 'validated',
+      closed_reason: 'already_in_tree',
+      actions: ['note'],
+      already: null,
+      namesakes: [],
+      namesakes_total: 0,
+      unmatched: [],
+    },
+  })
+}
+
+async function reviewPanel(change, respond) {
+  const fetch = vi.fn((url, options) =>
+    options.method === 'GET'
+      ? reply({
+          item: change,
+          context: {rows: []},
+          checks: [],
+          disagreements: [],
+          discussion: {can_post: true, can_edit: false, can_resolve: false},
+        })
+      : respond(url, options)
+  )
+  vi.stubGlobal('fetch', fetch)
+  const panel = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit: true}},
+  })
+  const root = panel.renderRoot
+  await vi.waitFor(() =>
+    expect(
+      root
+        .querySelector('grampsjs-companion-actions')
+        ?.renderRoot?.querySelector('[data-action]')
+    ).toBeTruthy()
+  )
+  return {
+    root,
+    fetch,
+    actions: root.querySelector('grampsjs-companion-actions').renderRoot,
+  }
+}
+
+test.each([
+  [
+    'close',
+    {
+      proposed: '1900',
+      person: {name: 'Cora Reed', handle: 'C', years: '1900–'},
+      current: '1900',
+      already: {reason: 'same_value', person: null},
+      actions: ['close', 'accept', 'reject'],
+    },
+    'The tree already says 1900.',
+  ],
+  [
+    'accept',
+    {
+      kind: 'death',
+      person: {name: 'Theodore Reed', handle: 'T', years: '–2024'},
+      field: 'died',
+      proposed: '3 May 2024',
+      current: '3 May 2024',
+      awaiting_confirmation: true,
+      state: 'applied',
+      actions: ['accept', 'reverse'],
+      already: null,
+    },
+    'Did Theodore Reed die on 3 May 2024?',
+  ],
+])(
+  'sends %s once with the revision and refreshes the tree only for confirmation',
+  async (action, fields, words) => {
+    const change = item(fields)
+    const {root, actions, fetch} = await reviewPanel(change, () =>
+      reply({
+        item: {
+          ...change,
+          actions: action === 'close' ? ['note'] : ['note', 'reverse'],
+          state: action === 'close' ? 'validated' : 'applied',
+          awaiting_confirmation: false,
+          already: null,
+          closed_reason: action === 'close' ? 'already_in_tree' : null,
+        },
+        ...(action === 'accept' && {created: null}),
+      })
+    )
+    const updated = vi.fn()
+    const tree = vi.fn()
+    root.host.addEventListener('companion:item-updated', updated)
+    window.addEventListener('db:changed', tree)
+    try {
+      expect(root.textContent).toContain(words)
+      const main = actions.querySelector('md-filled-button')
+      expect(main.textContent.trim()).toBe(
+        action === 'close' ? 'Close the case' : 'Confirm'
+      )
+      if (action === 'accept')
+        expect(
+          actions.querySelector('[data-action=reverse]').textContent.trim()
+        ).toBe('Undo')
+      main.click()
+      await vi.waitFor(() => expect(updated).toHaveBeenCalledOnce())
+      const posts = fetch.mock.calls.filter(
+        ([, options]) => options.method === 'POST'
+      )
+      expect(posts).toHaveLength(1)
+      expect(posts[0][0]).toBe('/companion/api/items/synthetic/' + action)
+      expect(JSON.parse(posts[0][1].body)).toEqual({
+        revision: 3,
+        ...(action === 'close' && {reason: 'same_value'}),
+      })
+      expect(tree).toHaveBeenCalledTimes(action === 'close' ? 0 : 1)
+      expect(updated.mock.calls[0][0].detail.message).toContain(
+        change.person.name
+      )
+    } finally {
+      window.removeEventListener('db:changed', tree)
+    }
+  }
+)
+
+test('review keeps both sides of the disagreement on one line each', async () => {
+  const {discussion} = await discussionPanel(
+    item({
+      author: {display_name: 'Rowan Reed'},
+      proposed: '1968',
+      open_disagreements: 1,
+      actions: ['accept', 'reject'],
+    }),
+    [
+      {
+        ...openComment,
+        author: 'Beth Reed',
+        reason: 'The stone says 1969.',
+        mine: false,
+      },
+    ],
+    vi.fn(),
+    true
+  )
+  expect(
+    [...discussion.renderRoot.querySelectorAll('.side')].map(
+      el => el.textContent
+    )
+  ).toEqual(['Rowan Reed: 1968', 'Beth Reed: The stone says 1969.'])
+})
+
+test('a detached correction keeps Reject and explains the missing event', async () => {
+  const {root, actions} = await reviewPanel(
+    item({
+      field: 'birth.place',
+      proposed: '“Unlisted Corner” (not in the place list)',
+      conflict: true,
+      actions: ['note', 'reject'],
+    })
+  )
+  expect(root.querySelector('h2').textContent).toBe(
+    'Was Aster Finch born in “Unlisted Corner”?'
+  )
+  expect(root.textContent).toContain("This place isn't in the place list.")
+  expect(root.textContent).toContain(
+    'The tree changed after this was suggested.'
+  )
+  expect(root.textContent).toContain(
+    'This event is no longer linked to Aster Finch.'
+  )
+  expect(root.querySelector('.comparison .proposed dd').textContent).toBe(
+    '“Unlisted Corner”'
+  )
+  expect(actions.querySelector('.actions [data-action=reject]')).toBeTruthy()
+  expect(actions.querySelector('[data-action=accept]')).toBeNull()
+})
+
+test('shows fresh namesakes on a same-version conflict and binds Add anyway to the full list', async () => {
+  const namesakes = ['P1', 'P2'].map((handle, i) => ({
+    handle,
+    name: 'Perrin Reed',
+    birth_year: 1900 + i,
+    death_year: 1980,
+    role: i ? 'other_parent' : 'child',
+    can_close: !i,
+    ...(i && {name: 'Ina Moss', can_use: false}),
+  }))
+  const change = item({
+    kind: 'birth',
+    field: 'children',
+    proposed_name: 'Perrin Reed',
+    proposed: 'Perrin Reed',
+    person: {name: 'Rowan Reed', handle: 'R', years: ''},
+    actions: ['accept', 'reject'],
+    namesakes: [],
+    namesakes_total: 0,
+    unmatched: [],
+    already: null,
+  })
+  const {root, actions, fetch} = await reviewPanel(change, () => {
+    if (change.namesakes?.length)
+      return reply({
+        item: {
+          ...change,
+          state: 'validated',
+          namesakes: [],
+          namesakes_total: 0,
+          actions: ['note', 'reverse'],
+        },
+        created: 'P3',
+      })
+    Object.assign(change, {
+      namesakes,
+      namesakes_total: 2,
+      actions: ['accept', 'close', 'add_anyway', 'reject'],
+    })
+    return reply(
+      {error: 'conflict', code: 'namesake', item: change, namesakes},
+      409
+    )
+  })
+  actions.querySelector('[data-action=accept]').click()
+  await vi.waitFor(() =>
+    expect(root.textContent).toContain('Is this the same Perrin Reed?')
+  )
+  expect(root.textContent).toContain('1901')
+  expect(root.querySelector('.conflict')).toBeNull()
+  actions.querySelector('[data-action=add_anyway]').click()
+  await vi.waitFor(() =>
+    expect(
+      fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')
+    ).toHaveLength(2)
+  )
+  expect(
+    JSON.parse(
+      fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')[1][1].body
+    )
+  ).toEqual({
+    revision: 3,
+    add_anyway: true,
+    namesakes: [
+      {handle: 'P1', role: 'child'},
+      {handle: 'P2', role: 'other_parent'},
+    ],
+  })
+})
+
+test('Same person names the missing facts and sends the chosen handle and all missing facts', async () => {
+  const change = item({
+    kind: 'birth',
+    field: 'children',
+    proposed_name: 'Perrin Reed',
+    other_parent_name: 'Ina Moss',
+    proposed: 'Perrin Reed · 1901 · Pine Harbor · Other parent: Ina Moss',
+    namesakes: [
+      {
+        handle: 'P1',
+        name: 'Perrin Reed',
+        birth_year: 1900,
+        death_year: null,
+        role: 'child',
+        can_close: true,
+      },
+    ],
+    namesakes_total: 1,
+    unmatched: ['birth', 'place', 'other_parent'],
+    actions: ['accept', 'close', 'add_anyway', 'reject'],
+  })
+  const {root, actions, fetch} = await reviewPanel(change, () =>
+    closedMatch(change)
+  )
+  expect(root.textContent).toContain(
+    "If you choose Same person, this isn't added: birth in 1901, place Pine Harbor, other parent Ina Moss."
+  )
+  expect(actions.querySelector('[data-action=add_anyway]')).toBeTruthy()
+  actions.querySelector('[data-action=close]').click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  expect(
+    JSON.parse(
+      fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
+    )
+  ).toEqual({
+    revision: 3,
+    person: 'P1',
+    reason: 'namesake',
+    unmatched: change.unmatched,
+  })
+})
+
+test('an older server keeps the comparison, ordered actions, notes, checks and rejection reason', async () => {
+  const change = item({
+    actions: ['park', 'note', 'reject', 'accept'],
+    notes: [{by: 'Cora', text: 'Ask Rowan.'}],
+    open_disagreements: 0,
+  })
+  const fetch = vi.fn(() =>
+    reply({
+      item: change,
+      checks: [
+        {status: 'ok', text: 'Birth fits.'},
+        {status: 'warning', text: 'Check the year.'},
+      ],
+      discussion: {can_post: true},
+      disagreements: [],
+    })
+  )
+  vi.stubGlobal('fetch', fetch)
+  const panel = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit: true}},
+  })
+  const root = panel.renderRoot
+  const actions = () =>
+    root.querySelector('grampsjs-companion-actions')?.renderRoot
+  await vi.waitFor(() => expect(actions()?.querySelector('#more')).toBeTruthy())
+  expect(root.textContent).toContain('1909')
+  expect(root.textContent).toContain('1911')
+  expect(root.textContent).toContain('Check the year.')
+  expect(root.textContent).not.toContain('Waiting for an admin')
+  expect(actions().querySelector('md-filled-button').textContent.trim()).toBe(
+    'Accept'
+  )
+  expect(actions().querySelector('md-text-button').textContent.trim()).toBe(
+    'Reject'
+  )
+  expect(actions().querySelector('#more-actions').hidden).toBe(true)
+  actions().querySelector('#more').click()
+  await vi.waitFor(() =>
+    expect(actions().querySelector('#more-actions').hidden).toBe(false)
+  )
+  expect(actions().textContent).toContain('Ask Rowan.')
+  expect(actions().textContent).toContain('Birth fits.')
+  expect(actions().textContent).toContain('Later')
+  expect(
+    actions()
+      .querySelector('grampsjs-companion-disagreements')
+      .renderRoot.querySelector('#disagree')
+  ).toBeTruthy()
+  actions().querySelector('[data-action=reject]').click()
+  await vi.waitFor(() =>
+    expect(actions().querySelector('[name=note]').required).toBe(true)
+  )
+  actions().querySelector('form').requestSubmit()
+  expect(
+    fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')
+  ).toHaveLength(0)
+})
+
+test('a changed match requires a fresh choice and never resends a close', async () => {
+  const change = item({
+    current: '1911',
+    already: {reason: 'same_value', person: null},
+    actions: ['accept', 'close', 'reject'],
+  })
+  const {actions, fetch} = await reviewPanel(change, () => {
+    Object.assign(change, {
+      already: null,
+      current: '1909',
+      actions: ['accept', 'reject'],
+    })
+    return reply({error: 'conflict', code: 'match_changed', item: change}, 409)
+  })
+  actions.querySelector('[data-action=close]').click()
+  await vi.waitFor(() =>
+    expect(actions.querySelector('[data-action=accept]')).toBeTruthy()
+  )
+  expect(actions.querySelector('[data-action=close]')).toBeNull()
+  expect(
+    fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')
+  ).toHaveLength(1)
+})
+
+test('requires a choice between namesakes before closing and sends the chosen person', async () => {
+  const change = item({
+    kind: 'birth',
+    field: 'children',
+    proposed_name: 'Perrin Reed',
+    proposed: 'Perrin Reed',
+    author: {display_name: 'Beth Reed'},
+    person: {name: 'Rowan Reed', handle: 'R'},
+    conflict: true,
+    namesakes: ['P1', 'P2'].map((handle, index) => ({
+      handle,
+      name: 'Perrin Reed',
+      birth_year: 1990 + index,
+      death_year: null,
+      role: 'child',
+      can_close: true,
+    })),
+    namesakes_total: 2,
+    unmatched: [],
+    actions: ['accept', 'close', 'add_anyway', 'reject'],
+  })
+  const {root, actions, fetch} = await reviewPanel(change, () =>
+    closedMatch(change)
+  )
+  const button = actions.querySelector('[data-action=close]')
+  expect(root.querySelector('.conflict')).toBeNull()
+  expect(root.textContent.replace(/\s+/g, ' ')).toContain(
+    'Rowan Reed already has 2 children named Perrin Reed. Beth Reed suggests adding another.'
+  )
+  expect(root.querySelectorAll('label.match input[type=radio]')).toHaveLength(2)
+  expect(root.querySelector('label.match').textContent).toContain('born 1990')
+  expect(root.querySelector('label.match grampsjs-icon')).toBeTruthy()
+  expect(button.disabled).toBe(true)
+  root.querySelector('[value=P2]').click()
+  await vi.waitFor(() => expect(button.disabled).toBe(false))
+  button.click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  expect(
+    JSON.parse(
+      fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
+    )
+  ).toEqual({revision: 3, person: 'P2', reason: 'namesake', unmatched: []})
+})
+
+const child = {
+  kind: 'birth',
+  field: 'children',
+  person: {name: 'Rowan Reed', handle: 'R', years: ''},
+  current: 'Nothing recorded',
+  proposed: 'Pia Reed · 1900',
+  proposed_name: 'Pia Reed',
+  other_parent_name: null,
+  already: null,
+  namesakes: [],
+  namesakes_total: 0,
+  unmatched: [],
+}
+const pia = {
+  handle: 'P-104',
+  name: 'Pia Reed',
+  birth_year: 1900,
+  death_year: null,
+}
+const ina = {
+  handle: 'P-105',
+  name: 'Ina Moss',
+  birth_year: null,
+  death_year: null,
+  role: 'other_parent',
+  can_close: false,
+  can_use: false,
+}
+
+test.each([pia, pia.handle])(
+  'exact child closes with the handle from %j',
+  async person => {
+    const change = item({
+      ...child,
+      already: {reason: 'same_person', person},
+      namesakes: [{...pia, role: 'child', can_close: true}],
+      namesakes_total: 1,
+      actions: ['accept', 'close', 'reject'],
+    })
+    const {root, actions, fetch} = await reviewPanel(change, () =>
+      closedMatch(change)
+    )
+    actions.querySelector('[data-action=close]').click()
+    await vi.waitFor(() =>
+      expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+        true
+      )
+    )
+    expect(
+      JSON.parse(
+        fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
+      )
+    ).toEqual({revision: 3, person: pia.handle, reason: 'same_person'})
+    expect(root.textContent).toContain('The tree already has Pia Reed.')
+    expect(actions.querySelector('[data-action=add_anyway]')).toBeNull()
+    expect(
+      actions.querySelector('#more-actions [data-action=reject]')
+    ).toBeTruthy()
+  }
+)
+
+test.each([[['reject', 'add_anyway']], [['reject']]])(
+  'other parent alone keeps the child question and %j',
+  async buttons => {
+    const change = item({
+      ...child,
+      other_parent_name: ina.name,
+      namesakes: [ina],
+      namesakes_total: 1,
+      actions: ['accept', ...buttons],
+    })
+    const {root, actions} = await reviewPanel(change)
+    expect(actions.querySelector('.actions [data-action=reject]')).toBeTruthy()
+    expect(root.textContent).toContain('Is Pia Reed a child of Rowan Reed?')
+    expect(actions.querySelector('[data-action=close]')).toBeNull()
+    expect(actions.textContent).not.toContain('Add Pia Reed with Ina Moss')
+    expect(Boolean(actions.querySelector('[data-action=add_anyway]'))).toBe(
+      buttons.includes('add_anyway')
+    )
+  }
+)
+
+const withIna = {
+  ...child,
+  proposed: 'Pia Reed · 1900 · Other parent: Ina Moss',
+  other_parent_name: ina.name,
+  namesakes: [{...ina, can_use: true}],
+  namesakes_total: 1,
+  actions: ['note', 'park', 'accept', 'reject', 'add_anyway'],
+}
+
+test('Same person explains the missing link and sends the family key', async () => {
+  const change = item({
+    ...child,
+    namesakes: [{...pia, role: 'child', can_close: true}],
+    namesakes_total: 1,
+    unmatched: ['family'],
+    actions: ['close', 'reject'],
+  })
+  const {root, actions, fetch} = await reviewPanel(change, () =>
+    closedMatch(change)
+  )
+  expect(root.textContent).toContain(
+    "If you choose Same person, this isn't added: the link to Rowan Reed."
+  )
+  actions.querySelector('[data-action=close]').click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  expect(
+    JSON.parse(
+      fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
+    )
+  ).toEqual({
+    revision: 3,
+    reason: 'namesake',
+    person: pia.handle,
+    unmatched: ['family'],
+  })
+})
+
+test('a changed role cancels a pending Add anyway name check', async () => {
+  const change = item({
+    ...withIna,
+    name_split: {first_name: 'Pia', surname: 'Reed'},
+  })
+  const {actions, fetch} = await reviewPanel(change)
+  actions.querySelector('[data-action=add_anyway]').click()
+  await actions.host.updateComplete
+  expect(actions.querySelector('form')).toBeTruthy()
+  actions.host.item = {
+    ...change,
+    namesakes: [{...pia, handle: ina.handle, role: 'child', can_close: true}],
+  }
+  await actions.host.updateComplete
+  expect(actions.querySelector('form')).toBeNull()
+  expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+    false
+  )
+})
+
+test('a blocked other parent leaves Reject and an explanation', async () => {
+  const {root, actions} = await reviewPanel(
+    item({...withIna, namesakes: [ina], actions: ['accept', 'reject']})
+  )
+  expect(root.textContent).toContain(
+    'The tree already has a possible match, but this person cannot be used here.'
+  )
+  expect(actions.querySelector('.actions [data-action=reject]')).toBeTruthy()
+  expect(
+    actions.querySelector(
+      '[data-action=accept], [data-action=close], [data-action=add_anyway]'
+    )
+  ).toBeNull()
+})
+
+test('the dashed person replaces the repeated proposal in the subject box', async () => {
+  const family = mount('grampsjs-companion-family', {
+    context: {
+      rows: [
+        {people: [{...child.person, subject: true, new: child.proposed}]},
+        {
+          people: [
+            {name: pia.name, proposed: true, handle: '@proposed-person'},
+          ],
+        },
+      ],
+    },
+  })
+  await family.updateComplete
+  expect(family.renderRoot.querySelector('.subject ins')).toBeNull()
+  expect(family.renderRoot.querySelector('.proposed').textContent).toContain(
+    pia.name
+  )
+})
+
+test('a reviewer’s own answered addition shows the mark and plain Accept', async () => {
+  const change = item({
+    ...child,
+    mine: true,
+    actions: ['accept', 'reject'],
+    said_different: {by: 'Beth Reed', people: [pia]},
+  })
+  const {root, actions} = await reviewPanel(change, () => reply({item: change}))
+  expect(root.textContent).toContain(
+    'Beth Reed said this is somebody else than Pia Reed, born 1900.'
+  )
+  expect(actions.querySelector('md-filled-button').textContent.trim()).toBe(
+    'Accept'
+  )
+  expect(
+    actions.querySelector('[data-action=close], [data-action=add_anyway]')
+  ).toBeNull()
+})
+
+test('unknown names, death only and literal placeholders survive review', async () => {
+  const name = '<b>$&</b> %s'
+  const change = item({
+    ...child,
+    person: {...child.person, name: ' '},
+    namesakes: [
+      {...pia, name, role: 'child', birth_year: null, death_year: 1950},
+    ],
+    namesakes_total: 1,
+    actions: ['close', 'add_anyway'],
+    said_different: {people: [{name: ''}, {name, death_year: 1950}]},
+  })
+  const {root} = await reviewPanel(change, () => reply({item: change}))
+  expect(root.textContent.replace(/\s+/g, ' ')).toContain(
+    'Unknown already has a child named ' + name + ', died 1950.'
+  )
+  expect(root.textContent).toContain(
+    'Unknown said this is somebody else than Unknown.'
+  )
+  expect(root.textContent).toContain(
+    'Unknown said this is somebody else than ' + name + ', died 1950.'
+  )
+  expect(root.querySelector('b')).toBeNull()
+})
+
+test.each(['offline', 'server', 'cancel', 'changed'])(
+  'other parent selection after %s',
+  async mode => {
+    const change = item({
+      ...withIna,
+      name_split: {first_name: 'Pia', surname: 'Reed'},
+    })
+    const posts = []
+    const {actions} = await reviewPanel(change, (url, options) => {
+      posts.push(JSON.parse(options.body))
+      if (posts.length === 1)
+        return mode === 'offline'
+          ? Promise.reject(new TypeError('offline'))
+          : reply({error: 'lost'}, 503)
+      return reply({item: {...change, state: 'validated'}})
+    })
+    actions.querySelector('md-filled-button').click()
+    await actions.host.updateComplete
+    if (mode === 'cancel') {
+      actions.querySelector('form md-text-button').click()
+      expect(actions.host._otherParent).toBeNull()
+    } else if (mode === 'changed') {
+      actions.host.item = {
+        ...change,
+        namesakes: [...change.namesakes, {...ina, handle: 'new'}],
+      }
+      await actions.host.updateComplete
+      expect(actions.querySelector('form')).toBeNull()
+    } else {
+      actions.querySelector('form').requestSubmit()
+      await vi.waitFor(() =>
+        expect(actions.querySelector('#action-error')).toBeTruthy()
+      )
+      actions.querySelector('form').requestSubmit()
+      await vi.waitFor(() => expect(posts).toHaveLength(2))
+      expect(posts[1]).toEqual(posts[0])
+      expect(posts[1].other_parent).toBe(ina.handle)
+    }
+  }
+)
+
+test('a filled choice adds just the child to the existing family', async () => {
+  const change = item(withIna)
+  const {actions, fetch} = await reviewPanel(change, () =>
+    reply({
+      item: {
+        ...change,
+        state: 'validated',
+        actions: ['note', 'reverse'],
+        namesakes: [],
+        namesakes_total: 0,
+      },
+      created: pia.handle,
+    })
+  )
+  const button = actions.querySelector('md-filled-button')
+  expect(button.textContent.trim()).toBe('Add Pia Reed with Ina Moss')
+  expect(actions.querySelector('[data-action=close]')).toBeNull()
+  expect(actions.querySelector('[data-action=add_anyway]')).toBeTruthy()
+  expect(actions.querySelector('.actions [data-action=reject]')).toBeTruthy()
+  button.click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  const [url, opts] = fetch.mock.calls.find(
+    ([, opts]) => opts.method === 'POST'
+  )
+  expect(url).toBe('/companion/api/items/synthetic/accept')
+  expect(JSON.parse(opts.body)).toEqual({revision: 3, other_parent: ina.handle})
+})
+
+test.each(['namesake', 'match_changed'])(
+  'a %s reply removes a stale family choice without retrying',
+  async code => {
+    const change = item(withIna)
+    const {actions, root, fetch} = await reviewPanel(change, () => {
+      Object.assign(change, {
+        namesakes: [ina, {...pia, role: 'child', can_close: true}],
+        namesakes_total: 2,
+        unmatched: ['other_parent'],
+        actions: [...withIna.actions, 'close'],
+      })
+      return reply(
+        {
+          error: 'conflict',
+          code,
+          item: change,
+          ...(code === 'namesake' && {namesakes: change.namesakes}),
+        },
+        409
+      )
+    })
+    const button = actions.querySelector('md-filled-button')
+    expect(button.textContent.trim()).toBe('Add Pia Reed with Ina Moss')
+    button.click()
+    await vi.waitFor(() =>
+      expect(actions.querySelector('[data-action=close]')).toBeTruthy()
+    )
+    expect(actions.textContent).not.toContain('Add Pia Reed with Ina Moss')
+    expect(root.textContent).toContain(
+      "If you choose Same person, this isn't added: other parent Ina Moss."
+    )
+    expect(actions.querySelector('[role=alert]').textContent).toContain(
+      code === 'namesake'
+        ? 'Check the names again.'
+        : 'Review the suggestion again.'
+    )
+    expect(
+      fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')
+    ).toHaveLength(1)
+  }
+)
+
+test('each usable parent has a separate choice and the name check keeps the chosen handle', async () => {
+  const change = item({
+    ...withIna,
+    namesakes: [
+      {...ina, can_use: true},
+      {...ina, handle: 'P-106', gramps_id: 'I0042', can_use: true},
+    ],
+    namesakes_total: 2,
+    name_split: {first_name: 'Pia', surname: 'Reed'},
+  })
+  const {actions, fetch} = await reviewPanel(change, () =>
+    reply({
+      item: {
+        ...change,
+        state: 'validated',
+        actions: ['note', 'reverse'],
+        namesakes: [],
+        namesakes_total: 0,
+      },
+      created: pia.handle,
+    })
+  )
+  const buttons = actions.querySelectorAll('md-filled-button')
+  expect(buttons).toHaveLength(1)
+  expect(buttons[0].disabled).toBe(true)
+  const choices = actions.querySelectorAll('input[type=radio]')
+  expect(choices[1].labels[0].textContent).toContain('ID I0042')
+  choices[1].click()
+  await actions.host.updateComplete
+  buttons[0].click()
+  await actions.host.updateComplete
+  expect(
+    fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')
+  ).toHaveLength(0)
+  actions.querySelector('form').requestSubmit()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  expect(
+    JSON.parse(
+      fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
+    )
+  ).toEqual({
+    revision: 3,
+    other_parent: 'P-106',
+    name: change.name_split,
+  })
+})
+
+test('a spouse match shows the missing date rather than an empty label', async () => {
+  const {root} = await reviewPanel(
+    item({
+      kind: 'marriage',
+      field: 'spouse',
+      proposed_name: ina.name,
+      proposed: 'Ina Moss · 1900',
+      namesakes: [
+        {
+          handle: ina.handle,
+          name: ina.name,
+          birth_year: null,
+          death_year: null,
+          role: 'spouse',
+          can_close: true,
+        },
+      ],
+      namesakes_total: 1,
+      unmatched: ['date', 'place'],
+      actions: ['accept', 'reject', 'close', 'add_anyway'],
+    })
+  )
+  expect(root.textContent).toContain(
+    "If you choose Same person, this isn't added: date 1900, place."
+  )
+})
+
+test('a changed match replaces the missing facts before a second close', async () => {
+  const change = item({
+    ...child,
+    proposed: 'Pia Reed · 1901 · Pine Harbor',
+    namesakes: [{...pia, role: 'child', can_close: true}],
+    namesakes_total: 1,
+    unmatched: ['birth'],
+    actions: ['accept', 'reject', 'close', 'add_anyway'],
+  })
+  const {root, actions, fetch} = await reviewPanel(change, () => {
+    const fresh = {...change, unmatched: ['birth', 'place']}
+    return reply({error: 'conflict', code: 'match_changed', item: fresh}, 409)
+  })
+  const posts = () =>
+    fetch.mock.calls
+      .filter(([, opts]) => opts.method === 'POST')
+      .map(([, opts]) => JSON.parse(opts.body))
+  actions.querySelector('[data-action=close]').click()
+  await vi.waitFor(() =>
+    expect(root.textContent).toContain('birth in 1901, place Pine Harbor')
+  )
+  expect(posts()).toEqual([
+    {revision: 3, reason: 'namesake', person: pia.handle, unmatched: ['birth']},
+  ])
+  actions.querySelector('[data-action=close]').click()
+  await vi.waitFor(() => expect(posts()).toHaveLength(2))
+  expect(posts()[1].unmatched).toEqual(['birth', 'place'])
+})
+
+test('a new exact match replaces the family choice even with an old detail read', async () => {
+  const change = item(withIna)
+  const fresh = item({
+    ...child,
+    already: {reason: 'same_person', person: pia},
+    namesakes: [{...pia, role: 'child', can_close: true}],
+    namesakes_total: 1,
+    actions: ['accept', 'reject', 'close'],
+  })
+  const {root, actions, fetch} = await reviewPanel(change, () =>
+    reply(
+      {
+        error: 'conflict',
+        code: 'namesake',
+        item: fresh,
+        namesakes: fresh.namesakes,
+      },
+      409
+    )
+  )
+  actions.querySelector('md-filled-button').click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(3)
+  )
+  await root.host.updateComplete
+  expect(root.textContent).toContain('The tree already has Pia Reed.')
+  expect(actions.querySelector('md-filled-button').textContent.trim()).toBe(
+    'Close the case'
+  )
+  expect(
+    fetch.mock.calls.filter(([, opts]) => opts.method === 'POST')
+  ).toHaveLength(1)
+})
+
+test.each([5, 7])(
+  'shows the family link only beyond five namesakes (%i)',
+  async total => {
+    const change = item({
+      ...child,
+      namesakes: Array.from({length: 5}, (_, i) => ({
+        ...pia,
+        handle: 'P' + i,
+        role: 'child',
+        can_close: true,
+      })),
+      namesakes_total: total,
+      actions: [
+        'accept',
+        'reject',
+        'close',
+        ...(total === 5 ? ['add_anyway'] : []),
+      ],
+    })
+    const apiGet = vi.fn(async url => ({
+      data: {
+        gramps_id: url.includes('/R?') ? 'I1' : 'I2',
+        profile: {
+          primary_parent_family: {
+            father: {name_given: 'Rowan', name_surname: 'Reed'},
+            mother: {name_given: 'Mia', name_surname: 'Hale'},
+          },
+        },
+      },
+    }))
+    vi.stubGlobal('fetch', () =>
+      reply({item: change, context: {rows: []}, checks: []})
+    )
+    const root = mount('grampsjs-companion-item', {
+      itemId: change.id,
+      appState: {...appState, permissions: {canEdit: true}, apiGet},
+    }).renderRoot
+    await vi.waitFor(() =>
+      expect(root.querySelectorAll('.namesake a')).toHaveLength(5)
+    )
+    expect(root.querySelector('label.match').textContent).toContain(
+      'Child of Rowan Reed and Mia Hale'
+    )
+    const actions = root.querySelector('grampsjs-companion-actions').renderRoot
+    expect(Boolean(actions.querySelector('[data-action=add_anyway]'))).toBe(
+      total === 5
+    )
+    expect(actions.querySelector('[data-action=accept]')).toBeNull()
+    const link = root.querySelector('a[href="/person/I1"]')
+    if (total === 5) {
+      expect(link).toBeNull()
+      expect(root.textContent).not.toContain('Look at the family first.')
+    } else {
+      expect(link?.textContent.trim()).toBe('Look at the family first.')
+      expect(link.parentElement.textContent.replace(/\s+/g, ' ')).toContain(
+        'There are 7 people with this name in the family. Look at the family first.'
+      )
+    }
+  }
+)
+
+test('mixed namesakes allow only the child to close', async () => {
+  const change = item({
+    ...child,
+    proposed: 'Pia Reed · 1900 · Other parent: Ina Moss',
+    other_parent_name: ina.name,
+    unmatched: ['other_parent'],
+    namesakes: [ina, {...pia, role: 'child', can_close: true}],
+    namesakes_total: 2,
+    actions: ['accept', 'close', 'add_anyway', 'reject'],
+  })
+  const {root, actions, fetch} = await reviewPanel(change, () =>
+    closedMatch(change)
+  )
+  expect(root.querySelector('[value=P-105]')).toBeNull()
+  const close = actions.querySelector('[data-action=close]')
+  expect(close.disabled).toBe(false)
+  close.click()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  expect(
+    JSON.parse(
+      fetch.mock.calls.find(([, opts]) => opts.method === 'POST')[1].body
+    )
+  ).toEqual({
+    revision: 3,
+    person: pia.handle,
+    reason: 'namesake',
+    unmatched: ['other_parent'],
+  })
+})
+
+test('Same person receipt names the facts left out before closing', async () => {
+  const change = item({
+    ...child,
+    proposed: 'Pia Reed · 1901 · Pine Harbor',
+    namesakes: [{...pia, role: 'child', can_close: true}],
+    namesakes_total: 1,
+    unmatched: ['birth', 'place'],
+    actions: ['accept', 'close', 'add_anyway', 'reject'],
+  })
+  const {root, actions} = await reviewPanel(change, () => closedMatch(change))
+  const updated = vi.fn()
+  root.host.addEventListener('companion:item-updated', updated)
+  actions.querySelector('[data-action=close]').click()
+  await vi.waitFor(() => expect(updated).toHaveBeenCalledOnce())
+  const {message} = updated.mock.calls[0][0].detail
+  expect(message).toContain('birth in 1901, place Pine Harbor')
+  expect(message).not.toContain('already has this information')
+})
+
+test('review puts only warnings and failures outside More and uses the author’s name', async () => {
+  const change = item({
+    current: '',
+    author: {display_name: 'Beth Reed'},
+    actions: ['accept', 'reject'],
+    agreements: {count: 0, needed: 1},
+  })
+  const checks = ['warning', 'failed', 'unknown', 'information', 'ok'].map(
+    status => ({status, text: 'Check ' + status})
+  )
+  vi.stubGlobal('fetch', () =>
+    reply({item: change, checks, context: {rows: []}})
+  )
+  const root = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit: true}},
+  }).renderRoot
+  const actions = () =>
+    root.querySelector('grampsjs-companion-actions')?.renderRoot
+  await vi.waitFor(() => expect(actions()?.querySelector('#more')).toBeTruthy())
+  expect(root.textContent).toContain('The tree says')
+  expect(root.textContent).toContain('Beth Reed suggests')
+  expect(root.textContent).toContain('Nothing yet')
+  expect(root.textContent).not.toContain('0 of 1')
+  expect(root.textContent).toContain('Check warning')
+  expect(root.textContent).toContain('Check failed')
+  for (const status of ['ok', 'unknown', 'information']) {
+    expect(root.textContent).not.toContain('Check ' + status)
+    expect(actions().querySelector('#more-actions').textContent).toContain(
+      'Check ' + status
+    )
+  }
+  expect(actions().textContent).not.toContain('Checks')
+})
+
+test('an equal finished value appears once without a strike through in the picture', async () => {
+  const change = item({
+    state: 'applied',
+    current: '1900',
+    proposed: '1900',
+    actions: ['reverse'],
+  })
+  vi.stubGlobal('fetch', () =>
+    reply({
+      item: change,
+      checks: [],
+      context: {
+        rows: [{people: [{name: 'Rowan Reed', old: '1900', new: '1900'}]}],
+      },
+    })
+  )
+  const root = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit: true}},
+  }).renderRoot
+  const family = () =>
+    root.querySelector('grampsjs-companion-family')?.renderRoot
+  await vi.waitFor(() => expect(family()?.querySelector('ins')).toBeTruthy())
+  expect(root.querySelector('.comparison')).toBeNull()
+  expect(root.textContent).not.toContain('relatives agree')
+  expect(family().querySelector('del')).toBeNull()
+  expect(root.querySelector('.checks h3')).toBeNull()
+})
+
+test('namesake explains the relationship, links the person and leaves out boxes and votes', async () => {
+  const change = item({
+    ...child,
+    author: {display_name: 'Beth Reed'},
+    actions: ['accept', 'close', 'add_anyway', 'reject'],
+    namesakes: [{...pia, role: 'child', can_close: true}],
+    namesakes_total: 1,
+  })
+  const apiGet = vi.fn(async () => ({data: {gramps_id: 'I104'}}))
+  vi.stubGlobal('fetch', () =>
+    reply({item: change, checks: [], context: {rows: []}})
+  )
+  const root = mount('grampsjs-companion-item', {
+    itemId: change.id,
+    appState: {...appState, permissions: {canEdit: true}, apiGet},
+  }).renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelector('a[href="/person/I104"]')?.textContent).toContain(
+      'Pia Reed'
+    )
+  )
+  expect(apiGet.mock.calls[0][0]).toBe('/api/people/P-104?keys=gramps_id')
+  expect(root.textContent.replace(/\s+/g, ' ')).toContain(
+    'Rowan Reed already has a child named Pia Reed, born 1900. Beth Reed suggests adding a child with this name.'
+  )
+  expect(root.querySelector('.comparison, .change li')).toBeNull()
+  expect(root.textContent).not.toContain('relatives agree')
+})
+
+test('both sides of an open disagreement stand before the answers', async () => {
+  const {actions, discussion} = await discussionPanel(
+    item({
+      actions: ['accept', 'reject'],
+      proposed: 'June 14, 1969',
+      author: {display_name: 'Rowan Reed'},
+      open_disagreements: 1,
+    }),
+    [{...openComment, author: 'Beth Reed', reason: 'The stone says 1968.'}],
+    vi.fn(),
+    true
+  )
+  const root = actions.renderRoot
+  expect(
+    root
+      .querySelector('grampsjs-companion-disagreements')
+      .compareDocumentPosition(root.querySelector('[data-action=accept]')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  const text = discussion.renderRoot.textContent.replace(/\s+/g, ' ')
+  expect(text).toContain('Disagreement (1)')
+  expect(text).toContain('Rowan Reed: June 14, 1969')
+  expect(text).toContain('Beth Reed: The stone says 1968.')
+})
+
+test('Reject under More still requires a reason and sends the revision', async () => {
+  const change = item({
+    ...child,
+    already: {reason: 'same_person', person: pia},
+    namesakes: [{...pia, role: 'child', can_close: true}],
+    namesakes_total: 1,
+    actions: ['accept', 'close', 'reject'],
+  })
+  const {actions, fetch} = await reviewPanel(change, () =>
+    reply({
+      item: {
+        ...change,
+        actions: ['note'],
+        already: null,
+        namesakes: [],
+        namesakes_total: 0,
+        state: 'rejected',
+      },
+    })
+  )
+  actions.querySelector('#more').click()
+  await actions.host.updateComplete
+  actions.querySelector('#more-actions [data-action=reject]').click()
+  await actions.host.updateComplete
+  const note = actions.querySelector('[name=note]')
+  expect(note?.required).toBe(true)
+  expect(actions.querySelectorAll('md-filled-button')).toHaveLength(1)
+  note.value = 'The dates differ.'
+  actions.querySelector('form').requestSubmit()
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'POST')).toBe(
+      true
+    )
+  )
+  const [url, opts] = fetch.mock.calls.find(
+    ([, opts]) => opts.method === 'POST'
+  )
+  expect(url).toBe('/companion/api/items/synthetic/reject')
+  expect(JSON.parse(opts.body)).toEqual({
+    revision: 3,
+    note: 'The dates differ.',
+  })
+})

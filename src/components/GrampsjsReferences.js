@@ -4,6 +4,7 @@ import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import {objectDescription, objectDetail, objectTypePlural} from '../util.js'
 import {renderIcon} from '../objectRender.js'
 import {canOpenPage} from '../routing.js'
+import {hiddenPhoto} from '../photoVisibility.js'
 
 export class GrampsjsReferences extends GrampsjsEditableList {
   static get properties() {
@@ -29,11 +30,23 @@ export class GrampsjsReferences extends GrampsjsEditableList {
     return html`
       ${Object.keys(this.data[0])
         .filter(type => canOpenPage(this.appState, type))
-        .map(
-          type => html`
+        .map(type => {
+          const rows = this.data[0][type]
+            .map((object, index) => ({object, index}))
+            .filter(
+              ({object}) =>
+                type !== 'media' ||
+                !hiddenPhoto(
+                  this.appState.hiddenPhotos,
+                  object.handle,
+                  object.checksum
+                )
+            )
+          if (!rows.length) return ''
+          return html`
             <h4>${this._(objectTypePlural[type] || type)}</h4>
             <md-list>
-              ${this.data[0][type].map((obj, index) => {
+              ${rows.map(({object: obj, index}) => {
                 const merged = {
                   ...obj,
                   profile: this.profile[type]?.[index] || {},
@@ -64,7 +77,7 @@ export class GrampsjsReferences extends GrampsjsEditableList {
               })}
             </md-list>
           `
-        )}
+        })}
     `
   }
 

@@ -2,8 +2,9 @@
 // THE PRIVACY POLICY, word for word as its owner approved it, in Markdown.
 // The page /privacy shows exactly this text and nothing else. A test compares
 // it with the approved version, so a change here needs a new approval first.
+// The last commit of a release sets the date, here and in the server's docs/privacy-policy.md.
 // ============================================================================
-export const policyDate = 'December 26, 2026'
+export const policyDate = 'December 29, 2026'
 export const privacyPolicy = `# Privacy on our family site
 
 Last updated ${policyDate}
@@ -18,6 +19,8 @@ This site is for our family. It isn't public, shows no ads, and sells nothing ab
 - **People who join through the family link** get in at once until December 31, 2026, and we check them afterwards. From January 1, 2027, we check them first.
 - **Family admins** can see everything on the site, correct it, and undo changes.
 
+Signed-in relatives see only the month and year of a living relative's birth date. The person, their husband or wife, their parents, and family admins can see the full date, once we've confirmed who they are. Notes, stories, and scans can still show it.
+
 Only family admins can see living relatives' contact details. We cover details that someone could misuse, such as Social Security numbers.
 
 **What we count.** We count visits and page views to learn which parts of the site the family uses. We don't record who viewed what. Your browser remembers for a day which pages it has counted, and that list never leaves your device.
@@ -30,6 +33,7 @@ Only family admins can see living relatives' contact details. We cover details t
 - **After it's shared,** confirmed relatives can hear it too. That means people we invited or whom an admin or our reviewer has confirmed. If you don't choose, an admin may share it.
 - **We save as you talk,** so a lost connection doesn't lose your story. Parts are saved before you tap Stop.
 - **We keep** the video or sound, who told it, who it's about, and what you were looking at when you tapped Record. In an interview, we also keep the questions, and anyone who can hear an answer can see its question.
+- We turn recordings into text on Damien's home computer. We keep the text on the server we rent for this site, with a copy at his home. Anyone who can hear a recording can read its text once it's ready. The person who recorded it, the storyteller, and admins can usually correct it and see the first version. The names of people who changed a text stay with it until the story is erased, unless an admin removes a name or the first version earlier.
 - **Other people nearby** may be recorded too. Please tell them first.
 - **In an interview,** you can leave out any answer. The family won't hear it, but you, the storyteller, and family admins still can.
 
@@ -49,7 +53,7 @@ You can tap "Hide this story about me." The family stops seeing it at once, and 
 
 1. It disappears from the family's view at once.
 2. For 30 days, family admins can still hear it and restore it. We do this because people sometimes delete by accident.
-3. After 30 days, we erase the recording from the site, its storage, and our home copy. The names attached to it can stay in our home backup for up to 30 more days.
+3. After 30 days, we erase the recording from the site, its storage, and our home copy. The names attached to it, its title, and any interview questions can stay in our home backup for up to 30 more days.
 
 If you want a story erased sooner, ask an admin.
 

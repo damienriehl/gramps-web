@@ -14,7 +14,10 @@ import {appState, mount} from './companionFixtures.js'
 
 const state = (overrides = {}) => ({
   ...appState,
-  auth: {...appState.auth, claims: {sub: 'me'}},
+  auth: {
+    ...appState.auth,
+    claims: {sub: 'me', permissions: ['EditOwnUser', 'ViewPrivate']},
+  },
   frontendConfig: {},
   dbInfo: {},
   path: {page: 'home', pageId: '', pageId2: ''},

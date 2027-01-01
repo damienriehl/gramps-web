@@ -252,7 +252,7 @@ it('confirms the applicant and person shown in the review queue', async () => {
   const controls = view.renderRoot.querySelector('grampsjs-companion-claim')
   expect(controls.claim.id).toBe(claim.id)
   expect(controls.renderRoot.textContent).toContain(
-    'Reed Finch says they are Aster Finch.'
+    'Is Reed Finch the same person as Aster Finch?'
   )
   await controls.updateComplete
   const confirm = controls.renderRoot.querySelector('#confirm')

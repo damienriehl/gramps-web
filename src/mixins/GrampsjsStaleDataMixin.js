@@ -14,16 +14,26 @@ export const GrampsjsStaleDataMixin = superClass =>
       super()
       this._isStale = false
       this._boundHandleDbChanged = this._handleDbChanged.bind(this)
+      this._resumeReading = ({detail}) => {
+        if (
+          detail.auth === this.appState?.auth &&
+          this.active &&
+          !this._readingStalled
+        )
+          this.handleUpdateStaleData(true)
+      }
     }
 
     connectedCallback() {
       super.connectedCallback()
       window.addEventListener('db:changed', this._boundHandleDbChanged)
+      window.addEventListener('reading:resumed', this._resumeReading)
     }
 
     disconnectedCallback() {
       super.disconnectedCallback()
       window.removeEventListener('db:changed', this._boundHandleDbChanged)
+      window.removeEventListener('reading:resumed', this._resumeReading)
     }
 
     _handleDbChanged() {

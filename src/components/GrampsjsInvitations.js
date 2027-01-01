@@ -13,7 +13,7 @@ const statuses = {
   joined: 'Joined',
   not_joined: 'Not joined yet',
   bounced: 'Bounced',
-  declined: "That's not me",
+  declined: 'Closed',
 }
 const filters = {
   follow_up: 'Needs follow-up',
@@ -32,6 +32,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       data: {attribute: false},
+      drafts: {attribute: false},
       _filter: {state: true},
       _people: {state: true},
       _said: {state: true},
@@ -164,6 +165,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
 
   constructor() {
     super()
+    this.drafts = new Map()
     this._filter = 'follow_up'
     this._people = {}
     this._said = ''
@@ -177,7 +179,9 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
     )
       return
     const {data} = this
-    this._rows = data.rows.map(row => ({...row})).sort(order)
+    this._rows = data.rows
+      .map(row => ({...row, draft: this.drafts.get(row.account_key)}))
+      .sort(order)
     this._people = {}
     activityPeople(this.appState, this._rows).then(people => {
       if (this.data === data) this._people = people
@@ -187,7 +191,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
   render() {
     if (!this.appState.permissions?.canEdit || !this.data?.enabled)
       return nothing
-    const {counts, synced_at: syncedAt} = this.data
+    const {counts, unrecorded, synced_at: syncedAt} = this.data
     if (!syncedAt)
       return html`<p>${this._('Waiting for the first update from home')}</p>`
     const followUp = this._rows.filter(row => row.follow_up)
@@ -232,6 +236,18 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
           </button>`
         )}
       </div>
+      ${Number.isInteger(unrecorded) && unrecorded > 0
+        ? html`<p class="muted">
+            ${unrecorded === 1
+              ? this._(
+                  "1 more invitation has no record of a mail. It isn't in these numbers."
+                )
+              : this._(
+                  "%s more invitations have no record of a mail. They aren't in these numbers.",
+                  unrecorded
+                )}
+          </p>`
+        : nothing}
       <p class="muted">
         ${this._(
           'Last update from home on %s',
@@ -281,6 +297,9 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
       <div class="status">
         <p>${this._(statuses[status])}</p>
         <p class="muted">${activityDate(this.appState, at)}</p>
+        ${row.closed
+          ? html`<p>${this._('An admin removed the account.')}</p>`
+          : nothing}
         ${row.expired ? html`<p>${this._('The link expired.')}</p>` : nothing}
         ${row.held_replacement
           ? html`<p>${this._('The new invitation is on hold.')}</p>`
@@ -350,7 +369,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
           .value=${row.draft}
           ?readonly=${row.busy}
           @input=${event => {
-            row.draft = event.target.value
+            this._draft(row, event.target.value)
           }}
         ></textarea>
       </label>
@@ -369,9 +388,15 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
     </form>`
   }
 
+  _draft(row, value) {
+    row.draft = value
+    if (value === undefined) this.drafts.delete(row.account_key)
+    else this.drafts.set(row.account_key, value)
+  }
+
   async _edit(row, event) {
     const article = event.currentTarget.closest('article')
-    row.draft ??= ''
+    this._draft(row, row.draft ?? '')
     this.requestUpdate()
     await this.updateComplete
     article.querySelector('textarea')?.focus()
@@ -380,7 +405,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
   async _cancel(row, event) {
     if (row.busy) return
     const article = event.currentTarget.closest('article')
-    row.draft = undefined
+    this._draft(row, undefined)
     row.error = ''
     this.requestUpdate()
     await this.updateComplete
@@ -424,7 +449,7 @@ class GrampsjsInvitations extends GrampsjsAppStateMixin(LitElement) {
       "We couldn't save the note. Check the text and try again.",
       ({note}) => {
         row.notes = [...row.notes, note]
-        row.draft = undefined
+        this._draft(row, undefined)
         return this._('Note saved for %s.', row.name)
       }
     )

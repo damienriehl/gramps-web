@@ -50,6 +50,7 @@ export class GrampsjsViewBookmarks extends GrampsjsView {
           <grampsjs-search-result-list
             .data="${this._searchResult.slice().reverse()}"
             .appState="${this.appState}"
+            .textEmpty="${this._('None')}"
             showTags
             large
             noSep

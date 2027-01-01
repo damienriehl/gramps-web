@@ -57,6 +57,7 @@ beforeEach(() => {
   routes = {
     '/activity/invitations': snapshot,
     '/activity/waiting': {sign_ups: 1, suggestions: 2, reports: 0},
+    '/activity/reading': {mode: 'off', accounts: []},
     '/activity/joins': {joins: [{name: 'Elm', at: at(23), person: null}]},
     '/activity/notes': {note},
     '/activity/notes/1': {deleted: true},
@@ -167,6 +168,21 @@ it('shows the empty waiting state and keeps the review links', async () => {
   expect(root.querySelectorAll('a')).toHaveLength(3)
 })
 
+it('puts pauses first and leaves waiting counts available when reading fails', async () => {
+  routes['/activity/reading'] = {
+    mode: 'full',
+    accounts: [{name: 'P-101', user_id: 'a', state: 'paused'}],
+  }
+  const root = await mount()
+  const panel = root.querySelector('#waiting').nextElementSibling
+  expect(panel.localName).toBe('grampsjs-paused-accounts')
+  expect(words(panel.renderRoot)).toContain('The amount is no longer known.')
+  routes['/activity/reading'] = null
+  const withoutReading = await mount()
+  expect(withoutReading.querySelector('grampsjs-paused-accounts')).toBeNull()
+  expect(words(withoutReading)).toContain('2 Suggestions')
+})
+
 it('drops a late reply after losing editor access', async () => {
   let finish
   const pending = new Promise(resolve => {
@@ -196,7 +212,7 @@ it('loads the follow-up list first, with all six filters and links to review', a
     'Joined 1',
     'Not joined yet 2',
     'Bounced 1',
-    "That's not me 1",
+    'Closed 1',
   ])
   expect([...list.querySelectorAll('article h3')].map(words)).toEqual([
     'Birch',
@@ -212,6 +228,55 @@ it('loads the follow-up list first, with all six filters and links to review', a
   expect(words(news(root))).toContain("What's new")
   await click(list, 'Everybody invited')
   expect(list.querySelectorAll('article')).toHaveLength(5)
+})
+
+it.each([
+  [undefined, 'Closed December 21, 2026'],
+  [true, 'An admin removed the account.'],
+])('says why an invitation is closed (%s)', async (closed, text) => {
+  routes['/activity/invitations'] = {
+    ...snapshot,
+    rows: [row('Ash', 'declined', 21, {closed})],
+  }
+  const list = invitations(await mount())
+  ;[...list.querySelectorAll('.filters button')]
+    .find(button => words(button).startsWith('Closed'))
+    .click()
+  await settle()
+  expect(words(list.querySelector('.status'))).toContain(text)
+})
+
+it.each([
+  [1, "1 more invitation has no record of a mail. It isn't in these numbers."],
+  [
+    3,
+    "3 more invitations have no record of a mail. They aren't in these numbers.",
+  ],
+])(
+  'shows a quiet hint for %i unrecorded invitations',
+  async (unrecorded, text) => {
+    routes['/activity/invitations'] = {...snapshot, unrecorded}
+    const list = invitations(await mount())
+    const hint = list.querySelector('.filters + p.muted')
+    expect(words(hint)).toBe(text)
+    expect(hint.children).toHaveLength(0)
+    expect(words(list)).toContain('Everybody invited 5')
+  }
+)
+
+it.each([
+  {},
+  {unrecorded: 0},
+  {unrecorded: -1},
+  {unrecorded: 1.5},
+  {unrecorded: '2'},
+])('omits the hint for missing or invalid counts %j', async fields => {
+  routes['/activity/invitations'] = {...snapshot, ...fields}
+  const list = invitations(await mount())
+  expect(words(list.querySelector('.filters + p.muted'))).toContain(
+    'Last update from home'
+  )
+  expect(words(list)).not.toContain('no record of a mail')
 })
 
 it('hides disabled invitations and distinguishes a missing sync from an empty list', async () => {
@@ -398,6 +463,65 @@ const figures = {
   other_pages: 3,
   shared: '<5',
 }
+const rounded = {
+  ...figures,
+  visits: {
+    '2026-12-25': '<5',
+    '2026-12-24': '5+',
+    '2026-12-23': '10+',
+    '2026-12-22': '0',
+    '2026-11-26': '100+',
+  },
+  sections: {home: '50+', tree: '25+', stories: '5+', photos: '<5', map: '0'},
+}
+
+it('shows short daily and section counts and speaks the translated bounds', async () => {
+  routes['/activity/views'] = rounded
+  appState.i18n.strings = {
+    'fewer than 5': 'under five',
+    '%s or more': 'at least %s',
+  }
+  const use = (await mount()).querySelector('grampsjs-site-use').renderRoot
+  const counts = selector =>
+    [...use.querySelectorAll(selector)].map(count => [
+      count.querySelector('[aria-hidden="true"]')?.textContent,
+      count.querySelector('.visually-hidden')?.textContent,
+    ])
+  expect(counts('.visits strong').slice(0, 5)).toEqual([
+    ['<5', 'under five'],
+    ['5+', 'at least 5'],
+    ['10+', 'at least 10'],
+    ['0', '0'],
+    ['0', '0'],
+  ])
+  expect(counts('.columns > div:nth-child(2) strong')).toEqual([
+    ['50+', 'at least 50'],
+    ['25+', 'at least 25'],
+    ['5+', 'at least 5'],
+    ['<5', 'under five'],
+    ['0', '0'],
+  ])
+})
+
+it('scales visit bars by the lower bounds across all days, including after expansion', async () => {
+  routes['/activity/views'] = rounded
+  const use = (await mount()).querySelector('grampsjs-site-use').renderRoot
+  const widths = () =>
+    [...use.querySelectorAll('.bar')].map(bar => parseFloat(bar.style.width))
+  const [stub, five, ten, zero, missing] = widths()
+  expect(stub).toBeGreaterThan(0)
+  expect(stub).toBeLessThan(five)
+  expect([five, ten, zero, missing]).toEqual([5, 10, 0, 0])
+  await click(use, 'Show all days')
+  expect(widths().at(-1)).toBe(100)
+  expect(widths()[1]).toBe(five)
+  use.host.data = figures
+  await use.host.updateComplete
+  expect(widths()[0]).toBe(100)
+  expect(widths()[1]).toBe(0)
+  expect(widths()[2]).toBeCloseTo((2 / 12) * 100)
+})
+
 it('loads site use last and displays only the supplied page totals and names', async () => {
   routes['/activity/views'] = figures
   appState.apiGet.mockImplementation(async url => {
@@ -411,6 +535,7 @@ it('loads site use last and displays only the supplied page totals and names', a
   expect(requests.map(r => r.path)).toEqual([
     '/activity/invitations',
     '/activity/waiting',
+    '/activity/reading',
     '/activity/joins',
     '/stories',
     '/activity/views',
@@ -516,3 +641,64 @@ it.each([{enabled: false}, null])(
     expect(words(invitations(root))).toContain('Birch')
   }
 )
+
+it('waits for the reading report and retries a failed report before showing empty', async () => {
+  routes['/activity/waiting'] = {sign_ups: 0, suggestions: 0, reports: 0}
+  const send = fetch.getMockImplementation()
+  let release
+  fetch.mockImplementation((url, options) =>
+    url.endsWith('/activity/reading')
+      ? new Promise(resolve => {
+          release = resolve
+        })
+      : send(url, options)
+  )
+  const root = await mount()
+  expect(words(root)).not.toContain('Nothing is waiting')
+  release(new Response('{}', {status: 503}))
+  await settle()
+  expect(words(root)).not.toContain('Nothing is waiting')
+  expect(root.querySelector('[role=alert]')).toBeTruthy()
+  fetch.mockImplementation(send)
+  await click(root, 'Try again')
+  expect(words(root)).toContain('Nothing is waiting')
+})
+
+it('keeps the draft on renewal and clears it when the tree or account changes', async () => {
+  appState.auth.session = {}
+  const root = await mount()
+  await click(invitations(root), 'Add a note')
+  const input = invitations(root).querySelector('textarea')
+  input.value = 'Unsent note'
+  input.dispatchEvent(new Event('input'))
+  const renew = async claims => {
+    root.host.appState = {
+      ...appState,
+      auth: {...appState.auth, claims, session: {}},
+    }
+    await settle()
+    return invitations(root).querySelector('textarea')
+  }
+  expect((await renew(appState.auth.claims))?.value).toBe('Unsent note')
+  expect(await renew({sub: 'editor', tree: 'another'})).toBeNull()
+  expect(await renew(appState.auth.claims)).toBeNull()
+})
+
+it('ignores an old recording reply when the same page has a new session', async () => {
+  let release
+  fetch.mockImplementationOnce(
+    () =>
+      new Promise(resolve => {
+        release = resolve
+      })
+  )
+  appState.path = {page: 'recording', pageId: 's1'}
+  appState.auth.session = {}
+  const root = await mount('grampsjs-view-recording')
+  appState.auth.session = {}
+  root.host.appState = {...appState}
+  await settle()
+  release(new Response(JSON.stringify({story: {id: 'old'}})))
+  await settle()
+  expect(root.host._story?.id).not.toBe('old')
+})

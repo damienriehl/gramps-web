@@ -1255,12 +1255,12 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
 
   // Drop the pending and the stored draft. Hosts call this after saving or
   // cancelling the edit.
-  discardDraft() {
+  discardDraft(key = this._getStorageKey()) {
     if (this._draftSaveTimer) {
       clearTimeout(this._draftSaveTimer)
       this._draftSaveTimer = null
     }
-    clearDraft(this._getStorageKey())
+    clearDraft(key)
   }
 
   _handleBeforeUnload() {

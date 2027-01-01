@@ -1,7 +1,7 @@
 import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {loadStory, recordingsConfig} from '../recordings/api.js'
+import {loadStory, LONG_PATIENCE, recordingsConfig} from '../recordings/api.js'
 import {
   describeSpark,
   fullWords,
@@ -173,6 +173,14 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     super.connectedCallback()
     this._listeners = new AbortController()
     const {signal} = this._listeners
+    window.addEventListener(
+      'reading:resumed',
+      ({detail}) => {
+        if (detail.auth === this.appState.auth && this.storyId && !this._story)
+          this._load()
+      },
+      {signal}
+    )
     this._outbox = sharedOutbox()
     this._uploader = sharedUploader(this.appState.auth)
     const listen = (target, name, heard) =>
@@ -215,8 +223,10 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     listen(this._uploader, 'askShare', () => {
       this._choice = ''
     })
-    recordingsConfig(this.appState.auth).then(config => {
-      this._features = config?.features
+    const {auth} = this.appState
+    recordingsConfig(auth, {patience: LONG_PATIENCE}).then(config => {
+      if (!signal.aborted && auth === this.appState.auth)
+        this._features = config?.features
     })
     this._waiting = this._uploader.state === WAITING
     this._told = this._uploader.words
@@ -270,6 +280,7 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
       if (!this.spark && story.spark?.type) this._describe(story.spark)
       this._problem = ''
     } catch (error) {
+      if (this.appState.auth.readingBlock) return
       this._problem = storyProblem(error, this._.bind(this))
     }
   }
@@ -353,6 +364,9 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderListen() {
+    if (this.storyId && this.appState.auth.readingBlock) {
+      return html`<p role="status">${this._('Your story is saved.')}</p>`
+    }
     if (this._story) {
       return renderListen(this, this._story, this._features, {
         eager: true,

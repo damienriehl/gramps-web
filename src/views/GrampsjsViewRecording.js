@@ -40,8 +40,11 @@ class GrampsjsViewRecording extends GrampsjsView {
   async _load() {
     const {auth} = this.appState
     const id = this._id
+    const session = this._session
     const current = () =>
-      this._session === (auth.session ?? auth) && this._id === id
+      this._session === session &&
+      session === (auth.session ?? auth) &&
+      this._id === id
     try {
       const story =
         id && !['.', '..'].includes(id) ? await loadStory(auth, id) : null

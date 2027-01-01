@@ -14,6 +14,7 @@ import {
   renderAwaitingNotice,
   renderCompanionState,
 } from '../companionDisplay.js'
+import {deciding, decidesOwnBirth} from '../birthDateReview.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import './GrampsjsCompanionActions.js'
 import './GrampsjsCompanionItem.js'
@@ -172,12 +173,15 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
           : ''}
         <div class="controls">
           ${canVote ||
+          decidesOwnBirth(item) ||
           item.vote_refusal ||
           Number.isInteger(item.open_disagreements)
             ? html`
                 <grampsjs-companion-actions
                   .item=${item}
-                  .allowed=${voting}
+                  .allowed=${decidesOwnBirth(item)
+                    ? [...voting, ...deciding]
+                    : voting}
                   .discussion=${true}
                   .externalSuccess=${true}
                   .appState=${this.appState}

@@ -1,20 +1,20 @@
 import {css, html, nothing} from 'lit'
 import {repeat} from 'lit/directives/repeat.js'
 import '@material/web/button/text-button.js'
+import '@material/web/button/filled-button.js'
 import '@material/web/focus/md-focus-ring.js'
 
 import {companionRequest} from '../companionApi.js'
+import {checkImageReading, getThumbnailUrl} from '../api.js'
 import {reviewerGuestClaim, verifiedEmail} from '../companionJoin.js'
 import {CompanionStepHistory} from '../companionStepHistory.js'
 import {
   companionAuthorName,
   companionErrorMessage,
-  companionKind,
   companionParentProposal,
   companionStyles,
   focusCompanionMessage,
   renderCompanionParentImpact,
-  renderCompanionState,
 } from '../companionDisplay.js'
 import '../components/GrampsjsCompanionItem.js'
 import '../components/GrampsjsCompanionRoles.js'
@@ -22,16 +22,17 @@ import '../components/GrampsjsCompanionClaim.js'
 import '../components/GrampsjsCompanionGuestClaim.js'
 import '../components/GrampsjsCompanionIntroduction.js'
 import '../components/GrampsjsCompanionContentReport.js'
+import '../components/GrampsjsPhotoActions.js'
 import '../components/GrampsjsFamilyLink.js'
 import '../components/GrampsjsWhoJoined.js'
 import {GrampsjsView} from './GrampsjsView.js'
 
-const views = {
-  relatives: 'Relatives',
-  candidates: 'Candidates',
-  parked: 'Parked',
-  finished: 'Finished',
-}
+import {
+  introductionSummary,
+  reviewCard,
+  reviewResult,
+  reviewViews,
+} from '../reviewCard.js'
 
 const isReport = item =>
   item.type === 'report' || item.kind === 'relationship_report'
@@ -85,6 +86,10 @@ class GrampsjsViewReview extends GrampsjsView {
       _selected: {state: true},
       _queueError: {state: true},
       _owner: {state: true},
+      _result: {state: true},
+      _expanded: {state: true},
+      _detail: {state: true},
+      _answered: {state: true},
     }
   }
 
@@ -94,6 +99,7 @@ class GrampsjsViewReview extends GrampsjsView {
       companionStyles,
       css`
         .review {
+          overflow-wrap: anywhere;
           display: grid;
           grid-template-columns: minmax(190px, 254px) minmax(0, 1fr);
           align-items: start;
@@ -110,6 +116,16 @@ class GrampsjsViewReview extends GrampsjsView {
           gap: 4px;
           margin-block: 8px 12px;
         }
+        .selection,
+        .filters button,
+        .queue-row {
+          min-width: 0;
+        }
+        .queue-row strong,
+        .selection h2 {
+          font-size: 1.2em;
+          line-height: 1.3;
+        }
         .filters button,
         .queue-row {
           position: relative;
@@ -124,8 +140,8 @@ class GrampsjsViewReview extends GrampsjsView {
         .filters button[aria-pressed='true'],
         .queue-row[aria-pressed='true'] {
           border-color: var(--companion-accent);
-          background: var(--md-sys-color-primary-container);
-          color: var(--md-sys-color-on-primary-container);
+          background: var(--companion-surface);
+          font-weight: 600;
         }
         .queue-list {
           list-style: none;
@@ -134,6 +150,7 @@ class GrampsjsViewReview extends GrampsjsView {
         }
         .queue-row {
           display: grid;
+          grid-template-columns: minmax(0, 1fr);
           gap: 4px;
           text-align: start;
           width: 100%;
@@ -147,19 +164,34 @@ class GrampsjsViewReview extends GrampsjsView {
           border: 1px solid var(--companion-border);
           border-radius: 6px;
         }
+        .queue-row img {
+          width: 96px;
+          height: 72px;
+          max-width: 100%;
+          object-fit: contain;
+        }
         .row-meta {
           font-size: 0.875em;
         }
         .disagreement-badge {
           width: fit-content;
-          padding: 2px 8px;
+          padding-block: 2px;
           border-radius: 12px;
-          background: var(--md-sys-color-error-container);
-          color: var(--md-sys-color-on-error-container);
+          background: var(--companion-surface);
           font-size: 0.85em;
+        }
+        .follow-up {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
         }
         .back {
           display: none;
+        }
+        .selection h2:focus-visible {
+          outline: 2px solid var(--companion-accent);
+          outline-offset: 2px;
         }
         .selection h2 {
           margin: 0 0 10px;
@@ -186,12 +218,23 @@ class GrampsjsViewReview extends GrampsjsView {
           .review {
             grid-template-columns: minmax(0, 1fr);
           }
+          .filters {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+          }
+          .filters [data-view='candidates'] {
+            grid-column: 1 / -1;
+          }
+          .filters button {
+            overflow-wrap: anywhere;
+            padding: 6px 2px;
+          }
           .inbox {
             border: 0;
             padding: 0;
           }
           grampsjs-family-link.has-selection,
           grampsjs-who-joined.has-selection,
+          grampsjs-companion-roles.has-selection,
           .review.has-selection .inbox,
           .review:not(.has-selection) .selection {
             display: none;
@@ -213,6 +256,31 @@ class GrampsjsViewReview extends GrampsjsView {
     this._queueError = ''
     this._owner = false
     this._request = 0
+    this._answered = new Set()
+    this._press = Infinity
+    this._guardUntil = 0
+    this.addEventListener(
+      'pointerdown',
+      () => {
+        this._press = Date.now()
+      },
+      true
+    )
+    this.addEventListener(
+      'click',
+      event => {
+        const press = this._press
+        this._press = Infinity
+        if (
+          event.detail &&
+          (Date.now() < this._guardUntil || press < this._guardUntil)
+        ) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+        }
+      },
+      true
+    )
     this._history = new CompanionStepHistory(this, id => {
       const item = this._items.find(candidate => candidate.id === id)
       if (item) this._showItem(item)
@@ -226,7 +294,17 @@ class GrampsjsViewReview extends GrampsjsView {
       changed.has('appState') &&
       (previous?.auth !== this.appState.auth ||
         previous?.permissions?.canEdit !== this.appState.permissions?.canEdit)
-    if (this.active && (changed.has('active') || accessChanged)) {
+    const pathChanged =
+      changed.has('appState') &&
+      previous?.path?.pageId !== this.appState.path?.pageId
+    if (
+      this.active &&
+      (changed.has('active') || accessChanged || pathChanged)
+    ) {
+      this._openOnLoad = Boolean(this.appState.path?.pageId)
+      if (this._openOnLoad) this._view = 'relatives'
+      this._result = null
+      this._answered = new Set()
       this._selected = null
       this._owner = false
       this._items = []
@@ -261,17 +339,53 @@ class GrampsjsViewReview extends GrampsjsView {
         `/queue?view=${this._view}`
       )
       if (request !== this._request) return
-      this._items = data.items.flatMap(queueItem)
-      this._counts = data.counts
-      if (focusFeedback && !this._items.length) {
+      const items = [
+        ...new Map(
+          data.items.flatMap(queueItem).map(item => [item.id, item])
+        ).values(),
+      ]
+      // Keep an answered inline card and its Undo until the user leaves this view.
+      for (const [index, previous] of this._items.entries()) {
+        if (!this._answered.has(previous.id)) continue
+        const fresh = items.findIndex(item => item.id === previous.id)
+        if (fresh < 0) items.splice(index, 0, previous)
+        else items[fresh] = previous
+      }
+      this._items = items
+      const id = this.appState.path?.pageId
+      if (
+        id &&
+        !this._selected &&
+        this._view === 'relatives' &&
+        this._openOnLoad
+      ) {
+        const target = items.find(
+          item => item.id === id && !item.guestClaim && !item.rosterReview
+        )
+        if (target) {
+          this._openOnLoad = false
+          this._openItem(target)
+        }
+      }
+      this._counts =
+        this._view === 'relatives'
+          ? {
+              ...data.counts,
+              relatives: items.filter(item => !this._answered.has(item.id))
+                .length,
+            }
+          : data.counts
+      if (focusFeedback && !this._items.length && !this._selected) {
         focusCompanionMessage(this, '#empty-queue')
       }
     } catch (error) {
       if (request !== this._request) return
-      this._items = []
-      this._counts = null
       this._queueError = companionErrorMessage(error, this._.bind(this))
-      if (focusFeedback) focusCompanionMessage(this, '#queue-error')
+      if (focusFeedback)
+        focusCompanionMessage(
+          this,
+          this._selected ? '#panel-error' : '#queue-error'
+        )
     } finally {
       if (request === this._request) this.loading = false
     }
@@ -279,7 +393,10 @@ class GrampsjsViewReview extends GrampsjsView {
 
   _switchView(view) {
     if (this._view === view) return
+    this._openOnLoad = false
     if (this._selected) this._back()
+    this._answered = new Set()
+    this._result = null
     this._view = view
     this._selected = null
     this._items = []
@@ -287,12 +404,15 @@ class GrampsjsViewReview extends GrampsjsView {
   }
 
   _openItem(item) {
+    this._openOnLoad = false
     if (item.id !== this._selected?.id) {
       this._history.push(item.id, this._history.step() !== null)
     }
   }
 
   async _showItem(item) {
+    this._result = null
+    this._detail = null
     this._selected = item
     await this.updateComplete
     if (!this.active || this._selected !== item) return
@@ -308,6 +428,7 @@ class GrampsjsViewReview extends GrampsjsView {
   async _showQueue() {
     const id = this._selected?.id
     this._selected = null
+    this._result = null
     await this.updateComplete
     const rows = [...this.renderRoot.querySelectorAll('.queue-row')]
     const returnTarget =
@@ -317,36 +438,149 @@ class GrampsjsViewReview extends GrampsjsView {
   }
 
   // The card says what happened and stays, so only the number changes.
-  _claimAnswered({detail: {action}}) {
-    if (!this._counts) return
+  _guardMove() {
+    this._guardUntil = Date.now() + 1000
+  }
+
+  _claimAnswered({detail: {action}, target}) {
+    if (target?.claim) {
+      const answered = new Set(this._answered)
+      if (action === 'undo') answered.delete(target.claim.id)
+      else answered.add(target.claim.id)
+      this._answered = answered
+    }
+    if (!this._counts || this._counts.relatives == null) return
     const relatives = this._counts.relatives + (action === 'undo' ? 1 : -1)
     this._counts = {...this._counts, relatives: Math.max(0, relatives)}
   }
 
-  _claimUpdated() {
+  _claimUpdated(event) {
+    if (event.detail?.message) return this._answeredItem(event)
     this._back()
     this._loadQueue()
   }
 
   _heading(item) {
-    if (item.rosterReview) return this._('Roster match needs review')
-    if (item.guestClaim) return item.guestClaim.name
-    if (isReport(item)) return this._('Relationship report')
-    if (item.kind === 'introduction') return this._('Introduction')
-    if (isContentReport(item)) return this._reportSubject(item)
-    return item.person?.name ?? this._('Unknown')
+    return reviewCard(item, this._.bind(this)).question
   }
 
-  _reportSubject({person, content_report: {media}}) {
-    return person?.name || media?.title || this._('Photo')
+  _next(id) {
+    const index = this._items.findIndex(item => item.id === id)
+    const start = index < 0 ? this._result?.index ?? 0 : index + 1
+    return [...this._items.slice(start), ...this._items.slice(0, start)].find(
+      item =>
+        !this._answered.has(item.id) &&
+        item.id !== id &&
+        (this._view !== 'finished' || item.open_disagreements > 0)
+    )
+  }
+
+  _nextButton(id) {
+    if (this.loading || this._queueError) return nothing
+    const next = this._next(id)
+    if (!next) return nothing
+    return html`<md-filled-button
+      class="next"
+      @click=${() => this._advance(next)}
+      >${this._('Next')}</md-filled-button
+    >`
+  }
+
+  async _advance(next) {
+    if (this.loading || this._queueError || !this._items.includes(next)) return
+    if (!next.claim) {
+      this._openItem(next)
+      return
+    }
+    if (this._selected) {
+      this._back()
+      await this._showQueue()
+    }
+    const card = [
+      ...this.renderRoot.querySelectorAll('grampsjs-companion-claim'),
+    ].find(node => node.claim.id === next.id)
+    if (card) await focusCompanionMessage(card, '#says')
+  }
+
+  _answeredItem({detail, target}) {
+    if (
+      !this._selected ||
+      (detail?.item && detail.item.id !== this._selected.id)
+    ) {
+      this._loadQueue()
+      return
+    }
+    if (target?.undoOnly) {
+      this._detail = detail.item
+      this.renderRoot.querySelector('grampsjs-companion-item')?.refresh()
+    }
+    const id = this._selected.id
+    const index = this._items.findIndex(item => item.id === id)
+    this._result = reviewResult(
+      this._selected,
+      detail,
+      index,
+      this._.bind(this)
+    )
+    this._expanded = false
+    this._guardMove()
+    focusCompanionMessage(this, '#result')
+    this._loadQueue()
+  }
+
+  _renderResult(id) {
+    const {message, item, compact} = this._result
+    const undo =
+      compact &&
+      item?.actions?.some(action => ['undo', 'reverse'].includes(action))
+    return html`
+      <p id="result" role="status" tabindex="-1">${message}</p>
+      <div class="follow-up">
+        ${undo && !this._expanded
+          ? html`<grampsjs-companion-actions
+              .appState=${this.appState}
+              .item=${item}
+              undoOnly
+              externalSuccess
+              @companion:item-updated=${this._answeredItem}
+              @companion:item-conflict=${({detail}) => {
+                this._result = {...this._result, item: detail.item}
+                this._loadQueue()
+              }}
+            ></grampsjs-companion-actions>`
+          : nothing}
+        ${this._nextButton(id)}
+      </div>
+      ${compact
+        ? html`<md-text-button
+            id="show-details"
+            aria-controls="details"
+            aria-expanded=${this._expanded}
+            @click=${() => {
+              this._expanded = !this._expanded
+            }}
+            >${this._(
+              this._expanded ? 'Hide details' : 'Show details'
+            )}</md-text-button
+          >`
+        : nothing}
+    `
   }
 
   _renderSelected(item) {
+    if (item.type === 'photo' || item.type === 'photo_down') {
+      return html`<grampsjs-photo-actions
+        .appState=${this.appState}
+        .item=${item}
+        @photo:answered=${this._answeredItem}
+        @photo:changed=${() => this._loadQueue()}
+      ></grampsjs-photo-actions>`
+    }
     if (isContentReport(item)) {
       return html`<grampsjs-companion-content-report
         .appState=${this.appState}
         .item=${item}
-        @companion:content-report-done=${this._claimUpdated}
+        @companion:content-report-done=${this._answeredItem}
       ></grampsjs-companion-content-report>`
     }
     if (item.rosterReview) {
@@ -370,7 +604,7 @@ class GrampsjsViewReview extends GrampsjsView {
       return html`<grampsjs-companion-introduction
         .appState=${this.appState}
         .entry=${item.introduction}
-        @companion:introduction-done=${this._claimUpdated}
+        @companion:introduction-done=${this._answeredItem}
       ></grampsjs-companion-introduction>`
     }
     return html`<grampsjs-companion-item
@@ -378,8 +612,11 @@ class GrampsjsViewReview extends GrampsjsView {
       .itemId=${item.id}
       .report=${isReport(item)}
       .hideHeading=${true}
-      @companion:introduction-done=${this._claimUpdated}
-      @companion:item-updated=${() => this._loadQueue()}
+      @companion:introduction-done=${this._answeredItem}
+      @companion:review-detail=${({detail}) => {
+        this._detail = detail.item
+      }}
+      @companion:item-updated=${this._answeredItem}
       @companion:item-conflict=${() => this._loadQueue()}
       @companion:discussion-changed=${() => this._loadQueue()}
     ></grampsjs-companion-item>`
@@ -394,6 +631,67 @@ class GrampsjsViewReview extends GrampsjsView {
     const selected =
       this._items.find(item => item.id === this._selected?.id) ?? this._selected
     return html`
+      <div class="review ${this._selected ? 'has-selection' : ''}">
+        <section class="inbox" aria-label=${this._('Review queue')}>
+          <div class="filters" role="group" aria-label=${this._('Queue views')}>
+            ${Object.entries(reviewViews)
+              .filter(
+                ([view]) =>
+                  view !== 'candidates' ||
+                  view === this._view ||
+                  this._counts?.candidates > 0
+              )
+              .map(
+                ([view, label]) => html`
+                  <button
+                    type="button"
+                    data-view=${view}
+                    aria-pressed=${view === this._view}
+                    @click=${() => this._switchView(view)}
+                  >
+                    <md-focus-ring inward></md-focus-ring>
+                    ${this._(label)}${this._counts?.[view] != null
+                      ? ` (${this._counts[view]})`
+                      : ''}
+                  </button>
+                `
+              )}
+          </div>
+          ${this._view === 'finished' &&
+          this.appState.permissions.canViewPrivate
+            ? html`
+                <md-text-button href="/revisions"
+                  >${this._('All changes to the tree')}</md-text-button
+                >
+              `
+            : ''}
+          ${this._renderError('queue-error')} ${this._renderList()}
+        </section>
+        <section class="selection" aria-label=${this._('Selected change')}>
+          ${this._selected
+            ? html`
+                <md-text-button class="back" @click=${this._back}
+                  >${this._('Back to queue')}</md-text-button
+                >
+                <h2 tabindex="-1">
+                  ${this._heading(
+                    this._detail?.id === selected.id ? this._detail : selected
+                  )}
+                </h2>
+                ${this._renderError('panel-error')}
+                ${this._result ? this._renderResult(selected.id) : nothing}
+                <div
+                  id="details"
+                  ?hidden=${this._result?.compact && !this._expanded}
+                >
+                  ${this._result?.finished
+                    ? nothing
+                    : this._renderSelected(selected)}
+                </div>
+              `
+            : html`<p>${this._('Select a change to review.')}</p>`}
+        </section>
+      </div>
       <grampsjs-family-link
         class=${this._selected ? 'has-selection' : ''}
         .appState=${this.appState}
@@ -404,63 +702,28 @@ class GrampsjsViewReview extends GrampsjsView {
         .appState=${this.appState}
         @family-link:queue-changed=${() => this._loadQueue()}
       ></grampsjs-who-joined>
-      <div class="review ${this._selected ? 'has-selection' : ''}">
-        <section class="inbox" aria-label=${this._('Review queue')}>
-          <div class="filters" role="group" aria-label=${this._('Queue views')}>
-            ${Object.entries(views).map(
-              ([view, label]) => html`
-                <button
-                  type="button"
-                  data-view=${view}
-                  aria-pressed=${view === this._view}
-                  @click=${() => this._switchView(view)}
-                >
-                  <md-focus-ring inward></md-focus-ring>
-                  ${this._(label)}${this._counts
-                    ? ` (${this._counts[view]})`
-                    : ''}
-                </button>
-              `
-            )}
-          </div>
-          ${this._view === 'finished' &&
-          this.appState.permissions.canViewPrivate
-            ? html`
-                <md-text-button href="/revisions"
-                  >${this._('All changes to the tree')}</md-text-button
-                >
-              `
-            : ''}
-          ${this._owner
-            ? html`<grampsjs-companion-roles
-                .appState=${this.appState}
-              ></grampsjs-companion-roles>`
-            : ''}
-          ${this._renderList()}
-        </section>
-        <section class="selection" aria-label=${this._('Selected change')}>
-          ${this._selected
-            ? html`
-                <md-text-button class="back" @click=${this._back}
-                  >${this._('Back to queue')}</md-text-button
-                >
-                <h2 tabindex="-1">${this._heading(selected)}</h2>
-                ${this._renderSelected(selected)}
-              `
-            : html`<p>${this._('Select a change to review.')}</p>`}
-        </section>
-      </div>
+      ${this._owner
+        ? html`<grampsjs-companion-roles
+            class=${this._selected ? 'has-selection' : ''}
+            .appState=${this.appState}
+          ></grampsjs-companion-roles>`
+        : ''}
     `
   }
 
-  _renderList() {
+  _renderError(id) {
     if (this._queueError)
       return html`
-        <p id="queue-error" role="alert" tabindex="-1">${this._queueError}</p>
+        <p id=${id} role="alert" tabindex="-1">${this._queueError}</p>
         <md-text-button @click=${() => this._loadQueue(true)}
           >${this._('Retry')}</md-text-button
         >
       `
+    return nothing
+  }
+
+  _renderList() {
+    if (this._queueError && !this._items.length) return nothing
     if (!this._items.length) {
       return html`<p id="empty-queue" role="status" tabindex="-1">
         ${this._(this.loading ? 'Loading…' : 'No changes in this view.')}
@@ -507,8 +770,13 @@ class GrampsjsViewReview extends GrampsjsView {
         .appState=${this.appState}
         .claim=${item.claim}
         ?owner=${this._owner}
+        queue
+        @companion:claim-moving=${this._guardMove}
         @companion:claim-updated=${this._claimAnswered}
-      ></grampsjs-companion-claim>
+        >${this._answered.has(item.id)
+          ? this._nextButton(item.id)
+          : nothing}</grampsjs-companion-claim
+      >
     </li>`
   }
 
@@ -516,7 +784,7 @@ class GrampsjsViewReview extends GrampsjsView {
     if (item.guestClaim || item.rosterReview) return this._renderSignUpRow(item)
     if (item.kind === 'identity') return this._renderIdentityRow(item)
     const {introduction} = item
-    const report = isReport(item)
+    const card = reviewCard(item, this._.bind(this))
     const translate = this._.bind(this)
     const proposal = companionParentProposal(item, translate)
     const delta = (Date.parse(item.created_at) - Date.now()) / 86400000
@@ -535,53 +803,53 @@ class GrampsjsViewReview extends GrampsjsView {
           @click=${() => this._openItem(item)}
         >
           <md-focus-ring inward></md-focus-ring>
-          <strong>
-            ${introduction
-              ? html`${introduction.name} · ${this._('Introduction')}`
-              : html`${report && !item.person?.name
-                  ? ''
-                  : html`${isContentReport(item)
-                      ? this._reportSubject(item)
-                      : item.person?.name ?? this._('Unknown')}
-                    ·`}
-                ${proposal ||
-                translate(
-                  companionKind(report ? 'relationship_report' : item.kind)
-                )}`}
-          </strong>
-          ${renderCompanionState(introduction ?? item, translate)}
+          <strong>${card.question}</strong>
+          ${item.type === 'photo_down' && item.down?.preview
+            ? html`<img alt="" src=${item.down.preview} />`
+            : item.type === 'photo' && item.photo?.handle
+            ? html`<img
+                alt=""
+                @error=${() => checkImageReading(this.appState)}
+                src=${getThumbnailUrl(
+                  item.photo.handle,
+                  100,
+                  false,
+                  item.photo.checksum
+                )}
+              />`
+            : nothing}
+          ${card.outcome ? html`<span>${card.outcome}</span>` : nothing}
+          ${card.saidDifferent.map(line => html`<span>${line}</span>`)}
+          ${card.explanation ? html`<span>${card.explanation}</span>` : nothing}
           ${item.open_disagreements > 0
             ? html`<span class="disagreement-badge"
                 >${this._('Disagreement (%s)', item.open_disagreements)}</span
               >`
             : ''}
           ${introduction
-            ? html`<span>${introduction.relative.name}</span>`
+            ? html`<span>${introductionSummary(introduction, translate)}</span>`
             : proposal
-            ? ''
-            : html`<span>${item.proposed}</span>`}
+            ? html`<span>${proposal}</span>`
+            : nothing}
           ${renderCompanionParentImpact(item, translate)}
           <span class="row-meta"
             >${introduction
               ? ''
               : html`${companionAuthorName(
-                  item.author ?? item,
+                  item.photo?.author ?? item.author ?? item,
                   this._.bind(this)
                 )}
                 · `} <time datetime=${item.created_at}>${age}</time></span
           >
-          ${!report &&
-          !isContentReport(item) &&
-          item.kind !== 'identity' &&
-          item.agreements?.needed
+          ${card.showAgreements
             ? html`<span class="row-meta"
                 >${this._(
-                  '%s of %s agreements',
+                  '%s of %s relatives agree',
                   item.agreements.count,
                   item.agreements.needed
                 )}</span
               >`
-            : ''}
+            : nothing}
         </button>
       </li>
     `
