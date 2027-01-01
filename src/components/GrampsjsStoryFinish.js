@@ -1,7 +1,7 @@
 import {css, html, LitElement, nothing} from 'lit'
 
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {loadStory, recordingsConfig} from '../recordings/api.js'
+import {loadStory, LONG_PATIENCE, recordingsConfig} from '../recordings/api.js'
 import {
   describeSpark,
   fullWords,
@@ -223,8 +223,10 @@ class GrampsjsStoryFinish extends GrampsjsAppStateMixin(LitElement) {
     listen(this._uploader, 'askShare', () => {
       this._choice = ''
     })
-    recordingsConfig(this.appState.auth).then(config => {
-      this._features = config?.features
+    const {auth} = this.appState
+    recordingsConfig(auth, {patience: LONG_PATIENCE}).then(config => {
+      if (!signal.aborted && auth === this.appState.auth)
+        this._features = config?.features
     })
     this._waiting = this._uploader.state === WAITING
     this._told = this._uploader.words

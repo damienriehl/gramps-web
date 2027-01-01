@@ -1843,7 +1843,11 @@ function checkResponseError(auth, session, error) {
 
 // With `etag`, the request is conditional: an unchanged resource returns
 // `{notModified: true}` with the response headers and no data.
-export async function apiGet(auth, endpoint, {etag, signal: pageSignal} = {}) {
+export async function apiGet(
+  auth,
+  endpoint,
+  {etag, cache, signal: pageSignal} = {}
+) {
   const session = auth?.session
   const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
   let status
@@ -1855,6 +1859,7 @@ export async function apiGet(auth, endpoint, {etag, signal: pageSignal} = {}) {
         signal?.throwIfAborted()
         return fetch(`${__APIHOST__}${endpoint}`, {
           method: 'GET',
+          ...(cache ? {cache} : {}),
           signal,
           headers: {
             ...(etag ? {'If-None-Match': etag} : {}),
@@ -2038,7 +2043,8 @@ export async function apiPutPostDelete(
         resp.headers.get('Content-Type')?.startsWith('text/')
       responseBody = readAsText ? await resp.text() : await resp.json()
     } catch (error) {
-      responseBody = {}
+      // A missing conflict body can hide a duplicate-handle reply.
+      if (resp.status !== 400 && resp.status !== 409) responseBody = {}
     }
     auth?.assertSession?.(session)
     resJson = responseBody

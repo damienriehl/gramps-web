@@ -7,6 +7,14 @@ import {LitElement, css, html} from 'lit'
 import {installMediaQueryWatcher} from 'pwa-helpers/media-query.js'
 import {installRouter} from 'pwa-helpers/router.js'
 import {
+  loadHiddenPhotos,
+  purgePhotoCaches,
+  savedHiddenPhotos,
+  saveHiddenPhotos,
+  clearHiddenPhotos,
+} from './photoVisibility.js'
+import {clearPhotoReceipts, photoRecoveryPages} from './photoReceipts.js'
+import {
   getSettings,
   getTreeConfig,
   getTreeId,
@@ -39,6 +47,7 @@ import {
 
 import {appStateUpdatePermissions, getInitialAppState} from './appState.js'
 import {incompleteListMessage} from './paging.js'
+import {recordingsVisit} from './recordings/api.js'
 import {whenRecordingIsOver} from './recordings/busy.js'
 import {draftAccount} from './recordings/drafts.js'
 import {companionItemPath, companionRequest} from './companionApi.js'
@@ -271,7 +280,7 @@ export class GrampsJs extends LitElement {
         }
 
         main {
-          padding: 0;
+          padding-bottom: var(--snackbar-room, 0px);
         }
 
         .page {
@@ -353,6 +362,7 @@ export class GrampsJs extends LitElement {
           :host {
             height: auto !important;
             overflow: visible !important;
+            --snackbar-room: 0px;
           }
 
           .shell {
@@ -363,6 +373,7 @@ export class GrampsJs extends LitElement {
           grampsjs-nav-drawer,
           grampsjs-app-bar,
           grampsjs-tab-bar,
+          grampsjs-snackbar,
           grampsjs-dna-tab-bar {
             display: none !important;
           }
@@ -765,6 +776,7 @@ export class GrampsJs extends LitElement {
 
           <main>
             ${this._renderGuestBar()} ${this._renderOwnPageBar()}
+            ${this._renderPhotoRecovery()}
             <grampsjs-tab-bar .appState="${this.appState}"></grampsjs-tab-bar>
             <grampsjs-dna-tab-bar
               .appState="${this.appState}"
@@ -858,7 +870,10 @@ export class GrampsJs extends LitElement {
       'requests:changed',
       this._handleRequestsChanged.bind(this)
     )
-    window.addEventListener('db:changed', () => this._loadDbInfo(false))
+    window.addEventListener('db:changed', () => {
+      this._loadDbInfo(false)
+      this._refreshHiddenPhotos(true)
+    })
     window.addEventListener('history:changed', e =>
       this._handleHistoryChanged(e)
     )
@@ -871,6 +886,7 @@ export class GrampsJs extends LitElement {
     )
     document.addEventListener('visibilitychange', () => {
       this._handleVisibilityChange()
+      if (!document.hidden) this._refreshHiddenPhotos()
       this._refreshIdentity()
     })
     window.addEventListener('online', () => this._handleOnline())
@@ -914,6 +930,8 @@ export class GrampsJs extends LitElement {
   }
 
   disconnectedCallback() {
+    clearInterval(this._photoTimer)
+    this._photoSession = null
     window.removeEventListener('reading:blocked', this._readingBlocked)
     this._identityController?.abort()
     super.disconnectedCallback()
@@ -970,6 +988,10 @@ export class GrampsJs extends LitElement {
       if (matches) this._setScreenSize('large')
     })
     this.addEventListener('nav', this._handleNav.bind(this))
+    this.addEventListener('photos:read-visibility', event => {
+      event.detail(this.appState.hiddenPhotos)
+    })
+    this.addEventListener('record:opened', this._handleRecordOpened.bind(this))
     this.addEventListener('page-title:changed', event => {
       this._pageTitle = event.detail
       this._updateTitle()
@@ -1298,6 +1320,7 @@ export class GrampsJs extends LitElement {
   }
 
   _loadPage(path) {
+    recordingsVisit(path)
     this._disableEditMode()
 
     // The mail link uses a fragment so the token is never sent in a URL.
@@ -1418,6 +1441,24 @@ export class GrampsJs extends LitElement {
     return ['open', 'rejected', 'confirmed'].includes(state)
       ? state
       : 'browsing'
+  }
+
+  _renderPhotoRecovery() {
+    const {permissions, auth, path} = this.appState
+    if (!permissions?.canViewPrivate) return ''
+    const pages = photoRecoveryPages(auth).filter(
+      ({id}) => path.page !== 'person' || path.pageId !== id
+    )
+    if (!pages.length) return ''
+    return html`<p role="status">
+      ${this._('Check your photos. Some may still need to be sent.')}
+      ${pages.map(
+        ({id, name}) =>
+          html`<a href="/person/${encodeURIComponent(id)}"
+            >${name || this._("Open the person's page")}</a
+          > `
+      )}
+    </p>`
   }
 
   _renderGuestBar() {
@@ -1790,7 +1831,9 @@ export class GrampsJs extends LitElement {
     if (guestBreaks.includes(message)) {
       this._showMessage(this._(message), {dismissible: true})
     } else if (!silent) {
-      this._showMessage(`${this._('Error')}: ${message}`, {
+      const {saveKey} = detail
+      this._showMessage(saveKey ? message : `${this._('Error')}: ${message}`, {
+        saveKey,
         action: {
           label: this._('Details'),
           handler: () => fireEvent(this, 'nav', {path: 'notifications'}),
@@ -1812,6 +1855,7 @@ export class GrampsJs extends LitElement {
     clearReadingBlock(auth)
     this.requestUpdate()
     fireEvent(window, 'reading:resumed', {auth})
+    if (this._photoSession) this._refreshHiddenPhotos(true)
     if (!this._metadataConfirmed) {
       this._loadDbInfo()
       return
@@ -2007,7 +2051,12 @@ export class GrampsJs extends LitElement {
     snackbar?.show({message, ...options})
   }
 
+  _handleRecordOpened({detail: key}) {
+    this.shadowRoot?.getElementById('app-snackbar')?.clearCreates(key)
+  }
+
   _handleLogout(e) {
+    this.shadowRoot?.getElementById('app-snackbar')?.clearCreates()
     clearReadingBlock(this.appState.auth)
     this._historyPoller.stop()
     this.appState.clearSessionState?.()
@@ -2018,10 +2067,14 @@ export class GrampsJs extends LitElement {
     this._role = undefined
     this._upgraded = false
     this._welcome = ''
+    clearInterval(this._photoTimer)
+    this._photoSession = null
     this._updateAppState({
       linkedPerson: null,
       identity: undefined,
       companionFeatures: undefined,
+      hiddenPhotos: null,
+      photoStatus: undefined,
     })
     this._metadataConfirmed = false
     // On an OIDC logout the browser is about to leave for the identity
@@ -2031,6 +2084,8 @@ export class GrampsJs extends LitElement {
     // After an expired session the same relative goes on with the same words.
     if (!this._sessionExpired) {
       clearAllIdentityDrafts()
+      clearPhotoReceipts()
+      clearHiddenPhotos()
       forgetTours()
     }
     if (!e?.detail?.redirecting) {
@@ -2053,7 +2108,7 @@ export class GrampsJs extends LitElement {
   }
 
   _handlePageShow(event) {
-    if (event.persisted) this._checkTabSession()
+    if (event.persisted && this._checkTabSession()) this._refreshHiddenPhotos()
   }
 
   _checkTabSession() {
@@ -2066,6 +2121,8 @@ export class GrampsJs extends LitElement {
     }
 
     this._sessionInvalidated = true
+    clearInterval(this._photoTimer)
+    this._photoSession = null
     // Somebody signed out in another tab, perhaps for somebody else.
     forgetTours()
     draftAccount()
@@ -2086,6 +2143,8 @@ export class GrampsJs extends LitElement {
       companionFeatures: undefined,
       linkedPerson: null,
       permissions: {},
+      hiddenPhotos: null,
+      photoStatus: undefined,
       path: {page: 'home', pageId: '', pageId2: ''},
     }
     this.appState.clearSessionState()
@@ -2212,6 +2271,69 @@ export class GrampsJs extends LitElement {
   setPermissions() {
     this.appState = appStateUpdatePermissions(this.appState)
     this._noteRole()
+    const session =
+      this.appState.permissions.canViewPrivate && this.appState.auth.session
+    if (session !== this._photoSession) {
+      this._photoSession = session
+      clearInterval(this._photoTimer)
+      const hidden = session ? savedHiddenPhotos(this.appState.auth) : null
+      this._updateAppState({
+        hiddenPhotos: hidden,
+        photoStatus: session ? 'pending' : undefined,
+      })
+      fireEvent(window, 'photos:visibility', {hidden})
+      purgePhotoCaches(hidden, this.appState.auth)
+      if (session) {
+        this._photoTimer = setInterval(() => {
+          if (!document.hidden) this._refreshHiddenPhotos()
+        }, 300000)
+        this._refreshHiddenPhotos()
+      }
+    }
+  }
+
+  async _refreshHiddenPhotos(changed = false) {
+    if (
+      !this._photoSession ||
+      !this.appState.permissions?.canViewPrivate ||
+      this.appState.auth.readingBlock ||
+      this.appState.photoStatus === 'unsupported'
+    )
+      return
+    const pending = this._photoRequest
+    if (pending?.session === this._photoSession) {
+      if (changed) pending.changed = true
+      return pending.promise
+    }
+    const {auth, hiddenPhotos} = this.appState
+    const request = {session: this._photoSession}
+    request.promise = loadHiddenPhotos(auth, hiddenPhotos, status => {
+      request.status = status
+    })
+    this._photoRequest = request
+    const hidden = await request.promise
+    if (this._photoRequest !== request) return
+    this._photoRequest = null
+    if (
+      this._photoSession !== auth.session ||
+      !this.appState.permissions?.canViewPrivate
+    )
+      return
+    const photoStatus = request.status
+    const changedList =
+      hidden && JSON.stringify(hidden) !== JSON.stringify(hiddenPhotos)
+    if (photoStatus === 'unsupported') clearInterval(this._photoTimer)
+    if (changedList || this.appState.photoStatus !== photoStatus)
+      this._updateAppState({
+        hiddenPhotos: changedList ? hidden : hiddenPhotos,
+        photoStatus,
+      })
+    if (changedList) {
+      saveHiddenPhotos(auth, hidden)
+      purgePhotoCaches(hidden, auth)
+      fireEvent(window, 'photos:visibility', {hidden})
+    }
+    if (request.changed) await this._refreshHiddenPhotos()
   }
 
   // Remember on this device that an account is a Guest, to welcome its owner

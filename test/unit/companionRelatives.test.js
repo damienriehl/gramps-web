@@ -54,7 +54,7 @@ async function openForm(kind, target = person(), outcome = undefined) {
   }
   const form = mount('grampsjs-companion-suggest', {
     person: target,
-    appState: {...appState, auth},
+    appState: {...appState, auth, companionFeatures: {placement: true}},
   })
   await form.updateComplete
   const root = form.renderRoot
@@ -284,6 +284,20 @@ describe('recovering a submission', () => {
 })
 
 describe('adding a child', () => {
+  it('offers only new arrangements on the legacy form without a server placement guard', async () => {
+    const {form, root} = await openForm(
+      'correction',
+      person({profile: {families: [couple]}})
+    )
+    form.appState = {...form.appState, companionFeatures: undefined}
+    await form.updateComplete
+    expect(root.querySelector('[data-kind="parent"]')).toBeNull()
+    root.querySelector('[data-kind="birth"]').click()
+    await form.updateComplete
+    expect(root.querySelector('[data-value="F1"]')).toBeNull()
+    expect(root.querySelector('[data-value="new-parent"]')).toBeTruthy()
+  })
+
   it('previews and submits adoption in the selected family', async () => {
     const drafts = []
     const {root, type, send, posts} = await openForm(

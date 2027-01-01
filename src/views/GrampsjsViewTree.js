@@ -48,6 +48,7 @@ import {renderPersonAvatar} from '../components/personListUtils.js'
 import {CompanionPersonItems} from '../companionPersonItems.js'
 import {isGuestIdentity} from '../companionJoin.js'
 import {
+  canAddAtPlacement,
   canShowFamilyPicture,
   companionGrant,
   focusCompanionMessage,
@@ -340,7 +341,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
 
         md-fab {
           position: fixed;
-          bottom: 32px;
+          bottom: max(32px, var(--snackbar-room, 0px));
           right: 32px;
         }
       `,
@@ -484,7 +485,15 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     }
     if (!hasCompanionGrant(this.appState, this._grant))
       this._grant = companionGrant(this.appState)
-    if (this._slotDraft && !this._currentSlotContext(this._slotDraft))
+    if (
+      this._slotDraft &&
+      (!this._currentSlotContext(this._slotDraft) ||
+        !canAddAtPlacement(
+          this.appState,
+          this._slotDraft.slot.kind,
+          this._slotDraft.slot.family
+        ))
+    )
       this._slotDraft = null
     if (this._slotSave && !this._currentSlotContext(this._slotSave))
       this._slotSave = null
@@ -801,7 +810,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
         ...target,
         kind: 'birth',
         family: couple?.handle,
-        parentAlone: !couple,
+        ...(couple && {childFamily: couple}),
       },
       label: partner
         ? this._(
@@ -811,13 +820,17 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
           )
         : this._('Add %s’s child', name),
     })
+    const available = slots.filter(({slot}) =>
+      canAddAtPlacement(this.appState, slot.kind, slot.family)
+    )
+    if (!available.length) return nothing
     return html`<div
       id="family-slots"
       role="group"
       aria-label=${this._('Add a relative')}
     >
       ${repeat(
-        slots,
+        available,
         ({slot}) => slot.role ?? slot.kind,
         ({slot, label}) => html`
           <button
@@ -836,6 +849,7 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
   _openSlot(slot, label, trigger) {
     if (
       !this._usesFamilySlots ||
+      !canAddAtPlacement(this.appState, slot.kind, slot.family) ||
       this._slotDraft ||
       this.error ||
       !hasCompanionGrant(this.appState, this._grant)
@@ -1012,14 +1026,12 @@ export class GrampsjsViewTree extends GrampsjsStaleDataMixin(GrampsjsView) {
     const message = undone
       ? this._('The change was undone.')
       : applied
-      ? body.parent_alone
-        ? this._('%s was added with %s as the only parent.', name, subject)
-        : this._(
-            '%s is now %s’s %s.',
-            name,
-            subject,
-            this._(relationship).toLocaleLowerCase()
-          )
+      ? this._(
+          '%s is now %s’s %s.',
+          name,
+          subject,
+          this._(relationship).toLocaleLowerCase()
+        )
       : this._(
           item.admin_review || item.state === 'validated-needs-review'
             ? 'Waiting for an admin'

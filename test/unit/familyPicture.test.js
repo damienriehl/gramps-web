@@ -1,6 +1,7 @@
 import {isDeepStrictEqual} from 'node:util'
 import {afterEach, expect, test, vi} from 'vitest'
 
+import {addedRelative} from '../../src/components/GrampsjsFamilyPicture.js'
 import '../../src/views/GrampsjsViewPerson.js'
 import '../../src/views/GrampsjsViewFamily.js'
 import {
@@ -57,7 +58,7 @@ afterEach(() => {
 
 async function openPerson({
   permissions = appState.permissions,
-  features = {picture: true},
+  features = {picture: true, placement: true},
   load = () => nora,
   apiGet = async url => ({
     data: url.startsWith('/api/people/?') ? [load(url)] : load(url),
@@ -88,17 +89,59 @@ async function openPerson({
   }
 }
 
-test.each([true, false])(
-  'renders named, accessible slots for admins and relatives (%s)',
-  async canEdit => {
+test.each([undefined, false, 'true'])(
+  'hides unsafe placement actions without the server guarantee (%s)',
+  async placement => {
+    const pending = proposal({kind: 'birth', family: 'F1', proposed: 'Lark'})
+    stubCompanion(() => reply({items: [pending]}))
+    const {picture} = await openPerson({
+      features: {picture: true, several: true, placement},
+    })
+    const root = picture.shadowRoot
+    await vi.waitFor(() => expect(root.textContent).toContain('Lark'))
+    expect(
+      root.querySelector('[aria-label="Add a child of Nora and Mateo"]')
+    ).toBeNull()
+    expect(
+      root.querySelector('[aria-label^="Add several children"]')
+    ).toBeNull()
+    expect(root.querySelector('[aria-label="Add Nora’s mother"]')).toBeNull()
+    expect(
+      root.querySelector('[aria-label="Add a partner for Nora"]')
+    ).toBeTruthy()
+    root.querySelector('[aria-label="Add Nora’s child"]').click()
+    await picture.updateComplete
+    const form = root.querySelector('grampsjs-slot-form')
+    await form.updateComplete
+    expect(form.renderRoot.querySelector('[data-value="F1"]')).toBeNull()
+    expect(
+      form.renderRoot.querySelector('[data-value="new-parent"]')
+    ).toBeTruthy()
+  }
+)
+
+test.each([
+  [true, true],
+  [false, false],
+  [false, undefined],
+])(
+  'renders named slots with editing %s and sibling adding %s',
+  async (canEdit, siblings) => {
     stubCompanion(() => reply({items: []}))
     const {picture, root, view} = await openPerson({
       permissions: {canViewPrivate: true, canEdit},
+      features: {
+        picture: true,
+        placement: true,
+        ...(siblings !== undefined && {siblings}),
+      },
     })
     await picture.updateComplete
     expect(view._reportedTitle.title).toBe('Nora Ruiz')
     expect(root.querySelector('grampsjs-relationships')).toBeNull()
-    expect(root.querySelector('grampsjs-companion-suggest')).toBeNull()
+    expect(Boolean(root.querySelector('grampsjs-companion-suggest'))).toBe(
+      !canEdit
+    )
     expect(view.shadowRoot.querySelector('md-fab')).toBeNull()
     const more = picture.shadowRoot.querySelector('#person-more-details')
     expect(Boolean(more)).toBe(canEdit)
@@ -113,9 +156,16 @@ test.each([true, false])(
       'Add a child of Nora and Mateo',
       'Add a partner for Nora',
       'Add Nora’s child',
-      'Add a brother or sister for Nora',
+      ...(siblings ? ['Add a brother or sister for Nora'] : []),
+      'Birth date',
     ])
     expect(slots.every(slot => slot.textContent.trim().length > 1)).toBe(true)
+    picture.shadowRoot.querySelector('#add-someone').click()
+    await picture.updateComplete
+    const siblingChoices = picture.shadowRoot.querySelectorAll(
+      '.choices [aria-label="Add a brother or sister"]'
+    )
+    expect(siblingChoices).toHaveLength(siblings ? 1 : 0)
     if (more) {
       more.click()
       await view.updateComplete
@@ -123,6 +173,72 @@ test.each([true, false])(
     }
   }
 )
+
+test.each([{}, {date: '1984'}, {place: 'Pine Grove'}])(
+  'offers a first birth date only for an empty birth profile (%j)',
+  async birth => {
+    stubCompanion(() => reply({items: []}))
+    const {picture} = await openPerson({
+      load: () => ({...nora, profile: {...nora.profile, birth}}),
+    })
+    const root = picture.shadowRoot
+    expect(root.textContent).not.toContain('Fix something')
+    const birthDate = root.querySelector('[aria-label="Birth date"]')
+    if (Object.keys(birth).length) {
+      expect(birthDate).toBeNull()
+      return
+    }
+    birthDate.click()
+    await picture.updateComplete
+    expect(formIn(picture).slot).toMatchObject({
+      kind: 'correction',
+      field: 'birth.date',
+      firstBirth: true,
+    })
+  }
+)
+
+test.each([false, undefined])(
+  'hides waiting sibling additions with siblings %s',
+  async siblings => {
+    stubCompanion(() =>
+      reply({
+        items: [proposal({kind: 'sibling', proposed: 'Clara Ruiz'})],
+      })
+    )
+    const {picture} = await openPerson({features: {picture: true, siblings}})
+    await vi.waitFor(() => expect(picture.items).toHaveLength(1))
+    expect(picture.renderRoot.textContent).not.toContain('Clara Ruiz')
+  }
+)
+
+test('keeps the live photo form mounted when the first linked person arrives', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {root, view} = await openPerson({features: {}})
+  const photos = root.querySelector('grampsjs-add-photos')
+  const profile = Promise.withResolvers()
+  view.appState.apiGet.mockReturnValueOnce(profile.promise)
+  view.appState = {...view.appState, linkedPerson: {handle: 'MATEO'}}
+  await view.updateComplete
+  expect(photos.isConnected).toBe(true)
+  expect(root.querySelector('grampsjs-add-photos')).toBe(photos)
+  profile.resolve({data: [nora]})
+  await vi.waitFor(() => expect(view.loading).toBe(false))
+})
+
+test('does not match a new relative by name when the saved handle is absent', () => {
+  const refreshed = {
+    ...nora,
+    profile: {...nora.profile, families: [{...couple, children: [lucas]}]},
+  }
+  const saved = {
+    item: {},
+    result: {created: 'OTHER-LUCAS'},
+    slot: {kind: 'birth', person: 'NORA'},
+    body: {new_person: {name: {first_name: 'Lucas', surname: 'Ruiz'}}},
+  }
+  expect(addedRelative(refreshed, nora, saved)).toBeUndefined()
+})
 
 test.each([
   [{picture: false}, appState.permissions],
@@ -313,7 +429,9 @@ test('drops editor items, receipts, and in-flight reads on a same-session downgr
     .mockImplementationOnce(() => reply({items: [candidate]}))
     .mockImplementationOnce(() => adminItems.promise)
     .mockImplementationOnce(() => memberItems.promise)
-  stubCompanion(fetch)
+  stubCompanion((url, options) =>
+    url.endsWith('/NORA/items') ? fetch(url, options) : reply({}, 404)
+  )
   const mother = {handle: 'IONA', name_given: 'Iona'}
   const person = {
     ...nora,
@@ -474,6 +592,7 @@ function stubChild(
     source: 'I was there.',
     value: {},
     family: 'F1',
+    expected_placement: ['MATEO', 'NORA'],
     field: 'children',
     new_person: {name: {first_name: 'Lucas', surname: 'Ruiz'}},
     ask_namesakes: true,
@@ -695,7 +814,10 @@ test.each(['older', 'missing'])(
         reply({items: listed === 'older' ? [other, stale] : [other]})
       )
     const fixture = stubChild(false, {readItems})
-    const {picture} = await openPerson(fixture)
+    const {picture} = await openPerson({
+      ...fixture,
+      features: {picture: true, placement: true, siblings: true},
+    })
     await vi.waitFor(() => expect(readItems).toHaveBeenCalledTimes(1))
     await saveChild(picture)
     const pictureText = () => picture.shadowRoot.textContent
@@ -1034,6 +1156,7 @@ test('waits for new half-sibling data and clears stale cards even if that read f
       : reply({items: []})
   )
   const {view, picture} = await openPerson({
+    features: {picture: true, siblings: true},
     apiGet: async url =>
       url.startsWith('/api/people/?')
         ? {data: [profile()]}
@@ -1224,6 +1347,7 @@ test.each([
         : {profile: {families: [applied ? updated : family]}}
     const {picture, view} = await openPerson({
       permissions: {canEdit: true, canViewPrivate: true},
+      features: {picture: true, siblings: true},
       apiGet: async url => {
         const isProfile = url.startsWith('/api/people/?')
         if (isProfile && applied && scenario === 'applied-while-resuming')
@@ -1573,7 +1697,7 @@ test('keeps both batch child receipts and their own Undo actions after Done', as
   })
   stubCompanion(fetch)
   const {picture} = await openPerson({
-    features: {picture: true, several: true},
+    features: {picture: true, placement: true, several: true},
     load: () => ({
       ...nora,
       profile: {

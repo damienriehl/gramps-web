@@ -424,7 +424,87 @@ it('MemberHome keeps a clip with no readable person and defaults an omitted medi
   expect(container.textContent).toContain('Iris Thorne added a voice clip.')
   expect(container.textContent).toContain('Iris Thorne added a photo.')
   expect(container.querySelector('a')).toBeNull()
+  expect(container.querySelector('grampsjs-img')).toBeNull()
 })
+
+it.each([
+  [
+    'ready',
+    true,
+    'clip,ordinary,service',
+    [
+      ['photo', 1],
+      ['voice', 1],
+      ['photo', 1],
+    ],
+  ],
+  [
+    'pending',
+    false,
+    'clip,ordinary,suggested,unfinished,taken-down,alias,service',
+    [['voice', 1]],
+  ],
+  [
+    'failed',
+    false,
+    'clip,ordinary,suggested,unfinished,taken-down,alias,service',
+    [
+      ['photo', 5],
+      ['voice', 1],
+      ['photo', 1],
+    ],
+  ],
+  [
+    'failed',
+    true,
+    'clip,ordinary,service',
+    [
+      ['photo', 1],
+      ['voice', 1],
+      ['photo', 1],
+    ],
+  ],
+])(
+  'MemberHome renders visible news with photo status %s and a saved list %s',
+  async (photoStatus, hasList, handles, news) => {
+    const home = homeWithNews(
+      [
+        newsItem(
+          mediaAdded('clip'),
+          mediaAdded('ordinary'),
+          mediaAdded('suggested'),
+          mediaAdded('unfinished'),
+          mediaAdded('taken-down'),
+          {...mediaAdded('alias'), new_data: {checksum: 'hidden-checksum'}}
+        ),
+        {...newsItem(mediaAdded('service')), user: {name: 'companion-service'}},
+      ],
+      () => ({data: [{handle: 'clip', mime: 'audio/ogg'}]})
+    )
+    home.appState = {
+      ...home.appState,
+      photoStatus,
+      hiddenPhotos: hasList
+        ? {
+            handles: ['taken-down'],
+            checksums: ['hidden-checksum'],
+            managed: ['suggested', 'unfinished'],
+          }
+        : null,
+    }
+    await home._loadNews()
+    expect(home.appState.apiGet.mock.lastCall[0]).toBe(
+      `/api/media/?handles=${handles}&keys=handle,mime&pagesize=${
+        handles.split(',').length
+      }`
+    )
+    expect(home._news.map(({kind, count}) => [kind, count])).toEqual(news)
+    const container = document.createElement('div')
+    render(home._renderNews(), container)
+    expect(container.querySelectorAll('li')).toHaveLength(news.length)
+    expect(container.textContent).toContain('Iris Thorne added a voice clip.')
+  }
+)
 
 it.each(['returns an error', 'rejects'])(
   'MemberHome falls back to photos when an optional media lookup %s',
@@ -552,29 +632,38 @@ it('MemberHome skips the media lookup when no transaction qualifies', async () =
   expect(home._news.map(({kind}) => kind)).toEqual(['person', 'pictures'])
 })
 
-it('MemberHome discards a media lookup when its session changes and skips the people request', async () => {
-  const auth = {claims: {sub: 'reader'}, session: {}}
-  const home = homeWithNews(
-    [newsItem(mediaAdded('clip'), personEdited('p1'))],
-    url => {
-      if (url.startsWith('/api/media/')) {
-        auth.session = {}
-        return {data: [{handle: 'clip', mime: 'audio/ogg'}]}
+it.each(['session', 'account', 'hidden photos'])(
+  'MemberHome ends its read and skips people if %s changes during the media lookup',
+  async reason => {
+    const auth = {claims: {sub: 'reader'}, session: {}}
+    const home = homeWithNews(
+      [newsItem(mediaAdded('clip'), personEdited('p1'))],
+      url => {
+        if (url.startsWith('/api/media/')) {
+          if (reason === 'session') auth.session = {}
+          if (reason === 'account') auth.claims = {sub: 'other'}
+          if (reason === 'hidden photos')
+            home.appState = {
+              ...home.appState,
+              hiddenPhotos: {handles: ['clip'], checksums: []},
+            }
+          return {data: [{handle: 'clip', mime: 'audio/ogg'}]}
+        }
+        return {data: [{handle: 'p1', gramps_id: 'I1'}]}
       }
-      return {data: [{handle: 'p1', gramps_id: 'I1'}]}
-    }
-  )
-  home.appState.auth = auth
-  const previous = [{handle: 'old'}]
-  home._news = previous
-  await home._loadNews()
+    )
+    home.appState.auth = auth
+    const previous = [{handle: 'old'}]
+    home._news = previous
+    await home._loadNews()
 
-  expect(
-    home.appState.apiGet.mock.calls.map(([url]) => url.split('?')[0])
-  ).toEqual(['/api/news/', '/api/media/'])
-  expect(home._news).toBe(previous)
-  expect(home._newsPeople).toEqual({})
-})
+    expect(
+      home.appState.apiGet.mock.calls.map(([url]) => url.split('?')[0])
+    ).toEqual(['/api/news/', '/api/media/'])
+    expect(home._news).toBe(previous)
+    expect(home._newsPeople).toEqual({})
+  }
+)
 
 it('Search counts pages using the effective page size', async () => {
   const view = viewFor(

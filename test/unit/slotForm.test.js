@@ -18,12 +18,19 @@ const person = {
     name_given: 'Nora',
     name_surname: 'Ruiz',
     families: [
-      {handle: 'COUPLE', father: {handle: 'MATEO', name_given: 'Mateo'}},
+      {
+        handle: 'COUPLE',
+        father: {handle: 'MATEO', name_given: 'Mateo'},
+        mother: {handle: 'NORA', name_given: 'Nora'},
+      },
     ],
   },
 }
 
-const pictureState = {...appState, companionFeatures: {picture: true}}
+const pictureState = {
+  ...appState,
+  companionFeatures: {picture: true, placement: true},
+}
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -33,7 +40,16 @@ afterEach(() => {
 
 async function open(kind, props = {}) {
   const form = mount('grampsjs-slot-form', {
-    appState: pictureState,
+    appState:
+      kind === 'sibling'
+        ? {
+            ...pictureState,
+            companionFeatures: {
+              ...pictureState.companionFeatures,
+              siblings: true,
+            },
+          }
+        : pictureState,
     person,
     slot: {kind, person: person.handle, ...props.slot},
     ...props,
@@ -75,6 +91,78 @@ function mockSave(handler = () => reply({item: item()}, 201), outcome) {
   return {validate, send}
 }
 
+test('keeps the parents shown when opening a child slot through validation and submission', async () => {
+  const {validate, send} = mockSave()
+  const form = await open('birth', {
+    slot: {
+      kind: 'birth',
+      family: 'COUPLE',
+      childFamily: {
+        handle: 'COUPLE',
+        father: {handle: 'MATEO', name_given: 'Mateo'},
+        mother: {handle: 'NORA', name_given: 'Nora'},
+      },
+    },
+  })
+  form.person = {
+    ...person,
+    profile: {
+      ...person.profile,
+      families: [
+        {
+          handle: 'COUPLE',
+          father: {handle: 'ELIAS', name_given: 'Elias'},
+          mother: {handle: 'NORA', name_given: 'Nora'},
+        },
+      ],
+    },
+  }
+  await form.updateComplete
+  expect(query(form, '#slot-heading').textContent).toContain('Nora and Mateo')
+  await type(form, 'fullName', 'Lark Reed')
+  await choose(form, 'source', 'Other')
+  submit(form)
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(validate.mock.calls[0][0]).toMatchObject({
+    family: 'COUPLE',
+    expected_placement: ['MATEO', 'NORA'],
+  })
+  expect(send.mock.calls[0][0]).toEqual(validate.mock.calls[0][0])
+})
+
+test('states that no parent family was selected through validation and submission', async () => {
+  const {validate, send} = mockSave()
+  const form = await open('parent', {
+    slot: {kind: 'parent', role: 'father'},
+  })
+  await type(form, 'fullName', 'Lark Reed')
+  await choose(form, 'source', 'Other')
+  submit(form)
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
+  expect(validate.mock.calls[0][0]).toMatchObject({
+    kind: 'parent',
+    expected_placement: null,
+  })
+  expect(send.mock.calls[0][0]).toEqual(validate.mock.calls[0][0])
+})
+
+test('asks the user to reopen a stale child slot and does not post it', async () => {
+  const {validate, send} = mockSave()
+  validate.mockImplementation(() => reply({error: 'placement_changed'}, 409))
+  const form = await open('birth', {
+    slot: {kind: 'birth', family: 'COUPLE'},
+  })
+  await type(form, 'fullName', 'Lark Reed')
+  await choose(form, 'source', 'Other')
+  submit(form)
+  await vi.waitFor(() =>
+    expect(query(form, '#suggestion-error')?.textContent).toContain(
+      'Reopen the form to check the family.'
+    )
+  )
+  expect(send).not.toHaveBeenCalled()
+})
+
 test('saves the couple’s child with its family and reuses the name and source fields', async () => {
   const outcome = vi.fn(() => ({outcome: 'votes', checks: [{code: 'sample'}]}))
   const {validate, send} = mockSave(undefined, outcome)
@@ -102,6 +190,7 @@ test('saves the couple’s child with its family and reuses the name and source 
     kind: 'birth',
     person: 'NORA',
     family: 'COUPLE',
+    expected_placement: ['MATEO', 'NORA'],
     field: 'children',
     value: {date: '2012'},
     new_person: {name: {first_name: 'Mary', surname: 'Ann Van Dyke'}},
@@ -123,34 +212,36 @@ test('saves the couple’s child with its family and reuses the name and source 
   )
 })
 
-test.each([undefined, 'COUPLE'])(
-  'sends only Nora from child slot for family %s',
+test.each([undefined, 'SINGLE'])(
+  'sends the existing one-parent family from child slot %s',
   async family => {
     const {send} = mockSave()
     const form = await open('birth', {
       slot: {kind: 'birth', family, person: 'NORA'},
+      person: {
+        ...person,
+        profile: {
+          ...person.profile,
+          families: [
+            ...person.profile.families,
+            {handle: 'SINGLE', mother: {handle: 'NORA'}},
+          ],
+        },
+      },
     })
     await type(form, 'fullName', 'Lucas Ruiz')
-    if (family) await choose(form, 'parentAlone', 'one-parent')
-    else {
-      expect(
-        query(
-          form,
-          '[data-choice="family"][data-value="one-parent"]'
-        ).textContent.trim()
-      ).toBe('Only Nora')
-      await choose(form, 'family', 'one-parent')
-    }
+    expect(query(form, '[data-value="one-parent"]')).toBeNull()
+    if (!family) await choose(form, 'family', 'SINGLE')
     await choose(form, 'source', 'I was there')
     submit(form)
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
     const [[payload]] = send.mock.calls
     expect(payload).toMatchObject({
       person: 'NORA',
-      parent_alone: true,
+      family: 'SINGLE',
       source: 'I was there.',
     })
-    expect(payload).not.toHaveProperty('family')
+    expect(payload).not.toHaveProperty('parent_alone')
     expect(payload).not.toHaveProperty('other_parent')
   }
 )
@@ -273,28 +364,49 @@ test.each([true, false])(
     expect(query(form, '.connection').textContent.includes('Mateo')).toBe(
       fromCouple
     )
-    await choose(
-      form,
-      fromCouple ? 'parentAlone' : 'family',
-      fromCouple ? 'one-parent' : 'COUPLE'
-    )
+    if (!fromCouple) await choose(form, 'family', 'COUPLE')
     expect(query(form, 'h3').textContent.trim()).toBe(
-      fromCouple ? 'New child of Nora' : 'New child of Nora and Mateo'
+      'New child of Nora and Mateo'
     )
-    expect(query(form, '.connection').textContent.includes('Mateo')).toBe(
-      !fromCouple
-    )
+    expect(query(form, '.connection').textContent.includes('Mateo')).toBe(true)
     await type(form, 'fullName', 'Lucas Ruiz')
     await choose(form, 'source', 'Other')
     submit(form)
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
     const [[body]] = send.mock.calls
-    if (fromCouple) {
-      expect(body.parent_alone).toBe(true)
-      expect(body).not.toHaveProperty('family')
-    } else expect(body.family).toBe('COUPLE')
+    expect(body.family).toBe('COUPLE')
+    expect(body).not.toHaveProperty('parent_alone')
   }
 )
+
+test('previews and saves a first birth date with the release 1 marker', async () => {
+  const draft = {
+    kind: 'correction',
+    person: 'NORA',
+    field: 'birth.date',
+    first_birth: true,
+    value: 'May 3, 1912',
+  }
+  const expected = {...draft, source: 'I know another way.'}
+  const outcome = vi.fn(() => ({outcome: 'votes', admin_review: true}))
+  mockSave(
+    body => acceptOnly(body, {...expected, ask_namesakes: true}),
+    outcome
+  )
+  const form = await open('correction', {
+    slot: {kind: 'correction', field: 'birth.date', firstBirth: true},
+    appState: {
+      ...pictureState,
+      permissions: {canEdit: true, canViewPrivate: true},
+    },
+  })
+  await type(form, 'date', draft.value)
+  await vi.waitFor(() => expect(outcome).toHaveBeenCalledWith(draft))
+  expect(query(form, '[type="submit"]').textContent).toContain(
+    'Send suggestion'
+  )
+  await submitAndExpectSaved(form, expected)
+})
 
 test.each([
   ['birth.date', 'May 3, 1912'],
@@ -348,12 +460,12 @@ async function submitAndExpectSaved(form, expected, source = 'Other') {
 }
 
 test.each(['match', 'picker'])(
-  'saves an existing partner from the %s as a scalar and hides the marriage facts',
+  'saves an existing partner from the %s as a scalar and hides the birth fields',
   async via => {
     const expected = {
-      kind: 'marriage',
+      kind: 'partner',
       person: 'NORA',
-      field: 'spouse',
+      field: 'partner',
       value: 'ASH',
       source: 'I know another way.',
     }
@@ -398,6 +510,22 @@ test.each(['match', 'picker'])(
     await submitAndExpectSaved(form, expected)
   }
 )
+
+test('saves a new partner and their birth date through the partner contract', async () => {
+  const expected = {
+    kind: 'partner',
+    person: 'NORA',
+    field: 'partner',
+    value: {date: '1984'},
+    new_person: {name: {first_name: 'Aster', surname: 'Finch'}},
+    source: 'I know another way.',
+  }
+  mockSave(body => acceptOnly(body, {...expected, ask_namesakes: true}))
+  const form = await open('marriage')
+  await type(form, 'fullName', 'Aster Finch')
+  await type(form, 'date', '1984')
+  await submitAndExpectSaved(form, expected)
+})
 
 test('still asks about a namesake before sending a parent', async () => {
   stubCompanion(url =>
@@ -620,7 +748,7 @@ test.each([16, 32])(
 const batchState = {
   ...pictureState,
   auth: {...pictureState.auth, claims: {sub: 'nora', tree: 'synthetic'}},
-  companionFeatures: {picture: true, several: true},
+  companionFeatures: {...pictureState.companionFeatures, several: true},
 }
 
 async function openBatch(names, state = batchState) {
@@ -764,6 +892,7 @@ test('gives identical drafts in separate rows separate keys', async () => {
 test.each([
   'several',
   'picture',
+  'placement',
   'permission',
   'session',
   'slot',
@@ -792,6 +921,7 @@ test.each([
     }
   }
   await batch.updateComplete
+  if (reason === 'placement') expect(query(batch, '#save-children')).toBeNull()
   deferred.resolve(await reply({}))
   await vi.waitFor(() =>
     expect(fetchValidation.mock.calls[0][0].signal?.aborted).toBe(true)
@@ -843,7 +973,10 @@ test.each([true, false])(
     }))
     const {send} = mockSave(undefined, outcome)
     const form = await open('birth', {
-      appState: {...pictureState, companionFeatures: {picture: true, checks}},
+      appState: {
+        ...pictureState,
+        companionFeatures: {...pictureState.companionFeatures, checks},
+      },
       slot: {kind: 'birth', person: 'NORA', family: 'COUPLE'},
     })
     await type(form, 'fullName', 'Lark Reed')
@@ -877,7 +1010,10 @@ test.each([true, false])(
 
 test('uses the shared parent slot for an admin and reports an instant save', async () => {
   const applied = item({kind: 'parent', state: 'applied', actions: ['undo']})
-  const {send} = mockSave(() => reply({item: applied, applied: true}, 201))
+  const {send} = mockSave(
+    () => reply({item: applied, applied: true}, 201),
+    () => ({outcome: 'applied'})
+  )
   const form = await open('parent', {
     appState: {
       ...pictureState,
@@ -889,8 +1025,10 @@ test('uses the shared parent slot for an admin and reports an instant save', asy
   await choose(form, 'source', 'Family story')
   const saved = vi.fn()
   form.addEventListener('companion:slot-saved', saved)
-  expect(query(form, '[type="submit"]').textContent).toContain(
-    'Save to the tree'
+  await vi.waitFor(() =>
+    expect(query(form, '[type="submit"]').textContent).toContain(
+      'Save to the tree'
+    )
   )
   submit(form)
   await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce())

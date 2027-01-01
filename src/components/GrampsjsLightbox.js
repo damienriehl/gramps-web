@@ -84,6 +84,9 @@ class GrampsjsLightbox extends LitElement {
           align-items: center;
           padding: 0 12px;
           gap: 4px;
+          max-width: 100%;
+          overflow-x: auto;
+          box-sizing: border-box;
         }
 
         .lightbox-nav {

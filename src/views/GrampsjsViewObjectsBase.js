@@ -83,7 +83,7 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
 
         md-fab {
           position: fixed;
-          bottom: 32px;
+          bottom: max(32px, var(--snackbar-room, 0px));
           right: 32px;
         }
 
@@ -1080,8 +1080,8 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return
     }
-    this._allMatchingRows = data.data
-    this._selectedHandles = data.data.map(row => row.handle)
+    this._allMatchingRows = this._visibleRows?.(data)?.data ?? data.data
+    this._selectedHandles = this._allMatchingRows.map(row => row.handle)
   }
 
   update(changed) {
@@ -1102,7 +1102,8 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
     this.error = false
     const url = this._fullUrl
     this._oldUrl = url
-    this.appState.apiGet(url).then(data => {
+    this.appState.apiGet(url).then(result => {
+      const data = this._visibleRows?.(result) ?? result
       if (url !== this._oldUrl) return
       this.loading = false
       if (data.error && this.appState.auth?.readingBlock) return
@@ -1117,13 +1118,13 @@ export class GrampsjsViewObjectsBase extends GrampsjsStaleDataMixin(
         this._totalCount = data.total_count
         if (
           this._page === 1 &&
-          data.data.length &&
-          data.data.length < Number(this._totalCount)
+          result.data.length &&
+          result.data.length < Number(result.total_count)
         ) {
-          this._pageSize = Math.min(this._pageSize, data.data.length)
+          this._pageSize = Math.min(this._pageSize, result.data.length)
           this._oldUrl = this._fullUrl
         }
-        this._pages = Math.ceil(this._totalCount / this._pageSize)
+        this._pages = Math.ceil(result.total_count / this._pageSize)
       } else if ('error' in data) {
         this.error = true
         this._errorMessage = data.error

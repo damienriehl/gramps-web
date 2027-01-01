@@ -39,6 +39,12 @@
 #           people with the same name; it needs the companion of the same release.
 # family.36 also asks one short route for Home; it needs the companion that writes version 2 of its list of readers.
 # family.37 also shows the words of a story to the accounts on the list of the recordings service.
+# family.38 also checks the mail server before it sends, and sends a reset mail again after a short trouble.
+# family.39 also closes the days behind a merge or a child link without proof; it needs the companion of the same release.
+# family.40 also lets an admin take one text or one name out of the words of a story.
+# family.41 also says honestly whether a save was stored; it needs the setting GRAMPSWEB_ALLOW_TREE_IMPORT of its release.
+# family.42 also lets relatives add photos, for the accounts that the companion lists; it needs companion rc3.22.
+# family.43 also keeps the Stories page still while its settings arrive, and explains the text of recordings in the policy.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -57,11 +63,17 @@
 # f46cb71: a relative reads the day that they typed, and one new parent closes no whole family. It needs the companion
 #          that writes version 2 of its list.
 # efcfc56: both together
+# 7e329dd: account mail goes only to a server with a valid certificate, a reset mail gets two more tries, and admins can
+#          count the ones that were lost
+# 35112fb: a merge of doubles, or a brother or sister without proof, opens no birth day. It needs the companion that writes
+#          version 3 of its list.
+# ce438aa: hiding a record takes effect at once, and tree imports and restores are refused unless GRAMPSWEB_ALLOW_TREE_IMPORT
+#          says true
 # api-overlay.txt lists the API files that this image takes. Run scripts/check-api-overlay.sh before each build.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=efcfc56
+ARG API_PATCH_REV=ce438aa
 
 FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62 AS stock
 
@@ -71,7 +83,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=efcfc56a9fe07f5fda0140a249b31119b050c0f8
+ARG API_PATCH_REF=ce438aac63dceae4df7a6982cf1fb40af868db78
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -109,8 +121,8 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.37
-ARG API_PATCH_REV=efcfc56
+ARG FAMILY_VERSION=26.12.0-family.43
+ARG API_PATCH_REV=ce438aa
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \

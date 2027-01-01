@@ -3,6 +3,7 @@ import {css, html, nothing} from 'lit'
 import {renderSaveQuestion} from '../lessExactSave.js'
 import {monthBirthDates} from '../birthDates.js'
 import {
+  canAddAtPlacement,
   canShowFamilyPicture,
   companionPlacement,
   focusCompanionMessage,
@@ -15,7 +16,6 @@ import {fireEvent, makeHandle, prefixSearchQuery} from '../util.js'
 import {
   GrampsjsCompanionSuggest,
   NEW_PARENT,
-  ONE_PARENT,
 } from './GrampsjsCompanionSuggest.js'
 import {
   correctionLabels,
@@ -29,6 +29,7 @@ const nameFields = {
   given: ['fullName', 'surname'],
   otherGiven: ['otherFullName', 'otherSurname'],
 }
+const pendingSlotSubmissions = new WeakMap()
 
 export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   static get properties() {
@@ -104,12 +105,12 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     if (!changed.has('slot') || !this.slot) return
     this._clearDraft()
     this._batchKey = null
-    this._slotSubmission = this.treeDialog
-      ? {key: makeHandle(), remember() {}, confirm() {}}
-      : null
     this._kind = this.slot.kind
     this._parentRole = this.slot.role
-    this._family = this.slot.parentAlone ? ONE_PARENT : this.slot.family
+    this._family = this.slot.family
+    this._draftChildFamilies = this.slot.childFamily
+      ? [this.slot.childFamily]
+      : this._families
     this._target = this.slot.field ?? 'name'
     this._spouseMode = 'new'
     this._deathCheck = this._kind === 'death'
@@ -158,9 +159,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   }
 
   get _childPartner() {
-    return this._partner(
-      this._families.find(f => f.handle === this._childFamily) ?? {}
-    )
+    return this._partner(this._childFamilyRecord ?? {})
   }
 
   get _heading() {
@@ -190,6 +189,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
       case 'death':
         return this._('Death of %s', name)
       default:
+        if (this.slot.firstBirth) return this._('Birth date of %s', name)
         return this._(
           this.slot.gap === 'birth_year'
             ? 'What year was %s born?'
@@ -289,32 +289,39 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
       : ''}`
   }
 
-  async _submissionKey(body, account) {
-    if (!this.batchRow)
-      return this._slotSubmission ?? super._submissionKey(body, account)
-    const {sub, tree} = account
-    const entry = await this._submissionEntry(
-      JSON.stringify([tree, sub, body, this.batchRow]),
-      sub
-    )
+  async _submissionKey(body, {sub, tree}) {
+    const {auth} = this.appState
+    const draft = JSON.stringify([tree, sub, body, this.batchRow])
+    const entry = await this._submissionEntry(draft, sub)
+    let pending
+    if (!entry) {
+      pending = pendingSlotSubmissions.get(auth)
+      if (!pending) {
+        pending = new Map()
+        pendingSlotSubmissions.set(auth, pending)
+      }
+    }
     const saved = entry && sessionStorage.getItem(entry)
-    const recovery = saved && JSON.parse(saved)
+    const recovery = entry ? saved && JSON.parse(saved) : pending.get(draft)
     const previous = this._batchKey
     const key =
       recovery?.key ??
       (previous && previous.sub === sub && previous.tree === tree
         ? previous.key
         : makeHandle())
-    this._batchKey = {sub, tree, key}
+    if (this.batchRow) this._batchKey = {sub, tree, key}
     return {
       key,
       recovery,
       remember: answers => {
         // The companion compares the entire request on replay, including answers.
-        if (entry) sessionStorage.setItem(entry, JSON.stringify({key, answers}))
+        const receipt = {key, answers}
+        if (entry) sessionStorage.setItem(entry, JSON.stringify(receipt))
+        else pending.set(draft, receipt)
       },
       confirm: () => {
         if (entry) sessionStorage.removeItem(entry)
+        else pending.delete(draft)
       },
     }
   }
@@ -374,6 +381,16 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
           >${this._('Check again')}</md-outlined-button
         >
       </div>`
+    if (
+      !canAddAtPlacement(
+        this.appState,
+        'parent',
+        this.person.profile?.primary_parent_family?.handle
+      )
+    )
+      return html`<p id="missing-parent" role="status" tabindex="-1">
+        ${this._('Add the missing parent in the tree first.')}
+      </p>`
     const role = this._missingParent
     const label =
       role === 'mother' ? 'Add %s’s mother first' : 'Add %s’s father first'
@@ -467,9 +484,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   get _saveLabel() {
     if (this._gentleChecks.length) return 'Save as written'
     if (this.batchRow) return 'Save this child'
-    return this.appState.permissions?.canEdit
-      ? 'Save to the tree'
-      : super._saveLabel
+    return super._saveLabel
   }
 
   get _partnerNameRequired() {
@@ -504,17 +519,31 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   }
 
   get _otherParentOptions() {
+    const families = this._draftChildFamilies ?? this._families
     return [
-      ...this._families
-        .filter(f => this._partner(f))
-        .map(f => [f.handle, personProfileName(this._partner(f))]),
+      ...families
+        .filter(family =>
+          canAddAtPlacement(this.appState, 'birth', family.handle)
+        )
+        .map((family, index) => {
+          const partner = this._partner(family)
+          return [
+            family.handle,
+            partner
+              ? personProfileName(partner)
+              : this._('Family %s of %s', index + 1, this._firstName),
+          ]
+        }),
       [NEW_PARENT, this._('Someone not in the tree yet')],
-      [ONE_PARENT, this._('Only %s', this._firstName)],
     ]
   }
 
   get _childFamily() {
     return this._family
+  }
+
+  get _parentFamily() {
+    return this.slot?.family
   }
 
   get _hasParents() {
@@ -540,6 +569,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
   get _submitDisabled() {
     return (
       this._busy ||
+      !this._placementAvailable ||
       this._waitingForParent ||
       (this.batchRow && (this.batchLocked || !this.batchSource))
     )
@@ -583,6 +613,8 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
       !!this.person?.handle &&
       (!this.slot.person || this.slot.person === this.person.handle) &&
       canShowFamilyPicture(this.appState) &&
+      canAddAtPlacement(this.appState, this.slot.kind, this.slot.family) &&
+      (this.slot.kind !== 'sibling' || features.siblings === true) &&
       (!this.batchRow || features.several === true) &&
       (!this.slot.gap || features.gaps === true)
     )
@@ -690,7 +722,7 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     const destination =
       this._kind === 'correction'
         ? this._target.split('.')[0]
-        : ['adoption', 'sibling'].includes(this._kind)
+        : ['adoption', 'sibling', 'marriage'].includes(this._kind)
         ? 'birth'
         : this._kind
     const write = (field, value) => {
@@ -808,10 +840,11 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
     }
     const body = super._payload(form, showMissing)
     if (!body) return null
-    if (this._kind === 'parent' && this.slot.family)
-      body.family = this.slot.family
-    if (this._kind === 'birth' && this._childFamily === ONE_PARENT)
-      body.parent_alone = true
+    if (this.slot.firstBirth) body.first_birth = true
+    if (this._kind === 'marriage') {
+      body.kind = 'partner'
+      body.field = 'partner'
+    }
     if (this._kind !== 'sibling') return body
     const name = this._readName('given', field => super._readField(form, field))
     if (!name.first_name && !name.surname) {
@@ -846,15 +879,16 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
       return form ? this._payload(form) : null
     }
     const value = this._date.trim()
-    const checkDate =
-      this.appState.companionFeatures?.checks === true &&
+    const includeDate =
+      (this.slot.firstBirth ||
+        this.appState.companionFeatures?.checks === true) &&
       !this._linksPartner &&
       readFamilyDate(value).status === 'ok'
     return {
       ...super._outcomeDraft(),
-      ...(checkDate && {value}),
-      ...(this._kind === 'parent' &&
-        this.slot.family && {family: this.slot.family}),
+      ...(includeDate && {value}),
+      ...(this.slot.firstBirth && {first_birth: true}),
+      ...(this._kind === 'marriage' && {kind: 'partner', field: 'partner'}),
       ...(['birth', 'marriage', 'parent'].includes(this._kind) &&
         !this._spouse &&
         this._outcomeName('given') && {name: this._outcomeName('given')}),
@@ -863,8 +897,6 @@ export class GrampsjsSlotForm extends GrampsjsCompanionSuggest {
         this._outcomeName('otherGiven') && {
           other_parent_name: this._outcomeName('otherGiven'),
         }),
-      ...(this._kind === 'birth' &&
-        this._childFamily === ONE_PARENT && {parent_alone: true}),
     }
   }
 

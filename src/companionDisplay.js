@@ -84,7 +84,7 @@ export const companionKind = kind => kinds[kind] ?? 'Change'
 export const photoProblems = {
   wrong_person: 'Wrong person',
   wrong_caption: 'Wrong caption',
-  hide: 'Please hide',
+  hide: 'Hide this photo',
 }
 
 export const parentRoles = {father: 'Father', mother: 'Mother'}
@@ -200,11 +200,43 @@ export function renderCompanionPlacementGuidance(placement, translate) {
 export const canShowFamilyPicture = ({auth, permissions, companionFeatures}) =>
   !!auth && !!permissions?.canViewPrivate && companionFeatures?.picture === true
 
+export const guardsFamilyPlacement = appState =>
+  appState.companionFeatures?.placement === true
+
+export const canAddAtPlacement = (appState, kind, family) =>
+  guardsFamilyPlacement(appState) ||
+  ((kind !== 'parent' || Boolean(family)) &&
+    (!['birth', 'adoption'].includes(kind) || !family))
+
 export const canSuggestCompanionChange = appState =>
   canShowFamilyPicture(appState) ||
   (!!appState.auth &&
     !!appState.permissions?.canViewPrivate &&
     !appState.permissions.canEdit)
+
+const photoErrors = {
+  not_close_family: 'Only close family can add photos of living relatives.',
+  no_room: "There's no more room for photos right now. The family admins know.",
+  daily_limit: "You've added all the photos you can today.",
+  too_large: 'Choose a photo up to 25 MB.',
+  not_a_picture: 'We could not read this picture.',
+  taken_down: 'This photo was taken down. Talk to a family admin.',
+  cleaner_unavailable: 'We could not prepare this photo right now.',
+  upload_conflict: 'Choose this photo again.',
+  invalid_input: 'Check the details and try again.',
+  case_changed: 'Somebody else asked for this too. Please look again.',
+}
+
+export function photoError(code, translate) {
+  return translate(photoErrors[code] ?? 'We could not save this photo.')
+}
+
+export function photoResult(state, translate) {
+  if (state === 'shown') return translate('On the page now')
+  if (state === 'suggested')
+    return translate('Waiting for one relative to agree')
+  return translate('This photo has been taken down.')
+}
 
 export function companionAuthorName(author, translate) {
   const name = author?.display_name
@@ -213,6 +245,8 @@ export function companionAuthorName(author, translate) {
 
 export function companionErrorMessage(error, translate) {
   if (error.status === 429) return translate(rateLimitBusy)
+  if (error.code === 'placement_changed')
+    return translate('Reopen the form to check the family.')
   if (error.retryRequired) return translate('Try again')
   const fallback = translate(
     errors[error.status] ?? 'Could not reach the suggestion service. Try again.'

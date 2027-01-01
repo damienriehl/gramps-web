@@ -166,7 +166,7 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
         ancestors: this._('Parents'),
         descendants: this._('Children'),
       },
-      getImageUrl: d => getImageUrl(d.person, 100),
+      getImageUrl: d => getImageUrl(d.person, 100, this.appState.hiddenPhotos),
       menuSide: this._menuSide(),
       bboxWidth: this.containerWidth,
       bboxHeight: this.containerHeight,

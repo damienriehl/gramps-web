@@ -157,6 +157,7 @@ describe('GrampsjsYtreeLineage', () => {
       data: people[url.match(/people\/(\w+)/)[1]],
     }))
     await element._fetchPaternalAncestors()
+    expect(element.appState.apiGet.mock.calls[0][0]).toContain('media_list')
     expect(element._ancestors.map(person => person.handle)).toEqual([
       'father',
       'grandfather',
@@ -627,6 +628,7 @@ describe('GrampsjsConnectionChart', () => {
     element.appState = {i18n: {strings: {}, lang: 'en'}}
     element.grampsId1 = 'I1'
     element.grampsId2 = 'I2'
+    expect(element.getUrl()).toContain('media_list')
     element._data = {data: [{handle: 'p1'}]}
     const root = document.createElement('div')
     document.body.append(root)

@@ -1,6 +1,11 @@
 import {expect, it} from 'vitest'
 import {firstName} from '../../src/firstName.js'
-import {newsSentence, parseNewsAccounts, treeNews} from '../../src/treeNews.js'
+import {
+  newsSentence,
+  parseNewsAccounts,
+  treeNews,
+  visibleHistory,
+} from '../../src/treeNews.js'
 
 const translate = (text, ...args) =>
   args.reduce((result, arg) => result.replace('%s', arg), text)
@@ -23,6 +28,25 @@ const ada = {id: 'u1', name: 'ada_77', full_name: 'Ada Finch'}
 const service = {id: 's', name: 'companion-service', full_name: 'Service'}
 const sentences = (news, person = '') =>
   news.map(item => newsSentence(item, person, translate, 'en'))
+
+it('filters a media edit when either history snapshot has a hidden checksum', () => {
+  const hidden = {handles: [], checksums: ['hidden']}
+  const person = change('Person', 1, 'p1')
+  const oldData = {checksum: 'hidden'}
+  const newData = {checksum: 'public'}
+  const row = transaction(
+    'Edit',
+    [
+      person,
+      {...change('Media', 1, 'alias1'), old_data: oldData, new_data: newData},
+      {...change('Media', 1, 'alias2'), old_data: newData, new_data: oldData},
+    ],
+    ada
+  )
+  expect(visibleHistory([row], [], hidden)).toEqual([
+    {...row, changes: [person]},
+  ])
+})
 
 it('says who did what, without IDs, source text or answers', () => {
   const news = treeNews([

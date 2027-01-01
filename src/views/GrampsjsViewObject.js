@@ -51,7 +51,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
         md-fab {
           position: fixed;
-          bottom: 32px;
+          bottom: max(32px, var(--snackbar-room, 0px));
           right: 32px;
         }
       `,
@@ -233,6 +233,10 @@ export class GrampsjsViewObject extends GrampsjsView {
         this._className === this.appState.path?.page
       ) {
         countRecord(this.appState, this._data)
+        const {handle} = this._data
+        const endpoint = objectTypeToEndpoint[this._className]
+        if (endpoint && handle)
+          fireEvent(this, 'record:opened', `/api/${endpoint}/${handle}`)
       }
       const useRecordName =
         !this.appState.permissions?.canEdit ||

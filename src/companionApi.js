@@ -25,6 +25,8 @@ export class CompanionError extends Error {
       role,
       retryRequired,
       account,
+      down,
+      handle,
     } = {}
   ) {
     super(message ?? error?.message)
@@ -34,6 +36,8 @@ export class CompanionError extends Error {
     this.namesakes = namesakes
     this.item = item
     this.account = account
+    this.down = down
+    this.handle = handle
     this.disagreement = disagreement
     this.placement = placement
     this.field = field
@@ -42,19 +46,35 @@ export class CompanionError extends Error {
   }
 }
 
+const unsupportedPhotos = new WeakSet()
+
+export function photosUnsupported(auth) {
+  return Boolean(auth && unsupportedPhotos.has(auth.session ?? auth))
+}
+
 export async function companionRequest(
   auth,
   path,
-  {method = 'GET', body, idempotencyKey, signal, finishInFlight} = {}
+  {method = 'GET', body, idempotencyKey, signal, etag, finishInFlight} = {}
 ) {
   if (!auth) throw new CompanionError(401)
+  const session = auth.session ?? auth
+  if (path.startsWith('/photos') && photosUnsupported(auth))
+    throw new CompanionError(404)
   try {
     return await request(path, method, body, auth, {
       idempotencyKey,
       pageSignal: signal,
+      etag,
       finishInFlight,
     })
   } catch (error) {
+    // A person, media handle, or upload receipt can be missing on its own.
+    if (
+      error.status === 404 &&
+      (path === '/photos/hidden' || path === '/photos/recent')
+    )
+      unsupportedPhotos.add(session)
     if (error instanceof SessionExpiredError) {
       throw new CompanionError(401, {message: error.message})
     }
@@ -188,46 +208,68 @@ async function request(
   method,
   body,
   auth,
-  {idempotencyKey, pageSignal, finishInFlight}
+  {idempotencyKey, pageSignal, etag, finishInFlight}
 ) {
-  const json = JSON.stringify(body)
+  const binary = body instanceof Blob
+  const payload = binary ? body : JSON.stringify(body)
   const session = auth?.session
   const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
   // A tree write already sent can finish after navigation. Still check the
   // page signal before each fetch, including an authentication retry.
   const requestSignal = finishInFlight ? session?.signal : signal
+  let deadline
   try {
     signal?.throwIfAborted()
     const {response, retryRequired, generation} = await sendWithAuthRetry(
       auth,
       async accessToken => {
         signal?.throwIfAborted()
+        if (path.startsWith('/photos') && photosUnsupported(auth))
+          throw new CompanionError(404)
         if (auth && !accessToken) throw new CompanionError(401)
+        if (
+          (path.startsWith('/photos?') && binary) ||
+          path.startsWith('/photos/uploads/')
+        ) {
+          deadline?.cleanup?.()
+          deadline = combineAbortSignals(
+            requestSignal,
+            AbortSignal.timeout(600000)
+          )
+        }
+        const fetchSignal = deadline?.signal ?? requestSignal
         const response = await fetch(`/companion/api${path}`, {
           method,
-          signal: requestSignal,
+          signal: fetchSignal,
           headers: {
-            ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
+            ...(body !== undefined && {
+              'Content-Type': binary
+                ? body.type || 'application/octet-stream'
+                : 'application/json',
+            }),
             ...(accessToken ? {Authorization: `Bearer ${accessToken}`} : {}),
             ...(idempotencyKey ? {'Idempotency-Key': idempotencyKey} : {}),
+            ...(etag && {'If-None-Match': etag}),
           },
-          body: json,
+          body: payload,
           redirect: 'error',
           cache: 'no-store',
           referrerPolicy: 'no-referrer',
         })
-        requestSignal?.throwIfAborted()
+        fetchSignal?.throwIfAborted()
         return response
       },
       {
         session,
-        replay401: method === 'GET' || Boolean(idempotencyKey),
+        replay401: method === 'GET' || Boolean(idempotencyKey) || binary,
         allowBlocked: path === '/me/identity' || path === '/me/confirmations',
       }
     )
+    if (response.status === 304 && path === '/photos/hidden') return null
     const data =
       response.status === 204 ? null : await response.json().catch(() => null)
-    requestSignal?.throwIfAborted()
+    const responseSignal = deadline?.signal ?? requestSignal
+    responseSignal?.throwIfAborted()
     auth?.assertSession?.(session)
     if (!response.ok || (!data && response.status !== 204)) {
       readingRefusal(auth, response, data, generation)
@@ -236,10 +278,66 @@ async function request(
         retryRequired,
       })
     }
+    if (path === '/photos/hidden')
+      return {...data, etag: response.headers.get('ETag')}
     return data
   } finally {
+    deadline?.cleanup?.()
     cleanup?.()
   }
+}
+
+// The upload ID belongs to the file, not the attempt. A browser supplies
+// Content-Length for the Blob. Only a 410 asks for the bytes again.
+export async function uploadPhoto(
+  auth,
+  person,
+  file,
+  uploadId,
+  signal,
+  checkFirst = false
+) {
+  const params = new URLSearchParams({person, upload_id: uploadId, main: '0'})
+  const send = () =>
+    companionRequest(auth, `/photos?${params}`, {
+      method: 'POST',
+      body: file,
+      signal,
+    })
+  const check = () =>
+    companionRequest(auth, `/photos/uploads/${uploadId}`, {signal})
+  let result = checkFirst ? {state: 'processing'} : await send()
+  let resent = false
+  while (result.state === 'processing') {
+    signal?.throwIfAborted()
+    if (!checkFirst) {
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      result = await check()
+    } catch (error) {
+      const missing = checkFirst && error.status === 404
+      if (
+        resent ||
+        (!missing && (error.status !== 410 || error.code !== 'send_again'))
+      )
+        throw error
+      if (!file) throw new CompanionError(410, {code: 'send_again'})
+      resent = true
+      // eslint-disable-next-line no-await-in-loop
+      result = await send()
+    }
+    checkFirst = false
+  }
+  if (
+    !result?.id ||
+    !Array.isArray(result.people) ||
+    !Array.isArray(result.actions)
+  )
+    throw new CompanionError(502)
+  return result
 }
 
 export const companionItemPath = id => `/items/${encodeURIComponent(id)}`

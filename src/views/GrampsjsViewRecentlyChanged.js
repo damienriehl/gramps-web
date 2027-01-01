@@ -1,6 +1,7 @@
 import {html} from 'lit'
 
 import {isFirstSignInEvidence} from '../companionDisplay.js'
+import {visibleResults} from '../photoVisibility.js'
 
 import {GrampsjsConnectedComponent} from '../components/GrampsjsConnectedComponent.js'
 import '../components/GrampsjsSearchResultList.js'
@@ -8,7 +9,8 @@ import {primaryObjectTypes} from '../util.js'
 
 export class GrampsjsViewRecentlyChanged extends GrampsjsConnectedComponent {
   renderContent() {
-    const results = (this._data?.data ?? []).filter(
+    const visible = visibleResults(this._data, this.appState.hiddenPhotos)
+    const results = (visible?.data ?? []).filter(
       ({object_type: type, object}) =>
         this.appState.permissions?.canEdit ||
         type !== 'note' ||

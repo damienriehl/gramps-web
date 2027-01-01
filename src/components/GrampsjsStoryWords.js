@@ -9,7 +9,11 @@ import {
   remember,
   watchDraft,
 } from '../recordings/drafts.js'
-import {RecordingsError} from '../recordings/api.js'
+import {
+  RecordingsError,
+  recordingsRequest,
+  storyPath,
+} from '../recordings/api.js'
 import {clock} from '../recordings/format.js'
 import {isInterview, questionWords} from '../recordings/interview.js'
 import {clockStarts, playableTakes, takeId} from '../recordings/playback.js'
@@ -24,17 +28,35 @@ import {
 import {storyProblem} from './storyProblem.js'
 import {fireEvent, intlLocale} from '../util.js'
 
+// The translation helper replaces %s repeatedly. Insert names last so that
+// a name containing %s or a replacement pattern like $& stays literal.
+export const withWriter = (sentence, name) =>
+  sentence.replace('{name}', () => name)
+
+const removedWriter = writer =>
+  writer.person === null && writer.name === 'Someone'
+
+export function writerNames(writers, someone) {
+  const names = writers
+    .filter(writer => !removedWriter(writer))
+    .map(writer => writer.name)
+  if (writers.some(removedWriter)) names.push(someone)
+  return names
+}
+
 class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       story: {attribute: false},
+      removalGuard: {attribute: false},
       interview: {type: Boolean},
       _open: {state: true},
       _takes: {state: true},
-      _failed: {state: true},
       _interrupted: {state: true},
+      _loadError: {state: true},
       _draft: {state: true},
       _saved: {state: true},
+      _removal: {state: true},
     }
   }
 
@@ -76,10 +98,11 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           min-width: 0;
         }
         .source button,
-        button.correct {
+        button.correct,
+        button.remove {
           margin-inline-start: 0;
         }
-        .correct + [role='status'] {
+        .correct ~ [role='status'] {
           align-self: center;
         }
         .actions {
@@ -92,6 +115,28 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         }
         .actions [role='alert']:focus {
           outline: 3px solid var(--md-sys-color-primary);
+        }
+        #removal {
+          grid-template-columns: minmax(0, 1fr);
+          margin-block-start: 16px;
+        }
+        #removal,
+        #removal [tabindex],
+        #removal button,
+        button.remove {
+          scroll-margin-block: calc(var(--grampsjs-app-bar-height, 64px) + 8px)
+            8px;
+        }
+        #removal h4 {
+          margin: 0;
+        }
+        #removal button.plain {
+          justify-self: start;
+          margin-inline-start: 0;
+        }
+        #removal [tabindex]:focus {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: 3px;
         }
         #words:focus-visible {
           outline: 3px solid var(--md-sys-color-primary);
@@ -155,14 +200,20 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     })
     this._logout = () => {
       this._request?.abort()
+      this._removal = null
+      this._removalWordsHeight = null
       this._open = false
       this._draft = null
       this._takes = null
       this._saved = false
     }
+    this._readingBlocked = ({detail}) => {
+      if (detail.auth === this.appState.auth && this._open) this.requestUpdate()
+    }
     this._resumeReading = ({detail}) => {
-      if (this._open && this._interrupted && detail.auth === this.appState.auth)
-        this._load()
+      if (!this._open || detail.auth !== this.appState.auth) return
+      if (this._interrupted && !this._pendingRemoval) this._load()
+      else this.requestUpdate()
     }
   }
 
@@ -175,7 +226,10 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     this._unwatch?.()
     this._resize.disconnect()
     this._request?.abort()
+    if (this._removal?.busy && this._pendingRemoval)
+      this._removal = this._removalRetry(this._pendingRemoval)
     window.removeEventListener('user:loggedout', this._logout)
+    window.removeEventListener('reading:blocked', this._readingBlocked)
     window.removeEventListener('reading:resumed', this._resumeReading)
     super.disconnectedCallback()
   }
@@ -183,8 +237,46 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   connectedCallback() {
     super.connectedCallback()
     window.addEventListener('user:loggedout', this._logout)
+    window.addEventListener('reading:blocked', this._readingBlocked)
     window.addEventListener('reading:resumed', this._resumeReading)
-    if (this._open) this._load()
+    if (this._open && !this._pendingRemoval) {
+      this._takes = null
+      this._load()
+    }
+  }
+
+  get _pendingRemoval() {
+    const pending = this.removalGuard?.pending
+    return pending?.storyId === this.story?.id ? pending : null
+  }
+
+  // An open copy of the reader must drop its old words too.
+  removalChanged() {
+    this._request?.abort()
+    this._takes = null
+    this._draft = null
+    const pending = this._pendingRemoval
+    this._removal =
+      pending && this.appState.permissions?.canEdit
+        ? this._removalRetry(pending)
+        : null
+    if (this._open && !pending) this._load()
+  }
+
+  _removalRetry(action) {
+    const {take, writer, account, storyId, conflict, closed} = action
+    return {
+      take,
+      writer,
+      account,
+      storyId,
+      conflict,
+      closed,
+      retry: true,
+      error: this._(
+        'No connection. Please check again whether it was removed.'
+      ),
+    }
   }
 
   willUpdate(changed) {
@@ -203,22 +295,35 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     const account = draftAccount(auth)
     const session = auth?.session
     const switched = account !== this._account
+    const changedSession =
+      switched || auth !== this._auth || session !== this._session
+    // Keep an unanswered removal when the reader is hidden or opened again.
+    const toggled =
+      changed.has('_open') && !this._removal?.busy && !this._removal?.retry
     if (
-      switched ||
-      session !== this._session ||
+      changedSession ||
       changed.has('story') ||
       changed.has('interview') ||
-      changed.has('_open')
+      toggled
     ) {
       this._account = account
+      this._auth = auth
       this._session = session
       this._request?.abort()
+      const pending = this._pendingRemoval
+      this._removal =
+        pending &&
+        account === pending.account &&
+        this.appState.permissions?.canEdit
+          ? this._removalRetry(pending)
+          : null
+      this._removalWordsHeight = null
       this._takes = null
       this._draft = null
       this._current = null
       this._saved = false
-      this._failed = false
       this._interrupted = false
+      this._loadError = null
       this._following = true
       if (switched || changed.has('story')) {
         this._position = null
@@ -226,17 +331,21 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         if (hasDraft(this.story.id)) this._open = true
       }
       if (this._open) {
-        this._load()
+        if (!pending) this._load()
+        else if (this._removal && !changedSession && changed.has('story'))
+          this._checkRemoval()
         fireEvent(this, 'story-words:prepare', {})
       }
     }
   }
 
-  async _load() {
+  async _load(checkingRemoval = false) {
+    if (!checkingRemoval && this._pendingRemoval) return false
     this._request?.abort()
+    if (!checkingRemoval) this._removal = null
     const request = new AbortController()
     this._request = request
-    this._failed = false
+    this._loadError = null
     this._interrupted = false
     const {auth} = this.appState
     const session = auth?.session
@@ -244,10 +353,14 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     const current = () =>
       !request.signal.aborted &&
       story === this.story &&
-      session === this.appState.auth?.session &&
-      account === this.appState.auth?.claims?.sub
+      this._isReader(auth, session, account)
     try {
-      const {takes} = await readTranscript(auth, story.id, request.signal)
+      const {takes, can_correct: canCorrect} = await readTranscript(
+        auth,
+        story.id,
+        request.signal,
+        account
+      )
       if (!current()) return
       const byId = new Map(takes.map(take => [take.take, take]))
       const starts = clockStarts(story, this.interview)
@@ -256,6 +369,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         if (!take || !starts.has(take.take)) return []
         return [
           {
+            can_correct: canCorrect,
             ...take,
             offset: starts.get(take.take),
             duration: item.duration_ms ?? 0,
@@ -268,12 +382,60 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
           fireEvent(this, 'story-words:prepare', {take: take.take})
       }
       this._restore()
-    } catch {
-      if (current()) {
-        this._interrupted = Boolean(auth?.readingBlock)
-        this._failed = !this._interrupted
-      }
+    } catch (error) {
+      if (!current()) return false
+      if (checkingRemoval) throw error
+      this._interrupted = Boolean(auth?.readingBlock)
+      if (!this._interrupted)
+        this._loadError =
+          error?.code === 'missing_removals'
+            ? 'The words are being checked. Please try again in a few minutes.'
+            : "The words didn't load."
     }
+    return current()
+  }
+
+  _isReader(auth, session, account) {
+    return (
+      auth === this.appState.auth &&
+      session === auth?.session &&
+      !session?.signal?.aborted &&
+      account === auth?.claims?.sub
+    )
+  }
+
+  _breakMessage() {
+    const block = this.appState.auth?.readingBlock
+    if (block?.code !== 'member_break') return nothing
+    if (!block.until) return this._('Please take a short break.')
+    const time = new Date(block.until).toLocaleTimeString(
+      intlLocale(this.appState.i18n?.lang),
+      {hour: 'numeric', minute: '2-digit', second: '2-digit'}
+    )
+    return this._('Please take a short break. You can read again at %s.', time)
+  }
+
+  async _retryLoad() {
+    const root = this.renderRoot
+    const active = document.activeElement
+    const focused = root.activeElement
+    const load = this._load()
+    const {signal} = this._request
+    if (!(await load)) return
+    await this.updateComplete
+    if (signal.aborted) return
+    // The retry button disappears during loading, which can leave focus on body.
+    if (
+      document.activeElement !== document.body &&
+      (document.activeElement !== active || root.activeElement !== focused)
+    )
+      return
+    const selector = this._loadError
+      ? '[role=alert]'
+      : this._draft
+      ? 'textarea'
+      : '#words'
+    root.querySelector(selector)?.focus({preventScroll: true})
   }
 
   render() {
@@ -293,11 +455,24 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderWords() {
+    if (!this._takes && this._pendingRemoval) {
+      if (this._removal && this.appState.permissions?.canEdit)
+        return this._removal.closed
+          ? this._removeButton(this._removal.take)
+          : this._renderRemoval()
+      return html`<p>
+        ${this._(
+          'The words are being checked. Please try again in a few minutes.'
+        )}
+      </p>`
+    }
+    const message = this._breakMessage()
+    if (!this._takes && message !== nothing) return html`<p>${message}</p>`
     if (this._interrupted) return nothing
-    if (this._failed)
+    if (this._loadError)
       return html`
-        <p role="alert">${this._("The words didn't load.")}</p>
-        <button type="button" @click=${this._load}>
+        <p role="alert" tabindex="-1">${this._(this._loadError)}</p>
+        <button type="button" @click=${this._retryLoad}>
           ${this._('Try again')}
         </button>
       `
@@ -347,25 +522,21 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
               ${!common && sources[index] && !take.automatic_segments
                 ? html`<p class="quiet">${sources[index]}</p>`
                 : nothing}
-              ${take.outdated
-                ? html`<p class="note">
-                    ${this._(
-                      'More of this recording arrived after it was corrected. Please check that nothing is missing.'
-                    )}
-                  </p>`
-                : nothing}
+              ${this._note(take)}
               ${this._draft?.take.take === take.take && take.can_correct
                 ? this._renderEditor(take)
                 : this._renderTake(take)}
-              ${take.automatic_segments
+              ${take.automatic_segments && !this._pendingRemoval
                 ? this._renderSource(take, sources[index])
                 : nothing}
-              ${take.can_correct
+              ${take.can_correct || this._canRemove(take)
                 ? html`<div class="row">
-                    ${!this._draft
+                    ${take.can_correct && !this._draft
                       ? html`<button
                           class="plain correct"
                           type="button"
+                          ?disabled=${this._removal?.busy ||
+                          this._removal?.retry}
                           @click=${event =>
                             this._edit(take, event.currentTarget)}
                         >
@@ -375,6 +546,9 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
                               : 'Write it yourself'
                           )}
                         </button>`
+                      : nothing}
+                    ${this._canRemove(take)
+                      ? this._removeButton(take)
                       : nothing}
                     <div role="status">
                       ${this._saved === take.take ? this._('Saved.') : nothing}
@@ -386,19 +560,496 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
         )}
         <div id="words-space" aria-hidden="true"></div>
       </div>
+      ${this._removal &&
+      !this._removal.closed &&
+      this.appState.permissions?.canEdit &&
+      !this._draft
+        ? this._renderRemoval()
+        : nothing}
     `
   }
 
   _source(take) {
-    const names = take.changed_by?.map(person => person.name)
+    if (this._pendingRemoval) return ''
+    const names =
+      take.changed_by && writerNames(take.changed_by, this._('Someone'))
     if (names?.length) {
       const list = new Intl.ListFormat(intlLocale(this.appState.i18n?.lang))
-      return this._('Changed by %s.', list.format(names))
+      return withWriter(this._('Changed by %s.', '{name}'), list.format(names))
     }
-    if (take.corrected) return this._('Changed by %s.', take.corrected.name)
+    if (take.corrected)
+      return withWriter(this._('Changed by %s.', '{name}'), take.corrected.name)
     return take.groups.length
       ? this._('Written automatically, so some words may be wrong.')
       : ''
+  }
+
+  _note(take) {
+    const editor = take.can_correct && take.earlier_removed
+    if (take.state === 'empty')
+      return html`<p>
+        ${editor
+          ? this._(
+              'No automatic text, because earlier words were removed. You can write it here.'
+            )
+          : this._('This part has no text.')}
+      </p>`
+    if (!take.outdated) return nothing
+    return html`<p class="note">
+      ${editor
+        ? this._(
+            "The recording changed after this text was written. New words aren't added automatically, because earlier words were removed. You can add them here."
+          )
+        : this._(
+            'More of this recording arrived after it was corrected. Please check that nothing is missing.'
+          )}
+    </p>`
+  }
+
+  _canRemove(take) {
+    return (
+      !this._draft &&
+      this.appState.permissions?.canEdit &&
+      Array.isArray(take.removals) &&
+      (take.removals.length || this._canAct(take))
+    )
+  }
+
+  _canAct(take) {
+    return this.story.state === 'saved' && take.corrected
+  }
+
+  _removeButton(take) {
+    const same = this._removal?.take === take
+    return html`<button
+      type="button"
+      class="plain remove"
+      aria-expanded=${same && !this._removal.closed}
+      aria-controls="removal"
+      ?disabled=${this._removal?.busy || (this._removal?.retry && !same)}
+      @click=${() => {
+        if (same && !this._removal.closed) return this._closeRemoval()
+        this._following = false
+        this._removal = same ? {...this._removal, closed: false} : {take}
+        return this._showRemoval(
+          this._removal.retry ? '[role=alert]' : '#removal-heading'
+        )
+      }}
+    >
+      ${this._('Remove something…')}
+    </button>`
+  }
+
+  _renderRemoval() {
+    const {confirming, busy, retry, error, added} = this._removal
+    const take = this._takes && this._removal.take
+    return html`<section
+      id="removal"
+      class="sure"
+      aria-labelledby="removal-heading"
+      @keydown=${event => {
+        if (event.key !== 'Escape') return
+        event.stopPropagation()
+        if (busy) return
+        if (confirming) this._keep()
+        else this._closeRemoval()
+      }}
+      @focusin=${event => this._revealFocus(event.target)}
+    >
+      ${take && isInterview(this.story)
+        ? html`<h4>
+            ${questionWords(
+              {index: take.question_index, text: take.question_text},
+              this._.bind(this)
+            )}
+          </h4>`
+        : nothing}
+      ${confirming
+        ? this._confirmation()
+        : html`
+            <h4 id="removal-heading" tabindex="-1">
+              ${this._('What should be removed?')}
+            </h4>
+            ${error
+              ? html`<p role="alert" tabindex="-1">${error}</p>`
+              : nothing}
+            ${retry
+              ? html`
+                  <button
+                    type="button"
+                    aria-disabled=${busy ? 'true' : nothing}
+                    @click=${() => this._checkRemoval()}
+                  >
+                    ${this._('Try again')}
+                  </button>
+                  ${busy
+                    ? html`<p role="status" tabindex="-1">
+                        ${this._('Getting the words…')}
+                      </p>`
+                    : nothing}
+                `
+              : take && this._choices(take)}
+            ${take?.removals?.length
+              ? this._renderHistory(take.removals, added, retry)
+              : nothing}
+            <button
+              type="button"
+              class="plain"
+              ?disabled=${busy}
+              @click=${this._closeRemoval}
+            >
+              ${this._('Close')}
+            </button>
+          `}
+    </section>`
+  }
+
+  _choices(take) {
+    if (!this._canAct(take) || !Array.isArray(take.removals)) return nothing
+    const {removals, corrected} = take
+    const second = at => Math.floor(Date.parse(at) / 1000)
+    const earlier = !removals.some(
+      item => item.kind === 'earlier' && second(item.at) > second(corrected.at)
+    )
+    const writers = take.changed_by?.filter(
+      writer =>
+        writer.name &&
+        writer.user_id &&
+        !removedWriter(writer) &&
+        !removals.some(
+          item => item.kind === 'name' && item.user_id === writer.user_id
+        )
+    )
+    const choice = (label, index, writer) => html`<button
+      type="button"
+      class="choice"
+      @click=${() => {
+        this._removal = {take, writer, index, confirming: true}
+        this._showRemoval('#removal-heading')
+      }}
+    >
+      ${label}
+    </button>`
+    return html`
+      ${earlier ? choice(this._('Earlier words'), 0) : nothing}
+      ${writers?.map((writer, index) =>
+        choice(
+          withWriter(this._('Name: %s', '{name}'), writer.name),
+          earlier ? index + 1 : index,
+          writer
+        )
+      )}
+      <p class="quiet">
+        ${this._(
+          'To remove something from the words shown now, change them first.'
+        )}
+      </p>
+      <p class="quiet">
+        ${this._(
+          'Copies made before a removal can still hold the words or the name.'
+        )}
+      </p>
+    `
+  }
+
+  _renderHistory(removals, added, hideNames) {
+    const pending = removals.some(item => item.state === 'pending')
+    return html`
+      <h4>${this._('Removals')}</h4>
+      ${removals.map((item, index) => {
+        const current = index === added
+        const date = new Date(item.at).toLocaleDateString(
+          intlLocale(this.appState.i18n?.lang),
+          {dateStyle: 'long'}
+        )
+        const line =
+          item.kind === 'earlier'
+            ? '%s removed earlier words on %s.'
+            : '%s removed a name on %s.'
+        return html`<p
+          role=${current ? 'status' : nothing}
+          tabindex=${current ? '-1' : nothing}
+          aria-describedby=${current && pending ? 'removal-pending' : nothing}
+        >
+          ${withWriter(
+            this._(line, '{name}', date),
+            (!hideNames && item.admin) || this._('An admin')
+          )}
+        </p>`
+      })}
+      ${pending
+        ? html`<p id="removal-pending">
+            ${this._('The other copies still have to be removed.')}
+          </p>`
+        : nothing}
+    `
+  }
+
+  _confirmation() {
+    const {writer, busy} = this._removal
+    return html`
+      <p id="removal-heading" tabindex="-1">
+        ${busy
+          ? this._(writer ? 'Remove name' : 'Remove earlier words')
+          : writer
+          ? withWriter(
+              this._(
+                "Remove the name %s? It will say “Someone”. The recording stays, and the name can still appear in other places. This can't be undone.",
+                '{name}'
+              ),
+              writer.name
+            )
+          : this._(
+              "Remove the earlier words? The words shown now stay. The recording stays. This can't be undone."
+            )}
+      </p>
+      <div class="row">
+        <button
+          type="button"
+          class="risky"
+          ?disabled=${busy}
+          @click=${this._remove}
+        >
+          ${this._(writer ? 'Remove name' : 'Remove earlier words')}
+        </button>
+        <button type="button" ?disabled=${busy} @click=${this._keep}>
+          ${this._(writer ? 'Keep it' : 'Keep them')}
+        </button>
+      </div>
+      <p role="status" tabindex="-1">${busy ? this._('Removing…') : nothing}</p>
+    `
+  }
+
+  _revealFocus(target, panel = false) {
+    const bounds = target.getBoundingClientRect()
+    const header =
+      parseFloat(getComputedStyle(target).scrollMarginBlockStart) || 72
+    const bottom = window.innerHeight - 8
+    if (panel || bounds.top < header || bounds.bottom > bottom)
+      target.scrollIntoView({
+        block: bounds.height > bottom - header ? 'start' : 'nearest',
+        behavior: 'instant',
+      })
+  }
+
+  async _showRemoval(selector, index = 0) {
+    const action = this._removal
+    await this.updateComplete
+    if (action !== this._removal) return
+    const panel = this.renderRoot.querySelector('#removal')
+    if (!panel) return
+    this._revealFocus(panel, true)
+    const target =
+      panel.querySelectorAll(selector)[index] ??
+      panel.querySelector('#removal-heading')
+    if (target === this.renderRoot.activeElement) this._revealFocus(target)
+    else target.focus({preventScroll: true})
+    return panel
+  }
+
+  _keep() {
+    if (!this._removal || this._removal.busy) return
+    const {take, index} = this._removal
+    this._removal = {take}
+    this._showRemoval('.choice', index)
+  }
+
+  async _closeRemoval() {
+    if (!this._removal || this._removal.busy) return
+    const {take} = this._removal
+    this._removal = this._removal.retry
+      ? {...this._removal, closed: true}
+      : null
+    await this.updateComplete
+    const index = this._takes?.indexOf(take)
+    const button =
+      this.renderRoot
+        .querySelectorAll('#words section')
+        [index]?.querySelector('.remove') ??
+      this.renderRoot.querySelector('button')
+    button?.focus({preventScroll: true})
+    button?.scrollIntoView({block: 'nearest', behavior: 'instant'})
+  }
+
+  async _remove() {
+    const action = this._removal
+    if (
+      !action ||
+      action.busy ||
+      action.retry ||
+      this._draft ||
+      this._pendingRemoval
+    )
+      return
+    const {take, writer} = action
+    const {story, _auth: auth, _session: session, _account: account} = this
+    const {signal} = this._request
+    const current = () =>
+      !signal.aborted &&
+      this._removal === action &&
+      this.story === story &&
+      this._isReader(auth, session, account) &&
+      this._takes.includes(take)
+    if (!current() || !account || !this.appState.permissions?.canEdit) return
+    action.busy = true
+    action.account = account
+    action.storyId = story.id
+    const area = this.renderRoot.querySelector('#words')
+    this._removalWordsHeight = area.clientHeight
+    this.requestUpdate()
+    this.removalGuard.setPending(action, this)
+    this._showRemoval('[role=status]')
+    const route = writer ? 'remove-name' : 'remove-earlier'
+    const path = storyPath(
+      story.id,
+      `/takes/${encodeURIComponent(take.take)}/transcript/${route}`
+    )
+    try {
+      const result = await recordingsRequest(auth, path, {
+        method: 'POST',
+        body: writer ? {user_id: writer.user_id} : {},
+        signal,
+        account,
+      })
+      if (!current()) return
+      if (
+        result.take !== take.take ||
+        !Number.isInteger(result.version) ||
+        result.version < take.version ||
+        !Array.isArray(result.segments) ||
+        !Array.isArray(result.removals)
+      )
+        throw new Error()
+      this._replaceTake({corrected: null, ...result})
+    } catch (error) {
+      if (!current()) return
+      if (!error.status || error.status >= 500 || error.status === 409)
+        return this._checkRemoval(error)
+      return this._finishRemoval(error, false)
+    }
+    this._finishRemoval()
+  }
+
+  async _checkRemoval(problem) {
+    const action = this._removal
+    const pending = this._pendingRemoval
+    const {_auth: auth, _session: session, _account: account} = this
+    if (
+      !action ||
+      !pending ||
+      action.account !== account ||
+      !this._isReader(auth, session, account) ||
+      !this.appState.permissions?.canEdit
+    )
+      return
+    if (!problem) {
+      if (action.busy) return
+      action.busy = true
+      this.requestUpdate()
+    }
+    const conflict = problem?.status === 409 ? problem : action.conflict
+    action.conflict = conflict
+    try {
+      if (!(await this._load(true)) || this._removal !== action) return
+    } catch {
+      if (this._removal !== action) return
+      this._removal = this._removalRetry(action)
+      this.removalGuard.pending = this._removal
+      return this._refreshRemoval(true, !action.retry)
+    }
+    this._finishRemoval(conflict)
+  }
+
+  async _refreshRemoval(checkFailed = false, reveal = true) {
+    const action = this._removal
+    const {_auth: auth, _session: session, _account: account} = this
+    const shown =
+      reveal &&
+      action &&
+      this._showRemoval(action.error ? '[role=alert]' : '[role=status]')
+    if (
+      action !== this._removal ||
+      !this.isConnected ||
+      !this._isReader(auth, session, account)
+    )
+      return
+    let reload
+    fireEvent(this, 'story-words:corrected', {
+      id: this.story.id,
+      removal: true,
+      checkFailed,
+      waitForCard: shown
+        ? promise => {
+            reload = promise
+          }
+        : undefined,
+    })
+    if (!reload) return
+    const panel = await shown
+    if (!panel?.isConnected || action !== this._removal) return
+
+    const area = this.renderRoot.querySelector('#words')
+    const top = window.scrollY
+    const wordsTop = area?.scrollTop
+    const scrolled = () =>
+      window.scrollY !== top || area?.scrollTop !== wordsTop
+    const interaction = new AbortController()
+    const cancel = () => interaction.abort()
+    const options = {capture: true, signal: interaction.signal}
+    // An event from the initial reveal can arrive after scrollIntoView.
+    const onScroll = () => {
+      if (scrolled()) cancel()
+    }
+    window.addEventListener('scroll', onScroll, options)
+    area?.addEventListener('scroll', onScroll, options)
+    window.addEventListener('keydown', cancel, options)
+    window.addEventListener('input', cancel, options)
+    this.renderRoot.activeElement?.addEventListener('focusout', cancel, options)
+    try {
+      if (
+        (await reload) &&
+        !interaction.signal.aborted &&
+        !scrolled() &&
+        action === this._removal &&
+        panel.isConnected
+      )
+        this._revealFocus(panel, true)
+    } finally {
+      cancel()
+    }
+  }
+
+  _finishRemoval(problem, refresh = true) {
+    const {take: previous, writer} = this._removal
+    const take = this._takes.find(item => item.take === previous.take)
+    const added = take?.removals?.findIndex(
+      (item, index) =>
+        index >= previous.removals.length &&
+        (writer
+          ? item.kind === 'name' && item.user_id === writer.user_id
+          : item.kind === 'earlier')
+    )
+    let error
+    if (problem)
+      error =
+        problem.status === 401 || problem.code === 'scoped_token'
+          ? this._('Please sign in again.')
+          : storyProblem(problem, this._.bind(this))
+    else if (added == null || added < 0)
+      error = this._("It wasn't removed. You can try again.")
+    this._removal =
+      !this._draft && (error || (take && this._canRemove(take)))
+        ? {take, error, added: error ? undefined : added}
+        : null
+    this.removalGuard.setPending(null, this)
+    if (refresh) this._refreshRemoval()
+    if (this._removal) {
+      if (!refresh) this._showRemoval(error ? '[role=alert]' : '[role=status]')
+    } else {
+      this.updateComplete.then(() =>
+        this.renderRoot.querySelector('button')?.focus()
+      )
+    }
   }
 
   _renderSource(take, source) {
@@ -431,6 +1082,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _toggleAutomatic(take, shown) {
+    this._removalWordsHeight = null
     if (shown) {
       const area = this.renderRoot.querySelector('#words')
       this._closingWords = {top: area.scrollTop, height: area.clientHeight}
@@ -450,6 +1102,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderTake(take) {
+    if (take.state === 'empty') return nothing
     if (take.state === 'waiting')
       return html`<p>
         ${this._("The words aren't ready yet. Please look again later.")}
@@ -474,6 +1127,8 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _edit(take, button) {
+    if (this._removal?.busy) return
+    this._removal = null
     const area = this.renderRoot.querySelector('#words')
     const paragraphs = button.closest('section').querySelectorAll('.paragraph')
     const top = Math.max(0, area.getBoundingClientRect().top)
@@ -492,6 +1147,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
 
   _renderEditor(take) {
     const draft = this._draft
+    const message = this._breakMessage()
     return html`
       ${draft.values.map((value, index) => {
         const ms = draft.take.groups[index]?.[0].start_ms ?? 0
@@ -511,6 +1167,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       })}
       <div class="actions">
         ${draft.error ? html`<p role="alert">${draft.error}</p>` : nothing}
+        ${message === nothing ? nothing : html`<p>${message}</p>`}
         ${this._editorActions(draft)}
       </div>
     `
@@ -608,21 +1265,24 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       .find(Boolean)
   }
 
+  _replaceTake(result) {
+    this._takes = this._takes.map(item =>
+      item.take === result.take
+        ? {
+            ...item,
+            outdated: false,
+            earlier_removed: false,
+            changed_by: null,
+            automatic_segments: null,
+            ...result,
+            groups: paragraphs(result.segments),
+          }
+        : item
+    )
+  }
+
   _finish(draft, result) {
-    if (result) {
-      this._takes = this._takes.map(item =>
-        item.take === draft.take.take
-          ? {
-              ...item,
-              outdated: false,
-              changed_by: null,
-              automatic_segments: null,
-              ...result,
-              groups: paragraphs(result.segments),
-            }
-          : item
-      )
-    }
+    if (result) this._replaceTake(result)
     const anchor = this._anchor
     this._restore()
     const index = this._takes.findIndex(take => take.take === draft.take.take)
@@ -658,8 +1318,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
       this._draft === draft &&
       this.story.id === id &&
       draft.account &&
-      this.appState.auth?.session === session &&
-      this.appState.auth?.claims?.sub === draft.account
+      this._isReader(auth, session, draft.account)
     if (!current() || draft.busy) return
     draft.busy = signal
     const unlock = () => {
@@ -779,6 +1438,7 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _releaseWordsSpace(area, top) {
+    if (this._removalWordsHeight != null) return
     const space = area.querySelector('#words-space')
     if (space.offsetHeight && top < this._wordsTop) {
       const end = area.scrollHeight - space.offsetHeight - area.clientHeight
@@ -832,7 +1492,17 @@ class GrampsjsStoryWords extends GrampsjsAppStateMixin(LitElement) {
     const area = this.renderRoot.querySelector('#words')
     const closing = this._closingWords
     this._closingWords = null
-    if (area && closing?.top > 0) {
+    if (this._removalWordsHeight != null) {
+      this._clearWordsSpace()
+      if (area && this.renderRoot.querySelector('#removal')) {
+        const height = area.scrollHeight
+        const missing = this._removalWordsHeight - height
+        if (missing > 0)
+          area.querySelector('#words-space').style.height = `${missing}px`
+        area.scrollTop = Math.max(0, height - area.clientHeight)
+        this._scrolledTo = this._wordsTop = area.scrollTop
+      } else this._removalWordsHeight = null
+    } else if (area && closing?.top > 0) {
       // Keep enough height for the old viewport even if the area shrank.
       const missing = Math.ceil(
         closing.top + closing.height - area.scrollHeight

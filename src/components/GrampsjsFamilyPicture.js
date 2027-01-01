@@ -4,6 +4,7 @@ import {repeat} from 'lit/directives/repeat.js'
 
 import {companionRequest} from '../companionApi.js'
 import {
+  canAddAtPlacement,
   canShowFamilyPicture,
   companionStyles,
   focusCompanionMessage,
@@ -185,8 +186,7 @@ export function addedRelative(
   previousHalfSiblingFamilies
 ) {
   const {item, result, body, slot} = saved
-  const family = body.family ?? slot.family
-  const group = {...slot, family: body.parent_alone ? undefined : family}
+  const group = {...slot, family: body.family ?? slot.family}
   const candidates = relativesIn(
     familyGroups(person, halfSiblingFamilies),
     group,
@@ -209,10 +209,7 @@ export function addedRelative(
     (slot.kind === 'marriage' && typeof body.value === 'string'
       ? body.value
       : undefined)
-  if (handle) {
-    const exact = candidates.find(candidate => candidate.handle === handle)
-    if (exact) return exact
-  }
+  if (handle) return candidates.find(candidate => candidate.handle === handle)
   const name = (body.proposed?.sibling ?? body.new_person)?.name
   const matches = candidates.filter(
     candidate =>
@@ -371,8 +368,24 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       if (this._slot?.gap) this._slot = null
       this._gapSaved = null
     }
+    if (!this._canAddSibling && this._slot?.kind === 'sibling') {
+      this._slot = null
+      this._parentSlot = null
+      this._returning = false
+    }
+    if (
+      this._slot &&
+      !canAddAtPlacement(this.appState, this._slot.kind, this._slot.family)
+    )
+      this._slot = null
+    if (
+      this._parentSlot &&
+      !canAddAtPlacement(this.appState, 'parent', this._parentSlot.family)
+    )
+      this._parentSlot = null
     if (
       !this._offerGap ||
+      !canAddAtPlacement(this.appState, gapSlots[this._gapError?.fact]?.kind) ||
       (changed.has('saved') &&
         changed.get('saved')?.item.id !== this.saved?.item.id) ||
       (former && former.auth !== this.appState.auth)
@@ -400,13 +413,18 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     return this.items.filter(item => isFamilySlotItem(item, this.person.handle))
   }
 
+  get _canAddSibling() {
+    return this.appState.companionFeatures?.siblings === true
+  }
+
   _open(
     kind,
     {
       family,
+      childFamily,
       role,
       field,
-      parentAlone,
+      firstBirth,
       trigger,
       subject,
       gap,
@@ -414,7 +432,12 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       title,
     } = {}
   ) {
-    if (this._refreshing) return
+    if (
+      this._refreshing ||
+      !canAddAtPlacement(this.appState, kind, family) ||
+      (kind === 'sibling' && !this._canAddSibling)
+    )
+      return
     this._gapError = null
     this._gapSaved = null
     this._menu = null
@@ -424,9 +447,10 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       kind,
       person: subject?.handle ?? this.person.handle,
       family,
+      ...(childFamily && {childFamily}),
       role,
       field,
-      parentAlone,
+      ...(firstBirth && {firstBirth}),
       ...(gap && {gap, subject}),
       ...(several && {several, title}),
     }
@@ -520,6 +544,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
         @companion:slot-cancelled=${this._close}
         @companion:slot-saved=${this._saved}
         @companion:parent-needed=${event => {
+          if (!canAddAtPlacement(this.appState, 'parent', primaryFamily)) return
           this._parentSlot = {
             kind: 'parent',
             person: this.person.handle,
@@ -532,6 +557,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _slotButton(kind, label, options = {}) {
+    if (!canAddAtPlacement(this.appState, kind, options.family)) return nothing
     return html`<md-outlined-button
       class="slot"
       aria-label=${options.spoken ?? label}
@@ -584,7 +610,8 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     const href = personHref(profile)
     const highlighted =
       (this.saved?.relative?.handle === profile.handle &&
-        this.saved.slot.kind === kind) ||
+        this.saved.slot.kind === kind &&
+        (kind !== 'sibling' || this._canAddSibling)) ||
       batchRelatives?.has(profile.handle)
     const years = namesakeYears(
       {
@@ -628,6 +655,8 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   }
 
   get _refreshing() {
+    if (this.saved?.slot.kind === 'sibling' && !this._canAddSibling)
+      return false
     return this.saved?.profileRefresh || this.saved?.relationshipRefresh
   }
 
@@ -645,7 +674,8 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderSaved(saved = this.saved, batch = false) {
-    if (!saved) return nothing
+    if (!saved || (saved.slot.kind === 'sibling' && !this._canAddSibling))
+      return nothing
     const {item, slot, relative, body, applied, undone} = saved
     const proposed = (body.proposed?.sibling ?? body.new_person)?.name
     const linkedPartner =
@@ -670,20 +700,17 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       slot.kind === 'birth'
         ? {
             ...slot,
-            family: body.parent_alone
-              ? undefined
-              : partner?.handle ?? slot.family,
-            parentAlone: body.parent_alone,
+            family: partner?.handle ?? slot.family,
+            childFamily: partner ?? slot.childFamily,
           }
         : slot
     const other = partner ? partnerOf(partner, this.person.handle) : null
     const otherName = other
       ? firstName(other)
       : body.other_parent?.name?.first_name
-    const owners =
-      otherName && !body.parent_alone
-        ? this._('%s and %s', this._name, otherName)
-        : this._name
+    const owners = otherName
+      ? this._('%s and %s', this._name, otherName)
+      : this._name
     const relationship = this._relationship(slot.kind, relative, slot.role)
     const message = undone
       ? this._('The change was undone.')
@@ -703,7 +730,10 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       .message=${message}
       .name=${name}
       .href=${personHref(relative)}
-      .offerAnother=${!batch && !this._slot}
+      .offerAnother=${!batch &&
+      !this._slot &&
+      canAddAtPlacement(this.appState, repeatSlot.kind, repeatSlot.family) &&
+      (slot.kind !== 'sibling' || this._canAddSibling)}
       .focusStatus=${batch
         ? Boolean(undone || saved.undoMessage)
         : !this._slot || this._returning}
@@ -729,13 +759,14 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _openGap(gap) {
+    const choice = gapSlots[gap?.fact]
     if (
       !Object.hasOwn(gapSlots, gap?.fact) ||
+      !canAddAtPlacement(this.appState, choice.kind) ||
       !this._offerGap ||
       this._gapOpening
     )
       return
-    const choice = gapSlots[gap.fact]
     const {auth, apiGet, i18n} = this.appState
     const session = auth.session
     const savedId = this.saved.item.id
@@ -746,6 +777,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       !controller.signal.aborted &&
       this.isConnected &&
       this._offerGap &&
+      canAddAtPlacement(this.appState, choice.kind) &&
       this.appState.auth === auth &&
       auth.session === session &&
       this.saved?.item.id === savedId &&
@@ -890,6 +922,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
             ${this._renderChildren([family], batchRelatives)}
             ${this._slots('birth', this._('Add their child'), {
               family: family.handle,
+              childFamily: family,
               spoken: this._(
                 'Add a child of %s and %s',
                 this._name,
@@ -897,12 +930,14 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
               ),
             })}
           </div>
-          ${this.appState.companionFeatures?.several === true
+          ${this.appState.companionFeatures?.several === true &&
+          canAddAtPlacement(this.appState, 'birth', family.handle)
             ? html`<md-text-button
                 aria-label=${this._('Add several children of %s', title)}
                 @click=${event => {
                   this._open('birth', {
                     family: family.handle,
+                    childFamily: family,
                     several: true,
                     title,
                     trigger: event.currentTarget,
@@ -943,44 +978,32 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderMenu() {
-    const fixing = this._menu === 'fix'
-    const choices = fixing
-      ? [
-          ['correction', this._('Name'), 'name'],
-          ['correction', this._('Birthday'), 'birth.date'],
-          ['correction', this._('Where they were born'), 'birth.place'],
-          ['death', this._('Report a death')],
-        ]
-      : [
-          ['marriage', this._('Add a partner')],
-          ['birth', this._('Add %s’s child', this._name)],
-          ['sibling', this._('Add a brother or sister')],
-        ]
+    const adding = this._menu === 'add'
     return html`
       <div class="choices">
         <md-outlined-button
           id="add-someone"
-          aria-expanded=${this._menu === 'add'}
+          aria-expanded=${adding}
           @click=${() => {
-            this._menu = this._menu === 'add' ? null : 'add'
+            this._menu = adding ? null : 'add'
           }}
         >
           ${this._('Add someone else')}
         </md-outlined-button>
-        <md-outlined-button
-          aria-expanded=${fixing}
-          @click=${() => {
-            this._menu = fixing ? null : 'fix'
-          }}
-        >
-          ${this._('Fix something')}
-        </md-outlined-button>
+        ${Object.keys(this.person.profile?.birth ?? {}).length
+          ? nothing
+          : this._slotButton('correction', this._('Birth date'), {
+              field: 'birth.date',
+              firstBirth: true,
+            })}
       </div>
-      ${this._menu
+      ${adding
         ? html`<div class="choices">
-            ${choices.map(([kind, label, field]) =>
-              this._slotButton(kind, label, {field})
-            )}
+            ${this._slotButton('marriage', this._('Add a partner'))}
+            ${this._slotButton('birth', this._('Add %s’s child', this._name))}
+            ${this._canAddSibling
+              ? this._slotButton('sibling', this._('Add a brother or sister'))
+              : nothing}
           </div>`
         : nothing}
     `
@@ -1064,15 +1087,20 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
                 )
               )
             )}
-            ${this._slots(
-              'sibling',
-              this._('Add a brother or sister'),
-              {
-                spoken: this._('Add a brother or sister for %s', this._name),
-              },
-              true,
-              () => true
-            )}
+            ${this._canAddSibling
+              ? this._slots(
+                  'sibling',
+                  this._('Add a brother or sister'),
+                  {
+                    spoken: this._(
+                      'Add a brother or sister for %s',
+                      this._name
+                    ),
+                  },
+                  true,
+                  () => true
+                )
+              : nothing}
           </div>
         </section>
         ${this._renderMenu()}

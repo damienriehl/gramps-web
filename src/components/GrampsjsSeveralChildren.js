@@ -2,6 +2,7 @@ import {css, html, LitElement, nothing} from 'lit'
 import {repeat} from 'lit/directives/repeat.js'
 
 import {
+  canAddAtPlacement,
   canShowFamilyPicture,
   companionStyles,
   focusCompanionMessage,
@@ -121,6 +122,7 @@ class GrampsjsSeveralChildren extends GrampsjsAppStateMixin(LitElement) {
       this.isConnected &&
       this.slot &&
       canShowFamilyPicture(this.appState) &&
+      canAddAtPlacement(this.appState, 'birth', this.slot.family) &&
       this.appState.companionFeatures?.several === true
     )
   }

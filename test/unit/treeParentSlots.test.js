@@ -33,6 +33,7 @@ const eden = {
 
 afterEach(() => {
   document.body.replaceChildren()
+  sessionStorage.clear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -70,7 +71,7 @@ function openTree(overrides = {}, response = {data: [aster, eden]}) {
     active: true,
     appState: {
       ...appState,
-      companionFeatures: {picture: true},
+      companionFeatures: {picture: true, placement: true},
       path: {page: 'tree', pageId: 'ancestor', pageId2: aster.gramps_id},
       apiGet: vi.fn(async () => response),
       ...overrides,
@@ -110,6 +111,33 @@ async function fillAndSubmit(slotForm, name = 'Ray Finch') {
   await slotForm.updateComplete
   slotForm.renderRoot.querySelector('form').requestSubmit()
 }
+
+test('hides unguarded child and empty-family parent slots on the tree', async () => {
+  stubCompanion(() => reply({items: []}))
+  const person = {
+    ...eden,
+    family_list: [],
+    profile: {
+      ...eden.profile,
+      families: [
+        {
+          handle: 'couple',
+          father: {handle: aster.handle, name_given: 'Aster'},
+          mother: {handle: eden.handle, name_given: 'Eden'},
+        },
+      ],
+    },
+  }
+  const view = openTree(
+    {
+      companionFeatures: {picture: true},
+      path: {page: 'tree', pageId: 'ancestor', pageId2: eden.gramps_id},
+    },
+    {data: [person, aster]}
+  )
+  await vi.waitFor(() => expect(buttons(view).length).toBeGreaterThan(0))
+  expect(buttons(view).map(button => button.dataset.kind)).toEqual(['marriage'])
+})
 
 test.each(['ancestor', 'descendant', 'hourglass'])(
   'opens the shared form from the %s tree using the data already loaded',
@@ -358,12 +386,12 @@ test('keeps the existing admin edit mode and opens the missing partner form', as
 })
 
 test.each([false, true])(
-  'targets the visible couple or the sole parent (AE1/AE2, only parent: %s)',
+  'targets the selected family without inferring placement (one parent: %s)',
   async alone => {
     const mateo = {handle: 'mateo', name_given: 'Mateo'}
     const couple = {
       handle: 'couple',
-      father: mateo,
+      father: alone ? null : mateo,
       mother: {handle: aster.handle},
       children: [{handle: 'iris', name_given: 'Iris'}],
     }
@@ -376,7 +404,7 @@ test.each([false, true])(
         families: [
           {
             handle: couple.handle,
-            father_handle: mateo.handle,
+            father_handle: alone ? null : mateo.handle,
             mother_handle: aster.handle,
           },
         ],
@@ -404,29 +432,26 @@ test.each([false, true])(
     const slotForm = await openSlot(view, 'birth')
     expect(buttons(view).map(button => button.textContent.trim())).toEqual([
       'Add Aster’s father',
-      'Add a child of Aster and Mateo',
+      ...(alone
+        ? ['Add a partner for Aster', 'Add Aster’s child']
+        : ['Add a child of Aster and Mateo']),
     ])
-    expect(slotForm.slot.family).toBe(couple.handle)
+    expect(slotForm.slot.family).toBe(alone ? undefined : couple.handle)
     expect(slotForm.renderRoot.querySelector('#slot-heading').textContent).toBe(
-      'New child of Aster and Mateo'
+      alone ? 'New child of Aster' : 'New child of Aster and Mateo'
     )
     if (alone) {
-      slotForm.renderRoot.querySelector('[data-choice="parentAlone"]').click()
+      slotForm.renderRoot
+        .querySelector('[data-choice="family"][data-value="couple"]')
+        .click()
       await slotForm.updateComplete
-      expect(
-        slotForm.renderRoot.querySelector('#slot-heading').textContent
-      ).toBe('New child of Aster')
     }
     await fillAndSubmit(slotForm, 'Lucas Finch')
     await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce())
     const [body] = submitted.mock.calls[0]
     expect(body).toMatchObject({kind: 'birth', person: aster.handle})
-    expect(body.family).toBe(alone ? undefined : couple.handle)
-    expect(body.parent_alone).toBe(alone ? true : undefined)
-    if (alone)
-      await vi.waitFor(() =>
-        expect(receipt(view)?.message).toContain('only parent')
-      )
+    expect(body.family).toBe(couple.handle)
+    expect(body).not.toHaveProperty('parent_alone')
   }
 )
 
@@ -595,3 +620,53 @@ test('keeps the same key on retries and assigns a new key to a newly opened slot
   await vi.waitFor(() => expect(requests).toHaveLength(3))
   expect(key(requests[2])).not.toBe(key(requests[0]))
 })
+
+test.each([false, true])(
+  'replays the exact save after navigation when the first response has arrived: %s',
+  async firstResponseArrived => {
+    const first = Promise.withResolvers()
+    const requests = []
+    const validate = vi.fn(() =>
+      reply({
+        namesakes: [{handle: 'ray-person', name: 'Ray Finch', role: 'parent'}],
+      })
+    )
+    const result = () => reply({item: parentItem()}, 201)
+    stubCompanion((url, options) => {
+      if (String(url).endsWith('/items/validate')) return validate()
+      if (options.method !== 'POST') return reply({items: []})
+      requests.push(options)
+      return requests.length === 1 ? first.promise : result()
+    })
+    const auth = {...appState.auth, claims: {sub: 'relative', tree: 'tree'}}
+    const view = openTree({auth})
+    const slotForm = await openSlot(view)
+    await fillAndSubmit(slotForm)
+    const different = () =>
+      slotForm.renderRoot.querySelector('#different-person')
+    await vi.waitFor(() => expect(different()).toBeTruthy())
+    different().click()
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    view.active = false
+    await view.updateComplete
+    expect(slotForm.isConnected).toBe(false)
+    if (firstResponseArrived) {
+      first.resolve(await result())
+      await vi.waitFor(() => expect(slotForm._busy).toBe(false))
+    }
+    view.active = true
+    const reopened = await openSlot(view)
+    await fillAndSubmit(reopened)
+    await vi.waitFor(() => expect(receipt(view)).toBeTruthy())
+    if (!firstResponseArrived) {
+      first.resolve(await result())
+      await vi.waitFor(() => expect(slotForm._busy).toBe(false))
+    }
+    expect(requests).toHaveLength(2)
+    expect(validate).toHaveBeenCalledOnce()
+    expect(requests[1].headers['Idempotency-Key']).toBe(
+      requests[0].headers['Idempotency-Key']
+    )
+    expect(requests[1].body).toBe(requests[0].body)
+  }
+)

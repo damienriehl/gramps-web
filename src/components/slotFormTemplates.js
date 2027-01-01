@@ -4,7 +4,7 @@ import {live} from 'lit/directives/live.js'
 import {focusCompanionMessage} from '../companionDisplay.js'
 import {splitName} from '../nameSplit.js'
 import {personName} from '../personName.js'
-import {NEW_PARENT, ONE_PARENT} from './GrampsjsCompanionSuggest.js'
+import {NEW_PARENT} from './GrampsjsCompanionSuggest.js'
 
 export const sourceSentences = {
   'I was there': 'I was there.',
@@ -75,17 +75,7 @@ function child(form) {
   return html`
     ${fullName(form)} ${form._renderDate(false, 'Born')}
     ${form.slot.family
-      ? form._renderChoice(
-          'parentAlone',
-          ONE_PARENT,
-          form._('Only %s is the parent', form._firstName),
-          form._childFamily === ONE_PARENT,
-          () => {
-            form._family =
-              form._childFamily === ONE_PARENT ? form.slot.family : ONE_PARENT
-            form._draftChanged()
-          }
-        )
+      ? ''
       : form._select(
           'family',
           'Who is the other parent?',
@@ -183,7 +173,7 @@ function partner(form) {
       : ''}
     ${existing
       ? ''
-      : html`${form._renderDate(false)}
+      : html`${form._renderDate(false, 'Born')}
         ${form._renderPicker('place', 'Add a place', form._place)}`}
   `
 }

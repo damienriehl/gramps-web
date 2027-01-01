@@ -492,6 +492,28 @@ it.each(['api', 'companion', 'recordings', 'local'])(
   }
 )
 
+it('resumes the hidden-photo check after a reading break', async () => {
+  const block = {code: 'member_break'}
+  auth.readingBlock = block
+  auth.session = {}
+  const root = Object.create(GrampsJs.prototype)
+  root.appState = {...state, photoStatus: 'pending'}
+  root._photoSession = auth.session
+  root.requestUpdate = vi.fn()
+  root._loadDbInfo = vi.fn()
+  fetch.mockImplementation(() => reply({handles: ['M1'], checksums: []}))
+  await root._refreshHiddenPhotos()
+  expect(root.appState.photoStatus).toBe('pending')
+  expect(fetch).not.toHaveBeenCalled()
+  root._resumeReading({detail: {block}})
+  await root._photoRequest.promise
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/companion/api/photos/hidden',
+  ])
+  expect(root.appState.photoStatus).toBe('ready')
+  expect(root.appState.hiddenPhotos.handles).toEqual(['M1'])
+})
+
 it.each(['config', 'story'])('rejects stale decoded %s data', async kind => {
   auth.session = {}
   auth.assertSession = session => {

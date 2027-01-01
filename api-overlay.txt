@@ -54,3 +54,10 @@ api/resources/member_reading.py
 api/resources/object_query.py
 api/resources/sort.py
 api/resources/timeline.py
+api/reset_mail_state.py
+api/resources/backups.py
+api/resources/importers.py
+api/search/indexer.py
+api/search/schema.py
+dbloader.py
+tree_changes.py

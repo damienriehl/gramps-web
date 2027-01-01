@@ -120,17 +120,21 @@ class GrampsjsCompanionOverlays extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
-    if (!this.items.length && !this._reviewId && !this._feedback) return ''
+    const items =
+      this.appState.companionFeatures?.siblings === true
+        ? this.items
+        : this.items.filter(item => item.kind !== 'sibling')
+    if (!items.length && !this._reviewId && !this._feedback) return ''
     return html`
       ${this._feedback
         ? html`<p id="vote-feedback" role="status" tabindex="-1">
             ${this._feedback}
           </p>`
         : ''}
-      ${this.items.length
+      ${items.length
         ? html` <ul aria-label=${this._('Open suggestions')}>
             ${repeat(
-              this.items,
+              items,
               item => item.id,
               item => this._renderOverlay(item)
             )}

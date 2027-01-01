@@ -19,12 +19,14 @@ import {
 } from '../companionApi.js'
 import {
   adminReviewMessage,
+  canAddAtPlacement,
   canSuggestCompanionChange,
   choiceChipStyles,
   companionErrorMessage,
   companionPlacement,
   companionStyles,
   focusCompanionMessage,
+  guardsFamilyPlacement,
   parentRoles,
   renderCompanionPlacement,
   renderCompanionPlacementGuidance,
@@ -329,9 +331,10 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   willUpdate(changed) {
     if (
       changed.has('person') &&
-      changed.get('person')?.handle !== this.person?.handle
+      changed.get('person')?.handle &&
+      changed.get('person').handle !== this.person?.handle
     )
-      this._question = null
+      this._clearDraft()
     if (changed.has('introduction') && this.introduction) {
       this._question = null
       const kinds = {
@@ -343,6 +346,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
         wife: 'marriage',
       }
       this._kind = kinds[this.introduction.relation]
+      this._capturePlacement()
       this._spouseMode = 'new'
       this._open = true
       const {name, birth_year: year} = this.introduction
@@ -365,7 +369,10 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   async _loadOutcome() {
     if (this._outstanding) return
     const draft =
-      this._open && this.person?.handle && this._canSend
+      this._open &&
+      this.person?.handle &&
+      this._canSend &&
+      this._placementAvailable
         ? this._outcomeDraft()
         : null
     const key = draft && JSON.stringify(draft)
@@ -423,6 +430,8 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
     const spouse = this._kind === 'marriage' && this._spouse?.handle
     const family = marriage
       ? this._selectedFamily(this._marriages)
+      : this._kind === 'parent'
+      ? this._parentFamily
       : this._kind === 'birth' && this._selectedChildFamily
     const proposed = (given, surname) => {
       const name = {
@@ -467,19 +476,25 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
 
   render() {
     if (!this.person?.handle || !this._canSend) return ''
-    if (this.introduction) return this._renderForm()
+    const open = this._open && this._placementAvailable
+    if (this.introduction)
+      return open
+        ? this._renderForm()
+        : html`<md-text-button @click=${this._close}>
+            ${this._('Cancel')}
+          </md-text-button>`
     return html`
       ${renderSaveQuestion(this._.bind(this), this._lessExact)}
       <md-filled-button
         id="suggest"
-        aria-expanded=${this._open}
+        aria-expanded=${open}
         aria-controls="suggestion-form"
-        ?hidden=${this._open}
+        ?hidden=${open}
         @click=${this._start}
       >
         ${this._('Suggest a change')}
       </md-filled-button>
-      ${this._open ? this._renderForm() : ''}
+      ${open ? this._renderForm() : ''}
       ${this._result
         ? html`
             <p id="suggestion-state">
@@ -643,7 +658,9 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   }
 
   _renderDraftFields() {
-    const options = Object.entries(kindLabels)
+    const options = Object.entries(kindLabels).filter(
+      ([kind]) => kind !== 'parent' || guardsFamilyPlacement(this.appState)
+    )
     return html`
       ${this.introduction
         ? ''
@@ -916,26 +933,55 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   // Every family of this person, then a child with one known parent, and a
   // child whose other parent is new to the tree.
   get _otherParentOptions() {
-    const options = this._families.map(family => [
+    const families = this._draftChildFamilies ?? this._families
+    const allowed = guardsFamilyPlacement(this.appState) ? families : []
+    const options = allowed.map(family => [
       family.handle,
       this._partner(family)
         ? this._familyLabel(family)
         : this._('One parent only'),
     ])
-    if (this._families.every(family => this._partner(family)))
+    if (allowed.every(family => this._partner(family)))
       options.push([ONE_PARENT, this._('One parent only')])
     options.push([NEW_PARENT, this._('Add other parent')])
     return options
   }
 
   get _childFamily() {
-    const options = this._otherParentOptions.map(([key]) => key)
-    return options.includes(this._family) ? this._family : options[0]
+    return this._family ?? this._otherParentOptions[0]?.[0]
   }
 
   get _selectedChildFamily() {
     const family = this._childFamily
     return family === ONE_PARENT || family === NEW_PARENT ? null : family
+  }
+
+  get _childFamilyRecord() {
+    return (this._draftChildFamilies ?? this._families).find(
+      family => family.handle === this._selectedChildFamily
+    )
+  }
+
+  get _parentFamily() {
+    return guardsFamilyPlacement(this.appState)
+      ? this._draftParentFamily
+      : undefined
+  }
+
+  get _placementAvailable() {
+    return canAddAtPlacement(
+      this.appState,
+      this._kind,
+      this._kind === 'parent' ? this._parentFamily : this._selectedChildFamily
+    )
+  }
+
+  _capturePlacement() {
+    this._draftChildFamilies = this._families
+    this._draftParentFamily =
+      this.person.profile?.primary_parent_family?.handle ??
+      this.person.parent_family_list?.[0]
+    if (this._kind === 'birth') this._family = this._otherParentOptions[0]?.[0]
   }
 
   // The other parent fills the opposite role unless the relative says so.
@@ -951,10 +997,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       return this._newParentRole === 'father'
         ? (this._kept('otherSurname') ?? '').trim()
         : ''
-    const family = this._families.find(
-      ({handle}) => handle === this._childFamily
-    )
-    return family?.father?.name_surname?.trim() ?? ''
+    return this._childFamilyRecord?.father?.name_surname?.trim() ?? ''
   }
 
   _renderRoleChips(selected, onChange) {
@@ -1369,6 +1412,10 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   }
 
   async _start() {
+    if (!this._placementAvailable) {
+      this._clearDraft()
+      this._changeKind('correction')
+    } else this._capturePlacement()
     this._open = true
     this._error = ''
     this._actionSuccess = ''
@@ -1413,6 +1460,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
     this._spouse = null
     this._family = null
     this._otherRole = undefined
+    this._capturePlacement()
   }
 
   _onInput(event) {
@@ -1464,6 +1512,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   }
 
   _payload(form, showMissing = false) {
+    if (!this._placementAvailable) return null
     const read = name => this._readField(form, name)
     const missing = (selector, message) => {
       if (showMissing) this._showMissing(selector, message)
@@ -1504,6 +1553,9 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       body.field = 'parent'
       body.value = {}
       body.new_person = {name, gender: this._parentRole === 'father' ? 1 : 0}
+      if (this._parentFamily) body.family = this._parentFamily
+      if (guardsFamilyPlacement(this.appState))
+        body.expected_placement = this._parentFamily ?? null
     } else if (this._kind === 'correction') {
       body.field = this._target
       if (body.field === 'name') {
@@ -1539,7 +1591,13 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
             gender: this._newParentRole === 'father' ? 1 : 0,
           }
         } else if (this._selectedChildFamily) {
+          const selected = this._childFamilyRecord
+          if (!selected) return null
           body.family = this._selectedChildFamily
+          body.expected_placement = [
+            selected.father?.handle ?? null,
+            selected.mother?.handle ?? null,
+          ]
         }
         if (!name) return missing('[name="given"]', 'Enter the child’s name.')
         body.kind = form.querySelector('[name=adopted]')?.checked
@@ -1669,6 +1727,11 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       placementToken = pending.placementToken
       answers = pending.answers
     }
+    const placementAvailable = () =>
+      canAddAtPlacement(this.appState, body.kind, body.family) &&
+      (!Object.hasOwn(body, 'expected_placement') ||
+        guardsFamilyPlacement(this.appState))
+    if (!placementAvailable()) return
     this._busy = true
     this._dateError = ''
     this._error = ''
@@ -1678,7 +1741,8 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       ...(body.kind !== 'sibling' && {ask_namesakes: true}),
       ...(placementToken && {placement_token: placementToken}),
     }
-    const isCurrent = () => !lifecycle || lifecycle.isCurrent()
+    const isCurrent = () =>
+      placementAvailable() && (!lifecycle || lifecycle.isCurrent())
     try {
       const submission =
         pending?.submission ?? (await this._submissionKey(payload, {sub, tree}))
@@ -1725,8 +1789,8 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       })
       auth.assertSession?.(session)
       if (!isCurrent()) {
-        if (lifecycle.finishInFlight && result?.item) {
-          submission.confirm()
+        if (lifecycle?.finishInFlight && result?.item) {
+          // Keep the replay entry until a form can show the result.
           this._outstanding = null
           if (
             this.appState.auth === auth &&

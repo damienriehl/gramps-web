@@ -75,7 +75,7 @@ const familyRecord = ({
   backlinks: {},
 })
 
-function tree(added, extra = [], wideTree = false) {
+function tree(added, extra = [], wideTree = false, firstBirth = false) {
   const older = [
     person(1011, 'mira', 'Mira', 'Hart', 0, 1938),
     person(1012, 'fern', 'Fern', 'Hart', 0, 1914),
@@ -132,6 +132,7 @@ function tree(added, extra = [], wideTree = false) {
       event_ref_list: [],
       profile: {
         ...profile,
+        ...(firstBirth && handle === nora.handle && {birth: {}}),
         families: own,
         events: [],
         primary_parent_family: parents[0] ?? {},
@@ -215,6 +216,7 @@ const childDraft = {
   kind: 'birth',
   person: nora.handle,
   family: couple.handle,
+  expected_placement: [mateo.handle, nora.handle],
   field: 'children',
   value: {},
   new_person: {name: {first_name: 'Mary Ann', surname: 'Van Dyke'}},
@@ -269,10 +271,14 @@ function answerCompanion(path, request, scenario, state) {
             scenario === 'kin-confirmation' ? mateo.handle : nora.handle,
           features: {
             picture: scenario !== 'switch-off',
-            several: scenario === 'several-children',
-            checks: scenario === 'gentle-checks',
-            gaps: scenario === 'gap-question',
-            speaking: ['dictation', 'dictation-unavailable'].includes(scenario),
+            placement: true,
+            ...(scenario === 'sibling-form' && {siblings: true}),
+            ...(scenario === 'several-children' && {several: true}),
+            ...(scenario === 'gentle-checks' && {checks: true}),
+            ...(scenario === 'gap-question' && {gaps: true}),
+            ...(['dictation', 'dictation-unavailable'].includes(scenario) && {
+              speaking: true,
+            }),
           },
         },
       }
@@ -335,6 +341,12 @@ function answerCompanion(path, request, scenario, state) {
   }
   if (method === 'POST' && path === '/items/outcome') {
     const preview = request.postDataJSON()
+    if (scenario === 'first-birth') {
+      assert.equal(preview.kind, 'correction')
+      assert.equal(preview.field, 'birth.date')
+      assert.equal(preview.first_birth, true)
+      return {json: {outcome: 'votes', admin_review: true, first_birth: true}}
+    }
     if (scenario === 'gentle-checks' && preview.value === '1953') {
       assert.equal(preview.family, couple.handle)
       return {
@@ -376,6 +388,7 @@ function answerCompanion(path, request, scenario, state) {
     if (scenario === 'several-children') {
       const body = request.postDataJSON()
       assert.equal(body.family, couple.handle)
+      assert.deepEqual(body.expected_placement, childDraft.expected_placement)
       const first = body.new_person.name.first_name
       if (path === '/items/validate') {
         state.validations++
@@ -482,7 +495,12 @@ function answer(url, request, scenario, state) {
       state
     )
 
-  const {people, families} = tree(state.added, state.extra, scenario === 'tree')
+  const {people, families} = tree(
+    state.added,
+    state.extra,
+    scenario === 'tree',
+    scenario === 'first-birth'
+  )
   if (pathname === '/api/token/refresh/')
     return {json: {access_token: token(scenario === 'admin-details')}}
   if (pathname === '/api/metadata/') {
@@ -543,7 +561,7 @@ const scenarios = [
   'sibling-form',
   'just-added',
   'pending',
-  'death-check',
+  'first-birth',
   'switch-off',
   'admin-details',
   'several-children',
@@ -1163,7 +1181,13 @@ async function showScenario(page, scenario, label, viewPath) {
     for (const name of ['Mateo Reed', 'Iris Reed', 'Lucas Reed'])
       await coupleGroup.getByText(name, {exact: true}).waitFor()
     await childSlot.waitFor()
-    await siblingSlot.waitFor()
+    assert.equal(await siblingSlot.count(), 0)
+    assert.equal(
+      await picture
+        .getByRole('button', {name: 'Birth date', exact: true})
+        .count(),
+      0
+    )
     await picture
       .getByRole('button', {name: 'Add a partner for Nora'})
       .waitFor()
@@ -1194,21 +1218,16 @@ async function showScenario(page, scenario, label, viewPath) {
       await form.getByRole('button', {name, exact: true}).waitFor()
     return
   }
-  if (scenario === 'death-check') {
-    await picture
-      .getByRole('button', {name: 'Fix something', exact: true})
-      .click()
-    await picture
-      .getByRole('button', {name: 'Report a death', exact: true})
-      .click()
-    await form.getByRole('heading', {name: 'Has Nora Ruiz died?'}).waitFor()
-    await form.getByRole('button', {name: 'Yes', exact: true}).waitFor()
-    await form.getByRole('button', {name: 'Cancel', exact: true}).waitFor()
-    assert.equal(
-      await form.locator('form').count(),
-      0,
-      'A death starts at the named check'
-    )
+  if (scenario === 'first-birth') {
+    await picture.getByRole('button', {name: 'Birth date', exact: true}).click()
+    await form.getByRole('heading', {name: 'Birth date of Nora'}).waitFor()
+    await form.locator('[name="date"] input').fill('1984')
+    await form
+      .getByText('An admin will review this before the tree changes.')
+      .waitFor()
+    await form
+      .getByRole('button', {name: 'Send suggestion', exact: true})
+      .waitFor()
     return
   }
 
@@ -1222,6 +1241,11 @@ async function showScenario(page, scenario, label, viewPath) {
   await form
     .getByRole('heading', {name: 'New child of Nora and Mateo'})
     .waitFor()
+  if (scenario === 'child-form')
+    assert.equal(
+      await form.getByRole('button', {name: 'Speak instead of typing'}).count(),
+      0
+    )
   if (scenario === 'dictation-unavailable') {
     assert.equal(
       await form.getByRole('button', {name: 'Speak instead of typing'}).count(),

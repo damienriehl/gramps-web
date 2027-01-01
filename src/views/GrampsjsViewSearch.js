@@ -20,6 +20,7 @@ import '../components/GrampsjsIcon.js'
 import {canOpenPage} from '../routing.js'
 import {isFirstSignInEvidence} from '../companionDisplay.js'
 import {isTechnicalObject} from '../technicalRecords.js'
+import {visibleResults} from '../photoVisibility.js'
 
 function capitalize(string) {
   return `${string.charAt(0).toUpperCase()}${string.slice(1)}`
@@ -202,7 +203,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
         linked
       ></grampsjs-search-result-list>
 
-      ${this._totalCount > 0
+      ${this._totalCount > 0 || (this._totalCount === 0 && this._pages > 1)
         ? html`
             <grampsjs-pagination
               page="${this._page}"
@@ -352,6 +353,18 @@ export class GrampsjsViewSearch extends GrampsjsView {
 
   update(changed) {
     super.update(changed)
+    if (
+      changed.has('appState') &&
+      changed.get('appState')?.hiddenPhotos !== this.appState.hiddenPhotos &&
+      this._data.length
+    ) {
+      const visible = visibleResults(
+        {data: this._data, total_count: this._totalCount},
+        this.appState.hiddenPhotos
+      )
+      this._data = visible.data
+      this._totalCount = visible.total_count
+    }
     if (changed.has('active')) {
       if (this.active) this._restore()
       // on Back to a list of results, the keyboard would cover it
@@ -408,7 +421,8 @@ export class GrampsjsViewSearch extends GrampsjsView {
   async _fetchData(params) {
     this._searchId += 1
     const searchId = this._searchId
-    const data = await this.appState.apiGet(`/api/search/?${params}`)
+    const result = await this.appState.apiGet(`/api/search/?${params}`)
+    const data = visibleResults(result, this.appState.hiddenPhotos)
     if (searchId !== this._searchId) return
     this.loading = false
     this._interrupted = Boolean(data.error && this.appState.auth?.readingBlock)
@@ -430,10 +444,14 @@ export class GrampsjsViewSearch extends GrampsjsView {
         0,
         total - data.data.length + this._data.length
       )
-      if (this._page === 1 && data.data.length && data.data.length < total) {
-        this._pageSize = Math.min(this._pageSize, data.data.length)
+      if (
+        this._page === 1 &&
+        result.data.length &&
+        result.data.length < Number(result.total_count)
+      ) {
+        this._pageSize = Math.min(this._pageSize, result.data.length)
       }
-      this._pages = Math.ceil(total / this._pageSize)
+      this._pages = Math.ceil(result.total_count / this._pageSize)
       this._suggestions = []
       if (this._totalCount === 0) this._fetchSuggestions(searchId)
     } else if ('error' in data) {

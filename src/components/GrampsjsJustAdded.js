@@ -3,6 +3,7 @@ import {mdiCheck} from '@mdi/js'
 
 import {companionRequest} from '../companionApi.js'
 import {
+  canAddAtPlacement,
   canShowFamilyPicture,
   companionStyles,
   focusCompanionMessage,
@@ -28,6 +29,8 @@ export const canAskGap = (appState, saved) =>
   !saved.reversing &&
   !saved.profileRefresh &&
   !saved.relationshipRefresh &&
+  (saved.slot.kind !== 'sibling' ||
+    appState.companionFeatures?.siblings === true) &&
   ['birth', 'sibling', 'marriage', 'parent'].includes(saved.slot.kind)
 
 export const renderJustAddedBadge = translate => html`
@@ -144,6 +147,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
 
   _answerGap() {
     if (this._gapBusy || !this._canAskGap || !this._gap) return
+    if (!canAddAtPlacement(this.appState, gapSlots[this._gap.fact].kind)) return
     this._answeredGap = this.saved.item.id
     const gap = this._gap
     this._gap = undefined
@@ -177,6 +181,7 @@ export class GrampsjsJustAdded extends GrampsjsAppStateMixin(LitElement) {
     if (
       !this._canAskGap ||
       !this._gap ||
+      !canAddAtPlacement(this.appState, gapSlots[this._gap.fact].kind) ||
       this._gapRequest?.id !== this.saved.item.id ||
       this._gapRequest?.auth !== this.appState.auth
     )

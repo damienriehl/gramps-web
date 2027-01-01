@@ -153,7 +153,9 @@ class GrampsjsSettingsMenu extends GrampsjsAppStateMixin(LitElement) {
   // charts so that it shares their cached thumbnail, or the account icon
   _renderButtonIcon() {
     const person = this.appState?.linkedPerson
-    const url = person ? getImageUrl(person, 100) : ''
+    const url = person
+      ? getImageUrl(person, 100, this.appState.hiddenPhotos)
+      : ''
     if (url && url !== this._failedImageUrl) {
       return html`<img
         class="avatar ${this.appState.screenSize === 'small' ? 'compact' : ''}"

@@ -128,15 +128,22 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
     super.willUpdate(changed)
     const grantChanged = !this._hasCurrentGrant()
     if (grantChanged) {
+      const grant = companionGrant(this.appState)
       if (this._grant) {
         // The previous profile and relationship reads used a different grant.
         this._dataRequestId += 1
-        this._clearData()
+        // An initial link can arrive while the profile's photo form is open.
+        // A newly available link cannot expose data read under the old grant.
+        const initialLink =
+          !this._grant.at(-1) &&
+          grant.at(-1) &&
+          this._grant.slice(0, -1).every((part, index) => part === grant[index])
+        if (!initialLink) this._clearData()
         this._syncHalfSiblings(null)
         this.loading = false
         if (this.active && !changed.has('grampsId')) this._updateData(false)
       }
-      this._grant = companionGrant(this.appState)
+      this._grant = grant
     }
     if (
       grantChanged ||
@@ -485,7 +492,8 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         @companion:check-waiting-items=${this._checkWaitingItems}
         .companionUnavailable=${!!this._companionItems.error}
         .companionRetryDisabled=${this._companionItems.retryDisabled}
-        .companionEnabled=${!!this._companionAuth}
+        .companionEnabled=${this.active && !!this._companionAuth}
+        @photo:updated=${() => this._updateData(false)}
         @companion:retry-items=${() => this._companionItems.retry()}
         @companion:item-updated=${this._onCompanionItem}
         @companion:item-conflict=${this._onCompanionItem}
