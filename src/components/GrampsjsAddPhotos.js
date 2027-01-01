@@ -5,8 +5,9 @@ import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/textfield/outlined-text-field.js'
-import {getThumbnailUrl} from '../api.js'
+import {getMediaUrl, getThumbnailUrl} from '../api.js'
 import {companionRequest, uploadPhoto} from '../companionApi.js'
+import {mainPhotoBody, mainPhotoMatches, photoCropAction} from '../photoCrop.js'
 import {
   photoReceiptKey,
   photoReceipts,
@@ -18,6 +19,11 @@ import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {fireEvent} from '../util.js'
 import './GrampsjsFormSelectObject.js'
 import './GrampsjsPhotoActions.js'
+import './GrampsjsPhotoCrop.js'
+
+const uploadPhotoLink = (photo, person) =>
+  photo.people.find(link => link.handle === person && photoCropAction(link)) ??
+  photo.people.find(link => link.handle === person)
 
 export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
@@ -269,6 +275,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _reset() {
+    this.renderRoot?.querySelector('grampsjs-photo-crop')?.dismiss()
     if (this._hasChanges) this._changed()
     if (this._sheetId && window.history.state?.photoSheet === this._sheetId) {
       const {photoSheet, ...state} = window.history.state
@@ -482,7 +489,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         row.date = photo.date ?? ''
         row.place = photo.place ?? ''
         row.description = photo.description ?? ''
-        const link = photo.people?.find(person => person.handle === row.person)
+        const link = uploadPhotoLink(photo, row.person)
         row.state = link?.state ?? photo.state
         row.uncertain = false
         row.result = photoResult(row.state, this._.bind(this))
@@ -531,7 +538,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     row.detailError = ''
     row.saved = ''
     const key = JSON.stringify([method, path, body])
-    const photoPath = `/photos/${row.photo.id}`
+    const {id} = row.photo
+    const photoPath = `/photos/${id}`
     const signal = this._transfer.signal
     if (!row.writes.has(key)) row.writes.set(key, crypto.randomUUID())
     this.requestUpdate()
@@ -547,7 +555,13 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         }
       )
       if (signal.aborted || !this._rows.includes(row)) return
-      if (!Array.isArray(photo?.people) || !Array.isArray(photo.actions))
+      if (
+        !Array.isArray(photo?.people) ||
+        !Array.isArray(photo.actions) ||
+        (path === '/main' &&
+          body.crop !== undefined &&
+          !mainPhotoMatches(photo, id, body))
+      )
         throw new Error()
       row.writes.delete(key)
       row.photo = photo
@@ -556,6 +570,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       row.saved = this._(method === 'PATCH' ? 'Details saved' : 'Done')
       this._announce(row, row.saved)
       this._changed()
+      return true
     } catch (error) {
       if (signal.aborted || !this._rows.includes(row)) return
       row.detailError = photoError(error.code, this._.bind(this))
@@ -584,9 +599,40 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  _chooseMain(row, link) {
+    const photo = row.photo
+    if (!photoCropAction(link)) {
+      this._write(row, '/main', mainPhotoBody(link))
+      return
+    }
+    this.renderRoot.querySelector('grampsjs-photo-crop').open(
+      {
+        src: getMediaUrl(photo.handle),
+        width: photo.width,
+        height: photo.height,
+        crop: link.crop,
+      },
+      async crop => {
+        if (!this._rows.includes(row) || row.photo !== photo)
+          return this._('We could not save this photo.')
+        const saved = await this._write(row, '/main', mainPhotoBody(link, crop))
+        return saved
+          ? null
+          : row.detailError || this._('We could not save this photo.')
+      }
+    )
+  }
+
   _details(row) {
     const {photo} = row
-    const link = photo.people.find(person => person.handle === row.person)
+    const link = uploadPhotoLink(photo, row.person)
+    const mainAction =
+      photoCropAction(link) ||
+      (link?.actions?.includes('make_main') &&
+      !link.main &&
+      this._options?.can_choose_main
+        ? 'Use as main picture'
+        : null)
     const editable = photo.actions.includes('edit')
     const field = (name, label, max) => html`<md-outlined-text-field
       label=${this._(label)}
@@ -683,18 +729,12 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
             >
           `
         : nothing}
-      ${link?.actions?.includes('make_main') &&
-      !link.main &&
-      this._options?.can_choose_main
+      ${mainAction
         ? html` <md-outlined-button
             type="button"
             ?disabled=${row.saving}
-            @click=${() =>
-              this._write(row, '/main', {
-                person: row.person,
-                link_id: link.link_id ?? undefined,
-              })}
-            >${this._('Use as main picture')}</md-outlined-button
+            @click=${() => this._chooseMain(row, link)}
+            >${this._(mainAction)}</md-outlined-button
           >`
         : nothing}
       ${row.detailError
@@ -838,6 +878,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
           )}
         </main>
       </dialog>
+      <grampsjs-photo-crop .appState=${this.appState}></grampsjs-photo-crop>
       ${this._suggestions.length
         ? html`<section>
             <h3>${this._('Suggested photos')}</h3>

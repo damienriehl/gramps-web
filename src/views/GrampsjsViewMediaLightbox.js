@@ -50,6 +50,13 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
           padding-left: 0.8em;
         }
 
+        .media-toolbar {
+          display: flex;
+          align-items: center;
+          flex-shrink: 0;
+          gap: 4px;
+        }
+
         .zoom-wrapper {
           position: relative;
           touch-action: none;
@@ -100,6 +107,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
   static get properties() {
     return {
       handle: {type: String},
+      person: {type: String},
       _data: {type: Object},
       hideLeftArrow: {type: Boolean},
       hideRightArrow: {type: Boolean},
@@ -171,7 +179,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
               >`
             : ''}</span
         >
-        <span slot="button">
+        <span slot="button" class="media-toolbar">
           ${!hidden &&
           this._data?.mime?.startsWith('image/') &&
           this.renderRoot.querySelector('grampsjs-lightbox')?.open
@@ -179,6 +187,7 @@ export class GrampsjsViewMediaLightbox extends GrampsjsView {
                 compact
                 .appState=${this.appState}
                 .handle=${this.handle}
+                .person=${this.person}
                 @photo:loaded=${event => {
                   this._photoStatus = event.detail
                 }}

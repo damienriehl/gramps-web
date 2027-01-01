@@ -378,6 +378,7 @@ class GrampsjsViewReview extends GrampsjsView {
       if (focusFeedback && !this._items.length && !this._selected) {
         focusCompanionMessage(this, '#empty-queue')
       }
+      return items
     } catch (error) {
       if (request !== this._request) return
       this._queueError = companionErrorMessage(error, this._.bind(this))
@@ -567,13 +568,34 @@ class GrampsjsViewReview extends GrampsjsView {
     `
   }
 
+  async _photoChanged({detail}) {
+    const selected = this._selected
+    const index = this._items.findIndex(item => item.id === selected?.id)
+    const items = await this._loadQueue()
+    if (
+      detail?.action !== 'move' ||
+      !items ||
+      !selected ||
+      this._selected !== selected ||
+      items.some(item => item.id === selected.id)
+    )
+      return
+    this._result = reviewResult(
+      selected,
+      {message: this._('This photo tag is no longer in Review.')},
+      index,
+      this._.bind(this)
+    )
+    focusCompanionMessage(this, '#result')
+  }
+
   _renderSelected(item) {
     if (item.type === 'photo' || item.type === 'photo_down') {
       return html`<grampsjs-photo-actions
         .appState=${this.appState}
         .item=${item}
         @photo:answered=${this._answeredItem}
-        @photo:changed=${() => this._loadQueue()}
+        @photo:changed=${this._photoChanged}
       ></grampsjs-photo-actions>`
     }
     if (isContentReport(item)) {

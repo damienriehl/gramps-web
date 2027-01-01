@@ -1062,3 +1062,107 @@ test('token acquisition does not use up the upload deadline', async () => {
   expect(await sending).toEqual(photo)
   expect(timeout).toHaveBeenCalledWith(600000)
 })
+
+test('an older companion keeps its direct promotion and omits crop from the request', async () => {
+  const {sheet, root, fetch} = await open(() => reply(photo))
+  await sheet._choose(files.slice(0, 1))
+  const promote = () =>
+    [...root.querySelectorAll('article md-outlined-button')].find(button =>
+      button.textContent.includes('Use as main picture')
+    )
+  await vi.waitFor(() => expect(promote()).toBeTruthy())
+  promote().click()
+  await vi.waitFor(() => {
+    const request = fetch.mock.calls.find(([url]) => url.endsWith('/7/main'))
+    expect(JSON.parse(request[1].body)).toEqual({person: 'P1', link_id: 13})
+    expect(request[1].headers['Idempotency-Key']).toBeTruthy()
+  })
+  expect(
+    root.querySelector('grampsjs-photo-crop').renderRoot.querySelector('dialog')
+      .open
+  ).toBe(false)
+})
+
+test('a newly uploaded picture opens the crop editor and cancel sends no write', async () => {
+  const supported = {
+    ...photo,
+    width: 300,
+    height: 500,
+    people: [{...photo.people[0], crop: null}],
+  }
+  const {sheet, root, fetch} = await open(() => reply(supported))
+  await sheet._choose(files.slice(0, 1))
+  const promote = () =>
+    [...root.querySelectorAll('article md-outlined-button')].find(button =>
+      button.textContent.includes('Use as main picture')
+    )
+  const opensCrop = async () => {
+    promote().click()
+    const editor = root.querySelector('grampsjs-photo-crop')
+    await vi.waitFor(() =>
+      expect(editor.renderRoot.querySelector('dialog').open).toBe(true)
+    )
+    return editor.renderRoot
+  }
+  await vi.waitFor(() => expect(promote()).toBeTruthy())
+  const cancelled = await opensCrop()
+  cancelled.querySelector('#cancel').click()
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/7/main'))).toBe(false)
+  const saving = await opensCrop()
+  saving.querySelector('#crop-area img').dispatchEvent(new Event('load'))
+  await saving.host.updateComplete
+  saving.querySelector('#save').click()
+  await vi.waitFor(() => {
+    const request = fetch.mock.calls.find(([url]) => url.endsWith('/7/main'))
+    expect(JSON.parse(request[1].body)).toEqual({
+      person: 'P1',
+      link_id: 13,
+      crop: [0, 20, 100, 80],
+    })
+  })
+})
+
+test('a crop reply for a different link does not report a saved portrait', async () => {
+  const link = {...photo.people[0], crop: null}
+  const supported = {...photo, width: 300, height: 500, people: [link]}
+  const {sheet, root} = await open(url =>
+    reply(
+      url.endsWith('/7/main')
+        ? {
+            ...supported,
+            people: [link, {...link, handle: 'P2', link_id: 14, main: true}],
+          }
+        : supported
+    )
+  )
+  await sheet._choose(files.slice(0, 1))
+  const promote = () =>
+    [...root.querySelectorAll('article md-outlined-button')].find(button =>
+      button.textContent.includes('Use as main picture')
+    )
+  await vi.waitFor(() => expect(promote()).toBeTruthy())
+  promote().click()
+  const editor = root.querySelector('grampsjs-photo-crop')
+  const dialog = () => editor.renderRoot.querySelector('dialog')
+  await vi.waitFor(() => expect(dialog()?.open).toBe(true))
+  editor.renderRoot.querySelector('#whole').click()
+  await vi.waitFor(() =>
+    expect(editor.renderRoot.querySelector('[role=alert]')).toBeTruthy()
+  )
+  expect(dialog().open).toBe(true)
+  expect(sheet._rows[0].saved).toBe('')
+})
+
+test('an earlier closed tag does not hide the crop action for the same person', async () => {
+  const closed = {...photo.people[0], crop: null, state: 'closed', actions: []}
+  const shown = {...photo.people[0], crop: null, link_id: 14}
+  const supported = {...photo, width: 300, height: 500, people: [closed, shown]}
+  const {sheet, root} = await open(() => reply(supported))
+  await sheet._choose(files.slice(0, 1))
+  await vi.waitFor(() =>
+    expect(root.querySelector('article form')).toBeTruthy()
+  )
+  const text = root.querySelector('article').textContent
+  expect(text).toContain('Use as main picture')
+  expect(text).toContain('On the page now')
+})

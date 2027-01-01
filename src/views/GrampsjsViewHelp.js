@@ -9,26 +9,36 @@ import {docUrl} from '../docs.js'
 import {lockMeaning} from '../objectRender.js'
 import {canOpenPage} from '../routing.js'
 import {companionRequest} from '../companionApi.js'
+import {photoCropAction} from '../photoCrop.js'
 
 const photoHelp =
   'Open the person’s page and tap “Add a photo.” On your own page, tap “Add my picture.” Photos of you and your close family appear right away. For relatives who have died, one other relative confirms the photo first. You can take back your own photos at any time.'
+const cropHelp =
+  'If the crop window opens, frame the face for the main picture or choose “Use whole photo.”'
 
 export class GrampsjsViewHelp extends GrampsjsView {
   static get properties() {
-    return {...super.properties, _photoHelpEnabled: {state: true}}
+    return {
+      ...super.properties,
+      _photoHelpEnabled: {state: true},
+      _cropHelpEnabled: {state: true},
+    }
   }
 
   willUpdate(changed) {
     const {auth, dbInfo, linkedPerson, permissions} = this.appState
     const session = permissions?.canViewPrivate && (auth?.session ?? auth)
     const person = linkedPerson?.handle || dbInfo?.default_person
+    const picture = linkedPerson?.media_list?.[0]?.ref
     if (
       changed.has('active') ||
       session !== this._photoHelpRequest?.session ||
-      person !== this._photoHelpRequest?.person
+      person !== this._photoHelpRequest?.person ||
+      picture !== this._photoHelpRequest?.picture
     ) {
-      this._photoHelpRequest = {session, person}
+      this._photoHelpRequest = {session, person, picture}
       this._photoHelpEnabled = false
+      this._cropHelpEnabled = false
       if (session && person) this._loadPhotoHelp(auth, this._photoHelpRequest)
     }
   }
@@ -39,8 +49,20 @@ export class GrampsjsViewHelp extends GrampsjsView {
       `/photos/options?person=${encodeURIComponent(request.person)}`,
       {signal: AbortSignal.timeout(10000)}
     ).catch(() => null)
+    if (request !== this._photoHelpRequest || !this.active) return
+    this._photoHelpEnabled = options?.enabled === true
+    if (!this._photoHelpEnabled || !request.picture) return
+    const result = await companionRequest(
+      auth,
+      `/photos/media/${encodeURIComponent(request.picture)}`,
+      {signal: AbortSignal.timeout(10000)}
+    ).catch(() => null)
     if (request === this._photoHelpRequest && this.active)
-      this._photoHelpEnabled = options?.enabled === true
+      this._cropHelpEnabled = Boolean(
+        result?.photo?.people?.some(
+          link => link.handle === request.person && photoCropAction(link)
+        )
+      )
   }
 
   static get styles() {
@@ -112,7 +134,12 @@ export class GrampsjsViewHelp extends GrampsjsView {
     return html`<dl>
       ${answers.map(
         ([question, answer]) => html`<dt>${this._(question)}</dt>
-          <dd>${this._(answer)}</dd>`
+          <dd>
+            ${this._(answer)}
+            ${answer === photoHelp && this._cropHelpEnabled
+              ? this._(cropHelp)
+              : ''}
+          </dd>`
       )}
       ${canOpenPage(this.appState, 'map')
         ? html`<dt>${this._('About the maps')}</dt>
@@ -144,7 +171,10 @@ export class GrampsjsViewHelp extends GrampsjsView {
     return html`
       ${this._photoHelpEnabled
         ? html`<h3>${this._('Add a photo')}</h3>
-            <p>${this._(photoHelp)}</p>`
+            <p>
+              ${this._(photoHelp)}
+              ${this._cropHelpEnabled ? this._(cropHelp) : ''}
+            </p>`
         : ''}
       <div>
         <h3>${this._('Documentation')}</h3>

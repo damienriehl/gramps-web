@@ -49,6 +49,10 @@ class GrampsjsImg extends LitElement {
           display: block;
         }
 
+        :host([contain]) img.cover {
+          object-fit: contain;
+        }
+
         .round {
           border-radius: 50%;
         }

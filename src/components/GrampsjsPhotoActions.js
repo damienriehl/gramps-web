@@ -3,17 +3,25 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {companionRequest} from '../companionApi.js'
-import {companionStyles, photoError, photoResult} from '../companionDisplay.js'
-import {photoLink} from '../reviewCard.js'
+import {
+  companionStyles,
+  focusCompanionMessage,
+  photoError,
+  photoResult,
+} from '../companionDisplay.js'
+import {namesakeName, photoLink} from '../reviewCard.js'
 import {fireEvent} from '../util.js'
-import {checkImageReading, getThumbnailUrl} from '../api.js'
+import {checkImageReading, getMediaUrl, getThumbnailUrl} from '../api.js'
+import {mainPhotoBody, mainPhotoMatches, photoCropAction} from '../photoCrop.js'
 import './GrampsjsCompanionPhotoReport.js'
+import './GrampsjsPersonPicker.js'
+import './GrampsjsPhotoCrop.js'
 
 const removals = {
   take_back: ['Take back my photo', 'You’ll remove your links to this photo.'],
   take_down: [
     'Please take this picture of me down',
-    'You’ll take this photo down now. An admin will review it.',
+    'An admin will review your request. The photo may be taken down right away.',
   ],
   remove: [
     'Remove this photo',
@@ -27,6 +35,7 @@ const decisions = {
   take_back_agreement: 'Take back my agreement',
   restore: 'Restore',
   keep: 'Keep it down',
+  move: 'Move to another person',
 }
 
 export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
@@ -36,6 +45,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       item: {attribute: false},
       suggestion: {attribute: false},
       person: {type: String},
+      portraitOnly: {type: Boolean},
       compact: {type: Boolean},
       hideNotice: {type: Boolean},
       news: {type: Boolean},
@@ -46,6 +56,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       _confirm: {state: true},
       _answered: {state: true},
       _description: {state: true},
+      _moveTarget: {state: true},
     }
   }
 
@@ -88,6 +99,10 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         dialog::backdrop {
           background: rgb(0 0 0 / 45%);
         }
+        grampsjs-person-picker {
+          --md-outlined-button-container-height: 44px;
+          --md-text-button-container-height: 44px;
+        }
         md-outlined-button,
         md-text-button {
           height: auto;
@@ -98,12 +113,35 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     ]
   }
 
+  constructor() {
+    super()
+    this._refreshPortrait = () => {
+      if (this.person && this.handle && !this.item && !this.suggestion)
+        this._load()
+    }
+  }
+
+  connectedCallback() {
+    super.connectedCallback()
+    this.requestUpdate()
+    window.addEventListener('db:changed', this._refreshPortrait)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('db:changed', this._refreshPortrait)
+    this._request = null
+    this._portraitWrites = null
+    this._session = null
+    super.disconnectedCallback()
+  }
+
   willUpdate(changed) {
     const {auth, permissions} = this.appState
     const session = permissions?.canViewPrivate && (auth?.session ?? auth)
     if (
       session !== this._session ||
       changed.has('handle') ||
+      changed.has('person') ||
       changed.has('recent') ||
       changed.has('item') ||
       changed.has('suggestion')
@@ -113,6 +151,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         this._error = ''
       this._session = session
       this.renderRoot?.querySelector('dialog')?.close()
+      this.renderRoot?.querySelector('grampsjs-photo-crop')?.dismiss()
       this._media = this.recent
         ? {
             photo: this.recent,
@@ -122,14 +161,20 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         : null
       this._answered = false
       this._confirm = null
+      this._moveTarget = null
       this._busy = false
       this._request = null
       this._key = null
+      this._portraitWrites = new Map()
       this._description = ''
       if (this.item?.type === 'photo_down' && !this.item.photo)
         this._loadDescription(this.item)
       if (this.handle && !this.item && !this.suggestion && !this.recent)
         this._load()
+    } else if (this._confirm === 'move' && !this._canMove) {
+      this._cancel()
+      this._key = null
+      this._busy = false
     } else if (
       this.handle &&
       !this.item &&
@@ -160,14 +205,22 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     if (!auth || !permissions?.canViewPrivate) return
     const request = {}
     this._request = request
+    let denied = false
     const media = await companionRequest(
       auth,
       `/photos/media/${encodeURIComponent(this.handle)}`,
       {signal: AbortSignal.timeout(10000)}
-    ).catch(() => null)
+    ).catch(error => {
+      denied = [401, 403, 404].includes(error.status)
+      return null
+    })
     if (this._request !== request) return
-    if (!media && this._media) return
-    this._media = media
+    const previous = this._portraitLink
+    if (!media && this._media && !(denied && previous)) return
+    this._media = media ?? (previous ? {...this._media, photo: null} : null)
+    const current = this._portraitLink
+    if (previous && (!current || current.link_id !== previous.link_id))
+      this.renderRoot?.querySelector('grampsjs-photo-crop')?.dismiss()
     fireEvent(this, 'photo:loaded', {handle: this.handle, media})
   }
 
@@ -185,9 +238,90 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     return this._media?.down ?? this.item?.down
   }
 
+  get _canMove() {
+    return (
+      this.appState.permissions?.canViewPrivate &&
+      this.appState.permissions.canManageUsers &&
+      this.item?.type === 'photo' &&
+      !this._down &&
+      this._link?.actions?.includes('move')
+    )
+  }
+
+  get _portraitLink() {
+    if (!this.person || this._down) return null
+    return this._photo?.people?.find(
+      link =>
+        link.handle === this.person &&
+        (!this.portraitOnly || link.main) &&
+        photoCropAction(link)
+    )
+  }
+
+  _choosePortrait(link) {
+    const photo = this._photo
+    this.renderRoot.querySelector('grampsjs-photo-crop').open(
+      {
+        src: getMediaUrl(photo.handle),
+        width: photo.width,
+        height: photo.height,
+        crop: link.crop,
+      },
+      crop => this._savePortrait(photo.id, link, crop)
+    )
+  }
+
+  async _savePortrait(id, link, crop) {
+    const current = this._portraitLink
+    if (
+      this._busy ||
+      this._photo?.id !== id ||
+      !current ||
+      current.handle !== link.handle ||
+      current.link_id !== link.link_id
+    )
+      return this._('We could not save this photo.')
+    const writes = this._portraitWrites
+    const body = mainPhotoBody(link, crop)
+    const key = JSON.stringify([id, body])
+    if (!writes.has(key)) writes.set(key, crypto.randomUUID())
+    this._busy = true
+    this._error = ''
+    this._answered = false
+    try {
+      const result = await companionRequest(
+        this.appState.auth,
+        `/photos/${id}/main`,
+        {
+          method: 'POST',
+          body,
+          idempotencyKey: writes.get(key),
+        }
+      )
+      if (writes !== this._portraitWrites) return
+      if (
+        !Array.isArray(result?.people) ||
+        !Array.isArray(result.actions) ||
+        !mainPhotoMatches(result, id, body)
+      )
+        throw new Error()
+      writes.delete(key)
+      this._request = null
+      this._media = {...this._media, photo: result}
+      this._answered = this._('Done')
+      fireEvent(this, 'photo:updated')
+      fireEvent(window, 'db:changed')
+    } catch (error) {
+      return photoError(error.code, this._.bind(this))
+    } finally {
+      if (writes === this._portraitWrites) this._busy = false
+    }
+  }
+
   _button(action, label, handler) {
     return html`<md-outlined-button
       data-action=${action}
+      aria-haspopup=${action === 'move' ? 'dialog' : nothing}
       ?disabled=${this._busy}
       @click=${handler}
       >${this._(label)}</md-outlined-button
@@ -212,6 +346,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
           ? ['agree', 'take_back_agreement']
           : ['accept', 'close', 'agree', 'take_back_agreement']
         ).filter(action => actions?.includes(action))
+    if (this._canMove) choices.push('move')
     return html` ${down
         ? html`
             ${down.preview
@@ -245,9 +380,16 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
             ${description ? html`<p>${description}</p>` : nothing}
           `}
       <div class="controls">
-        ${choices.map(action =>
-          this._button(action, decisions[action], () => this._act(action))
-        )}
+        ${this._staleMove && this._staleMove === this.item
+          ? nothing
+          : choices.map(action =>
+              this._button(action, decisions[action], () => {
+                if (action === 'move') {
+                  this._removal('move')
+                  focusCompanionMessage(this, '#move-heading')
+                } else this._act(action)
+              })
+            )}
         ${this.suggestion && choices.includes('agree')
           ? this._button('unsure', "I'm not sure", () => {
               this._answered = true
@@ -265,10 +407,120 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
   _cancel() {
     this.renderRoot.querySelector('dialog').close()
     this._confirm = null
+    this._moveTarget = null
+  }
+
+  _pickMoveTarget({detail: {person}}) {
+    if (!person?.handle || person.handle === this._link?.handle) return
+    this._moveTarget = person
+    focusCompanionMessage(this, '#move-heading')
+  }
+
+  _moveDialog() {
+    const target = this._moveTarget
+    const year = date => String(date ?? '').match(/\b\d{4}\b/)?.[0]
+    const name =
+      target &&
+      namesakeName(
+        {
+          name: target.name,
+          birth_year: year(target.born),
+          death_year: year(target.died),
+        },
+        this._.bind(this)
+      )
+    return html`<dialog
+      aria-labelledby="move-heading"
+      @cancel=${event => {
+        if (this._busy) event.preventDefault()
+        else this._cancel()
+      }}
+      @keydown=${event => event.stopPropagation()}
+    >
+      <h3 id="move-heading" tabindex="-1">
+        ${target
+          ? this._('Move this tag to %s?', name)
+          : this._(decisions.move)}
+      </h3>
+      ${this._confirm === 'move' && !target
+        ? html`<grampsjs-person-picker
+            .appState=${this.appState}
+            who="relative"
+            searchLabel=${this._('Search for someone else')}
+            @person-picker:picked=${this._pickMoveTarget}
+          ></grampsjs-person-picker>`
+        : nothing}
+      ${this._error && this._confirm === 'move'
+        ? this._renderMoveError()
+        : nothing}
+      <div class="controls">
+        ${target
+          ? html`<md-outlined-button
+              data-confirm="move"
+              ?disabled=${this._busy}
+              @click=${() => this._act('move')}
+              >${this._(
+                this._error ? 'Try again' : 'Move tag'
+              )}</md-outlined-button
+            >`
+          : nothing}
+        <md-text-button ?disabled=${this._busy} @click=${this._cancel}
+          >${this._('Cancel')}</md-text-button
+        >
+      </div>
+    </dialog>`
+  }
+
+  _renderMoveError() {
+    return html`<p id="photo-action-error" role="alert" tabindex="-1">
+      ${this._error}
+    </p>`
+  }
+
+  _moveChanged() {
+    this._cancel()
+    this._key = null
+    this._conflict = true
+    this._staleMove = this.item
+    this._error = this._(
+      'The photo or its tags changed. Review the latest details before trying again.'
+    )
+    fireEvent(this, 'photo:changed', {action: 'move'})
+    focusCompanionMessage(this, '#photo-action-error')
+  }
+
+  _moveFailed(error) {
+    if (error.status === 409) {
+      this._moveChanged()
+      return
+    }
+    if (!error.status || error.status >= 500 || error.status < 300) {
+      this._error = this._(
+        "We don't know if the tag moved. Try again to check."
+      )
+    } else {
+      this._cancel()
+      this._key = null
+      const refusals = {
+        401: 'Sign in again to use suggestions.',
+        403: 'You do not have permission to move this photo tag.',
+        404: 'The photo or the chosen person is no longer available.',
+      }
+      this._error = this._(
+        refusals[error.status] ?? 'We could not move this photo tag.'
+      )
+    }
+    focusCompanionMessage(this, '#photo-action-error')
   }
 
   async _act(action) {
     if (this._busy) return
+    const moving = action === 'move'
+    if (
+      moving &&
+      (!this._canMove || this._confirm !== 'move' || !this._moveTarget)
+    )
+      return
     const photo = this._photo
     const link = this._link
     const restoring = action === 'restore' || action === 'keep'
@@ -282,6 +534,11 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       path = `/photos/${photo.id}/people/${encodeURIComponent(
         link.handle
       )}/${action.replaceAll('_', '-')}`
+      if (moving)
+        Object.assign(body, {
+          revision: link.revision,
+          person: this._moveTarget.handle,
+        })
     } else if (restoring) {
       path = `/photos/media/${handle}/restore`
       body = {version: this._down.version}
@@ -298,8 +555,24 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         method: 'POST',
         body,
         idempotencyKey: attempt.id,
+        signal: moving ? AbortSignal.timeout(15000) : undefined,
       })
       if (attempt !== this._key) return
+      if (moving) {
+        if (result?.id !== photo.id || !Array.isArray(result.people))
+          throw new Error()
+        // A replay returns the current photo, which may reflect a later write.
+        const moved = result.people.find(
+          person => person.link_id === body.link_id
+        )
+        if (
+          moved?.handle !== body.person ||
+          moved.revision !== body.revision + 1
+        ) {
+          this._moveChanged()
+          return
+        }
+      }
       this._key = null
       this._request = null
       if (this._confirm) this._cancel()
@@ -308,11 +581,17 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         person => person.link_id === link?.link_id
       )?.state
       const restoreMessage = restoring && result?.message
-      const message =
-        restoreMessage ||
-        (state && state !== 'closed'
-          ? photoResult(state, this._.bind(this))
-          : this._('Done'))
+      const referred = action === 'take_down' && result?.down === null
+      const message = moving
+        ? this._('Photo tag moved.')
+        : referred
+        ? this._(
+            'An admin will review your request. The photo is still visible.'
+          )
+        : restoreMessage ||
+          (state && state !== 'closed'
+            ? photoResult(state, this._.bind(this))
+            : this._('Done'))
       this._answered =
         this.handle && result?.down && !restoreMessage ? false : message
       fireEvent(this, 'photo:answered', {message})
@@ -321,8 +600,17 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       fireEvent(window, 'db:changed')
     } catch (error) {
       if (attempt !== this._key) return
+      if (moving) {
+        this._moveFailed(error)
+        return
+      }
       this._conflict = error.code === 'conflict'
-      this._error = photoError(error.code, this._.bind(this))
+      this._error =
+        action === 'take_back' && error.code === 'duplicate_ref'
+          ? this._(
+              'We left the photo in place because we could not tell which link belongs to you.'
+            )
+          : photoError(error.code, this._.bind(this))
       if (this._conflict && error.message) this._error = this._(error.message)
       if (this._conflict || error.code === 'case_changed') {
         if (!this._conflict && error.down)
@@ -347,7 +635,24 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       </p>`
     if (this.item || this.suggestion)
       return html`${this._review()}
-      ${this._error ? html`<p role="alert">${this._error}</p>` : nothing}`
+      ${this._canMove ? this._moveDialog() : nothing}
+      ${this._error && this._confirm !== 'move'
+        ? this._renderMoveError()
+        : nothing}`
+    const portrait = this._portraitLink
+    const portraitButton = portrait
+      ? this._button('portrait', photoCropAction(portrait), () =>
+          this._choosePortrait(portrait)
+        )
+      : nothing
+    const cropDialog = html`<grampsjs-photo-crop
+      .appState=${this.appState}
+    ></grampsjs-photo-crop>`
+    if (this.portraitOnly)
+      return html`${portraitButton}
+      ${this._answered ? html`<p role="status">${this._answered}</p>` : nothing}
+      ${this._error ? html`<p role="alert">${this._error}</p>` : nothing}
+      ${cropDialog}`
     if (!this._media)
       return this.handle &&
         !this.compact &&
@@ -364,6 +669,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     )
     const label = this.news ? 'Remove' : removals[this._confirm]?.[0]
     const controls = html` <div class="controls">
+      ${portraitButton}
       ${available.map(action =>
         this._button(action, this.news ? 'Remove' : removals[action][0], () =>
           this._removal(action)
@@ -383,7 +689,8 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       ${down && !this.compact && !this.hideNotice
         ? html`<p>${this._('This photo has been taken down.')}</p>`
         : nothing}
-      ${this.compact && (available.length || actions?.includes('report'))
+      ${this.compact &&
+      (portrait || available.length || actions?.includes('report'))
         ? this._button('actions', 'Photo actions', () => {
             this._confirm = 'actions'
             this.renderRoot.querySelector('dialog').showModal()
@@ -416,7 +723,8 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         <md-text-button @click=${this._cancel}
           >${this._('Cancel')}</md-text-button
         >
-      </dialog>`
+      </dialog>
+      ${cropDialog}`
   }
 }
 
