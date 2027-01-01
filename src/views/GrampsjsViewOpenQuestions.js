@@ -15,6 +15,8 @@ import {GrampsjsView} from './GrampsjsView.js'
 
 const size = 20
 const limit = 2000
+const requestTimeout = 30_000
+const refreshAfterHidden = 5 * 60_000
 const strengths = new Map([
   ['weak', 'Weak clue'],
   ['medium', 'Medium clue'],
@@ -40,7 +42,6 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       _error: {state: true},
       _busy: {state: true},
       _retryWaiting: {state: true},
-      _closing: {state: true},
       _length: {state: true},
     }
   }
@@ -217,23 +218,51 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
   constructor() {
     super()
     this._drafts = new Map()
+    this._closeDrafts = new Map()
     this._page = 1
   }
 
   disconnectedCallback() {
-    this._stop()
-    this._drafts.clear()
-    this._auth = null
+    document.removeEventListener('visibilitychange', this._onVisibilityChange)
+    this._hiddenAt = null
+    // Run the reader reset while the detached instance may still be held.
+    this.requestUpdate()
+    this.performUpdate()
     super.disconnectedCallback()
   }
 
   connectedCallback() {
     super.connectedCallback()
+    document.addEventListener('visibilitychange', this._onVisibilityChange)
+    this._onVisibilityChange()
     this.requestUpdate()
   }
 
+  _onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') {
+      this._hiddenAt ??= Date.now()
+      return
+    }
+    const hiddenAt = this._hiddenAt
+    this._hiddenAt = null
+    if (
+      this.active &&
+      this._auth &&
+      hiddenAt != null &&
+      Date.now() - hiddenAt >= refreshAfterHidden
+    ) {
+      this._refresh = true
+      this.requestUpdate()
+    }
+  }
+
   shouldUpdate(changed) {
-    return this.active || changed.has('active') || changed.has('appState')
+    return (
+      !this.isConnected ||
+      this.active ||
+      changed.has('active') ||
+      changed.has('appState')
+    )
   }
 
   willUpdate(changed) {
@@ -248,22 +277,31 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       this._session !== reader?.session ||
       this._admin !== admin
     const id = this.active && reader ? path?.pageId || '' : ''
-    if (!changedReader && !changed.has('active') && id === this._id) return
+    const refresh = this._refresh
+    this._refresh = false
+    if (!changedReader && !changed.has('active') && id === this._id && !refresh)
+      return
 
-    if (this._busy) this._list = null
+    this._returnTo = this._id && !id && !changedReader ? this._id : ''
+    if (
+      this._busy ||
+      changedReader ||
+      changed.has('active') ||
+      this._returnTo ||
+      refresh
+    )
+      this._list = null
     this._stop()
     if (changedReader) {
       this._drafts.clear()
+      this._closeDrafts.clear()
       this._page = 1
       this._auth = reader
       this._session = reader?.session
       this._admin = admin
     }
-    if (changedReader || changed.has('active')) this._list = null
-    this._returnTo = this._id && !id && !changedReader ? this._id : ''
     this._id = id
     this._detail = null
-    this._closing = false
     this._length = this._drafts.get(id)?.length || 0
     this._message = ''
     this._error = ''
@@ -277,7 +315,13 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     if (this._needsLoad) {
       this._needsLoad = false
       this._load()
-    } else if (this.active && this._returnTo) {
+    } else if (
+      this.active &&
+      this._auth &&
+      !this.loading &&
+      !this._error &&
+      this._returnTo
+    ) {
       focusCompanionMessage(this, '[data-return], [data-list]')
       this._returnTo = ''
     }
@@ -310,6 +354,28 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     }
   }
 
+  async _questionRequest(request, path, options) {
+    const {signal} = request
+    signal.throwIfAborted()
+    let onAbort
+    const aborted = new Promise((resolve, reject) => {
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, {once: true})
+    })
+    const timer = setTimeout(() => {
+      request.abort(new DOMException('Request timed out', 'TimeoutError'))
+    }, requestTimeout)
+    try {
+      return await Promise.race([
+        aborted,
+        companionRequest(this._auth, '/questions' + path, {...options, signal}),
+      ])
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+
   async _load() {
     if (this._request || this._retryWaiting || !this.active || !this._auth)
       return
@@ -317,16 +383,15 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     this._request = request
     this.loading = true
     this._error = ''
-    const read = path =>
-      companionRequest(this._auth, '/questions' + path, {
-        signal: request.signal,
-      })
+    const read = path => this._questionRequest(request, path)
     try {
       if (!this._list) {
         let list = await read(`?page=${this._page}&size=${size}`)
+        request.signal.throwIfAborted()
         if (this._page > 1 && !list.questions.length) {
           this._page = 1
           list = await read(`?page=1&size=${size}`)
+          request.signal.throwIfAborted()
         }
         this._list = list
       }
@@ -334,6 +399,8 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
         const path = '/' + encodeURIComponent(this._id)
         const detail = await read(path)
         const all = this._admin ? await read(path + '/answers') : null
+        request.signal.throwIfAborted()
+        if (detail.question.closed) this._closeDrafts.delete(this._id)
         this._detail = {...detail, all: all?.answers}
         this._updateRow(detail.question, all?.answers.length)
       }
@@ -342,7 +409,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
         focusCompanionMessage(this, '[aria-expanded="true"]')
       }
     } catch (error) {
-      if (!request.signal.aborted) this._showError(error)
+      if (this._request === request) this._showError(error)
     } finally {
       if (this._request === request) {
         this._request = null
@@ -351,11 +418,17 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     }
   }
 
-  _showError(error) {
+  _showError(error, answerTimedOut = false) {
     this._errorStatus = error.status
-    if (error.status === 503) {
+    if (answerTimedOut) {
+      this._error = this._(
+        'Your answer may have been sent. It is safe to send it again.'
+      )
+    } else if (error.status === 503 || (error.status === 404 && !this._list)) {
+      if (error.status === 404) this._closeDrafts.clear()
       this._error = this._('Open questions are not available right now.')
     } else if (error.status === 404 && this._id && this._list) {
+      this._closeDrafts.delete(this._id)
       this._error = this._('This question is no longer available.')
       this._detail = null
       const questions = this._list.questions.filter(q => q.id !== this._id)
@@ -367,6 +440,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       }
     } else {
       if (error.status === 401 || error.status === 403) {
+        this._closeDrafts.clear()
         this._detail = null
         this._list = null
       }
@@ -410,11 +484,12 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     this._message = ''
     this._error = ''
     try {
-      const result = await companionRequest(
-        this._auth,
-        `/questions/${encodeURIComponent(this._id)}/${action}`,
-        {method: 'POST', body, signal: request.signal}
+      const result = await this._questionRequest(
+        request,
+        `/${encodeURIComponent(this._id)}/${action}`,
+        {method: 'POST', body}
       )
+      request.signal.throwIfAborted()
       const {question, answers, all} = this._detail
       if (action === 'answer') {
         const add = rows =>
@@ -434,7 +509,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
           ...this._detail,
           question: {...question, closed: result.closed},
         }
-        this._closing = false
+        this._closeDrafts.delete(this._id)
         this._message = this._(
           result.closed ? 'Question closed.' : 'Question reopened.'
         )
@@ -443,9 +518,12 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       this._failures = 0
       focusCompanionMessage(this, '#question-status')
     } catch (error) {
-      if (!request.signal.aborted) {
+      if (this._request === request) {
         if (error.status === 409) this._detail = null
-        this._showError(error)
+        this._showError(
+          error,
+          action === 'answer' && error.name === 'TimeoutError'
+        )
       }
     } finally {
       if (this._request === request) {
@@ -456,9 +534,13 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
   }
 
   renderContent() {
-    if (!this.active) return nothing
+    if (!this.isConnected || !this.active) return nothing
     if (!this._auth) return html`<p>${this._('No access')}</p>`
-    if (!this._detail && this._error && this._errorStatus === 503) {
+    if (
+      !this._detail &&
+      this._error &&
+      (this._errorStatus === 503 || (this._errorStatus === 404 && !this._list))
+    ) {
       return this._renderError()
     }
     const questions = this._list?.questions ?? []
@@ -528,7 +610,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
   _renderError() {
     return html`
       <p id="question-error" role="alert" tabindex="-1">${this._error}</p>
-      ${!this._detail && ![401, 403, 404, 503].includes(this._errorStatus)
+      ${!this._detail && ![401, 403, 404].includes(this._errorStatus)
         ? html`<button
             type="button"
             ?disabled=${this._retryWaiting}
@@ -734,14 +816,16 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       >
         ${this._('Reopen question')}
       </button>`
-    if (!this._closing)
+    const draft = this._closeDrafts.get(this._id)
+    if (!draft)
       return html` <button
         id="close"
         type="button"
         aria-expanded="false"
         ?disabled=${disabled}
         @click=${() => {
-          this._closing = true
+          this._closeDrafts.set(this._id, {outcome: '', source: ''})
+          this.requestUpdate()
           focusCompanionMessage(this, '#outcome')
         }}
       >
@@ -769,6 +853,10 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
           maxlength=${limit}
           required
           ?readonly=${this._busy}
+          .value=${draft.outcome}
+          @input=${event => {
+            draft.outcome = event.target.value
+          }}
         ></textarea>
         <label for="source">${this._('Source')}</label>
         <textarea
@@ -778,6 +866,10 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
           maxlength=${limit}
           required
           ?readonly=${this._busy}
+          .value=${draft.source}
+          @input=${event => {
+            draft.source = event.target.value
+          }}
         ></textarea>
         <div class="actions">
           <button type="submit" ?disabled=${disabled}>
@@ -787,7 +879,8 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
             type="button"
             ?disabled=${this._busy}
             @click=${() => {
-              this._closing = false
+              this._closeDrafts.delete(this._id)
+              this.requestUpdate()
               focusCompanionMessage(this, '#close')
             }}
           >

@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import '../../src/views/GrampsjsViewOpenQuestions.js'
 import '../../src/components/GrampsjsMainMenu.js'
+import english from '../../lang/en.json'
 import {companionRequest} from '../../src/companionApi.js'
 import {countSection, countPage, countRecord} from '../../src/pageCounts.js'
 import {canOpenPage, isGuestPage, pageTitleParts} from '../../src/routing.js'
@@ -85,6 +86,8 @@ beforeEach(() => {
 
 afterEach(() => {
   document.body.replaceChildren()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   window.history.replaceState(null, '', '/')
   localStorage.clear()
@@ -109,13 +112,24 @@ async function show(id = '') {
   })
   await view.updateComplete
 }
-function type(text) {
-  const field = select('#answer')
+function type(text, selector = '#answer') {
+  const field = select(selector)
   field.value = text
   field.dispatchEvent(new Event('input'))
 }
 function submit(form = select('form')) {
   form.dispatchEvent(new Event('submit', {cancelable: true}))
+}
+async function showEditor() {
+  state.permissions = {canEdit: true, canViewPrivate: true}
+  state.auth.claims.permissions.push('EditObject')
+  await show('orchard')
+  await wait('Close question')
+}
+async function openCloseForm() {
+  expect(select('#outcome')).toBeNull()
+  select('#close').click()
+  await view.updateComplete
 }
 
 it.each([false, true])(
@@ -221,9 +235,9 @@ it('opens in place, replaces the open entry, and restores the list on Back', asy
     expect(window.location.pathname).toBe('/open-questions')
   )
   changeRoute('')
-  await view.updateComplete
+  await vi.waitFor(() => expect(requests.at(-1).path).toBe('?page=1&size=20'))
+  await vi.waitFor(() => expect(root.activeElement).toBe(toggle(1)))
   expect(select('#answer')).toBeNull()
-  expect(root.activeElement).toBe(toggle(1))
   toggle(0).click()
   await wait('What do you know?')
   expect(select('#answer').value).toBe('A draft')
@@ -321,11 +335,212 @@ it('keeps unsent text on failure and when leaving and returning to the page', as
   expect(select('#answer').value).toBe('Family notes')
 })
 
-it('shows only the unavailable message on 503', async () => {
-  fetch.mockResolvedValueOnce(await reply({}, 503))
-  await show()
+it('shows that open questions are unavailable when an older server returns list 404', async () => {
+  fetch.mockResolvedValueOnce(await reply({}, 404))
+  await show('orchard')
   await wait('Open questions are not available right now.')
-  expect(words()).toBe('Open questions are not available right now.')
+  expect(words()).not.toMatch(/This question is no longer available|Retry/)
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it.each([503, null])(
+  'retries the list after a read failure (%s)',
+  async status => {
+    if (status) fetch.mockResolvedValueOnce(await reply({}, status))
+    else fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await show()
+    await wait('Retry')
+    expect(select('[role=alert]').textContent).toContain(
+      status
+        ? 'Open questions are not available right now.'
+        : 'Could not reach the site.'
+    )
+    select('#question-error + button').click()
+    await wait('The farm hill')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      base + '?page=1&size=20',
+      base + '?page=1&size=20',
+    ])
+  }
+)
+
+it('times out a list request at 30 seconds and offers Retry', async () => {
+  vi.useFakeTimers()
+  fetch.mockImplementationOnce(() => new Promise(() => {}))
+  await show()
+  await vi.advanceTimersByTimeAsync(29999)
+  expect(words()).toContain('Loading')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
+  expect(words()).toContain('Retry')
+  select('#question-error + button').click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(words()).toContain('The farm hill')
+})
+
+it('times out a send, keeps the draft and lets the reader send again', async () => {
+  await show('orchard')
+  await wait('Send answer')
+  vi.useFakeTimers()
+  fetch.mockImplementationOnce(() => new Promise(() => {}))
+  type(answer.text)
+  submit()
+  await vi.advanceTimersByTimeAsync(29999)
+  expect(select('#answer').readOnly).toBe(true)
+  expect(select('button.send').disabled).toBe(true)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(fetch.mock.calls.at(-1)[1].signal.aborted).toBe(true)
+  expect(select('[role=alert]').textContent).toBe(
+    'Your answer may have been sent. It is safe to send it again.'
+  )
+  expect(select('#answer').value).toBe(answer.text)
+  expect(select('#answer').readOnly).toBe(false)
+  expect(select('button.send').disabled).toBe(false)
+  submit()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(words()).toContain('Answer sent.')
+})
+
+it('registers the send timeout message in the English catalog', () => {
+  const message = 'Your answer may have been sent. It is safe to send it again.'
+  expect(english[message]).toBe(message)
+})
+
+it('clears old titles and counts during the Back reload and preserves a draft', async () => {
+  state.permissions = {canEdit: true, canViewPrivate: true}
+  state.auth.claims.permissions.push('EditObject')
+  rows[1].answer_count = 8
+  await show('orchard')
+  await wait('8 answers')
+  type('A draft')
+  rows.pop()
+  let finish
+  fetch.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)))
+  changeRoute('')
+  await view.updateComplete
+  expect(words()).not.toMatch(/The farm|8 answers/)
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  finish(await reply({questions: rows, total: 1, page: 1, size: 20}))
+  await wait('The farm orchard')
+  expect(words()).not.toContain('The farm hill')
+  toggle(0).click()
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('A draft')
+})
+
+it('restores the answer and open closure form for its question after a tab refresh', async () => {
+  await showEditor()
+  await wait('The farm hill')
+  type('A draft')
+  await openCloseForm()
+  type('1911', '#outcome')
+  type('Deed', '#source')
+  vi.useFakeTimers()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  const switchTab = status => {
+    visibility.mockReturnValue(status)
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  switchTab('hidden')
+  await vi.advanceTimersByTimeAsync(299999)
+  switchTab('visible')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(fetch).toHaveBeenCalledTimes(3)
+
+  switchTab('hidden')
+  await vi.advanceTimersByTimeAsync(300000)
+  rows.pop()
+  switchTab('visible')
+  await view.updateComplete
+  expect(words()).not.toContain('The farm hill')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(requests.map(r => r.path)).toEqual([
+    '?page=1&size=20',
+    '/orchard',
+    '/orchard/answers',
+    '?page=1&size=20',
+    '/orchard',
+    '/orchard/answers',
+  ])
+  expect(select('#answer').value).toBe('A draft')
+  expect(select('#outcome')?.value).toBe('1911')
+  expect(select('#source')?.value).toBe('Deed')
+
+  rows.push(question('hill'))
+  changeRoute('hill')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(select('#close')).toBeTruthy()
+  expect(select('#outcome')).toBeNull()
+  changeRoute('orchard')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(select('#outcome')?.value).toBe('1911')
+  expect(select('#source')?.value).toBe('Deed')
+})
+
+it.each([
+  [
+    'account change',
+    () => {
+      state.auth.session = {}
+      state.auth.claims.sub = 'briar'
+      view.appState = {...view.appState}
+    },
+  ],
+  [
+    'editor access loss',
+    async () => {
+      view.appState = {...view.appState, permissions: {canViewPrivate: true}}
+      await wait('Send answer')
+      expect(select('#close')).toBeNull()
+      view.appState = {...view.appState, permissions: state.permissions}
+    },
+  ],
+  [
+    'detach',
+    () => {
+      view.remove()
+      document.body.append(view)
+    },
+  ],
+  ...[403, 404].map(status => [
+    `a ${status} response`,
+    async () => {
+      fetch.mockResolvedValueOnce(await reply({}, status))
+      submit(select('#outcome').form)
+      await wait(
+        status === 403 ? 'No access' : 'This question is no longer available.'
+      )
+      changeRoute('')
+      await view.updateComplete
+      changeRoute('orchard')
+    },
+  ]),
+])('clears the closure draft after %s', async (reason, clear) => {
+  await showEditor()
+  await openCloseForm()
+  type('1911', '#outcome')
+  type('Deed', '#source')
+  await clear()
+  await wait('Close question')
+  await openCloseForm()
+  expect(select('#outcome').value).toBe('')
+  expect(select('#source').value).toBe('')
+})
+
+it('clears retained question data and rendered answers immediately on detach', async () => {
+  answers = [answer]
+  await show('orchard')
+  await wait(answer.text)
+  type('A draft')
+  view.remove()
+  expect(view._list).toBeNull()
+  expect(view._detail).toBeNull()
+  expect(words()).toBe('')
+  answers = []
+  document.body.append(view)
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('')
+  expect(words()).not.toContain(answer.text)
 })
 
 it('leaves an answer visible and sendable when the service returns 503 during submission', async () => {
@@ -399,15 +614,21 @@ it('lists counts and all answers, requires both closure fields and reopens in pl
   expect(words()).toContain('0 answers')
   expect(words()).toContain('Another letter')
   expect(requests.at(-1).path).toBe('/orchard/answers')
-  select('#close').click()
+  await openCloseForm()
+  type('Cancelled outcome', '#outcome')
+  type('Cancelled source', '#source')
+  select('#outcome').form.querySelector('button[type=button]').click()
   await view.updateComplete
+  await openCloseForm()
   const form = select('#outcome').form
+  expect(select('#outcome').value).toBe('')
+  expect(select('#source').value).toBe('')
   expect(select('#outcome').required).toBe(true)
   expect(select('#source').required).toBe(true)
-  select('#outcome').value = '1911'
+  type('1911', '#outcome')
   submit(form)
   expect(requests).toHaveLength(3)
-  select('#source').value = 'Deed'
+  type('Deed', '#source')
   submit(form)
   await wait('Question closed.')
   expect(requests.at(-1)).toEqual({
@@ -426,6 +647,9 @@ it('lists counts and all answers, requires both closure fields and reopens in pl
   })
   expect(select('#answer')).toBeTruthy()
   expect(select('.closed')).toBeNull()
+  await openCloseForm()
+  expect(select('#outcome').value).toBe('')
+  expect(select('#source').value).toBe('')
 })
 
 it('uses the shared pager and handles an empty list', async () => {

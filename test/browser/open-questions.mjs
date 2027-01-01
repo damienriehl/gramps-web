@@ -73,8 +73,12 @@ const cases = {
   guest: 'guest',
   empty: 'linked',
   'failed-request': 'linked',
+  'list-not-found': 'linked',
+  'list-unavailable': 'linked',
   'answer-sent': 'linked',
   'answer-failed-kept': 'linked',
+  'answer-timeout': 'linked',
+  'hidden-on-back': 'linked',
 }
 export const issue = sub =>
   `fixture.${Buffer.from(
@@ -140,7 +144,7 @@ export function fixture(name, currentPath) {
     unexpected: [],
     closed: false,
     submitted: false,
-    failList: name === 'failed-request',
+    listFailure: {'failed-request': 500, 'list-unavailable': 503}[name],
   }
 }
 
@@ -248,18 +252,21 @@ export function apiResponse(state, url, method, authorization, body) {
   const detail = {...question, closed: state.closed}
   switch (request) {
     case `GET ${questionApi}?page=1&size=20`: {
-      if (state.failList) {
-        state.failList = false
-        return response({error: 'server_error'}, 500)
+      if (state.name === 'list-not-found') return response({}, 404)
+      if (state.listFailure) {
+        const status = state.listFailure
+        state.listFailure = null
+        return response({}, status)
       }
       const questions =
-        state.name === 'empty'
+        state.name === 'empty' || state.hidden
           ? []
           : [admin ? {...detail, answer_count: 1} : detail]
       return response({questions, page: 1, size: 20, total: questions.length})
     }
     case `GET ${questionApi}/orchard`:
       if (currentPath !== pagePath + '/orchard') return unexpected()
+      if (state.hidden) return response({}, 404)
       return response({
         question: detail,
         answers: state.submitted ? [savedAnswer] : [],
@@ -282,8 +289,13 @@ export function apiResponse(state, url, method, authorization, body) {
           503
         )
       }
+      const submitted = state.submitted
       state.submitted = true
-      return response({answer: savedAnswer}, 201)
+      if (state.name === 'answer-timeout' && !submitted) {
+        state.onAnswer?.()
+        return null
+      }
+      return response({answer: savedAnswer}, submitted ? 200 : 201)
     case `POST ${questionApi}/orchard/close`:
       if (
         !admin ||
@@ -327,13 +339,15 @@ const server = createServer(async (req, res) => {
       let raw = ''
       for await (const chunk of req) raw += chunk
       const body = raw ? JSON.parse(raw) : undefined
-      const {status, data} = apiResponse(
+      const result = apiResponse(
         state,
         url,
         req.method,
         req.headers.authorization,
         body
       )
+      if (!result) return
+      const {status, data} = result
       res
         .writeHead(status, {
           'Content-Type': 'application/json',
@@ -425,6 +439,7 @@ async function scenario(browser, origin, width, colorScheme, name) {
       'admin',
       'answer-sent',
       'answer-failed-kept',
+      'answer-timeout',
     ].includes(name)
     await page.goto(
       name === 'member-linked'
@@ -473,24 +488,35 @@ async function scenario(browser, origin, width, colorScheme, name) {
       await menuLink.tap()
       await page.waitForURL(url => url.pathname === pagePath)
     }
-    await view
-      .getByRole('heading', {name: 'Open questions', exact: true})
-      .waitFor()
-    assert.equal(await menuLink.getAttribute('aria-current'), 'page')
-
+    const retry = view.getByRole('button', {name: 'Retry', exact: true})
     if (name === 'empty') {
       await view.getByText('No open questions right now.').waitFor()
       assert.equal(await view.locator('article').count(), 0)
-    } else if (name === 'failed-request') {
+    } else if (
+      ['failed-request', 'list-not-found', 'list-unavailable'].includes(name)
+    ) {
       await view
         .getByRole('alert')
-        .filter({hasText: 'Could not reach the site.'})
+        .filter({
+          hasText:
+            name === 'failed-request'
+              ? 'Could not reach the site.'
+              : 'Open questions are not available right now.',
+        })
         .waitFor()
       await screenshot()
-      await view.getByRole('button', {name: 'Retry', exact: true}).tap()
-      await view.getByRole('button', {name: question.title}).waitFor()
-      assert.equal(state.calls.length, 2)
+      if (name === 'list-not-found') {
+        assert.equal(await retry.count(), 0)
+        assert.equal(state.calls.length, 1)
+      } else {
+        await retry.tap()
+        await view.getByRole('button', {name: question.title}).waitFor()
+        assert.equal(state.calls.length, 2)
+      }
     } else {
+      await view
+        .getByRole('heading', {name: 'Open questions', exact: true})
+        .waitFor()
       const row = view.getByRole('button', {name: question.title})
       await row.waitFor()
       if (!direct) {
@@ -537,6 +563,44 @@ async function scenario(browser, origin, width, colorScheme, name) {
           await page.goForward()
           await field.waitFor()
           assert.equal(await field.inputValue(), note)
+        } else if (name === 'hidden-on-back') {
+          state.hidden = true
+          await page.goBack()
+          await view.getByText('No open questions right now.').waitFor()
+          assert.equal(await row.count(), 0)
+          assert.deepEqual(
+            state.calls
+              .filter(call => call.currentPath === pagePath)
+              .map(call => call.request),
+            Array(2).fill(`GET ${questionApi}?page=1&size=20`)
+          )
+        } else if (name === 'answer-timeout') {
+          await page.clock.install()
+          await field.fill(note)
+          const received = new Promise((resolve, reject) => {
+            const deadline = AbortSignal.timeout(7000)
+            deadline.addEventListener('abort', () => reject(deadline.reason), {
+              once: true,
+            })
+            state.onAnswer = resolve
+          })
+          await Promise.all([press('Send answer'), received])
+          await page.clock.fastForward(30000)
+          await view
+            .getByRole('alert')
+            .filter({
+              hasText:
+                'Your answer may have been sent. It is safe to send it again.',
+            })
+            .waitFor()
+          assert.equal(await field.inputValue(), note)
+          assert(await field.isEditable())
+          await screenshot()
+          await press('Send answer')
+          await view.getByText('Answer sent. An admin will read it.').waitFor()
+          assert.equal(await view.getByText(note, {exact: true}).count(), 1)
+          assert.equal(await field.inputValue(), '')
+          assert.deepEqual(state.calls.at(-1).body, {text: note})
         } else if (name.startsWith('answer-')) {
           await field.fill(note)
           await press('Send answer')
@@ -560,6 +624,7 @@ async function scenario(browser, origin, width, colorScheme, name) {
         }
       }
     }
+    assert.equal(await menuLink.getAttribute('aria-current'), 'page')
     if (!captured) await screenshot()
   } catch (error) {
     errors.push(error.message)
@@ -686,6 +751,15 @@ function checkFixtures() {
   const failed = fixture('failed-request', () => currentPath)
   assert.equal(call(listing, 'GET', undefined, failed).status, 500)
   assert.equal(call(listing, 'GET', undefined, failed).status, 200)
+  const missing = fixture('list-not-found', () => currentPath)
+  assert.equal(call(listing, 'GET', undefined, missing).status, 404)
+  const unavailable = fixture('list-unavailable', () => currentPath)
+  assert.equal(call(listing, 'GET', undefined, unavailable).status, 503)
+  assert.equal(call(listing, 'GET', undefined, unavailable).status, 200)
+  const hidden = fixture('hidden-on-back', () => currentPath)
+  assert.equal(call(listing, 'GET', undefined, hidden).data.total, 1)
+  hidden.hidden = true
+  assert.equal(call(listing, 'GET', undefined, hidden).data.total, 0)
   assert.equal(call(questionApi + '/orchard').status, 404)
   assert.equal(call('/api/people/').status, 404)
 
@@ -728,6 +802,20 @@ function checkFixtures() {
     503
   )
   expect(questionApi + '/orchard', {question, answers: []}, {state: refused})
+  const timedOut = fixture('answer-timeout', () => currentPath)
+  assert.equal(
+    call(questionApi + '/orchard/answer', 'POST', {text: note}, timedOut),
+    null
+  )
+  expect(
+    questionApi + '/orchard/answer',
+    {answer: savedAnswer},
+    {
+      method: 'POST',
+      body: {text: note},
+      state: timedOut,
+    }
+  )
   assert.equal(state.unexpected.length, 3)
   assert.equal(guest.unexpected.length, 2)
   console.log(
