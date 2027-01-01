@@ -112,7 +112,12 @@ class GrampsjsOwnFamilyScope extends GrampsjsAppStateMixin(LitElement) {
     if (this.failed) {
       return html`
         <span role="alert">${this._('Could not load your family.')}</span>
-        <md-text-button @click=${() => fireEvent(this, 'family:retry')}
+        <md-text-button
+          @click=${() =>
+            fireEvent(
+              this,
+              this.linkedId === undefined ? 'family:link-retry' : 'family:retry'
+            )}
           >${this._('Try again')}</md-text-button
         >
       `

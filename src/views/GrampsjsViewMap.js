@@ -915,7 +915,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         .linkedId=${this._linkedFamilyId}
         .scope=${this._familyScope}
         ?loading=${this._mapLoading && this._linkedFamilyId !== null}
-        ?failed=${own && this._mapFailure}
+        ?failed=${(own && this._mapFailure) ||
+        (this._linkedFamilyId === undefined && this.appState.linkedPersonError)}
         .count=${own ? this._links?.people.size ?? -1 : -1}
         .message=${own &&
         !this._mapLoading &&
@@ -1740,11 +1741,11 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   // missing from the loaded places until they have been fetched again.
   _handleWikidataPlaceSelected(e) {
     const {handle, name} = e.detail
-    const place = this._dataPlaces.find(p => p.handle === handle) ?? {
-      handle,
-      profile: {name},
-    }
-    this._handlePlaceSelected(place, {flyTo: false})
+    const place = this._dataPlaces.find(p => p.handle === handle)
+    this._handlePlaceSelected(place ?? {handle, profile: {name}}, {
+      flyTo: false,
+      outside: !place && this._familyScope === MY_FAMILY,
+    })
   }
 
   _handlePlaceSelected(object, {flyTo = true, outside = false} = {}) {
@@ -2084,8 +2085,20 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   willUpdate(changed) {
     super.willUpdate(changed)
-    if (changed.has('active') || changed.has('appState')) {
-      this._syncMapScope({entering: changed.has('active')})
+    if (this.active && (changed.has('active') || changed.has('appState'))) {
+      const entering = changed.has('active')
+      // Resolve a changed preference and a stale map together on return.
+      const refresh = entering && this._isStale
+      if (refresh) this._isStale = false
+      const request = this._mapRequest
+      const linkedPersonChanged =
+        changed.has('appState') &&
+        changed.get('appState')?.linkedPerson?.handle !==
+          this.appState.linkedPerson?.handle
+      this._syncMapScope({entering, refresh})
+      if (request === this._mapRequest && (entering || linkedPersonChanged)) {
+        this._applyPlaceFilter()
+      }
     }
   }
 
@@ -2247,6 +2260,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   async _loadMapData(request) {
     const own = request.scope === MY_FAMILY
+    const selection = this._selection
     const get = async url =>
       !request.failed && this._isMapRequestCurrent(request)
         ? this.appState.apiGet(url)
@@ -2296,8 +2310,10 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       this._availableEventTypes = countEventTypes(this._dataEvents)
       this._mapLoading = false
       if (
-        this._selection?.type === 'place' &&
-        this._dataPlaces.some(({handle}) => handle === this._selection.handle)
+        selection?.type === 'place' &&
+        this._selection === selection &&
+        (!own ||
+          this._dataPlaces.some(({handle}) => handle === selection.handle))
       )
         this._reloadSelectedPlaceVectors()
       this._placeTours()

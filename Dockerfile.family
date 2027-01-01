@@ -45,6 +45,7 @@
 # family.41 also says honestly whether a save was stored; it needs the setting GRAMPSWEB_ALLOW_TREE_IMPORT of its release.
 # family.42 also lets relatives add photos, for the accounts that the companion lists; it needs companion rc3.22.
 # family.43 also keeps the Stories page still while its settings arrive, and explains the text of recordings in the policy.
+# family.44 also opens People and the map in the reader's own family, and asks for each page's data once.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -69,11 +70,12 @@
 #          version 3 of its list.
 # ce438aa: hiding a record takes effect at once, and tree imports and restores are refused unless GRAMPSWEB_ALLOW_TREE_IMPORT
 #          says true
+# 74557c9: People, Map and lists can keep to a reader's own family, and short lists come from stored records
 # api-overlay.txt lists the API files that this image takes. Run scripts/check-api-overlay.sh before each build.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=ce438aa
+ARG API_PATCH_REV=74557c9
 
 FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62 AS stock
 
@@ -83,7 +85,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=ce438aac63dceae4df7a6982cf1fb40af868db78
+ARG API_PATCH_REF=74557c98a344ef40568f3cfee35be50cd9d7bbae
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -121,8 +123,8 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.43
-ARG API_PATCH_REV=ce438aa
+ARG FAMILY_VERSION=26.12.0-family.44
+ARG API_PATCH_REV=74557c9
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \

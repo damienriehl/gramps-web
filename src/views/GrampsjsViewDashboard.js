@@ -1,4 +1,4 @@
-import {html, css} from 'lit'
+import {html, css, noChange} from 'lit'
 import {html as staticHtml, unsafeStatic} from 'lit/static-html.js'
 
 import '@material/web/button/text-button'
@@ -339,6 +339,10 @@ export class GrampsjsViewDashboard extends GrampsjsView {
     `
   }
 
+  shouldUpdate(changed) {
+    return this.active || changed.get('active') === true
+  }
+
   willUpdate(changed) {
     super.willUpdate(changed)
     if (changed.has('active') && this.active) this._visit += 1
@@ -389,7 +393,8 @@ export class GrampsjsViewDashboard extends GrampsjsView {
         <div class="dashboard">
           ${notice}
           <grampsjs-member-home
-            .appState="${this.appState}"
+            .active=${this.active}
+            .appState=${this.active ? this.appState : noChange}
             .treeName="${getTreeName(this.appState)}"
             >${this._renderWelcome()}${this._renderPersonalHome(
               true

@@ -283,6 +283,50 @@ describe('the People family scope', () => {
     expect(alert(view)).toBeUndefined()
   })
 
+  it.each([
+    ['', 'en'],
+    ['en', 'en'],
+    ['', 'fr'],
+    ['fr', 'fr'],
+  ])(
+    'uses one read per scope when the language starts at %j and settles to %s',
+    async (lang, configuredLang) => {
+      const previous = deferred()
+      const apiGet = vi.fn(async url => apiResponse(url))
+      apiGet.mockImplementationOnce(() => previous.promise)
+      const {view} = open({
+        apiGet,
+        i18n: {lang, strings: {}},
+        settings: {lang: configuredLang},
+      })
+      await paint(view)
+      const translated = {
+        ...view.appState,
+        i18n: {lang: configuredLang, strings: {People: 'People'}},
+      }
+      if (lang) {
+        view.appState = translated
+        await paint(view)
+      }
+      everyone(view).click()
+      if (!lang) {
+        await paint(view)
+        view.appState = translated
+      }
+      await paint(view)
+      previous.finish(payload([linked]))
+      await paint(view)
+      expect(names(view)).toEqual(['Rowan', 'Wren', 'Ash'])
+      expect(apiGet.mock.calls.map(([url]) => rulesFor(url))).toEqual([
+        [familyRule],
+        [],
+      ])
+      expect(
+        apiGet.mock.calls.map(([url]) => paramsFor(url).get('locale'))
+      ).toEqual([configuredLang, configuredLang])
+    }
+  )
+
   it('clears results across a new account even if the Everybody request has the same URL', async () => {
     const previous = deferred()
     const apiGet = vi.fn(async url => apiResponse(url))

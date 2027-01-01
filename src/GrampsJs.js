@@ -59,7 +59,11 @@ import {
 } from './companionJoin.js'
 import {countSection} from './pageCounts.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
-import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
+import {
+  fetchLinkedPerson,
+  readLinkedPerson,
+  supportsPersonLink,
+} from './userPersonLink.js'
 import {firstName} from './firstName.js'
 import {clearAllIdentityDrafts} from './identityDraft.js'
 import {forgetTours} from './tours.js'
@@ -176,7 +180,10 @@ export class GrampsJs extends LitElement {
   constructor() {
     super()
     // Read the saved token now, so a Guest never sees the pages of a Member
-    this.appState = appStateUpdatePermissions(getInitialAppState())
+    const initialState = getInitialAppState()
+    // Let the router select the starting page before mounting it.
+    initialState.path.page = ''
+    this.appState = appStateUpdatePermissions(initialState)
     this.progress = false
     this._saving = false
     this._saveComplete = false
@@ -775,6 +782,8 @@ export class GrampsJs extends LitElement {
               .homePersonDetails=${this._homePersonDetails}
               .homePersonMissing=${this._homePersonMissing}
               .settings="${this.appState.settings}"
+              @family:link-retry=${() =>
+                this._loadLinkedPerson({checkVersion: this._metadataConfirmed})}
               .page="${this.appState.path.page}"
               .pageId="${this.appState.path.pageId}"
               .pageId2="${this.appState.path.pageId2}"
@@ -1051,6 +1060,13 @@ export class GrampsJs extends LitElement {
         if (data.errorDetail?.status === 429) {
           // The refresh status is already announced. Leave the signed-in view
           // in place so a temporary limit cannot cause an onboarding redirect.
+          if (
+            this.loadingState === LOADING_STATE_READY &&
+            this.appState.permissions.canViewPrivate &&
+            this.appState.linkedPerson === undefined
+          ) {
+            this._loadLinkedPerson({checkVersion: false})
+          }
           return
         }
         if (data.error === 'Network error') {
@@ -1204,13 +1220,14 @@ export class GrampsJs extends LitElement {
   // The person the signed-in user is linked to, whose picture the account
   // button shows. Looked up again with the metadata after every edit, which
   // includes changing the link, so a new link or picture shows at once.
-  async _loadLinkedPerson() {
+  async _loadLinkedPerson({checkVersion = true} = {}) {
     this._linkedPersonGeneration += 1
     const generation = this._linkedPersonGeneration
     const tree = getTreeId()
-    const person = supportsPersonLink(this.appState.dbInfo)
-      ? await fetchLinkedPerson(this.appState)
-      : null
+    const result =
+      !checkVersion || supportsPersonLink(this.appState.dbInfo)
+        ? await readLinkedPerson(this.appState)
+        : {data: null}
     // a later lookup or a logout came meanwhile
     if (
       generation !== this._linkedPersonGeneration ||
@@ -1218,8 +1235,12 @@ export class GrampsJs extends LitElement {
     ) {
       return
     }
-    this._setHomePersonFromLink(person, tree)
-    this._updateAppState({linkedPerson: person})
+    if (result.error) {
+      this._updateAppState({linkedPersonError: true})
+      return
+    }
+    this._setHomePersonFromLink(result.data, tree)
+    this._updateAppState({linkedPerson: result.data, linkedPersonError: false})
   }
 
   // Without a home person on this device, the person the user is linked to
@@ -2059,6 +2080,7 @@ export class GrampsJs extends LitElement {
     this._photoSession = null
     this._updateAppState({
       linkedPerson: undefined,
+      linkedPersonError: false,
       identity: undefined,
       hiddenPhotos: null,
       photoStatus: undefined,

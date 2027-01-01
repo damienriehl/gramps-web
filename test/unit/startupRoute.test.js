@@ -11,6 +11,8 @@ import {
   TAGS_URL,
 } from '../../src/personalHome.js'
 
+vi.mock('tippy.js', () => ({default: () => ({setContent() {}})}))
+
 class StartupTestApp extends GrampsJs {}
 customElements.define('grampsjs-startup-test', StartupTestApp)
 
@@ -53,6 +55,7 @@ function startAt(
   })
   vi.spyOn(app, '_loadFrontendStrings').mockResolvedValue()
   vi.spyOn(app, '_shouldLoadStrings').mockReturnValue(false)
+  vi.spyOn(app, '_setHomePersonFromLink').mockImplementation(() => {})
   const loadMetadata = vi
     .spyOn(app, '_loadDbInfo')
     .mockImplementation(() => app.appState.path.page)
@@ -73,8 +76,6 @@ it.each(['/map', '/people', '/sources', '/open-questions'])(
     const pages = app.renderRoot.querySelector('grampsjs-pages')
     await pages.updateComplete
     app._loadHomePersonInfo()
-    const dashboard = pages.renderRoot.querySelector('grampsjs-view-dashboard')
-    await dashboard.updateComplete
     const homeReads = apiGet.mock.calls
       .map(([url]) => url)
       .filter(
@@ -88,10 +89,7 @@ it.each(['/map', '/people', '/sources', '/open-questions'])(
           )
       )
     expect(homeReads).toEqual([])
-    expect(dashboard.active).toBe(false)
-    expect(
-      dashboard.renderRoot?.querySelector('grampsjs-member-home')
-    ).toBeFalsy()
+    expect(pages.renderRoot.querySelector('grampsjs-view-dashboard')).toBeNull()
     expect(renderedPages[0]).toBe(path.slice(1))
     expect(loadMetadata).toHaveReturnedWith(path.slice(1))
   }
@@ -220,6 +218,71 @@ it('loads the configured home person when entering Home after startup', async ()
   await vi.waitFor(() =>
     expect(apiGet).toHaveBeenCalledWith(
       '/api/people/?gramps_id=I2&profile=self&extend=media_list'
+    )
+  )
+})
+
+it('retries a failed account link lookup before requesting the default family list', async () => {
+  const {app, apiGet} = startAt('/people')
+  const person = {handle: 'finch', gramps_id: 'I3'}
+  let refused = true
+  apiGet.mockImplementation(async url => {
+    if (url === '/api/users/-/')
+      return refused
+        ? {error: 'Temporarily unavailable', errorDetail: {status: 503}}
+        : {data: {person_handle: person.handle}}
+    if (url.startsWith(`/api/people/?handles=${person.handle}`))
+      return {data: [person], total_count: '1'}
+    return {data: [], total_count: '0'}
+  })
+  app._updateAppState({
+    linkedPerson: undefined,
+    dbInfo: {gramps_webapi: {version: '3.27.0'}},
+  })
+  await app._loadLinkedPerson()
+  await app.updateComplete
+  const pages = app.renderRoot.querySelector('grampsjs-pages')
+  await pages.updateComplete
+  const people = pages.renderRoot.querySelector('grampsjs-view-people')
+  await people.updateComplete
+  const control = people.renderRoot.querySelector('grampsjs-own-family-scope')
+  await control.updateComplete
+
+  const lists = () =>
+    apiGet.mock.calls
+      .map(([url]) => new URL(url, 'https://fixture.invalid').searchParams)
+      .filter(params => params.has('locale') && params.has('page'))
+  expect(lists()).toHaveLength(0)
+  expect(control.renderRoot.querySelector('[role="alert"]').textContent).toBe(
+    'Could not load your family.'
+  )
+
+  refused = false
+  control.renderRoot.querySelector('md-text-button').click()
+  await vi.waitFor(() => expect(lists()).toHaveLength(1))
+  expect(JSON.parse(lists()[0].get('rules')).rules).toEqual([
+    {name: 'IsOwnFamilyOf', values: [person.gramps_id]},
+  ])
+})
+
+it('loads the selected family when startup metadata is temporarily rate limited', async () => {
+  const {app, apiGet} = startAt('/people')
+  const person = {handle: 'rook', gramps_id: 'I7'}
+  apiGet.mockImplementation(async url => {
+    if (url === '/api/metadata/')
+      return {error: 'Rate limited', errorDetail: {status: 429}}
+    if (url === '/api/users/-/') return {data: {person_handle: person.handle}}
+    if (url.startsWith(`/api/people/?handles=${person.handle}`))
+      return {data: [person], total_count: '1'}
+    return {data: [], total_count: '0'}
+  })
+  app._updateAppState({linkedPerson: undefined, dbInfo: {}})
+  GrampsJs.prototype._loadDbInfo.call(app)
+
+  await vi.waitFor(() => expect(app.appState.linkedPerson).toEqual(person))
+  await vi.waitFor(() =>
+    expect(apiGet).toHaveBeenCalledWith(
+      expect.stringContaining(encodeURIComponent('IsOwnFamilyOf'))
     )
   )
 })

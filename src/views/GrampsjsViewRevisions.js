@@ -415,10 +415,6 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
     }
   }
 
-  firstUpdated() {
-    this._fetchData()
-  }
-
   handleUpdateStaleData() {
     this._fetchData()
     // A change may come from a user who had no changes before
@@ -426,8 +422,9 @@ export class GrampsjsViewRevisions extends GrampsjsStaleDataMixin(
   }
 
   update(changed) {
+    const refreshing = changed.has('active') && this.active && this._isStale
     super.update(changed)
-    if (changed.has('_page') && changed._page !== this._page) {
+    if (!refreshing && (!this.hasUpdated || changed.has('_page'))) {
       this._fetchData()
     }
   }

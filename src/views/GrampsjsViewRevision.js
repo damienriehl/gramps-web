@@ -667,10 +667,6 @@ export class GrampsjsViewRevision extends GrampsjsView {
     this._newerId = newer.data?.[0]?.id ?? null
   }
 
-  firstUpdated() {
-    this._fetchData()
-  }
-
   update(changed) {
     super.update(changed)
     if (this.active && changed.has('transactionId')) {

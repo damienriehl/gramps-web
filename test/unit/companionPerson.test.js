@@ -67,6 +67,19 @@ test.each([false, true])(
   }
 )
 
+test('renders a loaded person even when the response has no birth date', async () => {
+  stubCompanion(vi.fn(() => reply({items: []})))
+  const profile = {...person.profile, birth: undefined}
+  const state = {
+    ...personState(false),
+    apiGet: vi.fn(async () => ({data: [{...person, profile}]})),
+  }
+  const {root, view} = await openPerson(false, state)
+  expect(view.loading).toBe(false)
+  expect(root.querySelector('h2').textContent).toContain('Aster')
+  expect(root.querySelector('span.event')).toBeNull()
+})
+
 test.each([
   [false, 'Aster Finch'],
   [true, ''],

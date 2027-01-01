@@ -179,7 +179,8 @@ export class GrampsjsViewPeople extends GrampsjsViewObjectsBase {
         .linkedId=${this._linkedFamilyId}
         .scope=${this._familyScope}
         ?loading=${this.loading && this._familyScope !== EVERYONE}
-        ?failed=${this._familyError}
+        ?failed=${this._familyError ||
+        (this._linkedFamilyId === undefined && this.appState.linkedPersonError)}
         .count=${Number(this._totalCount)}
         @family:scope-change=${({detail}) =>
           this._chooseFamilyScope(detail.scope)}
@@ -194,7 +195,7 @@ export class GrampsjsViewPeople extends GrampsjsViewObjectsBase {
 
   get _fetchUrl() {
     return `/api/people/?locale=${
-      this.appState.i18n.lang || 'en'
+      this.appState.i18n.lang || this.appState.settings?.lang || 'en'
     }&profile=self,age&precision=1&keys=gramps_id,profile,change,handle,private,extended&extend=tag_list`
   }
 

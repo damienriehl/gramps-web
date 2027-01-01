@@ -1,4 +1,4 @@
-import {fetchList} from './paging.js'
+import {fetchList, incompleteListMessage} from './paging.js'
 import {mainPictureIndex} from './pictures.js'
 import {apiVersionAtLeast} from './util.js'
 
@@ -14,6 +14,18 @@ export function canLinkInTree(user, ownTree, isMulti) {
   return !!user && (!isMulti || (!!user.tree && user.tree === ownTree))
 }
 
+async function readLinkedPeople(appState, handles, keys) {
+  const unique = [...new Set(handles.filter(Boolean))]
+  if (unique.length === 0) {
+    return {data: []}
+  }
+  return fetchList(
+    appState.apiGet,
+    `/api/people/?handles=${unique.join(',')}&keys=${keys}`,
+    {background: true}
+  )
+}
+
 // Returns the people with these handles, keyed by handle. People who don't
 // exist or are hidden are left out.
 export async function fetchLinkedPeople(
@@ -21,15 +33,7 @@ export async function fetchLinkedPeople(
   handles,
   keys = 'handle,gramps_id,primary_name'
 ) {
-  const unique = [...new Set(handles.filter(Boolean))]
-  if (unique.length === 0) {
-    return {}
-  }
-  const res = await fetchList(
-    appState.apiGet,
-    `/api/people/?handles=${unique.join(',')}&keys=${keys}`,
-    {background: true}
-  )
+  const res = await readLinkedPeople(appState, handles, keys)
   if (!Array.isArray(res?.data)) {
     return {}
   }
@@ -51,16 +55,21 @@ export const LINKED_PERSON_KEYS =
 
 // The person the signed-in user is linked to, or null.
 export async function fetchLinkedPerson(appState) {
+  return (await readLinkedPerson(appState)).data ?? null
+}
+
+// Keep an unsuccessful lookup distinct from a confirmed missing link.
+export async function readLinkedPerson(appState) {
   const res = await appState.apiGet('/api/users/-/', {background: true})
-  const handle = res?.data?.person_handle
-  if (!handle) {
-    return null
-  }
-  const people = await fetchLinkedPeople(appState, [handle], LINKED_PERSON_KEYS)
-  const person = people[handle]
-  if (!person) return null
+  if (!res?.data) return {error: res?.error || incompleteListMessage}
+  const handle = res.data.person_handle
+  if (!handle) return {data: null}
+  const people = await readLinkedPeople(appState, [handle], LINKED_PERSON_KEYS)
+  if (people.error) return people
+  const person = people.data.find(row => row.handle === handle)
+  if (!person) return {data: null}
   const {extended, media_list: refs, ...rest} = person
-  if (!refs) return rest
+  if (!refs) return {data: rest}
   const main = refs[mainPictureIndex(refs, extended?.media)]
-  return {...rest, media_list: main ? [main] : []}
+  return {data: {...rest, media_list: main ? [main] : []}}
 }

@@ -748,8 +748,10 @@ test.each(['grampsjs-view-search', 'grampsjs-view-media-objects'])(
       apiGet: async () => ({data: rows, total_count: '3'}),
     }
     view._pageSize = 2
-    if (search) await view._fetchData('page=1')
-    else {
+    if (search) {
+      view._query = 'photo'
+      await view._executeSearch()
+    } else {
       Object.defineProperty(view, '_filterQuery', {value: ''})
       view._fetchData()
       await vi.waitFor(() => expect(view.loading).toBe(false))
