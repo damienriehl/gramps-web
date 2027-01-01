@@ -372,6 +372,87 @@ function homeWithNews(news, lookup) {
   )
 }
 
+function newsPage(url, rows, cap) {
+  const query = new URLSearchParams(url.split('?')[1])
+  const size = Math.min(cap, Number(query.get('pagesize')))
+  const start = (Number(query.get('page')) - 1) * size
+  return {
+    data: rows.slice(start, start + size),
+    total_count: String(rows.length),
+  }
+}
+
+it.each([100, 150, 1000])(
+  'MemberHome stops at the first 100 rows with a news cap of %i',
+  async cap => {
+    const people = rows.slice(0, 7)
+    const history = Array.from({length: 1000}, (_, i) => ({
+      timestamp: (1000 - i) * 86400,
+      changes: i < people.length ? [personEdited(people[i].handle)] : [],
+    }))
+    history[99].changes = [mediaAdded('recent-photo')]
+    history[100].changes = [mediaAdded('old-photo'), personEdited('old-person')]
+    history[101].changes = [mediaAdded('old-managed-photo')]
+    const apiGet = vi.fn(async url => {
+      if (url.startsWith('/api/news/')) return newsPage(url, history, cap)
+      if (url.startsWith('/api/media/'))
+        return {data: [{handle: 'recent-photo', mime: 'image/jpeg'}]}
+      return {data: people}
+    })
+    const home = viewFor('grampsjs-member-home', apiGet)
+    home.appState.permissions = {canViewPrivate: true}
+    home.appState.hiddenPhotos = {
+      managed: ['old-managed-photo'],
+      handles: [],
+      checksums: [],
+    }
+    await home._loadNews()
+
+    expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
+      '/api/news/?page=1&pagesize=1000',
+      '/api/media/?handles=recent-photo&keys=handle,mime&pagesize=1',
+      `/api/people/?handles=${handles
+        .slice(0, 7)
+        .join(',')}&locale=en&profile=name&keys=handle,gramps_id,profile`,
+    ])
+    const container = document.createElement('div')
+    render(home._renderNews(), container)
+    expect(
+      Array.from(container.querySelectorAll('#news a'), a =>
+        a.getAttribute('href')
+      )
+    ).toEqual(people.slice(0, 6).map(person => '/person/' + person.gramps_id))
+    expect(home._news.map(({kind}) => kind)).toEqual([
+      ...people.map(() => 'page'),
+      'photo',
+    ])
+    expect(home._deferredPhotos).toEqual([])
+  }
+)
+
+it.each([100, 150, 1000])(
+  'MemberHome reads at most 1,000 history rows with a news cap of %i',
+  async cap => {
+    const history = Array.from({length: 1100}, (_, i) =>
+      newsItem({obj_class: 'Family', trans_type: 1, obj_handle: `family-${i}`})
+    )
+    const apiGet = vi.fn(async url => newsPage(url, history, cap))
+    const home = viewFor('grampsjs-member-home', apiGet)
+    await home._loadNews()
+
+    expect(home._news).toMatchObject([
+      {kind: 'family', count: 1000, partial: true},
+    ])
+    expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
+      '/api/news/?page=1&pagesize=1000',
+      ...Array.from(
+        {length: Math.ceil(1000 / cap) - 1},
+        (_, i) => `/api/news/?page=${i + 2}&pagesize=${cap}`
+      ),
+    ])
+  }
+)
+
 it('MemberHome looks up the clip before people and keeps its person link', async () => {
   const home = homeWithNews(
     [newsItem(mediaAdded('clip'), personEdited('p1'))],
@@ -889,9 +970,9 @@ it('restarts Home news when a save moves the pages during the first read', async
   await home._loadNews()
   expect(home._news).toMatchObject([{handle: 'h1', kind: 'page'}])
   expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
-    '/api/news/?page=1&pagesize=100',
+    '/api/news/?page=1&pagesize=1000',
     '/api/news/?page=2&pagesize=1',
-    '/api/news/?page=1&pagesize=100',
+    '/api/news/?page=1&pagesize=1000',
     expect.stringContaining('profile=name'),
   ])
 })

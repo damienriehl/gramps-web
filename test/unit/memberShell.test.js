@@ -147,7 +147,7 @@ describe('the home page of a Member', () => {
     if (url.startsWith('/api/users/-/')) {
       return {data: {name: 'ada_77', full_name: 'Ada Finch'}}
     }
-    if (url.startsWith('/api/news/')) {
+    if (url === '/api/news/?page=1&pagesize=1000') {
       return {
         data: [
           {
@@ -157,6 +157,7 @@ describe('the home page of a Member', () => {
             changes: [{obj_class: 'Person', trans_type: 1, obj_handle: 'g'}],
           },
         ],
+        total_count: '1',
       }
     }
     const handles = new URLSearchParams(url.split('?')[1]).get('handles')

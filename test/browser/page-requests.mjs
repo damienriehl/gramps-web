@@ -5,7 +5,7 @@ import {createServer} from 'node:http'
 import {extname, resolve, sep} from 'node:path'
 
 const dist = resolve(process.env.DIST ?? 'dist')
-const newsUrl = '/api/news/?page=1&pagesize=100'
+const newsUrl = '/api/news/?page=1&pagesize=1000'
 const timeout = 10000
 const person = {
   _class: 'Person',
@@ -143,6 +143,7 @@ function fixture(url, headers = {}) {
       },
     ]
   if (pathname === '/api/news/') {
+    if (pathname + url.search !== newsUrl) return [400, {}]
     return [
       200,
       people.map(({handle}, index) => ({

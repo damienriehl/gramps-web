@@ -10,7 +10,7 @@ import {getInitialAppState} from '../../src/appState.js'
 import {fetchLinkedPerson} from '../../src/userPersonLink.js'
 
 vi.mock('tippy.js', () => ({default: () => ({setContent() {}})}))
-const news = '/api/news/?page=1&pagesize=100'
+const news = '/api/news/?page=1&pagesize=1000'
 const note = {
   _class: 'Note',
   handle: 'n1',
@@ -307,9 +307,10 @@ it('a reading break ends off Home after interrupting the second news page', asyn
     changes: [{obj_class: 'Person', obj_handle: 'p1', trans_type: 1}],
   }
   const older = {...newest, timestamp: 1699900000}
+  const secondPage = '/api/news/?page=2&pagesize=1'
   const apiGet = vi.fn(async url => {
     if (url === news) return {data: [newest], total_count: '2'}
-    if (url.startsWith('/api/news/?page=2'))
+    if (url === secondPage)
       return reader.readingBlock
         ? {error: 'Break', errorDetail: {status: 429}}
         : {data: [older], total_count: '2'}
@@ -326,6 +327,7 @@ it('a reading break ends off Home after interrupting the second news page', asyn
   })
   const panel = () => dash.shadowRoot.querySelector('grampsjs-member-home')
   expect(panel()._news).toBeNull()
+  expect(apiGet.mock.calls.map(([url]) => url)).toContain(secondPage)
   dash.active = false
   await settle()
   apiGet.mockClear()
@@ -335,8 +337,10 @@ it('a reading break ends off Home after interrupting the second news page', asyn
   )
   await settle()
   expect(
-    apiGet.mock.calls.some(([url]) => url.startsWith('/api/news/?page=2'))
-  ).toBe(true)
+    apiGet.mock.calls
+      .map(([url]) => url)
+      .filter(url => url.startsWith('/api/news/'))
+  ).toEqual([secondPage])
   expect(panel()._news?.length).toBeGreaterThan(0)
   dash.active = true
   await settle()
