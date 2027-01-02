@@ -39,7 +39,7 @@ import './GrampsjsTimedelta.js'
 const NEWS_SHOWN = 6
 // The history is read until there is a page of news, at most this far back
 const HISTORY_PAGE = 100
-const HISTORY_PAGES = 10
+const HISTORY_LIMIT = 1000
 const MEDIA_BATCH_SIZE = 100
 const MEDIA_BATCHES = 5
 const PLACES = [
@@ -462,7 +462,6 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
       this.appState.treeConfig?.[TREE_CONFIG_NEWS_ACCOUNTS]
     )
     const visible = []
-    let read = 0
     const {hiddenPhotos: hidden, photoStatus} = this.appState
     const pending = photoStatus === 'pending'
     const managed = new Set(
@@ -481,30 +480,37 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     let size = HISTORY_PAGE
     let total
     let complete
-    for (let page = 1; read < HISTORY_PAGE * HISTORY_PAGES; page += 1) {
-      const url = `/api/news/?page=${page}&pagesize=${size}`
-      // Photo visibility can change the projection while the history is in flight.
-      if (!pages.has(url)) pages.set(url, get(url, {background: true}))
-      // each page tells whether the next is needed
-      // eslint-disable-next-line no-await-in-loop
-      const result = await pages.get(url)
-      const more = result?.data
-      if (!Array.isArray(more)) pages.delete(url)
-      if (!current() || !Array.isArray(more))
-        return {error: result?.error || incompleteListMessage}
-      if (page === 1) {
-        total = Number(result.total_count ?? Infinity)
-        if (more.length) size = more.length
+    let more
+    for (let page = 1, read = 0; read < HISTORY_LIMIT; page += 1) {
+      // Keep the first two reads small. After that, each request covers
+      // two of the original pages, with the same stopping point after each.
+      const wide = page > 2 && size === HISTORY_PAGE
+      const offset = wide && page % 2 === 0 ? size : 0
+      if (!offset) {
+        const requestPage = wide ? Math.ceil(page / 2) : page
+        const requestSize = wide ? 2 * size : size
+        const url = `/api/news/?page=${requestPage}&pagesize=${requestSize}`
+        // Photo visibility can change the projection while the history is in flight.
+        if (!pages.has(url)) pages.set(url, get(url, {background: true}))
+        // eslint-disable-next-line no-await-in-loop
+        const result = await pages.get(url)
+        more = result?.data
+        if (!Array.isArray(more)) pages.delete(url)
+        if (!current() || !Array.isArray(more))
+          return {error: result?.error || incompleteListMessage}
+        const count = Number(result.total_count ?? Infinity)
+        total ??= count
+        if (count !== total) return {error: incompleteListMessage, moved: true}
+        if (page === 1 && more.length) size = more.length
       }
-      if (Number(result.total_count ?? Infinity) !== total)
-        return {error: incompleteListMessage, moved: true}
-      read += more.length
-      complete = read >= total || more.length < size
+      const portion = more.slice(offset, offset + size)
+      read += portion.length
+      complete = read >= total || portion.length < size
       if (complete && read < total && total !== Infinity)
         return {error: incompleteListMessage}
-      visible.push(...visibleHistory(more, [], hidden))
+      visible.push(...visibleHistory(portion, [], hidden))
       // Reserve positions in history order before asking for the pictures.
-      for (const row of more) {
+      for (const row of portion) {
         for (const change of row.changes ?? []) {
           if (change.obj_class !== 'Media') continue
           const handle = mediaChangeHandle(change)

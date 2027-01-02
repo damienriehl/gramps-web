@@ -411,19 +411,26 @@ it('reloads the record once per successful inline save', async () => {
   }
 })
 
-it('a reading break ends off Home after interrupting the second news page', async () => {
-  const reader = {...auth, readingBlock: {code: 'member_break'}}
+it('a reading break ends off Home after interrupting the second news request', async () => {
+  const reader = {...auth, readingBlock: null}
   const newest = {
     timestamp: 1700000000,
     changes: [{obj_class: 'Person', obj_handle: 'p1', trans_type: 1}],
   }
   const older = {...newest, timestamp: 1699900000}
+  const firstRows = Array(100).fill(newest)
+  const second = '/api/news/?page=2&pagesize=100'
+  let refused = false
   const apiGet = vi.fn(async url => {
-    if (url === news) return {data: [newest], total_count: '2'}
-    if (url.startsWith('/api/news/?page=2'))
-      return reader.readingBlock
-        ? {error: 'Break', errorDetail: {status: 429}}
-        : {data: [older], total_count: '2'}
+    if (url === news) return {data: firstRows, total_count: '101'}
+    if (url === second) {
+      if (!refused) {
+        refused = true
+        reader.readingBlock = {code: 'member_break'}
+        return {error: 'Break', errorDetail: {status: 429}}
+      }
+      return {data: [older], total_count: '101'}
+    }
     if (url.startsWith('/api/people/?handles=p1'))
       return {data: [result.object]}
     if (url.startsWith('/api/anniversaries/'))
@@ -436,7 +443,12 @@ it('a reading break ends off Home after interrupting the second news page', asyn
     appState: state,
   })
   const panel = () => dash.shadowRoot.querySelector('grampsjs-member-home')
+  const newsRequests = () =>
+    apiGet.mock.calls
+      .map(([url]) => url)
+      .filter(url => url.startsWith('/api/news/'))
   expect(panel()._news).toBeNull()
+  expect(newsRequests()).toEqual([news, second])
   dash.active = false
   await settle()
   apiGet.mockClear()
@@ -445,16 +457,15 @@ it('a reading break ends off Home after interrupting the second news page', asyn
     new CustomEvent('reading:resumed', {detail: {auth: reader}})
   )
   await settle()
-  expect(
-    apiGet.mock.calls.some(([url]) => url.startsWith('/api/news/?page=2'))
-  ).toBe(false)
+  expect(newsRequests()).toEqual([])
   expect(panel()._news).toBeNull()
   dash.active = true
   await settle()
-  expect(
-    apiGet.mock.calls.some(([url]) => url.startsWith('/api/news/?page=2'))
-  ).toBe(true)
-  expect(panel()._news?.length).toBeGreaterThan(0)
+  expect(newsRequests()).toEqual([second])
+  expect(panel()._news?.map(({timestamp}) => timestamp)).toEqual([
+    newest.timestamp,
+    older.timestamp,
+  ])
 })
 
 it('opens Home for the first time with the latest tree and home person', async () => {

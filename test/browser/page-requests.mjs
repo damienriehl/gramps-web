@@ -6,6 +6,12 @@ import {extname, resolve, sep} from 'node:path'
 
 const dist = resolve(process.env.DIST ?? 'dist')
 const newsUrl = '/api/news/?page=1&pagesize=100'
+const longNewsUrls = [
+  newsUrl,
+  '/api/news/?page=2&pagesize=100',
+  '/api/news/?page=2&pagesize=200',
+  '/api/news/?page=3&pagesize=200',
+]
 const timeout = 15000
 const phone = process.env.VIEWPORT === 'phone'
 const viewport = phone ? {width: 390, height: 844} : {width: 1280, height: 900}
@@ -69,6 +75,7 @@ const replyPerson = {
   score: 1,
 }
 const memberProfile = {verified_link: true, person_handle: person.handle}
+let longNews = false
 let personHidden = false
 let undone = false
 
@@ -190,13 +197,23 @@ function fixture(url, headers = {}, method = 'GET') {
       },
     ]
   if (pathname === '/api/news/') {
-    return [
-      200,
-      people.map(({handle}, index) => ({
-        timestamp: 1700000000 - index * 86400,
-        changes: [{obj_class: 'Person', obj_handle: handle, trans_type: 1}],
+    const path = pathname + url.search
+    if (!(longNews ? longNewsUrls : [newsUrl]).includes(path)) return [400, {}]
+    const rows = people.map(({handle}, index) => ({
+      timestamp: 1700000000 - index * 86400,
+      changes: [{obj_class: 'Person', obj_handle: handle, trans_type: 1}],
+    }))
+    if (!longNews) return [200, rows]
+    const size = Number(query.get('pagesize'))
+    const start = (Number(query.get('page')) - 1) * size
+    const history = [
+      ...Array.from({length: 400}, () => ({
+        timestamp: 1700100000,
+        changes: [],
       })),
+      ...rows,
     ]
+    return [200, history.slice(start, start + size), history.length]
   }
   const projection = mapRead(url)
   if (projection !== -1) {
@@ -314,6 +331,22 @@ if (process.argv.includes('--fixture-only')) {
     guest_claim: null,
   })
   assert.equal(fixture(url(newsUrl))[1].length, 2)
+  longNews = true
+  const pages = longNewsUrls.map(path => fixture(url(path)))
+  assert.deepEqual(
+    pages.map(([status]) => status),
+    [200, 200, 200, 200]
+  )
+  assert.deepEqual(
+    pages.map(([, rows]) => rows.length),
+    [100, 100, 200, 2]
+  )
+  assert.deepEqual(
+    pages.map(([, , total]) => total),
+    [402, 402, 402, 402]
+  )
+  assert.equal(fixture(url('/api/news/?page=1&pagesize=200'))[0], 400)
+  longNews = false
   personHidden = true
   assert.deepEqual(
     fixture(url(newsUrl))[1].map(row => row.changes[0].obj_handle),
@@ -362,11 +395,11 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
   const {pathname} = url
   if (pathname.includes('/api/')) {
-    const [status, body] = fixture(url, req.headers, req.method)
+    const [status, body, total] = fixture(url, req.headers, req.method)
     res.writeHead(status, {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store',
-      'X-Total-Count': String(Array.isArray(body) ? body.length : 1),
+      'X-Total-Count': String(total ?? (Array.isArray(body) ? body.length : 1)),
     })
     return res.end(JSON.stringify(body))
   }
@@ -772,11 +805,16 @@ try {
         await input.press('Enter')
       }
       if (name === 'person')
-        await current.locator('grampsjs-person h2:not(#headline)').waitFor()
+        await current.locator('grampsjs-person h2:not([id])').waitFor()
       if (name === 'identity')
         await current
           .locator(`md-filled-button[href="${personPath}"]`)
           .waitFor()
+      // On a busy computer the page can stay silent before its first read.
+      const until = Date.now() + timeout
+      const silent = () => endpoint && !count(requests, endpoint)
+      while (silent() && Date.now() < until)
+        await new Promise(resolve => setTimeout(resolve, 75))
       await quiet()
       if (endpoint)
         assert.ok(
@@ -802,6 +840,23 @@ try {
     })
   await Promise.all(routes.slice(0, 3).map(checkRoute))
   await Promise.all(routes.slice(3).map(checkRoute))
+
+  longNews = true
+  try {
+    await visit('/', async (page, requests, quiet) => {
+      await newsLink(page).waitFor()
+      await newsLink(page, hiddenPath).waitFor()
+      await quiet()
+      assert.deepEqual(
+        requests
+          .filter(url => url.pathname === '/api/news/')
+          .map(url => url.pathname + url.search),
+        longNewsUrls
+      )
+    })
+  } finally {
+    longNews = false
+  }
 
   await visit('/', async (page, requests, quiet) => {
     await newsLink(page).waitFor()
