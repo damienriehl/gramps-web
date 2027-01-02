@@ -283,6 +283,7 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       year: {type: Number},
       mapid: {type: String},
       zoom: {type: Number},
+      instantFirstPlacement: {type: Boolean},
       latMin: {type: Number},
       latMax: {type: Number},
       longMin: {type: Number},
@@ -353,6 +354,7 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
     this._map.remove()
     this._map = undefined
     this._mapInitialLoadFired = false
+    this._repeatFirstPlacement = undefined
     this._appliedStyle = undefined
     this._appliedKey = undefined
     this._pendingKey = undefined
@@ -410,13 +412,20 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       }),
       'bottom-right'
     )
+    // The page may still change the size of the map while the map loads.
+    this._map.on('resize', () => this._repeatFirstPlacement?.())
     this._map.on('load', () => {
       this._mapInitialLoadFired = true
+      this._repeatFirstPlacement = undefined
       if (this.latMin !== 0 || this.latMax !== 0) {
-        this._map.fitBounds([
-          [this.longMin, this.latMin],
-          [this.longMax, this.latMax],
-        ])
+        this._placed = true
+        this._map.fitBounds(
+          [
+            [this.longMin, this.latMin],
+            [this.longMax, this.latMax],
+          ],
+          {animate: false}
+        )
       }
       this._slottedChildren
         .filter(el => typeof el.addToMap === 'function')
@@ -482,18 +491,35 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
 
   fitBounds(bounds, options = {}) {
     if (this._map !== undefined) {
-      this._map.fitBounds(bounds, {padding: 60, maxZoom: 14, ...options})
+      const camera = {padding: 60, maxZoom: 14, ...options}
+      this._place(
+        () => this._map.fitBounds(bounds, {...camera, animate: false}),
+        () => this._map.fitBounds(bounds, camera)
+      )
     }
   }
 
   flyTo(latitude, longitude) {
     if (this._map !== undefined) {
-      this._map.flyTo({
+      const camera = {
         center: [longitude, latitude],
         zoom: Math.max(this._map.getZoom(), 14),
-        speed: 2.5,
-      })
+      }
+      this._place(
+        () => this._map.jumpTo(camera),
+        () => this._map.flyTo({...camera, speed: 2.5})
+      )
     }
+  }
+
+  // The first placement shows its target at once. Later ones move there.
+  _place(show, move) {
+    const first = this.instantFirstPlacement && !this._placed
+    this._placed = true
+    this._repeatFirstPlacement =
+      first && !this._mapInitialLoadFired ? show : undefined
+    if (first) show()
+    else move()
   }
 
   updated(changed) {
