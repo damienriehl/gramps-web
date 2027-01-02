@@ -449,14 +449,13 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
     const candidates = new Map()
     const remaining = []
     let news = []
-    let size = HISTORY_LIMIT
-    let page = 0
+    let size = HISTORY_PAGE
+    let page = 1
     let total
     let complete
     let historyEnded = false
     for (let read = 0; read < HISTORY_LIMIT; ) {
       if (!historyEnded && remaining.length < Math.min(size, HISTORY_PAGE)) {
-        page += 1
         // eslint-disable-next-line no-await-in-loop
         const result = await get(`/api/news/?page=${page}&pagesize=${size}`, {
           background: true,
@@ -465,16 +464,19 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
         if (!current() || !Array.isArray(more))
           return {error: result?.error || incompleteListMessage}
         const count = Number(result.total_count ?? Infinity)
-        if (page === 1) {
-          total = count
-          if (more.length) size = more.length
-        }
+        const first = total === undefined
+        total ??= count
         if (count !== total) return {error: incompleteListMessage, moved: true}
-        remaining.push(...more)
-        const fetched = read + remaining.length
+        const start = (page - 1) * size
+        const fetched = start + more.length
+        if (page === 1 && more.length) size = more.length
         historyEnded = fetched >= total || more.length < size
         if (historyEnded && fetched < total && total !== Infinity)
           return {error: incompleteListMessage}
+        // The larger first page overlaps the rows already processed.
+        remaining.push(...more.slice(read + remaining.length - start))
+        if (first && size === HISTORY_PAGE) size = HISTORY_LIMIT
+        else page += 1
       }
       // Keep the same stopping points even when a request brings more rows.
       const portion = remaining.splice(

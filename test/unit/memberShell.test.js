@@ -147,7 +147,7 @@ describe('the home page of a Member', () => {
     if (url.startsWith('/api/users/-/')) {
       return {data: {name: 'ada_77', full_name: 'Ada Finch'}}
     }
-    if (url === '/api/news/?page=1&pagesize=1000') {
+    if (url === '/api/news/?page=1&pagesize=100') {
       return {
         data: [
           {
