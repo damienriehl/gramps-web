@@ -263,6 +263,8 @@ const photoErrors = {
   taken_down: 'This photo was taken down. Talk to a family admin.',
   cleaner_unavailable: 'We could not prepare this photo right now.',
   upload_conflict: 'Choose this photo again.',
+  reference_kept:
+    "This photo is still linked to this person in the family tree, so we couldn't remove it here. Ask a family admin.",
   invalid_input: 'Check the details and try again.',
   case_changed: 'Somebody else asked for this too. Please look again.',
 }

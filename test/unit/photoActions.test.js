@@ -81,6 +81,58 @@ test.each([
   expect(fetch.mock.calls[1][1].headers['Idempotency-Key']).toBeTruthy()
 })
 
+test.each(['take_back', 'remove'])(
+  'explains a retained reference for %s and leaves the photo and action visible',
+  async action => {
+    const message =
+      "This photo is still linked to this person in the family tree, so we couldn't remove it here. Ask a family admin."
+    const data = {handle: 'M1', mime: 'image/jpeg', gramps_id: 'O1'}
+    const fetch = vi.fn((url, init) =>
+      init?.method === 'POST'
+        ? reply({code: 'reference_kept', message: 'Server refusal text.'}, 409)
+        : reply({photo, actions: [action], down: null})
+    )
+    vi.stubGlobal('fetch', fetch)
+    const view = mount('grampsjs-view-media-lightbox', {
+      appState: {...appState, apiGet: async () => ({data})},
+      active: true,
+      handle: 'M1',
+    })
+    await vi.waitFor(() =>
+      expect(view.renderRoot.querySelector('grampsjs-img')).toBeTruthy()
+    )
+    view.open()
+    await view.updateComplete
+    const panel = view.renderRoot.querySelector('grampsjs-photo-actions')
+    const root = panel.renderRoot
+    const answered = vi.fn()
+    panel.addEventListener('photo:answered', answered)
+    const button = () => root.querySelector(`[data-action=${action}]`)
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-action=actions]')).toBeTruthy()
+    )
+    root.querySelector('[data-action=actions]').click()
+    await panel.updateComplete
+    button().click()
+    await panel.updateComplete
+    root.querySelector('[data-confirm]').click()
+    const dialog = root.querySelector('dialog')
+    await vi.waitFor(() =>
+      expect(dialog.querySelector('[role=alert]')?.textContent.trim()).toBe(
+        message
+      )
+    )
+    expect(answered).not.toHaveBeenCalled()
+    expect(view.renderRoot.querySelector('grampsjs-img')).toBeTruthy()
+    dialog.querySelector('md-text-button').click()
+    await panel.updateComplete
+    root.querySelector('[data-action=actions]').click()
+    await panel.updateComplete
+    expect(button()).toBeTruthy()
+    expect(english[message]).toBe(message)
+  }
+)
+
 test('shows a sentence for a removed picture without a broken image', async () => {
   vi.stubGlobal('fetch', () => reply({photo: null, actions: [], down: {}}))
   const panel = mount('grampsjs-photo-actions', {handle: 'M1'})
@@ -245,54 +297,73 @@ test('an ordinary photo tag can still use the queue person’s name', () => {
   )
 })
 
-test('the queue and detail explain a missing person only for the matching photo tag', async () => {
-  const other = {...photo.people[0], link_id: 1, handle: 'P2'}
-  const item = {
-    id: 'photo-9',
-    type: 'photo',
-    person: {name: missingTag.name},
-    photo: {...photo, people: [other, missingTag]},
-  }
-  vi.stubGlobal('fetch', url =>
-    url.includes('/queue?')
-      ? reply({items: [item, {...item, id: 'photo-1', person: other}]})
-      : reply({role: 4})
-  )
-  const view = mount('grampsjs-view-review', {
-    active: true,
-    appState: {
-      ...appState,
-      permissions: {canEdit: true, canViewPrivate: true, canManageUsers: true},
-    },
-  })
-  const root = view.renderRoot
-  await vi.waitFor(() =>
-    expect(root.querySelectorAll('.queue-row')).toHaveLength(2)
-  )
-  const row = root.querySelector('[value="photo-9"]')
-  const normal = root.querySelector('[value="photo-1"]')
-  expect(normal.textContent).toContain('Is this a photo of Iris Finch?')
-  expect(normal.textContent).not.toContain(missingExplanation)
-  row.click()
-  await vi.waitFor(() =>
-    expect(root.querySelector('.selection h2')).toBeTruthy()
-  )
-  for (const heading of [
-    row.querySelector('strong'),
-    root.querySelector('.selection h2'),
-  ]) {
-    expect(heading.textContent.trim()).toBe(missingQuestion)
-    expect(heading.nextElementSibling.textContent.trim()).toBe(
-      missingExplanation
+test.each([
+  {
+    actions: ['close', 'move', 'unlink'],
+    question: missingQuestion,
+    explanation: missingExplanation,
+    canMove: true,
+  },
+  {
+    actions: ['close', 'unlink'],
+    question: 'Does this photo still belong here?',
+    explanation:
+      "This person is back in the tree, but the photo's link to them is gone.",
+    canMove: false,
+  },
+])(
+  'the queue and detail give the matching tag the heading "$question"',
+  async ({actions, question, explanation, canMove}) => {
+    const other = {...photo.people[0], link_id: 1, handle: 'P2'}
+    const item = {
+      id: 'photo-9',
+      type: 'photo',
+      person: {name: missingTag.name},
+      photo: {...photo, people: [other, {...missingTag, actions}]},
+    }
+    vi.stubGlobal('fetch', url =>
+      url.includes('/queue?')
+        ? reply({items: [item, {...item, id: 'photo-1', person: other}]})
+        : reply({role: 4})
     )
+    const view = mount('grampsjs-view-review', {
+      active: true,
+      appState: {
+        ...appState,
+        permissions: {
+          canEdit: true,
+          canViewPrivate: true,
+          canManageUsers: true,
+        },
+      },
+    })
+    const root = view.renderRoot
+    await vi.waitFor(() =>
+      expect(root.querySelectorAll('.queue-row')).toHaveLength(2)
+    )
+    const row = root.querySelector('[value="photo-9"]')
+    const normal = root.querySelector('[value="photo-1"]')
+    expect(normal.textContent).toContain('Is this a photo of Iris Finch?')
+    expect(normal.textContent).not.toContain(explanation)
+    row.click()
+    await vi.waitFor(() =>
+      expect(root.querySelector('.selection h2')).toBeTruthy()
+    )
+    for (const heading of [
+      row.querySelector('strong'),
+      root.querySelector('.selection h2'),
+    ]) {
+      expect(heading.textContent.trim()).toBe(question)
+      expect(heading.nextElementSibling.textContent.trim()).toBe(explanation)
+    }
+    expect(root.textContent).not.toContain(missingTag.name)
+    const controls = root.querySelector('grampsjs-photo-actions').renderRoot
+    expect(controls.querySelector('[data-action=close]')).toBeTruthy()
+    expect(Boolean(controls.querySelector('[data-action=move]'))).toBe(canMove)
+    expect(english[question]).toBe(question)
+    expect(english[explanation]).toBe(explanation)
   }
-  expect(root.textContent).not.toContain(missingTag.name)
-  const actions = root.querySelector('grampsjs-photo-actions').renderRoot
-  expect(actions.querySelector('[data-action=close]')).toBeTruthy()
-  expect(actions.querySelector('[data-action=move]')).toBeTruthy()
-  expect(english[missingQuestion]).toBe(missingQuestion)
-  expect(english[missingExplanation]).toBe(missingExplanation)
-})
+)
 
 test.each(['review', 'suggestion'])(
   'a missing person never offers Yes in a %s even with stale actions',
@@ -300,7 +371,7 @@ test.each(['review', 'suggestion'])(
     const link = {
       ...missingTag,
       name: 'Unrelated placeholder',
-      actions: ['accept', 'agree', 'close'],
+      actions: ['accept', 'agree', 'close', 'move'],
     }
     const tagged = {...photo, people: [link]}
     const panel = mount(

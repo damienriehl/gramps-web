@@ -46,14 +46,25 @@ export function photoLink(item) {
 }
 
 export function photoReview(link, translate, fallbackName) {
-  if (link?.outcome_reason === 'person_missing')
+  if (link?.outcome_reason === 'person_missing') {
+    const actions = (link.actions ?? []).filter(
+      action => action === 'close' || action === 'move'
+    )
+    const linkLost = actions.includes('close') && !actions.includes('move')
     return {
-      question: translate('Where does this photo belong?'),
-      explanation: translate("This person's entry was merged or removed."),
-      actions: (link.actions ?? []).filter(
-        action => action === 'close' || action === 'move'
+      question: translate(
+        linkLost
+          ? 'Does this photo still belong here?'
+          : 'Where does this photo belong?'
       ),
+      explanation: translate(
+        linkLost
+          ? "This person is back in the tree, but the photo's link to them is gone."
+          : "This person's entry was merged or removed."
+      ),
+      actions,
     }
+  }
   return {
     question: translate('Is this a photo of %s?', link?.name ?? fallbackName),
     explanation: '',

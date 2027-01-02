@@ -422,6 +422,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
   _pickMoveTarget({detail: {person}}) {
     if (!person?.handle || person.handle === this._link?.handle) return
     this._moveTarget = person
+    this._error = ''
     focusCompanionMessage(this, '#move-heading')
   }
 
@@ -499,11 +500,16 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _moveFailed(error) {
-    if (error.status === 409) {
+    if (error.status === 409 && error.code === 'tag_closed') {
+      this._moveTarget = null
+      this._key = null
+      this._error = this._(
+        "This relative's tag for that person was closed earlier. Choose a different person."
+      )
+    } else if (error.status === 409) {
       this._moveChanged()
       return
-    }
-    if (!error.status || error.status >= 500 || error.status < 300) {
+    } else if (!error.status || error.status >= 500 || error.status < 300) {
       this._error = this._(
         "We don't know if the tag moved. Try again to check."
       )

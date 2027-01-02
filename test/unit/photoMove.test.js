@@ -1,6 +1,7 @@
 import {afterEach, expect, test, vi} from 'vitest'
 import '../../src/views/GrampsjsViewReview.js'
 import {appState, mount, reply} from './companionFixtures.js'
+import english from '../../lang/en.json'
 
 const tag = {
   link_id: 9,
@@ -53,6 +54,11 @@ async function choosePerson(card) {
   )
   root.querySelector('[data-action=move]').click()
   await card.updateComplete
+  return pickRecipient(card)
+}
+
+async function pickRecipient(card) {
+  const root = card.renderRoot
   const picker = root.querySelector('grampsjs-person-picker')
   await vi.waitFor(() => expect(root.querySelector('dialog')?.open).toBe(true))
   await vi.waitFor(() =>
@@ -159,6 +165,42 @@ test('explains the review limit when moving a tag is refused', async () => {
     )
   )
   expect(move).toHaveBeenCalledOnce()
+})
+
+test('a closed destination clears the choice and request key in the open picker', async () => {
+  const message =
+    "This relative's tag for that person was closed earlier. Choose a different person."
+  const move = vi.fn(() =>
+    reply({error: 'tag_closed', message: 'Server refusal text.'}, 409)
+  )
+  stubMove(move)
+  const card = mountCard()
+  const root = card.renderRoot
+  const changed = vi.fn()
+  card.addEventListener('photo:changed', changed)
+  const confirm = await choosePerson(card)
+  confirm.click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('[role=alert]')?.textContent.trim()).toBe(message)
+  )
+  const dialog = root.querySelector('dialog')
+  expect(dialog.open).toBe(true)
+  expect(dialog.querySelector('grampsjs-person-picker')).toBeTruthy()
+  expect(dialog.querySelector('[data-confirm=move]')).toBeNull()
+  expect(changed).not.toHaveBeenCalled()
+  expect(english[message]).toBe(message)
+
+  // Selecting the same person again lets us check that the refused key expired.
+  const retry = await pickRecipient(card)
+  expect(dialog.querySelector('[role=alert]')).toBeNull()
+  retry.click()
+  await vi.waitFor(() => expect(move).toHaveBeenCalledTimes(2))
+  const [, first] = move.mock.calls[0]
+  const [, second] = move.mock.calls[1]
+  expect(second.body).toBe(first.body)
+  expect(second.headers['Idempotency-Key']).not.toBe(
+    first.headers['Idempotency-Key']
+  )
 })
 
 test.each([
