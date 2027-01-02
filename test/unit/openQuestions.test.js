@@ -570,6 +570,98 @@ it('removes an unavailable question on 404 and leaves the other usable', async (
   await wait('Send answer')
 })
 
+it.each(['Send', 'refresh', 'refresh with a closed detail'])(
+  'keeps an unavailable answer selectable after %s',
+  async action => {
+    const draft = 'The deed says 1911.\nI have a copy.'
+    await show('orchard')
+    await wait('Send answer')
+    type(draft)
+    if (action === 'refresh with a closed detail') rows[0].closed = true
+    else rows.shift()
+    if (action === 'Send') {
+      submit()
+      await wait('This question is no longer available.')
+    } else {
+      vi.useFakeTimers()
+      const visibility = vi.spyOn(document, 'visibilityState', 'get')
+      visibility.mockReturnValue('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(300000)
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(words()).toContain('This question is no longer available.')
+    }
+    expect(english['You can copy your text.']).toBe('You can copy your text.')
+    const field = select('#answer')
+    expect(field?.value).toBe(draft)
+    expect(field.readOnly).toBe(true)
+    expect(field.disabled).toBe(false)
+    expect(words()).toContain('You can copy your text.')
+    expect(select('.send')).toBeNull()
+    if (action !== 'refresh with a closed detail')
+      expect(words()).not.toContain('The farm orchard')
+  }
+)
+
+it.each(['navigation', 'account change', 'access loss', 'detach'])(
+  'clears an unavailable answer after %s',
+  async action => {
+    await show('orchard')
+    await wait('Send answer')
+    type('The old deed')
+    fetch.mockResolvedValueOnce(await reply({}, 404))
+    submit()
+    await wait('This question is no longer available.')
+    expect(select('#answer')?.value).toBe('The old deed')
+
+    if (action === 'navigation') changeRoute('')
+    if (action === 'account change') {
+      state.auth.session = {}
+      state.auth.claims.sub = 'briar'
+      view.appState = {...view.appState}
+    }
+    if (action === 'access loss') {
+      view.appState = {...view.appState, permissions: {canViewPrivate: false}}
+    }
+    if (action === 'detach') view.remove()
+    await view.updateComplete
+    expect(select('#answer')?.readOnly).not.toBe(true)
+    expect(words()).not.toContain('You can copy your text.')
+
+    if (action === 'detach') document.body.append(view)
+    view.appState = {...state, path: route('orchard')}
+    await wait('Send answer')
+    expect(select('#answer').value).toBe('')
+  }
+)
+
+it.each([
+  [
+    429,
+    'rate_limit',
+    'Too many answers in a short time. Please try again in a moment.',
+  ],
+  [409, 'answer_limit', 'You have already sent many answers to this question.'],
+])('keeps the answer editable after %s %s', async (status, code, message) => {
+  await show('orchard')
+  await wait('Send answer')
+  type(answer.text)
+  fetch.mockResolvedValueOnce(await reply({error: code}, status))
+  submit()
+  await wait(message)
+  expect(english[message]).toBe(message)
+  expect(select('#answer').value).toBe(answer.text)
+  expect(select('#answer').readOnly).toBe(false)
+  expect(select('.send').disabled).toBe(false)
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    base + '?page=1&size=20',
+    base + '/orchard',
+    base + '/orchard/answer',
+  ])
+})
+
 it('cancels late detail responses and clears drafts, answers and admin access on session change', async () => {
   state.permissions = {canEdit: true, canViewPrivate: true}
   state.auth.claims.permissions.push('EditObject')
@@ -745,7 +837,7 @@ it('keeps the draft through a conflict and refreshes the question before resubmi
   await show('orchard')
   await wait('Send answer')
   type('The old deed')
-  fetch.mockResolvedValueOnce(await reply({}, 409))
+  fetch.mockResolvedValueOnce(await reply({error: 'question_changed'}, 409))
   submit()
   await wait('This question changed.')
   expect(select('#answer')).toBeNull()

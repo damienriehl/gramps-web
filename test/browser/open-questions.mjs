@@ -78,6 +78,8 @@ const cases = {
   'answer-sent': 'linked',
   'answer-failed-kept': 'linked',
   'answer-timeout': 'linked',
+  'answer-closed-while-typing': 'linked',
+  'answer-limit': 'linked',
   'hidden-on-back': 'linked',
 }
 export const issue = sub =>
@@ -259,14 +261,14 @@ export function apiResponse(state, url, method, authorization, body) {
         return response({}, status)
       }
       const questions =
-        state.name === 'empty' || state.hidden
+        state.name === 'empty' || state.hidden || (state.closed && !admin)
           ? []
           : [admin ? {...detail, answer_count: 1} : detail]
       return response({questions, page: 1, size: 20, total: questions.length})
     }
     case `GET ${questionApi}/orchard`:
       if (currentPath !== pagePath + '/orchard') return unexpected()
-      if (state.hidden) return response({}, 404)
+      if (state.hidden || (state.closed && !admin)) return response({}, 404)
       return response({
         question: detail,
         answers: state.submitted ? [savedAnswer] : [],
@@ -283,6 +285,9 @@ export function apiResponse(state, url, method, authorization, body) {
       ) {
         return unexpected()
       }
+      if (state.closed) return response({}, 404)
+      if (state.name === 'answer-limit')
+        return response({error: 'answer_limit'}, 409)
       if (state.name === 'answer-failed-kept') {
         return response(
           {error: 'questions_unavailable', message: 'Questions unavailable'},
@@ -601,6 +606,36 @@ async function scenario(browser, origin, width, colorScheme, name) {
           assert.equal(await view.getByText(note, {exact: true}).count(), 1)
           assert.equal(await field.inputValue(), '')
           assert.deepEqual(state.calls.at(-1).body, {text: note})
+        } else if (name === 'answer-closed-while-typing') {
+          await field.fill(note)
+          state.closed = true
+          await press('Send answer')
+          await view
+            .getByRole('alert')
+            .filter({hasText: 'This question is no longer available.'})
+            .waitFor()
+          await view
+            .getByText('You can copy your text.', {exact: true})
+            .waitFor()
+          assert.equal(await field.inputValue(), note)
+          assert(await field.isEnabled())
+          assert.equal(await field.isEditable(), false)
+          assert.equal(
+            await field.evaluate(el => {
+              el.select()
+              return el.value.slice(el.selectionStart, el.selectionEnd)
+            }),
+            note
+          )
+          assert.equal(
+            await view.getByRole('button', {name: 'Send answer'}).count(),
+            0
+          )
+          assert.deepEqual(state.calls.at(-1).body, {text: note})
+          await screenshot()
+          await press('Back to open questions')
+          await field.waitFor({state: 'hidden'})
+          await view.getByText('No open questions right now.').waitFor()
         } else if (name.startsWith('answer-')) {
           await field.fill(note)
           await press('Send answer')
@@ -613,9 +648,15 @@ async function scenario(browser, origin, width, colorScheme, name) {
           } else {
             await view
               .getByRole('alert')
-              .filter({hasText: 'Open questions are not available right now.'})
+              .filter({
+                hasText:
+                  name === 'answer-limit'
+                    ? 'You have already sent many answers to this question.'
+                    : 'Open questions are not available right now.',
+              })
               .waitFor()
             assert.equal(await field.inputValue(), note)
+            assert(await field.isEditable())
             assert(
               await view.getByRole('button', {name: 'Send answer'}).isEnabled()
             )
@@ -802,6 +843,27 @@ function checkFixtures() {
     503
   )
   expect(questionApi + '/orchard', {question, answers: []}, {state: refused})
+  const closed = fixture('answer-closed-while-typing', () => currentPath)
+  assert.equal(
+    call(questionApi + '/orchard', 'GET', undefined, closed).status,
+    200
+  )
+  closed.closed = true
+  assert.equal(
+    call(questionApi + '/orchard/answer', 'POST', {text: note}, closed).status,
+    404
+  )
+  assert.equal(
+    call(questionApi + '/orchard', 'GET', undefined, closed).status,
+    404
+  )
+  const limited = fixture('answer-limit', () => currentPath)
+  expect(
+    questionApi + '/orchard/answer',
+    {error: 'answer_limit'},
+    {method: 'POST', body: {text: note}, state: limited, status: 409}
+  )
+  expect(questionApi + '/orchard', {question, answers: []}, {state: limited})
   const timedOut = fixture('answer-timeout', () => currentPath)
   assert.equal(
     call(questionApi + '/orchard/answer', 'POST', {text: note}, timedOut),

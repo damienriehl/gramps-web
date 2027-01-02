@@ -282,6 +282,10 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     if (!changedReader && !changed.has('active') && id === this._id && !refresh)
       return
 
+    if (this._answerUnavailable && (changedReader || id !== this._id)) {
+      this._drafts.delete(this._id)
+      this._answerUnavailable = false
+    }
     this._returnTo = this._id && !id && !changedReader ? this._id : ''
     if (
       this._busy ||
@@ -401,6 +405,8 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
         const all = this._admin ? await read(path + '/answers') : null
         request.signal.throwIfAborted()
         if (detail.question.closed) this._closeDrafts.delete(this._id)
+        this._answerUnavailable =
+          detail.question.closed && !!this._drafts.get(this._id)
         this._detail = {...detail, all: all?.answers}
         this._updateRow(detail.question, all?.answers.length)
       }
@@ -418,9 +424,9 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     }
   }
 
-  _showError(error, answerTimedOut = false) {
+  _showError(error, action) {
     this._errorStatus = error.status
-    if (answerTimedOut) {
+    if (action === 'answer' && error.name === 'TimeoutError') {
       this._error = this._(
         'Your answer may have been sent. It is safe to send it again.'
       )
@@ -429,6 +435,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       this._error = this._('Open questions are not available right now.')
     } else if (error.status === 404 && this._id && this._list) {
       this._closeDrafts.delete(this._id)
+      this._answerUnavailable = !!this._drafts.get(this._id)
       this._error = this._('This question is no longer available.')
       this._detail = null
       const questions = this._list.questions.filter(q => q.id !== this._id)
@@ -439,8 +446,15 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
           this._list.total - (this._list.questions.length - questions.length),
       }
     } else {
+      const answerLimited =
+        action === 'answer' &&
+        error.status === 409 &&
+        error.code === 'answer_limit'
+      if (action && error.status === 409 && !answerLimited) this._detail = null
       if (error.status === 401 || error.status === 403) {
+        this._drafts.clear()
         this._closeDrafts.clear()
+        this._answerUnavailable = false
         this._detail = null
         this._list = null
       }
@@ -449,8 +463,16 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
           ? this._('No access')
           : error.status === 401
           ? this._('Sign in again to see open questions.')
+          : answerLimited
+          ? this._('You have already sent many answers to this question.')
           : error.status === 409
           ? this._('This question changed. Please check it again.')
+          : action === 'answer' &&
+            error.status === 429 &&
+            error.code !== 'member_break'
+          ? this._(
+              'Too many answers in a short time. Please try again in a moment.'
+            )
           : error.status === 422 || error.status === 429 || error.retryRequired
           ? companionErrorMessage(error, this._.bind(this))
           : this._('Could not reach the site. Try again.')
@@ -518,13 +540,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       this._failures = 0
       focusCompanionMessage(this, '#question-status')
     } catch (error) {
-      if (this._request === request) {
-        if (error.status === 409) this._detail = null
-        this._showError(
-          error,
-          action === 'answer' && error.name === 'TimeoutError'
-        )
-      }
+      if (this._request === request) this._showError(error, action)
     } finally {
       if (this._request === request) {
         this._request = null
@@ -565,7 +581,9 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       ${this.loading
         ? html`<p role="status">${this._('Loading…')}</p>`
         : nothing}
-      ${!this._detail && this._error ? this._renderError() : nothing}
+      ${!this._detail && (this._error || this._answerUnavailable)
+        ? this._renderError()
+        : nothing}
       ${outside
         ? html`<button
             type="button"
@@ -608,9 +626,26 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
   }
 
   _renderError() {
+    const message =
+      this._error || this._('This question is no longer available.')
     return html`
-      <p id="question-error" role="alert" tabindex="-1">${this._error}</p>
-      ${!this._detail && ![401, 403, 404].includes(this._errorStatus)
+      <p id="question-error" role="alert" tabindex="-1">${message}</p>
+      ${this._answerUnavailable
+        ? html`<label for="answer">${this._('What do you know?')}</label>
+            <p class="muted" id="copy-answer-hint">
+              ${this._('You can copy your text.')}
+            </p>
+            <textarea
+              id="answer"
+              rows="5"
+              readonly
+              aria-describedby="copy-answer-hint"
+              .value=${this._drafts.get(this._id)}
+            ></textarea>`
+        : nothing}
+      ${!this._detail &&
+      this._error &&
+      ![401, 403, 404].includes(this._errorStatus)
         ? html`<button
             type="button"
             ?disabled=${this._retryWaiting}
@@ -725,7 +760,9 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
               ${this._message}
             </p>`
           : nothing}
-        ${this._error ? this._renderError() : nothing}
+        ${this._error || this._answerUnavailable
+          ? this._renderError()
+          : nothing}
         ${this._renderAnswers(heading)}
         <p class="guidance muted">
           ${this._(
