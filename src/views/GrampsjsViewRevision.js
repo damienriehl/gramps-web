@@ -200,6 +200,7 @@ export class GrampsjsViewRevision extends GrampsjsView {
       _jsonVisible: {type: Boolean},
       _undoDialogOpen: {type: Boolean},
       _forceRequired: {type: Boolean},
+      _undoConflicts: {state: true},
       _undoInProgress: {type: Boolean},
       _undoTaskRunning: {type: Boolean},
       _olderId: {type: Number},
@@ -447,11 +448,29 @@ export class GrampsjsViewRevision extends GrampsjsView {
                     0
                   )}
                   <span>
-                    ${this._(
-                      'This revision cannot be cleanly undone because some objects have been modified after this transaction. Forcing the undo may result in data inconsistencies.'
-                    )}
+                    ${this._('Later changes to these records will be lost.')}
                   </span>
                 </div>
+                ${this._undoConflicts?.length
+                  ? html`<ul>
+                      ${this._undoConflicts.map(conflict => {
+                        const type =
+                          conflict.obj_class ??
+                          conflict._class ??
+                          conflict.object_type
+                        const id = conflict.gramps_id ?? conflict.handle ?? ''
+                        const reason = conflict.reason ?? conflict.type
+                        const label = type ? this._(type) : ''
+                        return html`<li>
+                          ${[label, id].filter(Boolean).join(' ')}
+                          ${reason === 'later_reference' ||
+                          reason === 'reference'
+                            ? this._('Added a reference later')
+                            : this._('Changed later')}
+                        </li>`
+                      })}
+                    </ul>`
+                  : ''}
               `
             : this._('This will revert all changes made in this revision.')}
         </div>
@@ -514,8 +533,22 @@ export class GrampsjsViewRevision extends GrampsjsView {
       fireEvent(this, 'grampsjs:error', {message: result.error})
       return
     }
-    this._forceRequired = result.data?.can_undo_without_force === false
+    this._setUndoConflicts(result.data)
     this._undoDialogOpen = true
+  }
+
+  _setUndoConflicts(data) {
+    this._undoConflicts = [
+      ...(Array.isArray(data?.conflicts) ? data.conflicts : []),
+      ...(Array.isArray(data?.later_references)
+        ? data.later_references.map(ref => ({
+            ...ref,
+            reason: 'later_reference',
+          }))
+        : []),
+    ]
+    this._forceRequired =
+      data?.can_undo_without_force === false || this._undoConflicts.length > 0
   }
 
   async _handleUndoConfirm(force = false) {
@@ -529,8 +562,16 @@ export class GrampsjsViewRevision extends GrampsjsView {
     })
     if ('error' in result) {
       this._undoTaskRunning = false
-      this._undoDialogOpen = false
-      fireEvent(this, 'grampsjs:error', {message: result.error})
+      if (!force && result.errorDetail?.status === 409) {
+        const {response} = result.errorDetail
+        this._setUndoConflicts(response?.error ?? response)
+        if (!this._forceRequired) await this._handleUndoClick()
+      } else {
+        this._undoDialogOpen = false
+      }
+      if (!this._forceRequired || force) {
+        fireEvent(this, 'grampsjs:error', {message: result.error})
+      }
     } else if ('task' in result) {
       const taskId = result.task?.id
       if (!taskId) {

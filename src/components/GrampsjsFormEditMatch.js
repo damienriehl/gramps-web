@@ -6,6 +6,12 @@ import {matchAssociation, matchSegmentNoteHandles} from '../dnaMatch.js'
 import './GrampsjsFormPrivate.js'
 
 import {fireEvent, toWritableObject} from '../util.js'
+import {
+  changedMessage,
+  recordChanged,
+  showRecordChanged,
+} from '../recordSave.js'
+import {deepEqual} from '../chatProposal.js'
 
 export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
   GrampsjsAppStateMixin(LitElement)
@@ -14,6 +20,7 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
     return {
       // handle of the person whose association records the match
       personHandle: {type: String},
+      original: {attribute: false},
       // the association that records the match
       association: {type: Object},
       // the privacy chosen with the switch, null until it is switched
@@ -96,10 +103,15 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
   // reload and remove this form while it is saving. Edit mode ends and the
   // change is announced after the last write, while the form is connected.
   async _handleSaveButton() {
-    const changed = await this._save()
-    fireEvent(this, 'edit-mode:off')
-    if (changed) {
-      fireEvent(this, 'db:changed')
+    if (this._saving) return
+    this._saving = true
+    this._saveConflict = false
+    try {
+      const changed = await this._save()
+      if (!this._saveConflict) fireEvent(this, 'edit-mode:off')
+      if (changed) fireEvent(this, 'db:changed')
+    } finally {
+      this._saving = false
     }
   }
 
@@ -132,6 +144,39 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
           (note, i) => privacyHandles.includes(handles[i]) && note.private
         ))
 
+    const desiredText = {_class: 'StyledText', string: noteText, tags: []}
+    const currentTextNote = notes[handles.indexOf(textHandle)]
+    const initialText = this.original?.raw_data?.[0]
+    if (
+      currentTextNote?.record_version !== undefined &&
+      initialText !== undefined &&
+      currentTextNote.text?.string !== initialText
+    ) {
+      return this._reportConflict(
+        `/api/notes/${textHandle}`,
+        {text: desiredText},
+        {text: {...desiredText, string: initialText}}
+      )
+    }
+    if (
+      person.record_version !== undefined &&
+      this.original &&
+      (!association ||
+        (this.association &&
+          (!deepEqual(association.note_list, this.association.note_list) ||
+            Boolean(association.private) !==
+              Boolean(this.association.private))))
+    ) {
+      return this._reportConflict(
+        `/api/people/${this.personHandle}`,
+        {
+          person_ref_list: [{...this.association, private: isPrivate}],
+          text: desiredText,
+        },
+        {person_ref_list: this.association ? [this.association] : []}
+      )
+    }
+
     let changed = false
     for (const [i, handle] of handles.entries()) {
       const note = notes[i]
@@ -142,12 +187,13 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
         // eslint-disable-next-line no-await-in-loop
         const saved = await this._put(`/api/notes/${handle}`, {
           ...note,
-          ...(textChanged && {
-            text: {_class: 'StyledText', string: noteText, tags: []},
-          }),
+          ...(textChanged && {text: desiredText}),
           ...(privacyChanged && {private: isPrivate}),
         })
         if (!saved) return changed
+        if (textChanged && this.original) {
+          this.original = {...this.original, raw_data: [noteText]}
+        }
         changed = true
       }
     }
@@ -163,6 +209,13 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
       changed = changed || saved
     }
     return changed
+  }
+
+  _reportConflict(url, draft, before) {
+    this._saveConflict = true
+    showRecordChanged(this.appState, url, draft, before)
+    fireEvent(this, 'grampsjs:error', {message: this._(changedMessage)})
+    return false
   }
 
   // The object at `url` without its read-only parts, or null after reporting
@@ -181,6 +234,7 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
   async _put(url, object) {
     const data = await this.appState.apiPut(url, object, {dbChanged: false})
     if ('error' in data) {
+      this._saveConflict = recordChanged(data)
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return false
     }

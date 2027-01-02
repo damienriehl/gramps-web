@@ -169,6 +169,7 @@ export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
   _handleClickAdd() {
     this.dialogContent = html`
       <grampsjs-form-new-match
+        noReset
         .appState="${this.appState}"
         .sourcePersonInitial="${this.selectedPerson ?? {}}"
         @object:save="${this._handleSaveMatch}"

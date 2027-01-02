@@ -9,6 +9,7 @@ import '../components/GrampsjsIcon.js'
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import {fetchAllTags} from '../tags.js'
+import {readSavedRecord, recordChanged, savedRecord} from '../recordSave.js'
 import {fireEvent} from '../util.js'
 import {
   blogMediaRequests,
@@ -98,6 +99,7 @@ export class GrampsjsViewBlogPost extends GrampsjsStaleDataMixin(GrampsjsView) {
   _activateEditMode() {
     this._editSource = this._source
     this._editNote = blogPostNote(this._source) ?? null
+    this._savedMedia = new Map()
     this.edit = true
     fireEvent(this, 'edit-mode:on', {
       title: this._('Edit'),
@@ -197,9 +199,7 @@ export class GrampsjsViewBlogPost extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   // Sends the requests saving the data in order, stopping at the first
-  // error, and resolves to whether all succeeded. After an error, the post
-  // and its note are loaded again, so saving again compares the form with
-  // what the server has; the form keeps what was entered.
+  // error. Versioned drafts advance only past records this form saved.
   async _save(data) {
     const tags = await fetchAllTags(this.appState)
     const blogTagHandle =
@@ -214,15 +214,33 @@ export class GrampsjsViewBlogPost extends GrampsjsStaleDataMixin(GrampsjsView) {
       ),
     ]
     for (const {method, url, data: object} of requests) {
+      const ownMedia = this._savedMedia.get(url)
+      if (ownMedia && ownMedia.private === object.private) continue
+      const payload = ownMedia ? {...ownMedia, private: object.private} : object
       // eslint-disable-next-line no-await-in-loop
       const res =
         method === 'POST'
-          ? await this.appState.apiPost(url, object)
-          : await this.appState.apiPut(url, object)
+          ? await this.appState.apiPost(url, payload)
+          : await this.appState.apiPut(url, payload)
       if ('error' in res) {
         fireEvent(this, 'grampsjs:error', {message: res.error})
-        await this._reloadEdited()
+        if (
+          !recordChanged(res) &&
+          this._editSource.record_version === undefined
+        ) {
+          await this._reloadEdited()
+        }
         return false
+      }
+      if (method === 'PUT' && payload.record_version !== undefined) {
+        const saved = savedRecord(res, payload.handle) ?? payload
+        // eslint-disable-next-line no-await-in-loop
+        const current = await readSavedRecord(this.appState, url, saved)
+        if (current.data?.record_version !== undefined) {
+          if (url.startsWith('/api/sources/')) this._editSource = current.data
+          else if (url.startsWith('/api/notes/')) this._editNote = current.data
+          else this._savedMedia.set(url, current.data)
+        }
       }
     }
     return true

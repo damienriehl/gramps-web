@@ -5,7 +5,13 @@ import {GrampsjsNewMediaMixin} from '../mixins/GrampsjsNewMediaMixin.js'
 
 import './GrampsjsFormUpload.js'
 
-import {fireEvent, emptyDate, fileWithMimeType} from '../util.js'
+import {
+  fireEvent,
+  emptyDate,
+  fileWithMimeType,
+  toWritableObject,
+} from '../util.js'
+import {readSavedRecord, savedRecord} from '../recordSave.js'
 
 export class GrampsjsFormNewMedia extends GrampsjsNewMediaMixin(
   GrampsjsObjectForm
@@ -76,8 +82,28 @@ export class GrampsjsFormNewMedia extends GrampsjsNewMediaMixin(
       }
       this._uploaded = {file, media: data.data[0].new}
     }
-    const finalData = {...this._uploaded.media, ...submittedData}
-    const updateUrl = `/api/media/${finalData.handle}`
+    const uploaded = this._uploaded
+    const updateUrl = `/api/media/${uploaded.media.handle}`
+    const draft = {...uploaded.media, ...submittedData}
+    if (uploaded.current === undefined) {
+      const current = await readSavedRecord(
+        this.appState,
+        updateUrl,
+        uploaded.media,
+        draft
+      )
+      if ('error' in current) {
+        fireEvent(this, 'grampsjs:error', {message: current.error})
+        return {error: current.error}
+      }
+      uploaded.current = toWritableObject(current.data)
+    }
+    const finalData = {
+      ...uploaded.current,
+      ...submittedData,
+      record_version: uploaded.current.record_version,
+    }
+    if (finalData.record_version === undefined) delete finalData.record_version
     const data = await this.appState.apiPut(updateUrl, finalData, {
       dbChanged: false,
     })
@@ -85,6 +111,8 @@ export class GrampsjsFormNewMedia extends GrampsjsNewMediaMixin(
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return {error: data.error}
     }
+    uploaded.media = savedRecord(data, finalData.handle) ?? finalData
+    uploaded.current = undefined
     return {data: finalData}
   }
 }

@@ -32,6 +32,7 @@ import {FAMILY_RECORD_TITLES} from '../routing.js'
 import {countRecord} from '../pageCounts.js'
 import {splitTechnical} from '../technicalRecords.js'
 import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
+import {createAndLink} from '../recordSave.js'
 
 const editTitle = {
   person: 'Edit Person',
@@ -639,70 +640,35 @@ export class GrampsjsViewObject extends GrampsjsView {
         'note_list'
       )
     } else if (e.detail.action === 'newCitation') {
-      this._postObject(e.detail.data, 'citation').then(data => {
-        if ('data' in data) {
-          this.addHandle(
-            e.detail.data.handle,
-            this._data,
-            this._className,
-            'citation_list'
-          )
-        }
-      })
+      const {data} = e.detail
+      return this._createAndLink(data, 'citation', 'citation_list', data.handle)
     } else if (e.detail.action === 'newNote') {
-      this._postObject(e.detail.data, 'note').then(data => {
-        if ('data' in data) {
-          this.addHandle(
-            e.detail.data.handle,
-            this._data,
-            this._className,
-            'note_list'
-          )
-        }
-      })
+      const {data} = e.detail
+      return this._createAndLink(data, 'note', 'note_list', data.handle)
     } else if (e.detail.action === 'newParent') {
       const {processedData, parent} = e.detail.data
-      const {handle} = processedData.filter(obj => obj._class === 'Person')[0]
-      this._postObject(processedData, 'object').then(data => {
-        if ('data' in data) {
-          const updatedFamily = {[`${parent}_handle`]: handle}
-          this.updateProp(this._data, this._className, updatedFamily)
-        }
-      })
+      const {handle} = processedData.find(obj => obj._class === 'Person')
+      return this._createAndLink(
+        processedData,
+        'object',
+        `${parent}_handle`,
+        handle
+      )
     } else if (e.detail.action === 'newChild') {
       const {processedData, frel, mrel} = e.detail.data
-      const {handle} = processedData.filter(obj => obj._class === 'Person')[0]
-      this._postObject(processedData, 'object').then(data => {
-        if ('data' in data) {
-          const childRefData = {
-            ref: handle,
-            frel,
-            mrel,
-          }
-          this.addObject(
-            childRefData,
-            this._data,
-            this._className,
-            'child_ref_list'
-          )
-        }
+      const {handle} = processedData.find(obj => obj._class === 'Person')
+      return this._createAndLink(processedData, 'object', 'child_ref_list', {
+        _class: 'ChildRef',
+        ref: handle,
+        frel,
+        mrel,
       })
     } else if (e.detail.action === 'newEvent') {
       const {role, ...eventData} = e.detail.data
-      this._postObject(eventData, 'event').then(data => {
-        if ('data' in data) {
-          const eventRefData = {
-            _class: 'EventRef',
-            ref: e.detail.data.handle,
-            role,
-          }
-          this.addObject(
-            eventRefData,
-            this._data,
-            this._className,
-            'event_ref_list'
-          )
-        }
+      return this._createAndLink(eventData, 'event', 'event_ref_list', {
+        _class: 'EventRef',
+        ref: eventData.handle,
+        role,
       })
     } else if (e.detail.action === 'addCitation') {
       this.addHandle(
@@ -1137,6 +1103,45 @@ export class GrampsjsViewObject extends GrampsjsView {
       objType,
       _obj => ({..._obj, ...objNew}),
       editorDraftPrefix
+    )
+  }
+
+  _createAndLink(draft, type, prop, value) {
+    const {appState, _data: record, _className: ownerType} = this
+    const url = `/api/${objectTypeToEndpoint[ownerType]}/${record.handle}`
+    return createAndLink(
+      this,
+      draft,
+      () => this._postObject(draft, type),
+      async retry => {
+        const res = retry
+          ? await appState.apiGet(url, {cache: 'no-store'})
+          : {data: record}
+        if ('error' in res) {
+          fireEvent(this, 'grampsjs:error', {message: res.error})
+          return false
+        }
+        const current = res.data
+        if (prop.endsWith('_handle')) {
+          if (current[prop] === value) return true
+          if (current[prop]) {
+            fireEvent(this, 'grampsjs:error', {
+              message: this._('This parent is already set.'),
+            })
+            return false
+          }
+          return this.updateProp(current, ownerType, {[prop]: value})
+        }
+        const items = current[prop] ?? []
+        if (
+          items.some(
+            item => item === value || (value.ref && item.ref === value.ref)
+          )
+        ) {
+          return true
+        }
+        return this.updateProp(current, ownerType, {[prop]: [...items, value]})
+      }
     )
   }
 

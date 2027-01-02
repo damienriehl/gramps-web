@@ -13,6 +13,7 @@ import {GrampsjsNewMediaMixin} from '../mixins/GrampsjsNewMediaMixin.js'
 import {GrampsjsViewNewObject} from './GrampsjsViewNewObject.js'
 
 import {emptyDate, fileWithMimeType, fireEvent} from '../util.js'
+import {readSavedRecord, savedRecord} from '../recordSave.js'
 
 export class GrampsjsViewNewMedia extends GrampsjsNewMediaMixin(
   GrampsjsViewNewObject
@@ -402,6 +403,7 @@ export class GrampsjsViewNewMedia extends GrampsjsNewMediaMixin(
         this._filePreviewUrls.clear()
       }
       // Initialize filesData array for new files
+      this._uploadedFiles = new Map()
       this.filesData = files.map(file => ({
         _class: 'Media',
         desc: file.name.replace(/\.[^/.]+$/, ''),
@@ -415,6 +417,7 @@ export class GrampsjsViewNewMedia extends GrampsjsNewMediaMixin(
     this.isFormValid = false
     this.data = {_class: 'Media'}
     this.filesData = []
+    this._uploadedFiles = new Map()
     this._tagDialogIndex = -1
     this.uploadProgress = 0
     this.uploadTotal = 0
@@ -443,34 +446,56 @@ export class GrampsjsViewNewMedia extends GrampsjsNewMediaMixin(
           desc: file.name.replace(/\.[^/.]+$/, ''),
         }
 
-        // Step 1: Upload file
-        // eslint-disable-next-line no-await-in-loop
-        const uploadData = await this.appState.apiPost(
-          this.postUrl,
-          fileWithMimeType(file),
-          {
-            isJson: false,
-            dbChanged: false,
+        // Keep each uploaded record if its metadata or a later file fails.
+        this._uploadedFiles ??= new Map()
+        let uploaded = this._uploadedFiles.get(file)
+        if (!uploaded) {
+          // eslint-disable-next-line no-await-in-loop
+          const uploadData = await this.appState.apiPost(
+            this.postUrl,
+            fileWithMimeType(file),
+            {isJson: false, dbChanged: false}
+          )
+          if ('error' in uploadData) {
+            this.isUploading = false
+            this.error = true
+            this._errorMessage = `${this._('Failed to upload')} ${file.name}: ${
+              uploadData.error
+            }`
+            return
           }
-        )
+          uploaded = {media: uploadData.data[0].new}
+          this._uploadedFiles.set(file, uploaded)
+        }
 
-        if ('error' in uploadData) {
-          this.error = true
-          this._errorMessage = `${this._('Failed to upload')} ${file.name}: ${
-            uploadData.error
-          }`
+        const updateUrl = `/api/media/${uploaded.media.handle}`
+        const draft = {...uploaded.media, ...metadata}
+        const current =
+          uploaded.current ??
+          // eslint-disable-next-line no-await-in-loop
+          (await readSavedRecord(
+            this.appState,
+            updateUrl,
+            uploaded.media,
+            draft
+          ))
+        if ('error' in current) {
           this.isUploading = false
-          return // Stop on first error
+          this.error = true
+          this._errorMessage = current.error
+          return
         }
-
-        // Step 2: Update metadata
+        uploaded.current = current
         const mediaData = {
-          ...uploadData.data[0].new,
+          ...current.data,
           ...metadata,
+          record_version: current.data.record_version,
         }
-        const updateUrl = `/api/media/${mediaData.handle}`
-        // eslint-disable-next-line no-await-in-loop
-        const updateData = await this.appState.apiPut(updateUrl, mediaData)
+        const updateData =
+          uploaded.metadata === metadata
+            ? {}
+            : // eslint-disable-next-line no-await-in-loop
+              await this.appState.apiPut(updateUrl, mediaData)
 
         if ('error' in updateData) {
           this.error = true
@@ -481,6 +506,11 @@ export class GrampsjsViewNewMedia extends GrampsjsNewMediaMixin(
           return // Stop on first error
         }
 
+        if (uploaded.metadata !== metadata) {
+          uploaded.media =
+            savedRecord(updateData, mediaData.handle) ?? mediaData
+          uploaded.current = undefined
+        }
         // Store the handle and gramps_id for navigation
         this.filesData[i] = {
           ...this.filesData[i],
@@ -488,6 +518,7 @@ export class GrampsjsViewNewMedia extends GrampsjsNewMediaMixin(
           gramps_id: mediaData.gramps_id,
         }
 
+        uploaded.metadata = this.filesData[i]
         this.uploadProgress = i + 1
       }
 

@@ -13,6 +13,7 @@ import {
   removeMediaRegion,
   fireEvent,
   fileWithMimeType,
+  toWritableObject,
 } from '../util.js'
 
 export class GrampsjsViewMedia extends GrampsjsViewObject {
@@ -175,7 +176,10 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     if ('error' in resp) {
       return false
     }
-    const obj = {_class: endpointToObjectClass[endpoint], ...resp.data}
+    const obj = {
+      _class: endpointToObjectClass[endpoint],
+      ...toWritableObject(resp.data),
+    }
     obj.media_list = addMediaRegion(
       obj.media_list || [],
       mediaHandle,
@@ -205,7 +209,7 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     const url = `/api/${objectTypeToEndpoint[objType]}/${objHandle}`
     const resp = await this.appState.apiGet(url)
     if (!('error' in resp)) {
-      const obj = resp.data
+      const obj = toWritableObject(resp.data)
       obj.media_list = replaceMediaRegion(
         obj.media_list,
         mediaHandle,
@@ -223,7 +227,7 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     if ('error' in resp) {
       return
     }
-    const obj = resp.data
+    const obj = toWritableObject(resp.data)
     obj.media_list = removeMediaRegion(obj.media_list, mediaHandle, rect)
     resp = await this.appState.apiPut(url, obj)
     if ('error' in resp) {

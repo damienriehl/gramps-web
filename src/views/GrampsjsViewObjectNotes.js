@@ -14,6 +14,7 @@ import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsTooltip.js'
 import {fireEvent, makeHandle, toWritableObject} from '../util.js'
 import {textToHtml} from '../legacyHtml.js'
+import {readSavedRecord, savedRecord} from '../recordSave.js'
 
 export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
   static get styles() {
@@ -230,17 +231,30 @@ export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
     }
     form.saving = true
     const res = await this.appState.apiPut(`/api/notes/${data.handle}`, data)
-    form.saving = false
     if ('error' in res) {
+      form.saving = false
       fireEvent(this, 'grampsjs:error', {message: res.error})
       return
     }
     this._reloadNotes()
     // Keep editing if the text changed in the meantime
     if (editor.data !== data.text) {
+      if (data.record_version !== undefined) {
+        const saved = savedRecord(res, data.handle) ?? data
+        const current = await readSavedRecord(
+          this.appState,
+          `/api/notes/${data.handle}`,
+          saved
+        )
+        if (current.data?.record_version !== undefined) {
+          form.data = toWritableObject(current.data)
+        }
+      }
       form.markSaved(data.text)
+      form.saving = false
       return
     }
+    form.saving = false
     // The dialog may have been cancelled, and another opened, meanwhile
     if (form.isConnected) {
       editor.discardDraft()

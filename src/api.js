@@ -2002,7 +2002,11 @@ export async function apiPutPostDelete(
     if (isJson) {
       headers['Content-Type'] = 'application/json'
     }
-    const body = isJson ? JSON.stringify(payload) : payload
+    const stripVersion = (key, value) =>
+      key === 'record_version' ? undefined : value
+    const body = isJson
+      ? JSON.stringify(payload, method === 'POST' ? stripVersion : undefined)
+      : payload
     const url = `${__APIHOST__}${endpoint}`
     // PUT replaces resource state and DELETE removes it. POST may create
     // another object or task, so only replay it with a caller-supplied key.
