@@ -77,6 +77,41 @@ describe('map camera', () => {
     }
   )
 
+  it('repeats the first placement when the map changes size while it loads', () => {
+    const map = makeMap()
+    map.instantFirstPlacement = true
+    map._createMap()
+    const resize = map._map.handlers.get('resize')
+    const placement = [
+      bounds,
+      {padding: {top: 90}, maxZoom: 14, animate: false},
+    ]
+
+    resize()
+    expect(map._map.fitBounds).not.toHaveBeenCalled()
+    map.fitBounds(bounds, {padding: {top: 90}})
+    resize()
+    expect(map._map.fitBounds.mock.calls).toEqual([placement, placement])
+
+    map._map.handlers.get('load')()
+    map._map.fitBounds.mockClear()
+    resize()
+    expect(map._map.fitBounds).not.toHaveBeenCalled()
+  })
+
+  it('does not return to the first placement after a later move', () => {
+    const map = makeMap()
+    map.instantFirstPlacement = true
+    map._createMap()
+
+    map.fitBounds(bounds)
+    map.flyTo(49, 8)
+    map._map.handlers.get('resize')()
+
+    expect(map._map.fitBounds).toHaveBeenCalledOnce()
+    expect(map._map.flyTo).toHaveBeenCalledOnce()
+  })
+
   it('can animate the first move away from a saved camera', () => {
     const map = makeMap()
     map._createMap()

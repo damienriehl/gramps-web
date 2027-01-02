@@ -411,8 +411,11 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
       }),
       'bottom-right'
     )
+    // The page may still change the size of the map while the map loads.
+    this._map.on('resize', () => this._repeatFirstPlacement?.())
     this._map.on('load', () => {
       this._mapInitialLoadFired = true
+      this._repeatFirstPlacement = undefined
       if (this.latMin !== 0 || this.latMax !== 0) {
         this._placed = true
         this._map.fitBounds(
@@ -487,13 +490,11 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
 
   fitBounds(bounds, options = {}) {
     if (this._map !== undefined) {
-      const instant = this._takeInstantPlacement()
-      this._map.fitBounds(bounds, {
-        padding: 60,
-        maxZoom: 14,
-        ...options,
-        ...(instant ? {animate: false} : {}),
-      })
+      const camera = {padding: 60, maxZoom: 14, ...options}
+      this._place(
+        () => this._map.fitBounds(bounds, {...camera, animate: false}),
+        () => this._map.fitBounds(bounds, camera)
+      )
     }
   }
 
@@ -503,15 +504,21 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
         center: [longitude, latitude],
         zoom: Math.max(this._map.getZoom(), 14),
       }
-      if (this._takeInstantPlacement()) this._map.jumpTo(camera)
-      else this._map.flyTo({...camera, speed: 2.5})
+      this._place(
+        () => this._map.jumpTo(camera),
+        () => this._map.flyTo({...camera, speed: 2.5})
+      )
     }
   }
 
-  _takeInstantPlacement() {
-    if (!this.instantFirstPlacement || this._placed) return false
+  // The first placement shows its target at once. Later ones move there.
+  _place(show, move) {
+    const first = this.instantFirstPlacement && !this._placed
     this._placed = true
-    return true
+    this._repeatFirstPlacement =
+      first && !this._mapInitialLoadFired ? show : undefined
+    if (first) show()
+    else move()
   }
 
   updated(changed) {
