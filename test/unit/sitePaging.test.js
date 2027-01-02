@@ -341,6 +341,13 @@ it('MemberHome reads through a smaller news cap until the first screen is ready'
   await home._loadNews()
   expect(home._news.length).toBeGreaterThan(6)
   expect(home._news.length).toBeLessThan(20)
+  expect(
+    home.appState.apiGet.mock.calls.slice(0, -1).map(([url]) => url)
+  ).toEqual([
+    '/api/news/?page=1&pagesize=100',
+    '/api/news/?page=2&pagesize=3',
+    '/api/news/?page=3&pagesize=3',
+  ])
   expect(home.appState.apiGet.mock.lastCall[0]).toContain('profile=name')
   expect(home.appState.apiGet.mock.lastCall[0]).not.toContain(
     'extend=media_list'
@@ -374,7 +381,7 @@ function homeWithNews(news, lookup) {
   )
 }
 
-function newsPage(url, rows, cap) {
+function newsPage(url, rows, cap = 200) {
   const query = new URLSearchParams(url.split('?')[1])
   const size = Math.min(cap, Number(query.get('pagesize')))
   const start = (Number(query.get('page')) - 1) * size
@@ -384,7 +391,7 @@ function newsPage(url, rows, cap) {
   }
 }
 
-it.each([100, 150, 1000])(
+it.each([100, 150, 200])(
   'MemberHome stops at the first 100 rows with a news cap of %i',
   async cap => {
     const people = rows.slice(0, 7)
@@ -432,37 +439,171 @@ it.each([100, 150, 1000])(
   }
 )
 
-it.each(
-  [60, 100, 101, 660, 1000, 1092].flatMap(length =>
-    [1000, 150, 100, 60].map(cap => [length, cap])
-  )
-)(
-  'MemberHome reads %i history rows with a news cap of %i',
-  async (length, cap) => {
+const newsPaths = [
+  '/api/news/?page=1&pagesize=100',
+  '/api/news/?page=2&pagesize=100',
+  ...[2, 3, 4, 5].map(page => `/api/news/?page=${page}&pagesize=200`),
+]
+
+it.each([
+  [0, 1],
+  [1, 1],
+  [99, 1],
+  [100, 1],
+  [101, 2],
+  [200, 2],
+  [201, 3],
+  [660, 5],
+  [999, 6],
+  [1000, 6],
+  [1092, 6],
+])(
+  'MemberHome reads a history of %i rows in %i requests',
+  async (length, requests) => {
     const history = Array.from({length}, (_, i) =>
       newsItem({obj_class: 'Family', trans_type: 1, obj_handle: `family-${i}`})
     )
-    const apiGet = vi.fn(async url => newsPage(url, history, cap))
+    const apiGet = vi.fn(async url => newsPage(url, history))
     const home = viewFor('grampsjs-member-home', apiGet)
     await home._loadNews()
 
     const count = Math.min(length, 1000)
+    expect(home._news).toMatchObject(
+      count ? [{kind: 'family', count, partial: count < length}] : []
+    )
+    expect(apiGet.mock.calls.map(([url]) => url)).toEqual(
+      newsPaths.slice(0, requests)
+    )
+  }
+)
+
+it.each([
+  [60, 60],
+  [100, 100],
+  [101, 101],
+  [660, 660],
+  [1000, 1000],
+  [1092, 1020],
+])(
+  'MemberHome keeps a server page size of 60 for a history of %i rows',
+  async (length, count) => {
+    const history = Array.from({length}, (_, i) =>
+      newsItem({obj_class: 'Family', trans_type: 1, obj_handle: `family-${i}`})
+    )
+    const apiGet = vi.fn(async url => newsPage(url, history, 60))
+    const home = viewFor('grampsjs-member-home', apiGet)
+    await home._loadNews()
+
     expect(home._news).toMatchObject([
       {kind: 'family', count, partial: count < length},
     ])
-    const expanded = cap >= 100 && length > 100
     expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
-      '/api/news/?page=1&pagesize=100',
-      ...(expanded ? ['/api/news/?page=1&pagesize=1000'] : []),
+      newsPaths[0],
       ...Array.from(
-        {length: Math.ceil(count / cap) - 1},
-        (_, i) => `/api/news/?page=${i + 2}&pagesize=${cap}`
+        {length: Math.ceil(count / 60) - 1},
+        (_, i) => `/api/news/?page=${i + 2}&pagesize=60`
       ),
     ])
   }
 )
 
-it('MemberHome preserves news and lookup order across a capped expanded page', async () => {
+it.each([
+  [100, 2],
+  [200, 3],
+])(
+  'MemberHome stops after seven stories starting at row index %i',
+  async (start, requests) => {
+    const history = Array.from({length: 660}, (_, i) => ({
+      timestamp: (660 - i) * 86400,
+      changes: i >= start && i < start + 7 ? [personEdited('h1')] : [],
+    }))
+    history[start + 100].changes = [mediaAdded('older-photo')]
+    const apiGet = vi.fn(async url =>
+      url.startsWith('/api/news/') ? newsPage(url, history) : {data: [rows[1]]}
+    )
+    const home = viewFor('grampsjs-member-home', apiGet)
+    await home._loadNews()
+
+    expect(
+      home._news.map(({handle, timestamp}) => [handle, timestamp])
+    ).toEqual(
+      history.slice(start, start + 7).map(({timestamp}) => ['h1', timestamp])
+    )
+    expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
+      ...newsPaths.slice(0, requests),
+      '/api/people/?handles=h1&locale=en&profile=name&keys=handle,gramps_id,profile',
+    ])
+  }
+)
+
+const noteEdited = handle => ({...personEdited(handle), obj_class: 'Note'})
+
+function denseNews(lastRow) {
+  const history = Array.from({length: 100}, () => newsItem())
+  history[0] = {
+    ...newsItem(
+      ...Array.from({length: 4901}, (_, index) => noteEdited(`note-${index}`))
+    ),
+    partial: true,
+    timestamp: 90000,
+  }
+  history.push(lastRow)
+  return url => {
+    const result = newsPage(url, history)
+    // A page spanning both hundreds used to leave only one slot for row 101.
+    if (result.data.length > 100)
+      result.data[100] = {
+        ...lastRow,
+        changes: lastRow.changes.slice(0, 1),
+        partial: true,
+      }
+    return result
+  }
+}
+
+it.each(['failed', 'pending'])(
+  'MemberHome hides the photo count after a dense page when visibility is %s',
+  async photoStatus => {
+    const read = denseNews(
+      newsItem(mediaAdded('portrait'), {
+        ...personEdited('hidden-person'),
+        trans_type: 0,
+      })
+    )
+    const apiGet = vi.fn(async url =>
+      url.startsWith('/api/news/') ? read(url) : {data: []}
+    )
+    const home = viewFor('grampsjs-member-home', apiGet)
+    home.appState.photoStatus = photoStatus
+    await home._loadNews()
+
+    expect(home._news).toEqual([])
+    const container = document.createElement('div')
+    render(home._renderNews(), container)
+    expect(container.querySelectorAll('#news li')).toHaveLength(0)
+    expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
+      ...newsPaths.slice(0, 2),
+      '/api/people/?handles=hidden-person&locale=en&profile=name&keys=handle,gramps_id,profile',
+    ])
+  }
+)
+
+it('MemberHome finds the person after a Note at row 101 following a dense page', async () => {
+  const read = denseNews(newsItem(noteEdited('last-note'), personEdited('h1')))
+  const apiGet = vi.fn(async url =>
+    url.startsWith('/api/news/') ? read(url) : {data: [rows[1]]}
+  )
+  const home = viewFor('grampsjs-member-home', apiGet)
+  await home._loadNews()
+
+  expect(home._news).toMatchObject([{kind: 'page', handle: 'h1', count: 1}])
+  expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
+    ...newsPaths.slice(0, 2),
+    '/api/people/?handles=h1&locale=en&profile=name&keys=handle,gramps_id,profile',
+  ])
+})
+
+it('MemberHome preserves news and lookup order across page sizes', async () => {
   const history = Array.from({length: 660}, (_, index) => ({
     ...newsItem(),
     timestamp: (660 - index) * 86400,
@@ -477,7 +618,7 @@ it('MemberHome preserves news and lookup order across a capped expanded page', a
   ]
   for (const [index, change] of changes) history[index].changes = [change]
   const apiGet = vi.fn(async url => {
-    if (url.startsWith('/api/news/')) return newsPage(url, history, 150)
+    if (url.startsWith('/api/news/')) return newsPage(url, history)
     if (url.startsWith('/api/media/'))
       return {
         data: [
@@ -507,11 +648,11 @@ it('MemberHome preserves news and lookup order across a capped expanded page', a
   ])
 })
 
-it('MemberHome reports an incomplete history after a truncated capped page', async () => {
+it('MemberHome reports an incomplete history after a truncated wide page', async () => {
   const history = Array.from({length: 500}, () => newsItem())
   const get = vi.fn(async url => {
-    const result = newsPage(url, history, 150)
-    if (url.startsWith('/api/news/?page=2&')) result.data.pop()
+    const result = newsPage(url, history)
+    if (url === newsPaths[2]) result.data.pop()
     return result
   })
   const home = viewFor('grampsjs-member-home', get)
@@ -1022,13 +1163,13 @@ it('does not replay the news pages after a person lookup is refused', async () =
   expect(home._news).toHaveLength(1)
 })
 
-it('restarts Home news once when the total changes during expansion', async () => {
+it('restarts Home news once when the total changes on the second page', async () => {
   const before = Array.from({length: 101}, () => newsItem(personEdited('h1')))
   const after = Array.from({length: 102}, () => newsItem(personEdited('h2')))
   let changed = false
   const apiGet = vi.fn(async url => {
     if (!url.startsWith('/api/news/')) return {data: [rows[2]]}
-    const result = newsPage(url, changed ? after : before, 1000)
+    const result = newsPage(url, changed ? after : before)
     changed = true
     return result
   })
@@ -1037,9 +1178,9 @@ it('restarts Home news once when the total changes during expansion', async () =
   expect(home._news).toMatchObject([{handle: 'h2', kind: 'page'}])
   expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
     '/api/news/?page=1&pagesize=100',
-    '/api/news/?page=1&pagesize=1000',
+    '/api/news/?page=2&pagesize=100',
     '/api/news/?page=1&pagesize=100',
-    '/api/news/?page=1&pagesize=1000',
+    '/api/news/?page=2&pagesize=100',
     '/api/people/?handles=h2&locale=en&profile=name&keys=handle,gramps_id,profile',
   ])
 })

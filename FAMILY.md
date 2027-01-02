@@ -92,7 +92,7 @@ same name; it needs the companion of the same release.
 
 `family.49` also lets a close relative crop the main picture and lets an Editor move a tag to another person. It needs companion rc3.27.
 
-`family.50` also reads the news on Home in at most two requests instead of up to ten. It needs the API at 89e2899, which gives up to 1,000 rows of news per page, and no new companion.
+`family.50` reads Home's news in up to two pages of 100 rows, then up to four pages of 200 rows. Home still decides whether it has enough news after each 100 rows. The API at ae3940d caps and prices changes in batches of 100 transactions. It works with the companion required by `family.49`.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
@@ -166,7 +166,7 @@ under **Customization > Theme colors** take their place; **Reset** there brings
 the defaults back.
 
 BuildKit fetches the full commit SHA from `API_PATCH_REF` and verifies it against
-`API_PATCH_REV` (default `aff22d7`), which is recorded in the OCI label
+`API_PATCH_REV`, which is recorded in the OCI label
 `org.opencontainers.image.api-patch.revision`.
 
 ## Map filters

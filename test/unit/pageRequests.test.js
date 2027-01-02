@@ -411,7 +411,7 @@ it('reloads the record once per successful inline save', async () => {
   }
 })
 
-it('a reading break ends off Home after interrupting the expanded news request', async () => {
+it('a reading break ends off Home after interrupting the second news request', async () => {
   const reader = {...auth, readingBlock: null}
   const newest = {
     timestamp: 1700000000,
@@ -419,17 +419,17 @@ it('a reading break ends off Home after interrupting the expanded news request',
   }
   const older = {...newest, timestamp: 1699900000}
   const firstRows = Array(100).fill(newest)
-  const expanded = '/api/news/?page=1&pagesize=1000'
+  const second = '/api/news/?page=2&pagesize=100'
   let refused = false
   const apiGet = vi.fn(async url => {
     if (url === news) return {data: firstRows, total_count: '101'}
-    if (url === expanded) {
+    if (url === second) {
       if (!refused) {
         refused = true
         reader.readingBlock = {code: 'member_break'}
         return {error: 'Break', errorDetail: {status: 429}}
       }
-      return {data: [...firstRows, older], total_count: '101'}
+      return {data: [older], total_count: '101'}
     }
     if (url.startsWith('/api/people/?handles=p1'))
       return {data: [result.object]}
@@ -448,7 +448,7 @@ it('a reading break ends off Home after interrupting the expanded news request',
       .map(([url]) => url)
       .filter(url => url.startsWith('/api/news/'))
   expect(panel()._news).toBeNull()
-  expect(newsRequests()).toEqual([news, expanded])
+  expect(newsRequests()).toEqual([news, second])
   dash.active = false
   await settle()
   apiGet.mockClear()
@@ -461,7 +461,7 @@ it('a reading break ends off Home after interrupting the expanded news request',
   expect(panel()._news).toBeNull()
   dash.active = true
   await settle()
-  expect(newsRequests()).toEqual([expanded])
+  expect(newsRequests()).toEqual([second])
   expect(panel()._news?.map(({timestamp}) => timestamp)).toEqual([
     newest.timestamp,
     older.timestamp,

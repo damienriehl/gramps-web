@@ -476,46 +476,38 @@ class GrampsjsMemberHome extends GrampsjsAppStateMixin(LitElement) {
         ? visibleHistory(visible, [], hidden, photoStatus, mediaTypes)
         : visible
     const candidates = new Map()
-    const remaining = []
     let news = []
     let size = HISTORY_PAGE
-    let page = 1
     let total
     let complete
-    let historyEnded = false
-    for (let read = 0; read < HISTORY_LIMIT; ) {
-      if (!historyEnded && remaining.length < Math.min(size, HISTORY_PAGE)) {
-        const url = `/api/news/?page=${page}&pagesize=${size}`
+    let more
+    for (let page = 1, read = 0; read < HISTORY_LIMIT; page += 1) {
+      // Keep the first two reads small. After that, each request covers
+      // two of the original pages, with the same stopping point after each.
+      const wide = page > 2 && size === HISTORY_PAGE
+      const offset = wide && page % 2 === 0 ? size : 0
+      if (!offset) {
+        const requestPage = wide ? Math.ceil(page / 2) : page
+        const requestSize = wide ? 2 * size : size
+        const url = `/api/news/?page=${requestPage}&pagesize=${requestSize}`
         // Photo visibility can change the projection while the history is in flight.
         if (!pages.has(url)) pages.set(url, get(url, {background: true}))
         // eslint-disable-next-line no-await-in-loop
         const result = await pages.get(url)
-        const more = result?.data
+        more = result?.data
         if (!Array.isArray(more)) pages.delete(url)
         if (!current() || !Array.isArray(more))
           return {error: result?.error || incompleteListMessage}
         const count = Number(result.total_count ?? Infinity)
-        const first = total === undefined
         total ??= count
         if (count !== total) return {error: incompleteListMessage, moved: true}
-        const start = (page - 1) * size
-        const fetched = start + more.length
         if (page === 1 && more.length) size = more.length
-        historyEnded = fetched >= total || more.length < size
-        if (historyEnded && fetched < total && total !== Infinity)
-          return {error: incompleteListMessage}
-        // The larger first page overlaps the rows already processed.
-        remaining.push(...more.slice(read + remaining.length - start))
-        if (first && size === HISTORY_PAGE) size = HISTORY_LIMIT
-        else page += 1
       }
-      // Keep the same stopping points even when a request brings more rows.
-      const portion = remaining.splice(
-        0,
-        Math.min(size, HISTORY_PAGE, HISTORY_LIMIT - read)
-      )
+      const portion = more.slice(offset, offset + size)
       read += portion.length
-      complete = historyEnded && !remaining.length
+      complete = read >= total || portion.length < size
+      if (complete && read < total && total !== Infinity)
+        return {error: incompleteListMessage}
       visible.push(...visibleHistory(portion, [], hidden))
       // Reserve positions in history order before asking for the pictures.
       for (const row of portion) {
