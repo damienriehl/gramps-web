@@ -4,9 +4,11 @@ import {
   retryRateLimited,
   sendWithAuthRetry,
   SessionExpiredError,
+  tokenClaims,
   TreeMismatchError,
 } from './api.js'
 import {combineAbortSignals} from './abortSignals.js'
+import {canReadOpenQuestions} from './routing.js'
 
 // The companion is served on the frontend origin and uses the app's current
 // access token, including the Auth instance's refresh and tree checks.
@@ -227,6 +229,19 @@ async function request(
         if (path.startsWith('/photos') && photosUnsupported(auth))
           throw new CompanionError(404)
         if (auth && !accessToken) throw new CompanionError(401)
+        if (/^\/questions(?:[/?]|$)/.test(path)) {
+          // A refresh may change the role before the page receives appState.
+          const claims = tokenClaims(accessToken)
+          const editor = /^\/questions\/[^/]+\/(answers|close|reopen)$/.test(
+            path
+          )
+          if (
+            !canReadOpenQuestions(claims) ||
+            (editor && !claims.permissions.includes('EditObject'))
+          ) {
+            throw new CompanionError(403)
+          }
+        }
         if (
           (path.startsWith('/photos?') && binary) ||
           path.startsWith('/photos/uploads/')

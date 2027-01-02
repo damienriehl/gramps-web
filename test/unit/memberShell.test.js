@@ -14,7 +14,10 @@ import {appState, mount} from './companionFixtures.js'
 
 const state = (overrides = {}) => ({
   ...appState,
-  auth: {...appState.auth, claims: {sub: 'me'}},
+  auth: {
+    ...appState.auth,
+    claims: {sub: 'me', permissions: ['EditOwnUser', 'ViewPrivate']},
+  },
   frontendConfig: {},
   dbInfo: {},
   path: {page: 'home', pageId: '', pageId2: ''},
@@ -45,6 +48,7 @@ describe('the menu', () => {
       '/map',
       '/medialist',
       '/my-suggestions',
+      '/open-questions',
       '/bookmarks',
       '/help',
     ])
@@ -74,7 +78,7 @@ describe('the menu', () => {
     expect(menu.renderRoot.querySelector('h2').textContent).toBe('More')
     expect(hrefs(menu)).toContain('/review')
     expect(hrefs(menu)).toContain('/activity')
-    expect(hrefs(menu).slice(11)).toEqual([
+    expect(hrefs(menu).slice(12)).toEqual([
       '/people',
       '/timeline',
       '/reports',
