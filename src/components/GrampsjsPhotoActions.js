@@ -600,8 +600,14 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       )?.state
       const restoreMessage = restoring && result?.message
       const referred = action === 'take_down' && result?.down === null
+      const stillLinked =
+        action === 'take_back' && result?.result === 'still_linked'
       const message = moving
         ? this._('Photo tag moved.')
+        : stillLinked
+        ? this._(
+            'Your tag is gone, but the photo is still linked in the family tree. Ask a family admin if it should come down.'
+          )
         : referred
         ? this._(
             'An admin will review your request. The photo is still visible.'
@@ -616,6 +622,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       if (this.handle)
         fireEvent(this, 'photo:loaded', {handle: this.handle, media: result})
       fireEvent(window, 'db:changed')
+      if (stillLinked) focusCompanionMessage(this, '#photo-action-status')
     } catch (error) {
       if (attempt !== this._key) return
       if (moving) {
@@ -702,7 +709,9 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         : nothing}
     </div>`
     return html` ${this._answered
-        ? html`<p role="status">${this._answered}</p>`
+        ? html`<p id="photo-action-status" role="status" tabindex="-1">
+            ${this._answered}
+          </p>`
         : nothing}
       ${down && !this.compact && !this.hideNotice
         ? html`<p>${this._('This photo has been taken down.')}</p>`
