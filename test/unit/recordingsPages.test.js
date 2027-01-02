@@ -1469,7 +1469,7 @@ describe('the privacy policy', () => {
   // Four approved versions stand together: birth dates, what the site counts, recordings as text, and photos.
   // The paragraph about reading limits waits for them. The day of a release is no new text.
   const approved =
-    'ecb029fc4ffcbb5383cd92b1aa7ca4c25bf561cc5d2f806be08d058a9fcdde18'
+    'fe9999db7ff1ced8fb91b3285ab23cdb5838a3af74aab3d0e463552fb54ccaf3'
 
   it('is the approved text', () => {
     const text = privacyPolicy.replace(policyDate, 'THE DAY')

@@ -46,7 +46,7 @@ If someone else records you, their account controls the story. You can still hid
 - **Who sees it:** relatives who are signed in. People waiting for approval don't.
 - **Living relatives:** only they, their close family, and family admins can add their picture.
 - **What we remove:** the place where it was taken and other hidden data from your phone.
-- **What we keep:** the photo, who added it, and what you tell us about it.
+- **What we keep:** the photo, the day it was taken if your phone saved it, who added it, and what you tell us about it.
 - **If you're in a photo,** tap "Please take this picture of me down." It leaves the site at once, and an admin decides what happens next. A device that already showed it may keep a copy for up to a day. A parent can do this for a child under 18. If you don't see that button, ask a family admin.
 - **After it's taken down,** family admins can still restore it. If you want it erased, ask an admin. Encrypted backups can keep it for up to about a year.
 
