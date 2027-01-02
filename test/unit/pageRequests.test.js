@@ -544,7 +544,7 @@ it('reads the person again and shows the restored name on return after undo', as
         changes: [],
       })
     if (pathname === '/companion/api/me')
-      return Response.json({verified_link: true})
+      return Response.json({verified_link: false, person_handle: null})
     if (pathname.startsWith('/companion/'))
       return Response.json({verified_link: false, required: false})
     if (pathname.startsWith('/api/trees/-/config')) return Response.json({})

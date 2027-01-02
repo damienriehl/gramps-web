@@ -223,27 +223,55 @@ it('does not ask for ancestors before the app has read another address', async (
 })
 
 it.each([
-  [guest, true],
-  [{...guest, permissions: {canViewPrivate: true}}, false],
-])(
-  'tells a Guest calmly that a record is not available',
-  async (state, calm) => {
-    const failed = vi.fn()
-    const view = mount('grampsjs-view-person', {
-      active: true,
-      grampsId: 'I7',
-      appState: {...state, apiGet: async () => ({error: 'Not Found'})},
-    })
-    view.addEventListener('grampsjs:error', failed)
-    await view._updateData()
-    await view.updateComplete
-    await view.updateComplete
-    expect(
-      view.renderRoot.textContent.includes("This page isn't available.")
-    ).toBe(calm)
-    expect(failed).toHaveBeenCalledTimes(calm ? 0 : 1)
-  }
-)
+  ['a guest', guest],
+  ['a member', {...guest, permissions: {canViewPrivate: true}}],
+])('shows %s the unavailable page for a missing record', async (_, state) => {
+  const failed = vi.fn()
+  const view = mount('grampsjs-view-person', {
+    active: true,
+    grampsId: 'I7',
+    appState: {...state, apiGet: async () => ({error: 'Not Found'})},
+  })
+  view.addEventListener('grampsjs:error', failed)
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain("This page isn't available.")
+  )
+  expect(failed).not.toHaveBeenCalled()
+})
+
+it.each([
+  {error: 'Internal Server Error', errorDetail: {status: 500}},
+  {error: 'Network error'},
+])('shows a member $error and lets them try again', async failure => {
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce(failure)
+    .mockResolvedValueOnce({data: []})
+  const failed = vi.fn()
+  const view = mount('grampsjs-view-person', {
+    active: true,
+    grampsId: 'I7',
+    appState: {...guest, permissions: {canViewPrivate: true}, apiGet},
+  })
+  view.addEventListener('grampsjs:error', failed)
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce())
+  expect(failed.mock.calls[0][0].detail.message).toBe(failure.error)
+  expect(view.renderRoot.textContent).toContain(failure.error)
+  expect(view.renderRoot.textContent).not.toContain(
+    "This page isn't available."
+  )
+
+  const retry = view.renderRoot.querySelector('md-text-button')
+  expect(retry?.textContent.trim()).toBe('Try again')
+  expect(apiGet).toHaveBeenCalledOnce()
+  retry.click()
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain("This page isn't available.")
+  )
+  expect(apiGet).toHaveBeenCalledTimes(2)
+  expect(apiGet).toHaveBeenNthCalledWith(2, view.getUrl())
+  expect(failed).toHaveBeenCalledOnce()
+})
 
 it('refreshes a token that names an earlier role, and only once', async () => {
   vi.stubGlobal(

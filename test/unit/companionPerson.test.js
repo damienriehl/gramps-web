@@ -375,6 +375,29 @@ test('clears a verified profile and rejects its late timeline if the link is rev
   expect(view._timelineData).toEqual([])
 })
 
+test('stops at two person reads when a verified link settles without a visible person', async () => {
+  stubCompanion(() => reply({items: []}))
+  const state = {...personState(false), identity: {verified_link: true}}
+  const {view} = await openPerson(false, state)
+  expect(profileReads(state.apiGet)).toHaveLength(1)
+
+  view.appState = {...state, linkedPerson: null}
+  await vi.waitFor(() => {
+    expect(profileReads(state.apiGet)).toHaveLength(2)
+    expect(view.loading).toBe(false)
+    expect(view._data).toBe(person)
+  })
+
+  // Publishing the same missing link, then confirming its revocation, both
+  // leave the view with the grant that its second read already used.
+  view.appState = {...view.appState, identity: {...state.identity}}
+  await view.updateComplete
+  expect(profileReads(state.apiGet)).toHaveLength(2)
+  view.appState = {...view.appState, identity: {verified_link: false}}
+  await view.updateComplete
+  expect(profileReads(state.apiGet)).toHaveLength(2)
+})
+
 test('shows an unavailable page when an open member profile is refused on refresh', async () => {
   stubCompanion(() => reply({items: []}))
   const {view} = await openPerson()
@@ -389,6 +412,27 @@ test('shows an unavailable page when an open member profile is refused on refres
   )
   await vi.waitFor(() => expect(view._data).toEqual({}))
   expect(view.renderRoot.textContent).toContain("This page isn't available.")
+})
+
+test('keeps the mounted person when a refresh fails with a server error', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {view} = await openPerson()
+  const profile = view.renderRoot.querySelector('grampsjs-person')
+  view.appState.apiGet.mockResolvedValueOnce({
+    error: 'Internal Server Error',
+    errorDetail: {status: 500},
+  })
+  window.dispatchEvent(
+    new CustomEvent('db:changed', {
+      detail: {companionSlotSaved: true, afterNavigation: true},
+    })
+  )
+  await vi.waitFor(() =>
+    expect(
+      view.renderRoot.querySelector('md-text-button')?.textContent.trim()
+    ).toBe('Try again')
+  )
+  expect(view.renderRoot.querySelector('grampsjs-person')).toBe(profile)
 })
 
 test('closes a private profile editor when the refreshed result omits the record', async () => {
