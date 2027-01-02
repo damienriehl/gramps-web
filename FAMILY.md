@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.50` and can be
+repository root. The image version defaults to `26.12.0-family.51` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -93,6 +93,8 @@ same name; it needs the companion of the same release.
 `family.49` also lets a close relative crop the main picture and lets an Editor move a tag to another person. It needs companion rc3.27.
 
 `family.50` reads Home's news in up to two pages of 100 rows, then up to four pages of 200 rows. Home still decides whether it has enough news after each 100 rows. The API at ae3940d caps and prices changes in batches of 100 transactions. It works with the companion required by `family.49`.
+
+`family.51` adds the privacy text about photos and its notice, for the day photos open to everyone. Set that day's date in `src/recordings/privacyPolicy.js` first. It uses the API of family.50 and companion rc3.27.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,

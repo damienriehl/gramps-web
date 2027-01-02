@@ -52,6 +52,7 @@
 # family.48 also refuses a save from an old page instead of erasing newer changes, and keeps typed answers on the questions page.
 # family.49 also crops the main picture, moves a tag to another person, and reloads an open page after a photo change. It needs companion rc3.27.
 # family.50 reads Home's news in up to two pages of 100, then up to four of 200. It needs the API below.
+# family.51 also carries the privacy text about photos, for the day photos open to everyone.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -132,7 +133,7 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.50
+ARG FAMILY_VERSION=26.12.0-family.51
 ARG API_PATCH_REV=ae3940d
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
