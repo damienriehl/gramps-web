@@ -805,7 +805,7 @@ try {
         await input.press('Enter')
       }
       if (name === 'person')
-        await current.locator('grampsjs-person h2:not(#headline)').waitFor()
+        await current.locator('grampsjs-person h2:not([id])').waitFor()
       if (name === 'identity')
         await current
           .locator(`md-filled-button[href="${personPath}"]`)
