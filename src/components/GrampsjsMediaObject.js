@@ -23,6 +23,7 @@ import './GrampsjsTextRecognition.js'
 import {
   emptyDate,
   fireEvent,
+  submitEditAction,
   getMediaRegions,
   mediaRegionObjectTypes,
   objectIconPath,
@@ -327,6 +328,9 @@ export class GrampsjsMediaObject extends GrampsjsObject {
     return html`
       <p>
         <grampsjs-form-upload
+          @click="${() => {
+            this._replacementRecord = this.data
+          }}"
           @formdata:changed="${this._handleFormData}"
           preview
           id="upload"
@@ -339,7 +343,9 @@ export class GrampsjsMediaObject extends GrampsjsObject {
   }
 
   _handleFormData(e) {
-    fireEvent(this, 'file:replace', {...e.detail, handle: this.data.handle})
+    const record = this._replacementRecord ?? this.data
+    this._replacementRecord = undefined
+    fireEvent(this, 'file:replace', {...e.detail, record})
     e.stopPropagation()
     e.preventDefault()
     const upload = this.renderRoot.getElementById('upload')
@@ -494,6 +500,10 @@ export class GrampsjsMediaObject extends GrampsjsObject {
       this.selectedRect = {}
       return
     }
+    const mediaHandle = this.data.handle
+    const record = this.data.extended?.backlinks?.[selected.type]?.find(
+      object => object.handle === selected.handle
+    )
     this.dialogContent = html`
       <md-dialog open @cancel="${this._handleCancelDialog}">
         <span slot="headline">${this._('Are you sure?')}</span>
@@ -503,7 +513,8 @@ export class GrampsjsMediaObject extends GrampsjsObject {
             ${this._('Cancel')}
           </md-text-button>
           <md-text-button
-            @click="${() => this._handleRegionDeleteConfirm(selected)}"
+            @click="${() =>
+              this._handleRegionDeleteConfirm(selected, mediaHandle, record)}"
           >
             ${this._('Yes')}
           </md-text-button>
@@ -512,12 +523,13 @@ export class GrampsjsMediaObject extends GrampsjsObject {
     `
   }
 
-  _handleRegionDeleteConfirm(selected) {
+  _handleRegionDeleteConfirm(selected, mediaHandle, record) {
     this.dialogContent = ''
     fireEvent(this, 'rect:delete', {
       objHandle: selected.handle,
       objType: selected.type,
-      mediaHandle: this.data.handle,
+      mediaHandle,
+      record,
       rect: selected.origRect,
     })
     this.selectedRect = {}
@@ -575,9 +587,7 @@ export class GrampsjsMediaObject extends GrampsjsObject {
   }
 
   _handleSaveDate(e) {
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateProp', data: e.detail.data})
     this.dialogContent = ''
   }
 
@@ -600,13 +610,11 @@ export class GrampsjsMediaObject extends GrampsjsObject {
   _handleSaveMap(e) {
     const attrs = e.detail?.data?.attribute_list || []
     if (attrs.length > 0) {
-      fireEvent(this, 'edit:action', {
+      submitEditAction(this, e, {
         action: 'updateProp',
         data: {attribute_list: attrs},
       })
     }
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

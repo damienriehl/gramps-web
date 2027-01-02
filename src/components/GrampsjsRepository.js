@@ -5,7 +5,7 @@ import {GrampsjsObject} from './GrampsjsObject.js'
 import './GrampsjsEditableTitle.js'
 import './GrampsjsIcon.js'
 import './GrampsjsFormEditRepositoryType.js'
-import {fireEvent, objectIconPath} from '../util.js'
+import {objectIconPath, submitEditAction} from '../util.js'
 
 export class GrampsjsRepository extends GrampsjsObject {
   static get styles() {
@@ -87,12 +87,10 @@ export class GrampsjsRepository extends GrampsjsObject {
 
   _handleSaveReopositoryType(e) {
     if (e.detail.data?.type !== '') {
-      fireEvent(this, 'edit:action', {
+      submitEditAction(this, e, {
         action: 'updateProp',
         data: e.detail.data,
       })
-      e.preventDefault()
-      e.stopPropagation()
       this.dialogContent = ''
     }
   }

@@ -233,7 +233,10 @@ export class GrampsjsViewBlogPost extends GrampsjsStaleDataMixin(GrampsjsView) {
         return false
       }
       if (method === 'PUT' && payload.record_version !== undefined) {
-        const saved = savedRecord(res, payload.handle) ?? payload
+        const saved = savedRecord(res, payload.handle) ?? {
+          ...payload,
+          record_version: undefined,
+        }
         // eslint-disable-next-line no-await-in-loop
         const current = await readSavedRecord(this.appState, url, saved)
         if (current.data?.record_version !== undefined) {

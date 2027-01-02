@@ -319,6 +319,8 @@ describe('saving participant changes from the event page', () => {
       handle: 'a',
       action: 'update',
       occurrence: 0,
+      original: person.event_ref_list[0],
+      eventHandle: 'e1',
       data: {role: 'Witness'},
     })
     expect(view.appState.apiGet.mock.calls[0][0]).to.equal('/api/people/a')
@@ -341,6 +343,7 @@ describe('saving participant changes from the event page', () => {
       objectType: 'person',
       handle: 'a',
       action: 'add',
+      eventHandle: 'e1',
       role: 'Witness',
     })
     const [, sent] = view.appState.apiPut.mock.calls[0]

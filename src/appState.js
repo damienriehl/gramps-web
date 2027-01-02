@@ -17,6 +17,7 @@ import {
   recordChanged,
   rememberRecords,
   showRecordChanged,
+  saveGrant,
   versionedRead,
 } from './recordSave.js'
 import {fireEvent, makeHandle, translate} from './util.js'
@@ -329,7 +330,8 @@ export function getInitialAppState() {
 
   async function save(method, endpoint, payload, options = {}) {
     const session = auth.session
-    const {saving = true, confirmSave} = options
+    const grant = saveGrant(auth)
+    const {saving = true, confirmSave, refresh, draft = payload} = options
     if (saving && auth.isSessionCurrent(session)) {
       if (activeSaveCount === 0) lastSaveSucceeded = true
       activeSaveCount += 1
@@ -354,10 +356,22 @@ export function getInitialAppState() {
       notifyCounters()
     }
     if (!auth.isSessionCurrent(session)) return resultForSession(session)
-    if (!recordWrite || !('error' in result)) return result
+    if (!('error' in result)) {
+      if (recordWrite && method === 'PUT') rememberRecords(result.data)
+      return result
+    }
+    if (!recordWrite) return result
     if (method === 'PUT' && recordChanged(result)) {
       const error = translate(this?.i18n?.strings ?? {}, changedMessage)
-      showRecordChanged(this ?? {auth, apiGet: read}, path, payload)
+      if (saveGrant(auth) === grant) {
+        showRecordChanged(
+          this ?? {auth, apiGet: read},
+          path.replace(/\/file$/, ''),
+          draft,
+          undefined,
+          refresh
+        )
+      }
       return {...result, error, saveOutcome: 'refused'}
     }
     const {status, response} = result.errorDetail

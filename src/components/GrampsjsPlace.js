@@ -8,7 +8,7 @@ import {GrampsjsObject} from './GrampsjsObject.js'
 import './GrampsjsFormEditLatLong.js'
 import './GrampsjsFormEditPlaceName.js'
 import './GrampsjsIcon.js'
-import {fireEvent, objectIconPath} from '../util.js'
+import {fireEvent, submitEditAction, objectIconPath} from '../util.js'
 import './GrampsjsObjectLink.js'
 
 export class GrampsjsPlace extends GrampsjsObject {
@@ -188,30 +188,24 @@ export class GrampsjsPlace extends GrampsjsObject {
   _handleSavePlaceType(e) {
     const {place_type: placeType} = e.detail.data
     if (placeType !== undefined) {
-      fireEvent(this, 'edit:action', {
+      submitEditAction(this, e, {
         action: 'updateProp',
         data: {place_type: placeType},
       })
     }
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleSaveName(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'updateProp',
       data: {name: e.detail.data},
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleSaveLatLong(e) {
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateProp', data: e.detail.data})
     this.dialogContent = ''
   }
 }

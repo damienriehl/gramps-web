@@ -32,6 +32,8 @@ export class GrampsjsFormNewMatch extends GrampsjsEditMatchMixin(
 
   _handleFormData(e) {
     super._handleFormData(e)
+    if (e.composedPath()[0].id === 'match-source-list')
+      this.captureSelectedPerson(this.data.source_handle)
     this.checkFormValidity()
   }
 
@@ -57,6 +59,7 @@ export class GrampsjsFormNewMatch extends GrampsjsEditMatchMixin(
     super.willUpdate?.(changed)
     if (changed.has('sourcePersonInitial') && this.sourcePersonInitial.handle) {
       this.data = {...this.data, source_handle: this.sourcePersonInitial.handle}
+      this.captureSelectedPerson(this.data.source_handle)
     }
   }
 

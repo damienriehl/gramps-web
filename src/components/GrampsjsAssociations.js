@@ -6,7 +6,7 @@ import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import './GrampsjsFormEditAssociation.js'
 import './GrampsjsIcon.js'
 
-import {fireEvent} from '../util.js'
+import {fireEvent, submitEditAction} from '../util.js'
 import {personName} from '../personName.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 
@@ -68,11 +68,12 @@ export class GrampsjsAssociations extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    const data = this.data[this._selectedIndex]
-    const person = this.extended[this._selectedIndex]
+    const index = this._selectedIndex
+    const data = this.data[index]
+    const person = this.extended[index]
     this.dialogContent = html`
       <grampsjs-form-edit-association
-        @object:save="${this._handleAssocSaveEdit}"
+        @object:save="${e => this._handleAssocSaveEdit(e, index)}"
         @object:cancel="${this._handleDialogCancel}"
         .appState="${this.appState}"
         .data="${data}"
@@ -90,23 +91,19 @@ export class GrampsjsAssociations extends GrampsjsEditableList {
   }
 
   _handleAssocSave(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'addAssociation',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
-  _handleAssocSaveEdit(e) {
-    fireEvent(this, 'edit:action', {
+  _handleAssocSaveEdit(e, index) {
+    submitEditAction(this, e, {
       action: 'updateAssociation',
       data: e.detail.data,
-      index: this._selectedIndex,
+      index,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

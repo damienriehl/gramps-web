@@ -83,6 +83,7 @@ export class GrampsjsFormNewMedia extends GrampsjsNewMediaMixin(
       this._uploaded = {file, media: data.data[0].new}
     }
     const uploaded = this._uploaded
+    if (uploaded.submitted === submittedData) return {data: uploaded.media}
     const updateUrl = `/api/media/${uploaded.media.handle}`
     const draft = {...uploaded.media, ...submittedData}
     if (uploaded.current === undefined) {
@@ -106,14 +107,21 @@ export class GrampsjsFormNewMedia extends GrampsjsNewMediaMixin(
     if (finalData.record_version === undefined) delete finalData.record_version
     const data = await this.appState.apiPut(updateUrl, finalData, {
       dbChanged: false,
+      refresh: newest => {
+        uploaded.current = toWritableObject(newest)
+      },
     })
     if ('error' in data) {
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return {error: data.error}
     }
-    uploaded.media = savedRecord(data, finalData.handle) ?? finalData
+    uploaded.media = savedRecord(data, finalData.handle) ?? {
+      ...finalData,
+      record_version: undefined,
+    }
+    uploaded.submitted = submittedData
     uploaded.current = undefined
-    return {data: finalData}
+    return {data: uploaded.media}
   }
 }
 

@@ -30,7 +30,22 @@ import {GrampsjsView} from './GrampsjsView.js'
 import {recordChange, revisionItem} from '../chatProposal.js'
 
 import {renderIconSvg} from '../icons.js'
-import {fireEvent, objectTypeSingular, taskErrorMessage} from '../util.js'
+import {
+  fireEvent,
+  getTaskResult,
+  objectTypeSingular,
+  taskErrorMessage,
+} from '../util.js'
+
+import {saveGrant} from '../recordSave.js'
+
+const conflictLabels = {
+  external_reference: 'Added a reference later',
+  object_changed: 'Changed later',
+  object_exists: 'Already exists',
+  check_failed: 'Could not verify the record',
+  missing_reference: 'Record is missing',
+}
 
 export class GrampsjsViewRevision extends GrampsjsView {
   static get styles() {
@@ -224,6 +239,28 @@ export class GrampsjsViewRevision extends GrampsjsView {
     this._newerId = null
   }
 
+  connectedCallback() {
+    super.connectedCallback()
+    window.addEventListener('token:refreshed', this._dropUndoRefusal)
+    window.addEventListener('user:loggedout', this._dropUndoRefusal)
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('token:refreshed', this._dropUndoRefusal)
+    window.removeEventListener('user:loggedout', this._dropUndoRefusal)
+    super.disconnectedCallback()
+  }
+
+  _dropUndoRefusal = () => {
+    if (!this._undoAccess || this._undoAccess()) return
+    this._undoAccess = null
+    this._undoConflicts = []
+    this._forceRequired = false
+    this._undoDialogOpen = false
+    this._undoInProgress = false
+    this._undoTaskRunning = false
+  }
+
   _getDescription() {
     if (this._data.description) return this._(this._data.description)
     const changes = (this._data.changes ?? []).filter(c => c.obj_class !== '7')
@@ -241,6 +278,8 @@ export class GrampsjsViewRevision extends GrampsjsView {
   // The records the revision changes, which describe references to records
   // no longer in the database, and the readable change of the record shown
   willUpdate(changed) {
+    if (changed.has('appState') || changed.has('transactionId'))
+      this._dropUndoRefusal()
     if (changed.has('_data')) {
       this._records = (this._data.changes ?? [])
         .filter(change => change.obj_class !== '7')
@@ -419,7 +458,7 @@ export class GrampsjsViewRevision extends GrampsjsView {
   }
 
   _renderUndoDialog() {
-    if (!this._undoDialogOpen) {
+    if (!this._undoDialogOpen || (this._undoAccess && !this._undoAccess())) {
       return ''
     }
     return html`
@@ -454,19 +493,30 @@ export class GrampsjsViewRevision extends GrampsjsView {
                 ${this._undoConflicts?.length
                   ? html`<ul>
                       ${this._undoConflicts.map(conflict => {
-                        const type =
-                          conflict.obj_class ??
-                          conflict._class ??
-                          conflict.object_type
-                        const id = conflict.gramps_id ?? conflict.handle ?? ''
-                        const reason = conflict.reason ?? conflict.type
-                        const label = type ? this._(type) : ''
+                        const {
+                          object_class: type,
+                          gramps_id: id,
+                          conflict_type: reason,
+                          referrer_class: referrer,
+                          referrer_gramps_id: referrerId,
+                        } = conflict
+                        const revisionRecord = this._records.find(
+                          record => record?.handle === conflict.handle
+                        )
                         return html`<li>
-                          ${[label, id].filter(Boolean).join(' ')}
-                          ${reason === 'later_reference' ||
-                          reason === 'reference'
-                            ? this._('Added a reference later')
-                            : this._('Changed later')}
+                          ${[this._(type), id ?? revisionRecord?.gramps_id]
+                            .filter(Boolean)
+                            .join(' ')}
+                          ·
+                          ${this._(
+                            conflictLabels[reason] ??
+                              'Could not verify the record'
+                          )}
+                          ${referrer
+                            ? ` · ${[this._(referrer), referrerId]
+                                .filter(Boolean)
+                                .join(' ')}`
+                            : ''}
                         </li>`
                       })}
                     </ul>`
@@ -520,15 +570,23 @@ export class GrampsjsViewRevision extends GrampsjsView {
   async _handleUndoClick() {
     this._undoInProgress = true
     const id = this.transactionId
+    const {auth} = this.appState
+    const session = auth?.session
+    const grant = saveGrant(auth)
+    const current = () =>
+      this.transactionId === id &&
+      this.appState.auth === auth &&
+      auth?.session === session &&
+      (auth?.isSessionCurrent?.(session) ?? true) &&
+      saveGrant(auth) === grant
+    this._undoAccess = current
     const result = await this.appState.apiGet(
       `/api/transactions/history/${id}/undo`
     )
+    // Previous or Next, another check, or a role change can replace this check.
+    if (this._undoAccess !== current) return
     this._undoInProgress = false
-    // Previous or Next went to another revision meanwhile, which the
-    // dialog would undo with this one's check
-    if (id !== this.transactionId) {
-      return
-    }
+    if (!current()) return
     if ('error' in result) {
       fireEvent(this, 'grampsjs:error', {message: result.error})
       return
@@ -538,20 +596,16 @@ export class GrampsjsViewRevision extends GrampsjsView {
   }
 
   _setUndoConflicts(data) {
-    this._undoConflicts = [
-      ...(Array.isArray(data?.conflicts) ? data.conflicts : []),
-      ...(Array.isArray(data?.later_references)
-        ? data.later_references.map(ref => ({
-            ...ref,
-            reason: 'later_reference',
-          }))
-        : []),
-    ]
+    this._undoConflicts = Array.isArray(data?.conflicts) ? data.conflicts : []
     this._forceRequired =
       data?.can_undo_without_force === false || this._undoConflicts.length > 0
   }
 
   async _handleUndoConfirm(force = false) {
+    if (this._undoTaskRunning) return
+    const access = this._undoAccess
+    if (access && !access()) return
+    const id = this.transactionId
     this._undoTaskRunning = true
     const endpoint = `/api/transactions/history/${this.transactionId}/undo${
       force ? '?force=1' : ''
@@ -560,16 +614,18 @@ export class GrampsjsViewRevision extends GrampsjsView {
       saving: false,
       dbChanged: false,
     })
+    if (
+      this.transactionId !== id ||
+      this._undoAccess !== access ||
+      (access && !access())
+    )
+      return
     if ('error' in result) {
       this._undoTaskRunning = false
-      if (!force && result.errorDetail?.status === 409) {
-        const {response} = result.errorDetail
-        this._setUndoConflicts(response?.error ?? response)
-        if (!this._forceRequired) await this._handleUndoClick()
+      if (result.errorDetail?.status === 409) {
+        await this._showUndoRefusal(result.errorDetail.response?.error)
       } else {
         this._undoDialogOpen = false
-      }
-      if (!this._forceRequired || force) {
         fireEvent(this, 'grampsjs:error', {message: result.error})
       }
     } else if ('task' in result) {
@@ -600,11 +656,30 @@ export class GrampsjsViewRevision extends GrampsjsView {
     fireEvent(this, 'nav', {path: 'revisions'})
   }
 
-  _handleUndoError(e) {
+  async _showUndoRefusal(error) {
+    if (this._undoAccess && !this._undoAccess()) return
+    if (error?.conflicts?.length) {
+      this._setUndoConflicts(error)
+      this._undoDialogOpen = true
+    } else {
+      await this._handleUndoClick()
+    }
+  }
+
+  async _handleUndoError(e) {
     this._undoTaskRunning = false
-    this._undoDialogOpen = false
-    const msg = taskErrorMessage(e.detail?.status) || this._('Task failed')
-    fireEvent(this, 'grampsjs:error', {message: msg})
+    const status = e.detail?.status
+    const {error} = getTaskResult(status)
+    if (error?.code === 409 || error?.conflicts?.length || !error?.code) {
+      await this._showUndoRefusal(error)
+      if (this._forceRequired) return
+    }
+    fireEvent(this, 'grampsjs:error', {
+      message:
+        error?.code === 409 || !error?.code
+          ? this._('Task failed')
+          : taskErrorMessage(status) || this._('Task failed'),
+    })
   }
 
   _renderAdded() {

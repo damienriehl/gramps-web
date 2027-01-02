@@ -159,6 +159,10 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
     const currentPerson = this.selectedPerson
     if (!currentPerson) return
     const original = this._ydnaAttribute
+    const opening = this.appState.apiGet(
+      `/api/people/${currentPerson.handle}`,
+      {cache: 'no-store'}
+    )
 
     this.dialogContent = html`
       <grampsjs-form-edit-ydna
@@ -168,7 +172,8 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
           private: !!original?.private,
         }}"
         .personHandle="${currentPerson.handle}"
-        @object:save="${event => this._handleClickSaveYDna(event, original)}"
+        @object:save="${event =>
+          this._handleClickSaveYDna(event, original, opening)}"
         @dialog:cancel="${this._handleCancelDialog}"
       ></grampsjs-form-edit-ydna>
     `
@@ -258,23 +263,37 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
     `
   }
 
-  async _handleClickSaveYDna(e, original) {
-    const personHandle = e?.detail?.data?.person_handle
-    const rawSnpData = e?.detail?.data?.raw_data
-    const isPrivate = !!e?.detail?.data?.private
-    if (
-      await this._saveYdnaData(personHandle, rawSnpData, isPrivate, original)
-    ) {
-      this.dialogContent = ''
+  async _handleClickSaveYDna(e, original, opening = e?.target?.openingPerson) {
+    const form = e.target
+    if (form?.saving) return
+    if (form) form.saving = true
+    const {
+      person_handle: personHandle,
+      raw_data: rawSnpData,
+      private: isPrivate,
+    } = e.detail.data
+    try {
+      if (
+        await this._saveYdnaData(
+          personHandle,
+          rawSnpData,
+          !!isPrivate,
+          original,
+          opening
+        )
+      ) {
+        this.dialogContent = ''
+      }
+    } finally {
+      if (form) form.saving = false
     }
   }
 
-  async _saveYdnaData(personHandle, rawData, isPrivate, original) {
+  async _saveYdnaData(personHandle, rawData, isPrivate, original, opening) {
     if (!rawData || !personHandle) return
 
-    // Get the full person data from the API
     const url = `/api/people/${personHandle}`
-    const res = await this.appState.apiGet(url)
+    const res = await (opening ?? this.appState.apiGet(url))
     if ('error' in res) {
       fireEvent(this, 'grampsjs:error', {message: res.error})
       return

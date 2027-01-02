@@ -32,7 +32,12 @@ import {FAMILY_RECORD_TITLES} from '../routing.js'
 import {countRecord} from '../pageCounts.js'
 import {splitTechnical} from '../technicalRecords.js'
 import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
-import {createAndLink} from '../recordSave.js'
+import {
+  changedMessage,
+  createAndLink,
+  showRecordChanged,
+} from '../recordSave.js'
+import {deepEqual} from '../chatProposal.js'
 
 const editTitle = {
   person: 'Edit Person',
@@ -96,7 +101,11 @@ export class GrampsjsViewObject extends GrampsjsView {
     this._boundCheckDelete = this._checkDelete.bind(this)
     this._boundToggleEditMode = this._toggleEditMode.bind(this)
     // Reuse one function reference so disconnectedCallback can release it.
-    this._boundHandleEditAction = this.handleEditAction.bind(this)
+    this._boundProvideEditRecord = this._provideEditRecord.bind(this)
+    this._boundHandleEditAction = e => {
+      const result = this.handleEditAction(e)
+      e.detail.complete?.(result)
+    }
     this._dataRequestId = 0
     this._dataLang = ''
     this._resumeReading = ({detail}) => {
@@ -308,6 +317,7 @@ export class GrampsjsViewObject extends GrampsjsView {
     window.addEventListener('edit-mode:delete', this._boundDeleteSelf)
     window.addEventListener('edit-mode:delete-check', this._boundCheckDelete)
     window.addEventListener('edit-mode:toggle', this._boundToggleEditMode)
+    this.addEventListener('edit:record', this._boundProvideEditRecord)
     this.addEventListener('edit:action', this._boundHandleEditAction)
   }
 
@@ -315,6 +325,7 @@ export class GrampsjsViewObject extends GrampsjsView {
     this._lessExact?.(false)
     window.removeEventListener('db:changed', this._onCompanionSlotSave)
     window.removeEventListener('reading:resumed', this._resumeReading)
+    this.removeEventListener('edit:record', this._boundProvideEditRecord)
     this.removeEventListener('edit:action', this._boundHandleEditAction)
     window.removeEventListener('edit-mode:off', this._boundDisableEditMode)
     window.removeEventListener('edit-mode:delete', this._boundDeleteSelf)
@@ -573,26 +584,27 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
   }
 
+  _provideEditRecord(e) {
+    e.stopPropagation()
+    e.detail(this._data)
+  }
+
   handleEditAction(e) {
+    const record = e.detail.openingRecord ?? this._data
     if (e.detail.action === 'delEvent') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'event_ref_list'
       )
     } else if (e.detail.action === 'addEventRef') {
-      this.addObject(
-        e.detail.data,
-        this._data,
-        this._className,
-        'event_ref_list'
-      )
+      this.addObject(e.detail.data, record, this._className, 'event_ref_list')
     } else if (e.detail.action === 'updateEventRef') {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'event_ref_list'
       )
@@ -603,48 +615,44 @@ export class GrampsjsViewObject extends GrampsjsView {
     } else if (e.detail.action === 'changeParticipantRef') {
       this.changeParticipantRef(e.detail.change)
     } else if (e.detail.action === 'addPlaceRef') {
-      this.addObject(
-        e.detail.data,
-        this._data,
-        this._className,
-        'placeref_list'
-      )
+      this.addObject(e.detail.data, record, this._className, 'placeref_list')
     } else if (e.detail.action === 'updatePlaceRef') {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'placeref_list'
       )
     } else if (e.detail.action === 'addChildRef') {
-      this.addObject(
-        e.detail.data,
-        this._data,
-        this._className,
-        'child_ref_list'
-      )
+      this.addObject(e.detail.data, record, this._className, 'child_ref_list')
     } else if (e.detail.action === 'updateChildRef') {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'child_ref_list'
       )
     } else if (e.detail.action === 'addNoteRef') {
       this.addHandle(
         e.detail.data.data[0],
-        this._data,
+        record,
         this._className,
         'note_list'
       )
     } else if (e.detail.action === 'newCitation') {
       const {data} = e.detail
-      return this._createAndLink(data, 'citation', 'citation_list', data.handle)
+      return this._createAndLink(
+        data,
+        'citation',
+        'citation_list',
+        data.handle,
+        record
+      )
     } else if (e.detail.action === 'newNote') {
       const {data} = e.detail
-      return this._createAndLink(data, 'note', 'note_list', data.handle)
+      return this._createAndLink(data, 'note', 'note_list', data.handle, record)
     } else if (e.detail.action === 'newParent') {
       const {processedData, parent} = e.detail.data
       const {handle} = processedData.find(obj => obj._class === 'Person')
@@ -652,81 +660,89 @@ export class GrampsjsViewObject extends GrampsjsView {
         processedData,
         'object',
         `${parent}_handle`,
-        handle
+        handle,
+        record
       )
     } else if (e.detail.action === 'newChild') {
       const {processedData, frel, mrel} = e.detail.data
       const {handle} = processedData.find(obj => obj._class === 'Person')
-      return this._createAndLink(processedData, 'object', 'child_ref_list', {
-        _class: 'ChildRef',
-        ref: handle,
-        frel,
-        mrel,
-      })
+      return this._createAndLink(
+        processedData,
+        'object',
+        'child_ref_list',
+        {
+          _class: 'ChildRef',
+          ref: handle,
+          frel,
+          mrel,
+        },
+        record
+      )
     } else if (e.detail.action === 'newEvent') {
       const {role, ...eventData} = e.detail.data
-      return this._createAndLink(eventData, 'event', 'event_ref_list', {
-        _class: 'EventRef',
-        ref: eventData.handle,
-        role,
-      })
+      return this._createAndLink(
+        eventData,
+        'event',
+        'event_ref_list',
+        {
+          _class: 'EventRef',
+          ref: eventData.handle,
+          role,
+        },
+        record
+      )
     } else if (e.detail.action === 'addCitation') {
       this.addHandle(
         e.detail.data.data[0],
-        this._data,
+        record,
         this._className,
         'citation_list'
       )
     } else if (e.detail.action === 'addAttribute') {
-      this.addObject(
-        e.detail.data,
-        this._data,
-        this._className,
-        'attribute_list'
-      )
+      this.addObject(e.detail.data, record, this._className, 'attribute_list')
     } else if (e.detail.action === 'addURL') {
-      this.addObject(e.detail.data, this._data, this._className, 'urls')
+      this.addObject(e.detail.data, record, this._className, 'urls')
     } else if (e.detail.action === 'addAddress') {
-      this.addObject(e.detail.data, this._data, this._className, 'address_list')
+      this.addObject(e.detail.data, record, this._className, 'address_list')
     } else if (e.detail.action === 'addAssociation') {
-      this.addObject(
-        e.detail.data,
-        this._data,
-        this._className,
-        'person_ref_list'
-      )
+      this.addObject(e.detail.data, record, this._className, 'person_ref_list')
     } else if (e.detail.action === 'delRepository') {
       this.delObjectByIndex(
         e.detail.handle,
-        this._data,
+        record,
         this._className,
         'reporef_list'
       )
     } else if (e.detail.action === 'addRepoRef') {
-      this.addObject(e.detail.data, this._data, this._className, 'reporef_list')
+      this.addObject(e.detail.data, record, this._className, 'reporef_list')
     } else if (e.detail.action === 'updateRepoRef') {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'reporef_list'
       )
     } else if (e.detail.action === 'moveListItem') {
       this.moveObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         e.detail.prop,
         e.detail.to
       )
     } else if (e.detail.action === 'addMediaRef') {
-      this.addObject(e.detail.data, this._data, this._className, 'media_list')
+      return this.addObject(
+        e.detail.data,
+        record,
+        this._className,
+        'media_list'
+      )
     } else if (e.detail.action === 'updateMediaRef') {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'media_list'
       )
@@ -734,7 +750,7 @@ export class GrampsjsViewObject extends GrampsjsView {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'attribute_list'
       )
@@ -742,7 +758,7 @@ export class GrampsjsViewObject extends GrampsjsView {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'urls'
       )
@@ -750,7 +766,7 @@ export class GrampsjsViewObject extends GrampsjsView {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'address_list'
       )
@@ -758,109 +774,107 @@ export class GrampsjsViewObject extends GrampsjsView {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'person_ref_list'
       )
     } else if (e.detail.action === 'delNoteRef') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'note_list'
       )
     } else if (e.detail.action === 'delMediaRef') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'media_list'
       )
     } else if (e.detail.action === 'delPlace') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'placeref_list'
       )
     } else if (e.detail.action === 'delAttr') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'attribute_list'
       )
     } else if (e.detail.action === 'delURL') {
-      this.delObjectByIndex(e.detail.index, this._data, this._className, 'urls')
+      this.delObjectByIndex(e.detail.index, record, this._className, 'urls')
     } else if (e.detail.action === 'delAddress') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'address_list'
       )
     } else if (e.detail.action === 'delAssociation') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'person_ref_list'
       )
     } else if (e.detail.action === 'moveName') {
-      this.moveName(e.detail.handle, this._data, e.detail.to)
+      this.moveName(e.detail.handle, record, e.detail.to)
     } else if (e.detail.action === 'delName') {
-      this.delName(e.detail.data, this._data)
+      this.delName(e.detail.data, record)
     } else if (e.detail.action === 'addName') {
-      this.addObject(
-        e.detail.data,
-        this._data,
-        this._className,
-        'alternate_names'
-      )
+      this.addObject(e.detail.data, record, this._className, 'alternate_names')
     } else if (e.detail.action === 'updateName') {
-      this.updateName(e.detail.data, this._data)
+      this.updateName(e.detail.data, record)
     } else if (e.detail.action === 'addPlaceName') {
-      this.addObject(e.detail.data, this._data, this._className, 'alt_names')
+      this.addObject(e.detail.data, record, this._className, 'alt_names')
     } else if (e.detail.action === 'updatePlaceName') {
       this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
-        this._data,
+        record,
         this._className,
         'alt_names'
       )
     } else if (e.detail.action === 'delPlaceName') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'alt_names'
       )
     } else if (e.detail.action === 'delChildRef') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'child_ref_list'
       )
     } else if (e.detail.action === 'delCitation') {
       this.delObjectByIndex(
         e.detail.index,
-        this._data,
+        record,
         this._className,
         'citation_list'
       )
     } else if (e.detail.action === 'updateProp') {
-      this.updateProp(
-        this._data,
+      return this.updateProp(
+        record,
         this._className,
         e.detail.data,
         e.detail.editorDraftPrefix
       )
     } else if (e.detail.action === 'addPersonToExistingFamily') {
-      const {familyHandle, frel, mrel} = e.detail.data
-      const personHandle = this._data.handle
-      this.appState.apiGet(`/api/families/${familyHandle}`).then(result => {
+      const {family: openingFamily, familyHandle, frel, mrel} = e.detail.data
+      const personHandle = record.handle
+      const base = openingFamily
+        ? Promise.resolve({data: openingFamily})
+        : this.appState.apiGet(`/api/families/${familyHandle}`)
+      base.then(result => {
         if ('data' in result) {
           const family = toWritableObject(result.data)
           // Prevent adding the person as a child to a family where they are already a parent
@@ -896,7 +910,9 @@ export class GrampsjsViewObject extends GrampsjsView {
             child_ref_list: [...(family.child_ref_list || []), childRef],
           }
           this.appState
-            .apiPut(`/api/families/${familyHandle}`, updatedFamily)
+            .apiPut(`/api/families/${familyHandle}`, updatedFamily, {
+              refresh: () => this._updateData(false),
+            })
             .then(resultPut => {
               if ('error' in resultPut) {
                 fireEvent(this, 'grampsjs:error', {message: resultPut.error})
@@ -916,7 +932,7 @@ export class GrampsjsViewObject extends GrampsjsView {
         frel,
         mrel,
       } = e.detail.data
-      const personHandle = this._data.handle
+      const personHandle = record.handle
       const childRef = {
         _class: 'ChildRef',
         ref: personHandle,
@@ -939,7 +955,7 @@ export class GrampsjsViewObject extends GrampsjsView {
       })
     } else if (e.detail.action === 'newPartnerFamily') {
       const {role, partner_handle: partnerHandle, type} = e.detail.data
-      const personHandle = this._data.handle
+      const personHandle = record.handle
       const otherRole = role === 'father' ? 'mother' : 'father'
       const familyData = {
         _class: 'Family',
@@ -1065,24 +1081,54 @@ export class GrampsjsViewObject extends GrampsjsView {
   reference is stored on the participating person or family, so this
   fetches and saves that object. See changeParticipantRefs for `change`.
   */
-  async changeParticipantRef({objectType, handle, ...change}) {
-    // the view may show another event once the fetch returns
-    const eventHandle = this._data.handle
-    const endpoint = objectTypeToEndpoint[objectType]
-    const res = await this.appState.apiGet(`/api/${endpoint}/${handle}`)
+  async changeParticipantRef({
+    objectType,
+    handle,
+    record,
+    eventHandle,
+    ...change
+  }) {
+    const url = `/api/${objectTypeToEndpoint[objectType]}/${handle}`
+    const res = await this.appState.apiGet(url, {cache: 'no-store'})
     if ('error' in res) {
       fireEvent(this, 'grampsjs:error', {message: res.error})
       return false
     }
+    const current = res.data.event_ref_list?.filter(
+      ref => ref.ref === eventHandle
+    )
+    const base =
+      record?.record_version !== undefined &&
+      Array.isArray(record.event_ref_list)
+        ? record
+        : res.data
     const refList = changeParticipantRefs(
-      res.data?.event_ref_list,
+      base.event_ref_list,
       eventHandle,
       change
     )
-    if (refList === null) {
+    if (
+      refList === null ||
+      (change.action !== 'add' &&
+        (!change.original ||
+          !deepEqual(current?.[change.occurrence], change.original))) ||
+      (record?.record_version !== undefined &&
+        record.record_version !== res.data.record_version)
+    ) {
+      showRecordChanged(
+        this.appState,
+        url,
+        {
+          ...base,
+          event_ref_list: refList ?? base.event_ref_list,
+        },
+        undefined,
+        () => this._updateData(false)
+      )
+      fireEvent(this, 'grampsjs:error', {message: this._(changedMessage)})
       return false
     }
-    return this._updateObject(res.data, objectType, _obj => ({
+    return this._updateObject(base, objectType, _obj => ({
       ..._obj,
       event_ref_list: refList,
     }))
@@ -1106,8 +1152,8 @@ export class GrampsjsViewObject extends GrampsjsView {
     )
   }
 
-  _createAndLink(draft, type, prop, value) {
-    const {appState, _data: record, _className: ownerType} = this
+  _createAndLink(draft, type, prop, value, record) {
+    const {appState, _className: ownerType} = this
     const url = `/api/${objectTypeToEndpoint[ownerType]}/${record.handle}`
     return createAndLink(
       this,
@@ -1161,7 +1207,15 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
     const url = `/api/${objectTypeToEndpoint[objType]}/${obj.handle}`
 
-    return saveObject(this, url, updateFunc(objNew)).then(data => {
+    const pageId = this.grampsId
+    const refresh = () => {
+      if (!this.active || this.grampsId !== pageId) return undefined
+      if (objType === 'note' && this._className === 'note' && this.edit) {
+        fireEvent(this, 'edit-mode:off')
+      }
+      return this._updateData(false)
+    }
+    return saveObject(this, url, updateFunc(objNew), {refresh}).then(data => {
       if (!data) return false
       if ('error' in data) {
         fireEvent(this, 'grampsjs:error', {message: data.error})

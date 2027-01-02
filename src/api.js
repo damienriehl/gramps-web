@@ -245,6 +245,7 @@ export function storeAuthSession(data) {
 
 export function doLogout(detail) {
   clearAuthSession()
+  localStorage.removeItem('grampsjs_editor_drafts')
   tabAuth?.invalidate()
   fireEvent(window, 'user:loggedout', detail)
 }
@@ -652,7 +653,8 @@ export function setChatMessageHistoryRaw(blob, onlyIfEquals = undefined) {
 const DRAFT_EXPIRY_DAYS = 7
 
 // `base` is the text the draft was started from
-export function saveDraft(key, data, base) {
+export function saveDraft(key, data, base, previous) {
+  const owner = userKey(tokenClaims(getSessionAccessToken()))
   const tree = getTreeId()
   if (!tree || !key) {
     return
@@ -665,6 +667,8 @@ export function saveDraft(key, data, base) {
     treeDrafts[key] = {
       data,
       base,
+      previous,
+      owner,
       timestamp: Date.now(),
     }
 
@@ -693,7 +697,8 @@ export function getDraft(key) {
     const treeDrafts = objectDataAll[tree] || {}
     const draft = treeDrafts[key]
 
-    if (!draft) {
+    const owner = userKey(tokenClaims(getSessionAccessToken()))
+    if (!draft || (draft.owner !== undefined && draft.owner !== owner)) {
       return null
     }
 

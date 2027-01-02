@@ -323,20 +323,37 @@ export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
   }
 
   async _handleSaveMatch(e) {
-    const sourceHandle = e.detail.data.source_handle
-    const targetHandle = e.detail.data.target_handle
-    const personData = await this.appState.apiGet(`/api/people/${sourceHandle}`)
+    const form = e.target
+    if (form?.saving) return
+    if (form) form.saving = true
+    try {
+      await this._addMatch(
+        e.detail.data,
+        e.detail.opening ?? form?.openingPerson
+      )
+    } finally {
+      if (form) form.saving = false
+    }
+  }
+
+  async _addMatch(
+    {
+      source_handle: sourceHandle,
+      target_handle: targetHandle,
+      private: isPrivate,
+      raw_data: raw,
+    },
+    opening
+  ) {
+    const url = `/api/people/${sourceHandle}`
+    const personData = await (opening ?? this.appState.apiGet(url))
     if ('error' in personData) {
       fireEvent(this, 'grampsjs:error', {message: personData.error})
       return
     }
     const person = toWritableObject(personData.data)
     // the association and the note with its segments share the privacy
-    const isPrivate = !!e.detail.data.private
-    const noteHandle = await this._createNote(
-      e.detail.data.raw_data[0],
-      isPrivate
-    )
+    const noteHandle = await this._createNote(raw[0], !!isPrivate)
     // _createNote has already reported the error
     if (!noteHandle) {
       return
@@ -346,16 +363,13 @@ export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
       ref: targetHandle,
       rel: 'DNA',
       note_list: [noteHandle],
-      private: isPrivate,
+      private: !!isPrivate,
     }
     const updatedPerson = {
       ...person,
       person_ref_list: [...person.person_ref_list, newPersonRef],
     }
-    const result = await this.appState.apiPut(
-      `/api/people/${sourceHandle}`,
-      updatedPerson
-    )
+    const result = await this.appState.apiPut(url, updatedPerson)
     if ('error' in result) {
       fireEvent(this, 'grampsjs:error', {message: result.error})
       return

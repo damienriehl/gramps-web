@@ -430,6 +430,7 @@ export class GrampsjsViewNewMedia extends GrampsjsNewMediaMixin(
   }
 
   async _submit() {
+    if (this.isUploading) return
     const upload = this.shadowRoot.getElementById('upload')
     const files = upload?.files || []
 
@@ -507,8 +508,10 @@ export class GrampsjsViewNewMedia extends GrampsjsNewMediaMixin(
         }
 
         if (uploaded.metadata !== metadata) {
-          uploaded.media =
-            savedRecord(updateData, mediaData.handle) ?? mediaData
+          uploaded.media = savedRecord(updateData, mediaData.handle) ?? {
+            ...mediaData,
+            record_version: undefined,
+          }
           uploaded.current = undefined
         }
         // Store the handle and gramps_id for navigation

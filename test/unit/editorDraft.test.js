@@ -50,13 +50,14 @@ describe('_restoreDraft', () => {
     expect(clearDraft).not.toHaveBeenCalled()
   })
 
-  it('discards a draft whose base text has changed since', () => {
+  it('keeps a separate copy of a draft whose base text has changed', () => {
     const current = text('Changed elsewhere')
     getDraft.mockReturnValue({data: text('Unsaved'), base: text('Original')})
     const ed = editor(current)
     ed._restoreDraft()
     expect(ed.data).toEqual(current)
-    expect(clearDraft).toHaveBeenCalled()
+    expect(ed._olderDraft.data).toEqual(text('Unsaved'))
+    expect(clearDraft).not.toHaveBeenCalled()
   })
 
   it('restores a draft stored without a base', () => {

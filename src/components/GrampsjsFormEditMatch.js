@@ -9,6 +9,7 @@ import {fireEvent, toWritableObject} from '../util.js'
 import {
   changedMessage,
   recordChanged,
+  savedRecord,
   showRecordChanged,
 } from '../recordSave.js'
 import {deepEqual} from '../chatProposal.js'
@@ -78,14 +79,27 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
   }
 
   firstUpdated() {
+    this._originalMatch = this.original
+    this._originalAssociation = this.association
+    this._openingPerson = this.appState.apiGet(
+      `/api/people/${this.personHandle}`,
+      {cache: 'no-store'}
+    )
+    this._openingNotes = new Map(
+      matchSegmentNoteHandles(this.association, this.data).map(handle => [
+        handle,
+        this.appState.apiGet(`/api/notes/${handle}`, {cache: 'no-store'}),
+      ])
+    )
     this._loadNotePrivacy()
   }
 
   async _loadNotePrivacy() {
     const notes = await Promise.all(
-      matchSegmentNoteHandles(this.association, this.data).map(handle =>
-        this.appState.apiGet(`/api/notes/${handle}`)
-      )
+      this._openingNotes?.values() ??
+        matchSegmentNoteHandles(this.association, this.data).map(handle =>
+          this.appState.apiGet(`/api/notes/${handle}`)
+        )
     )
     this._notePrivate = notes.some(note => note.data?.private)
   }
@@ -125,7 +139,10 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
     const noteText = match.raw_data?.[0]
     const textHandle = noteText ? match.note_handles?.[0] : undefined
 
-    const person = await this._fetchWritable(`/api/people/${this.personHandle}`)
+    const person = await this._fetchWritable(
+      `/api/people/${this.personHandle}`,
+      this._openingPerson
+    )
     if (person === null) return false
     const association = matchAssociation(person, match)
     const privacyHandles = matchSegmentNoteHandles(association, match)
@@ -133,7 +150,12 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
       Boolean
     )
     const notes = await Promise.all(
-      handles.map(handle => this._fetchWritable(`/api/notes/${handle}`))
+      handles.map(handle =>
+        this._fetchWritable(
+          `/api/notes/${handle}`,
+          this._openingNotes?.get(handle)
+        )
+      )
     )
     if (notes.includes(null)) return false
 
@@ -146,7 +168,9 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
 
     const desiredText = {_class: 'StyledText', string: noteText, tags: []}
     const currentTextNote = notes[handles.indexOf(textHandle)]
-    const initialText = this.original?.raw_data?.[0]
+    const original = this._originalMatch ?? this.original
+    const openingAssociation = this._originalAssociation ?? this.association
+    const initialText = original?.raw_data?.[0]
     if (
       currentTextNote?.record_version !== undefined &&
       initialText !== undefined &&
@@ -160,20 +184,17 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
     }
     if (
       person.record_version !== undefined &&
-      this.original &&
+      original &&
       (!association ||
-        (this.association &&
-          (!deepEqual(association.note_list, this.association.note_list) ||
-            Boolean(association.private) !==
-              Boolean(this.association.private))))
+        (openingAssociation && !deepEqual(association, openingAssociation)))
     ) {
       return this._reportConflict(
         `/api/people/${this.personHandle}`,
         {
-          person_ref_list: [{...this.association, private: isPrivate}],
+          person_ref_list: [{...openingAssociation, private: isPrivate}],
           text: desiredText,
         },
-        {person_ref_list: this.association ? [this.association] : []}
+        {person_ref_list: openingAssociation ? [openingAssociation] : []}
       )
     }
 
@@ -191,8 +212,8 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
           ...(privacyChanged && {private: isPrivate}),
         })
         if (!saved) return changed
-        if (textChanged && this.original) {
-          this.original = {...this.original, raw_data: [noteText]}
+        if (textChanged && original) {
+          this._originalMatch = {...original, raw_data: [noteText]}
         }
         changed = true
       }
@@ -220,8 +241,8 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
 
   // The object at `url` without its read-only parts, or null after reporting
   // an error
-  async _fetchWritable(url) {
-    const data = await this.appState.apiGet(url)
+  async _fetchWritable(url, opening) {
+    const data = await (opening ?? this.appState.apiGet(url))
     if ('error' in data) {
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return null
@@ -237,6 +258,13 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
       this._saveConflict = recordChanged(data)
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return false
+    }
+    const saved = savedRecord(data, object.handle)
+    if (
+      saved?.record_version !== undefined &&
+      this._openingNotes?.has(object.handle)
+    ) {
+      this._openingNotes.set(object.handle, {data: saved})
     }
     return true
   }

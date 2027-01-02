@@ -5,6 +5,7 @@ import {classMap} from 'lit/directives/class-map.js'
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import {
   fireEvent,
+  submitEditAction,
   objectDetail,
   makeHandle,
   eventTypeIconPath,
@@ -214,7 +215,8 @@ export class GrampsjsEvents extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    const data = this.eventRef[this._selectedIndex]
+    const index = this._selectedIndex
+    const data = this.eventRef[index]
     const event = this._eventForRef(data)
     if (event) {
       this.dialogContent = html`
@@ -233,7 +235,7 @@ export class GrampsjsEvents extends GrampsjsEditableList {
     this.dialogContent = html`
       <grampsjs-form-eventref
         id="edit-event-ref"
-        @object:save="${this._handleEventRefSaveEdit}"
+        @object:save="${e => this._handleEventRefSaveEdit(e, index)}"
         @object:cancel="${this._handleDialogCancel}"
         .appState="${this.appState}"
         objType="${this.objType}"
@@ -259,44 +261,36 @@ export class GrampsjsEvents extends GrampsjsEditableList {
 
   _handleNewEventSave(e) {
     const handle = makeHandle()
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'newEvent',
       data: {handle, ...e.detail.data},
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleEventRefSave(e) {
-    fireEvent(this, 'edit:action', {action: 'addEventRef', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addEventRef', data: e.detail.data})
     this.dialogContent = ''
   }
 
-  _handleEventRefSaveEdit(e) {
-    fireEvent(this, 'edit:action', {
+  _handleEventRefSaveEdit(e, index) {
+    submitEditAction(this, e, {
       action: 'updateEventRef',
       data: e.detail.data,
-      index: this._selectedIndex,
+      index,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleEventInContextSave(e) {
-    const {data} = e.detail
+    const {data, event} = e.detail
     if (data) {
-      fireEvent(this, 'edit:action', {
+      submitEditAction(this, e, {
         action: 'updateLinkedEvent',
-        event: this._eventForRef(this.eventRef[this._selectedIndex]),
+        event,
         data,
       })
     }
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

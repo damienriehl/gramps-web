@@ -4,7 +4,7 @@ import '@material/web/button/text-button.js'
 
 import {changeRows, deepEqual, formatDate, recordPart} from './chatProposal.js'
 import {GrampsjsAppStateMixin} from './mixins/GrampsjsAppStateMixin.js'
-import {fireEvent, toWritableObject} from './util.js'
+import {fireEvent, objectTypeToEndpoint, toWritableObject} from './util.js'
 
 const recordUrl =
   /^\/api\/(people|families|events|places|sources|citations|repositories|media|notes|tags)(\/[^/]+)?\/?$/
@@ -49,12 +49,17 @@ export function recordChanged(result) {
   )
 }
 
+export function saveGrant(auth) {
+  return [...(auth?.claims?.permissions ?? [])].sort().join(' ')
+}
+
 export function showSaveIssue(appState, issue) {
   const {auth} = appState
   fireEvent(window, 'record-save:issue', {
     ...issue,
     auth,
     session: auth?.session,
+    grant: saveGrant(auth),
   })
 }
 
@@ -62,28 +67,36 @@ export function showRecordChanged(
   appState,
   url,
   draft,
-  before = draft?.[baseline]
+  before = draft?.[baseline],
+  refresh
 ) {
   showSaveIssue(appState, {
     message: changedMessage,
     draft,
     before,
     newest: () => appState.apiGet(url.split('?')[0], {cache: 'no-store'}),
+    reference: (type, handle) => {
+      const endpoint = objectTypeToEndpoint[type]
+      return endpoint
+        ? appState.apiGet(`/api/${endpoint}/${handle}`, {background: true})
+        : {}
+    },
+    refresh,
   })
 }
 
 export function savedRecord(result, handle) {
   if (!Array.isArray(result.data)) return undefined
-  return result.data.find(entry => entry.new?.handle === handle)?.new
+  return result.data.findLast(entry => entry.new?.handle === handle)?.new
 }
 
 // A version read after our write can already belong to somebody else's
 // edit. Only pair it with our saved values if the whole record matches.
 export async function readSavedRecord(appState, url, saved, draft) {
   if (
-    saved.record_version === undefined &&
-    !appState.permissions?.canEdit &&
-    !appState.auth?.claims?.permissions?.includes('EditObject')
+    saved.record_version !== undefined ||
+    (!appState.permissions?.canEdit &&
+      !appState.auth?.claims?.permissions?.includes('EditObject'))
   )
     return {data: saved}
   const result = await appState.apiGet(url, {cache: 'no-store'})
@@ -97,14 +110,24 @@ export async function createAndLink(view, draft, create, link) {
   const {appState} = view
   const {auth} = appState
   const session = auth?.session
+  const grant = saveGrant(auth)
   const result = await create()
-  if (view.appState.auth !== auth || auth?.session !== session) return false
+  if (
+    view.appState.auth !== auth ||
+    auth?.session !== session ||
+    saveGrant(auth) !== grant
+  )
+    return false
   if ('error' in result) {
     showSaveIssue(appState, {message: result.error, draft})
     fireEvent(view, 'grampsjs:error', {message: result.error})
     return false
   }
-  if (!(await link(false)) && auth?.session === session) {
+  if (
+    !(await link(false)) &&
+    auth?.session === session &&
+    saveGrant(auth) === grant
+  ) {
     showSaveIssue(appState, {
       message: 'The record was added but is not linked yet.',
       draft,
@@ -128,6 +151,11 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
   }
 
   static styles = css`
+    h2 {
+      margin: 0;
+      font: inherit;
+    }
+
     pre {
       white-space: pre-wrap;
       overflow-wrap: anywhere;
@@ -142,6 +170,10 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
     this._receive = ({detail}) => {
       if (this._current(detail)) this._issues = [...this._issues, detail]
     }
+    this._dropOldIssues = () => {
+      const current = this._issues.filter(issue => this._current(issue))
+      if (current.length !== this._issues.length) this._issues = current
+    }
     this._clear = ({detail}) => {
       this._issues = this._issues.filter(issue => issue.auth !== detail.auth)
     }
@@ -151,17 +183,33 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
     super.connectedCallback()
     window.addEventListener('record-save:issue', this._receive)
     window.addEventListener('record-save:clear', this._clear)
+    window.addEventListener('token:refreshed', this._dropOldIssues)
+    window.addEventListener('local-data:cleared', this._dropOldIssues)
+    window.addEventListener('user:loggedout', this._dropOldIssues)
   }
 
   disconnectedCallback() {
     window.removeEventListener('record-save:issue', this._receive)
     window.removeEventListener('record-save:clear', this._clear)
+    window.removeEventListener('token:refreshed', this._dropOldIssues)
+    window.removeEventListener('local-data:cleared', this._dropOldIssues)
+    window.removeEventListener('user:loggedout', this._dropOldIssues)
     super.disconnectedCallback()
   }
 
   _current(issue) {
     const {auth} = this.appState
-    return auth === issue.auth && auth?.session === issue.session
+    return (
+      auth === issue.auth &&
+      auth?.session === issue.session &&
+      (auth?.isSessionCurrent?.(issue.session) ?? true) &&
+      saveGrant(auth) === issue.grant
+    )
+  }
+
+  willUpdate(changed) {
+    super.willUpdate(changed)
+    if (changed.has('appState')) this._dropOldIssues()
   }
 
   _updateIssue(issue, fields) {
@@ -170,10 +218,36 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _showNewest(issue) {
+    if (!this._current(issue) || issue.loading) return
     this._updateIssue(issue, {loading: true, error: ''})
     const result = await issue.newest()
-    if (!this._current(issue)) return
+    if (!this._current(issue) || !this._issues.includes(issue)) return
+    if (result.data) {
+      if (issue.refresh) await issue.refresh(result.data)
+      else fireEvent(window, 'db:changed')
+    }
+    if (!this._current(issue) || !this._issues.includes(issue)) return
+    const records = Array.isArray(issue.draft) ? issue.draft : [issue.draft]
+    const values = [
+      ...(result.data ? this._rows(issue, result.data) : []),
+      ...records.flatMap(record => this._rows(issue, record)),
+    ].flatMap(row => [...row.path, row.after])
+    const refs = new Map(
+      values
+        .filter(value => value?.kind === 'ref')
+        .map(ref => [`${ref.objClass}:${ref.handle}`, ref])
+    )
+    const labels = new Map(
+      await Promise.all(
+        [...refs].map(async ([key, ref]) => {
+          const response = await issue.reference?.(ref.objClass, ref.handle)
+          return [key, response?.data?.gramps_id]
+        })
+      )
+    )
+    if (!this._current(issue) || !this._issues.includes(issue)) return
     this._updateIssue(issue, {
+      labels,
       loading: false,
       error: result.error,
       latest: result.data,
@@ -185,23 +259,34 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
   }
 
   async _retry(issue) {
+    if (!this._current(issue) || issue.loading) return
     this._updateIssue(issue, {loading: true})
     if (await issue.retry()) this._dismiss(issue)
     else this._updateIssue(issue, {loading: false})
   }
 
-  _value(value) {
+  _value(value, labels) {
     if (!value) return ''
     if (value.kind === 'label') return this._(value.text)
     if (value.kind === 'date') return formatDate(value.date, s => this._(s))
-    return value.text ?? value.handle
+    if (value.kind === 'ref') {
+      const id = labels?.get(`${value.objClass}:${value.handle}`)
+      const type = value.objClass
+      const label = this._(type.charAt(0).toUpperCase() + type.slice(1))
+      return id ? `${label} ${id}` : label
+    }
+    return value.text ?? ''
+  }
+
+  _rows(issue, record) {
+    return changeRows(issue.before ?? null, recordFields(record))
   }
 
   _draft(issue) {
     const records = Array.isArray(issue.draft) ? issue.draft : [issue.draft]
     return records
       .flatMap(record => changeRows(issue.before ?? null, recordFields(record)))
-      .map(row => this._value(row.after))
+      .map(row => this._value(row.after, issue.labels))
       .filter(Boolean)
       .join('\n')
   }
@@ -210,7 +295,7 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
     const issue = this._issues.find(item => this._current(item))
     if (!issue) return ''
     const latest = issue.latest ? recordFields(issue.latest) : null
-    const rows = latest ? changeRows(issue.before ?? null, latest) : []
+    const rows = latest ? this._rows(issue, latest) : []
     const parts =
       latest && issue.before
         ? new Set(recordParts(issue.before, latest))
@@ -218,8 +303,8 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
     const draft = this._draft(issue)
     return html`
       <md-dialog open @cancel=${() => this._dismiss(issue)}>
+        <h2 slot="headline">${this._(issue.message)}</h2>
         <div slot="content">
-          <p>${this._(issue.message)}</p>
           ${issue.latest
             ? html`
                 <p>${this._('Newest version')}</p>
@@ -237,9 +322,12 @@ ${rows
                           .map(part =>
                             typeof part === 'string'
                               ? this._(part)
-                              : this._value(part)
+                              : this._value(part, issue.labels)
                           )
-                          .join(' · ')}: ${this._value(row.after)}`
+                          .join(' · ')}: ${this._value(
+                          row.after,
+                          issue.labels
+                        )}`
                     )
                     .join('\n')}</pre
                 >

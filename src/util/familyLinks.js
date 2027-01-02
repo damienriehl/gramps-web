@@ -10,7 +10,10 @@ async function putFamily(appState, family, update) {
   const payload = {_class: 'Family', ...toWritableObject(family), ...update}
   const result = await appState.apiPut(url, payload)
   if ('error' in result || family.record_version === undefined) return result
-  const saved = savedRecord(result, family.handle) ?? payload
+  const saved = savedRecord(result, family.handle) ?? {
+    ...payload,
+    record_version: undefined,
+  }
   const current = await readSavedRecord(appState, url, saved)
   if (current.data?.record_version !== undefined) {
     Object.assign(family, current.data)

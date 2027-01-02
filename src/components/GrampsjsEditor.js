@@ -26,7 +26,7 @@ import {
   iconButtonColorStyles,
   buttonColorStyles,
 } from '../SharedStyles.js'
-import {fireEvent, hasThumbnail} from '../util.js'
+import {dispatchEditAction, fireEvent, hasThumbnail} from '../util.js'
 import {
   charLength,
   charSlice,
@@ -43,13 +43,7 @@ import {
 } from './styledTextLists.js'
 import {listStyles} from './noteLists.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {
-  saveDraft,
-  getDraft,
-  clearDraft,
-  clearDraftsWithPrefix,
-  getThumbnailUrl,
-} from '../api.js'
+import {saveDraft, getDraft, clearDraft, getThumbnailUrl} from '../api.js'
 import {
   IMAGE_PLACEHOLDER,
   inlineImageHandles,
@@ -337,6 +331,22 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
           display: block;
         }
 
+        .draft-comparison {
+          display: grid;
+          grid-template-columns: repeat(
+            auto-fit,
+            minmax(min(100%, 18rem), 1fr)
+          );
+          gap: 1rem;
+          align-items: start;
+        }
+
+        .older-draft pre {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          font: inherit;
+        }
+
         .draft-banner {
           background-color: var(--grampsjs-color-shade-230);
           border-radius: 8px;
@@ -396,6 +406,8 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
       _dialogContent: {type: String},
       _showDraftBanner: {type: Boolean},
       _draftTimestamp: {type: Number},
+      _olderDraft: {state: true},
+      _savingText: {state: true},
       _canUndo: {type: Boolean},
       _canRedo: {type: Boolean},
     }
@@ -609,19 +621,37 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
           >${this._('Redo')}</grampsjs-tooltip
         >
       </div>
-      <!-- display: inline -->
-      <div
-        id="editor-content"
-        class="note framed"
-        contenteditable="true"
-        @beforeinput="${this._handleBeforeInput}"
-        @paste="${this._handlePaste}"
-        @compositionend="${this._handleCompositionEnd}"
-        @keydown="${this._handleKeydown}"
-        @mousedown="${this._handleMouseDown}"
-        @error="${inlineImageErrorListener}"
-        .innerHTML="${live(this._html)}"
-      ></div>
+      <div class="${this._olderDraft ? 'draft-comparison' : ''}">
+        <div
+          id="editor-content"
+          class="note framed"
+          contenteditable="${this._savingText ? 'false' : 'true'}"
+          @beforeinput="${this._handleBeforeInput}"
+          @paste="${this._handlePaste}"
+          @compositionend="${this._handleCompositionEnd}"
+          @keydown="${this._handleKeydown}"
+          @mousedown="${this._handleMouseDown}"
+          @error="${inlineImageErrorListener}"
+          .innerHTML="${live(this._html)}"
+        ></div>
+        ${this._olderDraft
+          ? html`
+              <div class="note framed older-draft">
+                <div>
+                  <p>
+                    ${this._(
+                      'Your draft is based on an older version. The current text is in the editor.'
+                    )}
+                  </p>
+                  <pre>${this._olderDraft.data.string}</pre>
+                </div>
+                <md-text-button @click=${this._discardOlderDraft}
+                  >${this._('Discard draft')}</md-text-button
+                >
+              </div>
+            `
+          : ''}
+      </div>
       ${this._renderLinkDialog()}
       ${this.allowImages
         ? html`<grampsjs-form-select-object
@@ -641,18 +671,22 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _restoreDraft() {
+    this._editSession ??= this.appState?.auth?.session
     const draft = getDraft(this._getStorageKey())
     const initialString = JSON.stringify(this.initialData)
-    // A draft is restored only if it differs from the initial data and was
-    // started from it; otherwise the text has been saved or changed since.
+    this._olderDraft = draft?.previous
     if (
-      !draft?.data ||
-      JSON.stringify(draft.data) === initialString ||
-      (draft.base !== undefined && JSON.stringify(draft.base) !== initialString)
+      draft?.data &&
+      JSON.stringify(draft.data) !== initialString &&
+      draft.base !== undefined &&
+      JSON.stringify(draft.base) !== initialString
     ) {
-      if (draft) {
-        clearDraft(this._getStorageKey())
-      }
+      this._olderDraft ??= {data: draft.data, base: draft.base}
+      this.reset()
+      return
+    }
+    if (!draft?.data || JSON.stringify(draft.data) === initialString) {
+      if (draft && !this._olderDraft) clearDraft(this._getStorageKey())
       this.reset()
       return
     }
@@ -1245,11 +1279,18 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _saveDraftNow() {
-    // If data is empty, clear the draft instead of saving
-    if (!this.data.string || this.data.string.trim() === '') {
-      clearDraft(this._getStorageKey())
+    const auth = this.appState?.auth
+    if (auth && !(auth.isSessionCurrent?.(this._editSession) ?? true)) return
+    const key = this._getStorageKey()
+    const base = this.openingRecord?.text ?? this.initialData
+    if (JSON.stringify(this.data) === JSON.stringify(base)) {
+      if (this._olderDraft)
+        saveDraft(key, this._olderDraft.data, this._olderDraft.base)
+      else clearDraft(key)
+    } else if (this._olderDraft) {
+      saveDraft(key, this.data, base, this._olderDraft)
     } else {
-      saveDraft(this._getStorageKey(), this.data, this.initialData)
+      saveDraft(key, this.data, base)
     }
   }
 
@@ -1263,6 +1304,14 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     clearDraft(key)
   }
 
+  finishDraft(key = this._getStorageKey()) {
+    if (this.appState?.auth?.isSessionCurrent?.(this._editSession) === false)
+      return
+    this.discardDraft(key)
+    if (this._olderDraft)
+      saveDraft(key, this._olderDraft.data, this._olderDraft.base)
+  }
+
   _handleBeforeUnload() {
     // Save draft immediately when page is closing/refreshing
     this._saveDraftNow()
@@ -1272,7 +1321,13 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     this._showDraftBanner = false
   }
 
+  _discardOlderDraft() {
+    this._olderDraft = undefined
+    this._saveDraftNow()
+  }
+
   _handleDiscardDraft() {
+    this._olderDraft = undefined
     // Reset to original data and dismiss banner
     this.reset()
     this._showDraftBanner = false
@@ -1683,8 +1738,8 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     return `${str}\u200B`
   }
 
-  _handleSaveButton() {
-    if (this.savedByForm) {
+  async _handleSaveButton() {
+    if (this.savedByForm || this._savingText) {
       return
     }
     // Cancel any pending draft save
@@ -1693,26 +1748,40 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
       this._draftSaveTimer = null
     }
 
-    fireEvent(this, 'edit:action', {
-      action: 'updateProp',
-      data: {text: this.data},
-      editorDraftPrefix: this._getStorageKeyPrefix(),
-    })
-    fireEvent(this, 'edit-mode:off')
+    const key = this._getStorageKey()
+    const submitted = this.data
+    this._saveDraftNow()
+    this._savingText = true
+    try {
+      const result = await dispatchEditAction(this, {
+        action: 'updateProp',
+        data: {text: submitted},
+        openingRecord: this.openingRecord,
+      })
+      if (!result || !this.isConnected) return
+      this.finishDraft(key)
+      fireEvent(this, 'edit-mode:off')
+    } finally {
+      this._savingText = false
+    }
   }
 
-  _handleCancel() {
-    // Cancel any pending draft save
-    if (this._draftSaveTimer) {
-      clearTimeout(this._draftSaveTimer)
-      this._draftSaveTimer = null
-    }
-    // Clear all drafts for this page/context when user explicitly cancels editing
-    clearDraftsWithPrefix(this._getStorageKeyPrefix())
+  _handleCancel(event) {
+    if (
+      event?.type === 'object:cancel' &&
+      !event.composedPath()[0]?.renderRoot?.contains(this)
+    )
+      return
+    this.finishDraft()
   }
 
   connectedCallback() {
     super.connectedCallback()
+    this._editSession = this.appState?.auth?.session
+    if (!this.savedByForm)
+      fireEvent(this, 'edit:record', record => {
+        this.openingRecord = record
+      })
     window.addEventListener('edit-mode:save', this._boundHandleSaveButton)
     window.addEventListener('beforeunload', this._boundHandleBeforeUnload)
     window.addEventListener('edit:cancel', this._boundHandleCancel)

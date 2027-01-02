@@ -3,6 +3,7 @@ import {keyed} from 'lit/directives/keyed.js'
 import './GrampsjsFormSelectType.js'
 import './GrampsjsFormSelectObjectList.js'
 import {GrampsjsObjectForm} from './GrampsjsObjectForm.js'
+import {fireEvent, objectTypeToEndpoint} from '../util.js'
 import {familyProfileName, personProfileName} from '../personName.js'
 
 class GrampsjsFormParticipantRef extends GrampsjsObjectForm {
@@ -47,8 +48,9 @@ class GrampsjsFormParticipantRef extends GrampsjsObjectForm {
           ...this.data,
           object_type: obj.object_type,
           label,
-          backlink: obj.object ?? {},
+          backlink: undefined,
         }
+        this._loadParticipant(obj)
       } else {
         this.data = Object.fromEntries(
           Object.entries(this.data).filter(
@@ -59,8 +61,26 @@ class GrampsjsFormParticipantRef extends GrampsjsObjectForm {
     }
   }
 
+  async _loadParticipant({handle, object_type: type}) {
+    const url = `/api/${objectTypeToEndpoint[type]}/${handle}`
+    const request = this.appState.apiGet(url, {cache: 'no-store'})
+    this._participantRequest = request
+    const result = await request
+    if (
+      this._participantRequest !== request ||
+      this.data.ref !== handle ||
+      !this.isConnected
+    )
+      return
+    if (result.error) {
+      fireEvent(this, 'grampsjs:error', {message: result.error})
+      return
+    }
+    this.data = {...this.data, backlink: result.data}
+  }
+
   get isValid() {
-    return !!this.data.ref
+    return !!this.data.ref && this.data.backlink?.handle === this.data.ref
   }
 }
 

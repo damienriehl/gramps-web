@@ -37,6 +37,8 @@ export function participantRefRows(participants, backlinks, eventHandle) {
       object_type: objectType,
       handle,
       occurrence,
+      original: ref,
+      eventHandle,
       role,
       roleValue: typeString(ref?.role),
       refPrivate: !!ref?.private,
@@ -206,23 +208,27 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
   }
 
   _handleAdd() {
+    const {eventHandle, backlinksPeople, backlinksFamilies} = this
+    const backlinks = [...backlinksPeople, ...backlinksFamilies]
     this.dialogContent = html`
       <grampsjs-form-participant-ref
         .appState="${this.appState}"
         dialogTitle="${this._('Add Participant')}"
-        @object:save="${this._handleAddSave}"
+        @object:save="${e => this._handleAddSave(e, eventHandle, backlinks)}"
         @object:cancel="${this._handleDialogCancel}"
       ></grampsjs-form-participant-ref>
     `
   }
 
-  _handleAddSave(e) {
-    const {ref, object_type: objectType, role} = e.detail.data
+  _handleAddSave(e, eventHandle, backlinks) {
+    const {ref, object_type: objectType, role, backlink} = e.detail.data
     if (ref && objectType) {
       this._fireChange({
         action: 'add',
         objectType,
         handle: ref,
+        eventHandle,
+        record: backlinks.find(obj => obj.handle === ref) ?? backlink,
         role: typeString(role),
       })
     }
@@ -239,7 +245,7 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
         .appState="${this.appState}"
         .participant="${row}"
         .data="${{
-          ref: this.eventHandle,
+          ref: row.eventHandle,
           role: row.roleValue,
           private: row.refPrivate,
           citation_list: row.citations,
@@ -261,6 +267,9 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
         objectType: row.object_type,
         handle: row.handle,
         occurrence: row.occurrence,
+        original: row.original,
+        eventHandle: row.eventHandle,
+        record: row.backlink,
         data,
       })
     }
@@ -277,6 +286,9 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
       objectType: row.object_type,
       handle: row.handle,
       occurrence: row.occurrence,
+      original: row.original,
+      eventHandle: row.eventHandle,
+      record: row.backlink,
     })
   }
 

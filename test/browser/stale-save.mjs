@@ -14,9 +14,16 @@ const token = `fixture.${Buffer.from(
   })
 ).toString('base64url')}.fixture`
 const child = {
+  _class: 'Person',
   handle: 'child',
   gramps_id: 'I0001',
   primary_name: {first_name: 'Aster', surname_list: [{surname: 'Finch'}]},
+}
+const childProfile = {
+  handle: 'child',
+  gramps_id: 'I0001',
+  name_given: 'Aster',
+  name_surname: 'Finch',
 }
 const familyUrl = '/api/families/family'
 let family = {
@@ -29,7 +36,8 @@ let family = {
   note_list: [],
   tag_list: [],
 }
-let version = 1
+let revision = 1
+const version = () => String(revision).repeat(64)
 const writes = []
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost')
@@ -59,20 +67,36 @@ const server = createServer(async (req, res) => {
       Buffer.concat(chunks)
     )
     writes.push(supplied)
-    if (supplied !== undefined && supplied !== version) {
-      return json(409, {error: {reason: 'record_changed'}})
+    if (supplied !== undefined && supplied !== version()) {
+      return json(409, {
+        error: {
+          code: 409,
+          message: 'The record changed since it was read.',
+          reason: 'record_changed',
+          current_change: 1798761600,
+        },
+      })
     }
     const old = family
     family = draft
-    version += 1
-    return json(200, [{old, new: family}])
+    revision += 1
+    return json(200, [
+      {
+        type: 'update',
+        handle: family.handle,
+        _class: 'Family',
+        old,
+        new: {...family, record_version: version()},
+      },
+    ])
   }
   if (pathname === '/api/families/' || pathname === familyUrl) {
     const body = {
       ...family,
       ...(url.searchParams.get('versions') === '1' && {
-        record_version: version,
+        record_version: version(),
       }),
+      profile: {children: family.child_ref_list.length ? [childProfile] : []},
       extended: {children: family.child_ref_list.length ? [child] : []},
     }
     return json(200, pathname === familyUrl ? body : [body])
@@ -154,13 +178,21 @@ try {
   assert.equal((await refused).status(), 409)
   const dialog = second.locator('grampsjs-save-issues md-dialog')
   await dialog
-    .getByText('Somebody else changed this page. Your change was not saved.')
+    .getByRole('heading', {
+      name: 'Somebody else changed this page. Your change was not saved.',
+    })
     .waitFor()
   await dialog.locator('pre').getByText(draft).waitFor()
   await dialog.getByRole('button', {name: 'Show the newest version'}).click()
   await dialog.getByText('Changed parts · Children', {exact: true}).waitFor()
   await dialog.locator('pre').getByText(draft).waitFor()
-  assert.deepEqual(writes, [1, 1])
+  await dialog.getByText('Person I0001', {exact: false}).waitFor()
+  await dialog.getByRole('button', {name: 'Dismiss'}).click()
+  await view(second)
+    .locator('grampsjs-children')
+    .getByText('Aster Finch', {exact: false})
+    .waitFor()
+  assert.deepEqual(writes, ['1'.repeat(64), '1'.repeat(64)])
   assert.deepEqual(family.child_ref_list, [{_class: 'ChildRef', ref: 'child'}])
   assert.deepEqual(family.attribute_list, [])
   console.log(
