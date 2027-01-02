@@ -164,6 +164,12 @@ export function apiResponse(state, url, method, authorization, body) {
     return response({error: 'Unexpected fixture request'}, 404)
   }
   if (
+    request === 'GET /api/oidc/config/' ||
+    request === 'GET /api/register/config/'
+  ) {
+    return response({enabled: false})
+  }
+  if (
     request === 'POST /api/token/refresh/' &&
     authorization === `Bearer ${issue(state.sub)}`
   ) {
