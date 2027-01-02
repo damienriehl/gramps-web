@@ -4,7 +4,7 @@
 // it with the approved version, so a change here needs a new approval first.
 // The last commit of a release sets the date, here and in the server's docs/privacy-policy.md.
 // ============================================================================
-export const policyDate = 'December 29, 2026'
+export const policyDate = 'January 2, 2027'
 export const privacyPolicy = `# Privacy on our family site
 
 Last updated ${policyDate}
