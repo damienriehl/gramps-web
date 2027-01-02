@@ -37,6 +37,8 @@ export function participantRefRows(participants, backlinks, eventHandle) {
       object_type: objectType,
       handle,
       occurrence,
+      original: ref,
+      eventHandle,
       role,
       roleValue: typeString(ref?.role),
       refPrivate: !!ref?.private,
@@ -178,7 +180,7 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
     e.preventDefault()
     e.stopPropagation()
     if (this.edit) {
-      this._selectedIndex = i
+      this._handleSelected(i)
       this._handleEdit()
       return
     }
@@ -206,27 +208,35 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
   }
 
   _handleAdd() {
+    const {eventHandle, backlinksPeople, backlinksFamilies} = this
+    const backlinks = [...backlinksPeople, ...backlinksFamilies]
     this.dialogContent = html`
       <grampsjs-form-participant-ref
         .appState="${this.appState}"
         dialogTitle="${this._('Add Participant')}"
-        @object:save="${this._handleAddSave}"
+        @object:save="${e => this._handleAddSave(e, eventHandle, backlinks)}"
         @object:cancel="${this._handleDialogCancel}"
       ></grampsjs-form-participant-ref>
     `
   }
 
-  _handleAddSave(e) {
-    const {ref, object_type: objectType, role} = e.detail.data
+  _handleAddSave(e, eventHandle, backlinks) {
+    const {ref, object_type: objectType, role, backlink} = e.detail.data
     if (ref && objectType) {
-      this._fireChange({
-        action: 'add',
-        objectType,
-        handle: ref,
-        role: typeString(role),
+      return this._saveDialog(e, {
+        action: 'changeParticipantRef',
+        change: {
+          action: 'add',
+          objectType,
+          handle: ref,
+          eventHandle,
+          record: backlinks.find(obj => obj.handle === ref) ?? backlink,
+          role: typeString(role),
+        },
       })
     }
-    this._closeDialog(e)
+    e.preventDefault()
+    e.stopPropagation()
   }
 
   _handleEdit() {
@@ -239,7 +249,7 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
         .appState="${this.appState}"
         .participant="${row}"
         .data="${{
-          ref: this.eventHandle,
+          ref: row.eventHandle,
           role: row.roleValue,
           private: row.refPrivate,
           citation_list: row.citations,
@@ -256,15 +266,23 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
   _handleEditSave(e, row) {
     const data = participantRefChanges(e.detail.data, row)
     if (data) {
-      this._fireChange({
-        action: 'update',
-        objectType: row.object_type,
-        handle: row.handle,
-        occurrence: row.occurrence,
-        data,
+      return this._saveDialog(e, {
+        action: 'changeParticipantRef',
+        change: {
+          action: 'update',
+          objectType: row.object_type,
+          handle: row.handle,
+          occurrence: row.occurrence,
+          original: row.original,
+          eventHandle: row.eventHandle,
+          record: row.backlink,
+          data,
+        },
       })
     }
-    this._closeDialog(e)
+    e.preventDefault()
+    e.stopPropagation()
+    this._handleDialogCancel()
   }
 
   _handleDelete() {
@@ -277,13 +295,10 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
       objectType: row.object_type,
       handle: row.handle,
       occurrence: row.occurrence,
+      original: row.original,
+      eventHandle: row.eventHandle,
+      record: row.backlink,
     })
-  }
-
-  _closeDialog(e) {
-    e.preventDefault()
-    e.stopPropagation()
-    this.dialogContent = ''
   }
 
   _handleDialogCancel() {

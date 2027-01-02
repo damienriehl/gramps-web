@@ -12,6 +12,14 @@ import {
 } from './api.js'
 import {listReader} from './paging.js'
 import {getCurrentTheme} from './theme.js'
+import {
+  changedMessage,
+  recordChanged,
+  rememberRecords,
+  showRecordChanged,
+  saveGrant,
+  versionedRead,
+} from './recordSave.js'
 import {fireEvent, makeHandle, translate} from './util.js'
 import {
   getTaskLabel,
@@ -300,6 +308,7 @@ export function getInitialAppState() {
   }
 
   function clearSessionState() {
+    fireEvent(window, 'record-save:clear', {auth})
     activeTasks.clear()
     activeGetCount = 0
     activeSaveCount = 0
@@ -321,7 +330,8 @@ export function getInitialAppState() {
 
   async function save(method, endpoint, payload, options = {}) {
     const session = auth.session
-    const {saving = true, confirmSave} = options
+    const grant = saveGrant(auth)
+    const {saving = true, confirmSave, refresh, draft = payload} = options
     if (saving && auth.isSessionCurrent(session)) {
       if (activeSaveCount === 0) lastSaveSucceeded = true
       activeSaveCount += 1
@@ -346,7 +356,24 @@ export function getInitialAppState() {
       notifyCounters()
     }
     if (!auth.isSessionCurrent(session)) return resultForSession(session)
-    if (!recordWrite || !('error' in result)) return result
+    if (!('error' in result)) {
+      if (recordWrite && method === 'PUT') rememberRecords(result.data)
+      return result
+    }
+    if (!recordWrite) return result
+    if (method === 'PUT' && recordChanged(result)) {
+      const error = translate(this?.i18n?.strings ?? {}, changedMessage)
+      if (saveGrant(auth) === grant) {
+        showRecordChanged(
+          this ?? {auth, apiGet: read},
+          path.replace(/\/file$/, ''),
+          draft,
+          undefined,
+          refresh
+        )
+      }
+      return {...result, error, saveOutcome: 'refused'}
+    }
     const {status, response} = result.errorDetail
     if (
       status === 401 ||
@@ -368,6 +395,34 @@ export function getInitialAppState() {
     const error = reason ? `${message} ${reason}` : message
     return {...result, error, saveOutcome: refused ? 'refused' : 'unknown'}
   }
+
+  // `background: true` keeps the request out of the progress indicator.
+  const read = listReader(
+    async (endpoint, {background = false, ...options} = {}) => {
+      const session = auth.session
+      if (!background && auth.isSessionCurrent(session)) {
+        activeGetCount += 1
+        notifyCounters()
+      }
+      if (!auth.isSessionCurrent(session)) return resultForSession(session)
+      const canEdit = auth.claims.permissions?.includes('EditObject')
+      const url = canEdit ? versionedRead(endpoint) : endpoint
+      const result = await apiGet(
+        auth,
+        url,
+        url !== endpoint ? {cache: 'no-store', ...options} : options
+      )
+      if (auth.isSessionCurrent(session)) {
+        if (url !== endpoint) rememberRecords(result.data)
+        if (!background) {
+          activeGetCount = Math.max(0, activeGetCount - 1)
+          notifyCounters()
+        }
+      }
+      return resultForSession(session, result)
+    },
+    auth
+  )
 
   return {
     auth,
@@ -398,24 +453,7 @@ export function getInitialAppState() {
       pageId: '',
       pageId2: '',
     },
-    // `background: true` keeps the request out of the progress indicator.
-    apiGet: listReader(
-      async (endpoint, {background = false, ...options} = {}) => {
-        const session = auth.session
-        if (!background && auth.isSessionCurrent(session)) {
-          activeGetCount += 1
-          notifyCounters()
-        }
-        if (!auth.isSessionCurrent(session)) return resultForSession(session)
-        const result = await apiGet(auth, endpoint, options)
-        if (!background && auth.isSessionCurrent(session)) {
-          activeGetCount = Math.max(0, activeGetCount - 1)
-          notifyCounters()
-        }
-        return resultForSession(session, result)
-      },
-      auth
-    ),
+    apiGet: read,
     apiPost(...args) {
       return save.call(this, 'POST', ...args)
     },

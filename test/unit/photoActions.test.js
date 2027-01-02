@@ -81,6 +81,168 @@ test.each([
   expect(fetch.mock.calls[1][1].headers['Idempotency-Key']).toBeTruthy()
 })
 
+test.each(['take_back', 'remove'])(
+  'explains a retained reference for %s and leaves the photo and action visible',
+  async action => {
+    const message =
+      "This photo is still linked to this person in the family tree, so we couldn't remove it here. Ask a family admin."
+    const data = {handle: 'M1', mime: 'image/jpeg', gramps_id: 'O1'}
+    const fetch = vi.fn((url, init) =>
+      init?.method === 'POST'
+        ? reply({code: 'reference_kept', message: 'Server refusal text.'}, 409)
+        : reply({photo, actions: [action], down: null})
+    )
+    vi.stubGlobal('fetch', fetch)
+    const view = mount('grampsjs-view-media-lightbox', {
+      appState: {...appState, apiGet: async () => ({data})},
+      active: true,
+      handle: 'M1',
+    })
+    await vi.waitFor(() =>
+      expect(view.renderRoot.querySelector('grampsjs-img')).toBeTruthy()
+    )
+    view.open()
+    await view.updateComplete
+    const panel = view.renderRoot.querySelector('grampsjs-photo-actions')
+    const root = panel.renderRoot
+    const answered = vi.fn()
+    panel.addEventListener('photo:answered', answered)
+    const button = () => root.querySelector(`[data-action=${action}]`)
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-action=actions]')).toBeTruthy()
+    )
+    root.querySelector('[data-action=actions]').click()
+    await panel.updateComplete
+    button().click()
+    await panel.updateComplete
+    root.querySelector('[data-confirm]').click()
+    const dialog = root.querySelector('dialog')
+    await vi.waitFor(() =>
+      expect(dialog.querySelector('[role=alert]')?.textContent.trim()).toBe(
+        message
+      )
+    )
+    expect(answered).not.toHaveBeenCalled()
+    expect(view.renderRoot.querySelector('grampsjs-img')).toBeTruthy()
+    dialog.querySelector('md-text-button').click()
+    await panel.updateComplete
+    root.querySelector('[data-action=actions]').click()
+    await panel.updateComplete
+    expect(button()).toBeTruthy()
+    expect(english[message]).toBe(message)
+  }
+)
+
+const stillLinkedMessage =
+  'Your tag is gone, but the photo is still linked in the family tree. Ask a family admin if it should come down.'
+
+test.each([
+  {page: 'media page', outcome: {}, message: 'Done'},
+  {
+    page: 'media page',
+    outcome: {result: 'still_linked'},
+    message: stillLinkedMessage,
+  },
+  {
+    page: 'person gallery',
+    outcome: {result: 'still_linked'},
+    message: stillLinkedMessage,
+  },
+])(
+  'reports the take-back outcome on the $page ($outcome)',
+  async ({page, outcome, message}) => {
+    const gallery = page === 'person gallery'
+    const data = {
+      handle: 'M1',
+      mime: 'image/jpeg',
+      gramps_id: 'O1',
+      backlinks: {},
+    }
+    const after = {
+      handle: 'M1',
+      photo: {...photo, people: []},
+      actions: [],
+      down: null,
+    }
+    let takenBack = false
+    const fetch = vi.fn((url, init) => {
+      if (init?.method === 'POST') {
+        expect(url).toBe('/companion/api/photos/media/M1/removal')
+        expect(JSON.parse(init.body)).toEqual({action: 'take_back'})
+        takenBack = true
+        return reply({...after, ...outcome})
+      }
+      return reply(
+        takenBack ? after : {...after, photo, actions: ['take_back']}
+      )
+    })
+    vi.stubGlobal('fetch', fetch)
+    const state = {
+      ...appState,
+      apiGet: async url => ({
+        data: url.startsWith('/api/media/?') ? [data] : data,
+      }),
+    }
+    const view = gallery
+      ? mount('grampsjs-gallery', {
+          media: [data],
+          mediaRef: [{ref: 'M1'}],
+          linkedTo: 'people',
+          linkedHandle: 'P1',
+          appState: state,
+        })
+      : mount('grampsjs-view-media', {
+          active: true,
+          grampsId: 'O1',
+          appState: state,
+        })
+    const surface = () =>
+      view.renderRoot.querySelector(
+        gallery ? 'grampsjs-view-media-lightbox' : 'grampsjs-media-object'
+      )
+    if (gallery) {
+      await view.updateComplete
+      view.renderRoot.querySelector('.open-photo').click()
+    }
+    const panel = () =>
+      surface()?.renderRoot.querySelector('grampsjs-photo-actions')
+    const action = name =>
+      panel()?.renderRoot.querySelector(`[data-action=${name}]`)
+    if (gallery) {
+      await vi.waitFor(() => expect(action('actions')).toBeTruthy())
+      action('actions').click()
+    }
+    await vi.waitFor(() => expect(action('take_back')).toBeTruthy())
+    action('take_back').click()
+    await panel().updateComplete
+    panel().renderRoot.querySelector('[data-confirm]').click()
+
+    await vi.waitFor(() => expect(takenBack).toBe(true))
+    const refreshedState = {
+      ...state,
+      hiddenPhotos: {handles: [], checksums: []},
+    }
+    view.appState = refreshedState
+    await vi.waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(
+          ([url, init]) =>
+            url === '/companion/api/photos/media/M1' && init.method === 'GET'
+        ).length
+      ).toBeGreaterThan(1)
+    )
+    const status = () => panel().renderRoot.querySelector('[role=status]')
+    await vi.waitFor(() => expect(status()?.textContent.trim()).toBe(message))
+    expect(surface().renderRoot.querySelector('grampsjs-img')).toBeTruthy()
+    expect(action(gallery ? 'actions' : 'take_back')).toBeNull()
+    expect(panel().renderRoot.querySelector('dialog').open).toBe(false)
+    if (outcome.result) {
+      expect(panel().renderRoot.activeElement).toBe(status())
+      expect(english[stillLinkedMessage]).toBe(stillLinkedMessage)
+    }
+  }
+)
+
 test('shows a sentence for a removed picture without a broken image', async () => {
   vi.stubGlobal('fetch', () => reply({photo: null, actions: [], down: {}}))
   const panel = mount('grampsjs-photo-actions', {handle: 'M1'})
@@ -90,6 +252,26 @@ test('shows a sentence for a removed picture without a broken image', async () =
     )
   )
   expect(panel.renderRoot.querySelector('img')).toBeNull()
+})
+
+test('explains when a take-down request files a report and leaves the photo visible', async () => {
+  vi.stubGlobal('fetch', () =>
+    reply({handle: 'M1', photo, actions: ['take_down', 'report'], down: null})
+  )
+  const panel = mount('grampsjs-photo-actions', {handle: 'M1'})
+  const root = panel.renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelector('[data-action=take_down]')).toBeTruthy()
+  )
+  root.querySelector('[data-action=take_down]').click()
+  await panel.updateComplete
+  root.querySelector('[data-confirm]').click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('[role=status]')).toBeTruthy()
+  )
+  expect(root.querySelector('[role=status]').textContent).toContain(
+    'An admin will review your request. The photo is still visible.'
+  )
 })
 
 test.each(['accept', 'close', 'take_back_agreement'])(
@@ -202,6 +384,124 @@ test('the queue shows each suggestion and saved preview beside one question', ()
   expect(host.querySelector('img').src).toBe(down.preview)
   expect(host.textContent).toContain('Should this photo stay down?')
 })
+
+const missingTag = {
+  ...photo.people[0],
+  name: "This person's entry was merged or removed. Check where the photo belongs.",
+  outcome_reason: 'person_missing',
+  state: 'suggested',
+  actions: ['close', 'move', 'unlink'],
+}
+const missingQuestion = 'Where does this photo belong?'
+const missingExplanation = "This person's entry was merged or removed."
+
+test('an ordinary photo tag can still use the queue person’s name', () => {
+  const item = {
+    id: 'photo-9',
+    type: 'photo',
+    person: {name: 'Iris Finch'},
+    photo: {...photo, people: [{link_id: 9, actions: ['accept']}]},
+  }
+  expect(reviewCard(item, translate).question).toBe(
+    'Is this a photo of Iris Finch?'
+  )
+})
+
+test.each([
+  {
+    actions: ['close', 'move', 'unlink'],
+    question: missingQuestion,
+    explanation: missingExplanation,
+    canMove: true,
+  },
+  {
+    actions: ['close', 'unlink'],
+    question: 'Does this photo still belong here?',
+    explanation:
+      "This person is back in the tree, but the photo's link to them is gone.",
+    canMove: false,
+  },
+])(
+  'the queue and detail give the matching tag the heading "$question"',
+  async ({actions, question, explanation, canMove}) => {
+    const other = {...photo.people[0], link_id: 1, handle: 'P2'}
+    const item = {
+      id: 'photo-9',
+      type: 'photo',
+      person: {name: missingTag.name},
+      photo: {...photo, people: [other, {...missingTag, actions}]},
+    }
+    vi.stubGlobal('fetch', url =>
+      url.includes('/queue?')
+        ? reply({items: [item, {...item, id: 'photo-1', person: other}]})
+        : reply({role: 4})
+    )
+    const view = mount('grampsjs-view-review', {
+      active: true,
+      appState: {
+        ...appState,
+        permissions: {
+          canEdit: true,
+          canViewPrivate: true,
+          canManageUsers: true,
+        },
+      },
+    })
+    const root = view.renderRoot
+    await vi.waitFor(() =>
+      expect(root.querySelectorAll('.queue-row')).toHaveLength(2)
+    )
+    const row = root.querySelector('[value="photo-9"]')
+    const normal = root.querySelector('[value="photo-1"]')
+    expect(normal.textContent).toContain('Is this a photo of Iris Finch?')
+    expect(normal.textContent).not.toContain(explanation)
+    row.click()
+    await vi.waitFor(() =>
+      expect(root.querySelector('.selection h2')).toBeTruthy()
+    )
+    for (const heading of [
+      row.querySelector('strong'),
+      root.querySelector('.selection h2'),
+    ]) {
+      expect(heading.textContent.trim()).toBe(question)
+      expect(heading.nextElementSibling.textContent.trim()).toBe(explanation)
+    }
+    expect(root.textContent).not.toContain(missingTag.name)
+    const controls = root.querySelector('grampsjs-photo-actions').renderRoot
+    expect(controls.querySelector('[data-action=close]')).toBeTruthy()
+    expect(Boolean(controls.querySelector('[data-action=move]'))).toBe(canMove)
+    expect(english[question]).toBe(question)
+    expect(english[explanation]).toBe(explanation)
+  }
+)
+
+test.each(['review', 'suggestion'])(
+  'a missing person never offers Yes in a %s even with stale actions',
+  async surface => {
+    const link = {
+      ...missingTag,
+      name: 'Unrelated placeholder',
+      actions: ['accept', 'agree', 'close', 'move'],
+    }
+    const tagged = {...photo, people: [link]}
+    const panel = mount(
+      'grampsjs-photo-actions',
+      surface === 'review'
+        ? {item: {id: 'photo-9', type: 'photo', photo: tagged}}
+        : {suggestion: tagged, person: link.handle}
+    )
+    await panel.updateComplete
+    const root = panel.renderRoot
+    expect(
+      root.querySelector('[data-action=accept], [data-action=agree]')
+    ).toBeNull()
+    if (surface === 'suggestion') {
+      expect(root.textContent).toContain(missingQuestion)
+      expect(root.textContent).toContain(missingExplanation)
+      expect(root.textContent).not.toContain(link.name)
+    }
+  }
+)
 
 test('a refused Review thumbnail checks for a reading break', async () => {
   const view = document.createElement('grampsjs-view-review')
@@ -1518,4 +1818,275 @@ test('a failed visibility read stays retryable, a missing route stops the sessio
   expect(
     fetch.mock.calls.filter(([url]) => url.includes('/photos'))
   ).toHaveLength(2)
+})
+
+test('the phone portrait button keeps its label on one line and a 44px tap target', () => {
+  const styles = customElements.get('grampsjs-photo-actions').styles
+  expect(styles.at(-1).cssText).toMatch(
+    /@container \(width < 600px\)[^}]*:host\(\[portraitonly\]\) \[data-action='portrait'\]\s*{[^}]*white-space: nowrap/
+  )
+  expect(styles[0].cssText).toMatch(
+    /md-outlined-button,[^{]*{[^}]*min-block-size: 44px/
+  )
+})
+
+test('changing the current portrait uses the matching link and retries the same rectangle', async () => {
+  const people = [
+    {
+      handle: 'P2',
+      link_id: 42,
+      state: 'shown',
+      main: true,
+      crop: [0, 10, 100, 70],
+      actions: ['edit_crop'],
+    },
+    {
+      handle: 'P1',
+      link_id: 13,
+      state: 'shown',
+      main: true,
+      crop: [0, 20, 100, 80],
+      actions: ['edit_crop'],
+    },
+  ]
+  let photo = {
+    id: 7,
+    handle: 'M1',
+    width: 300,
+    height: 500,
+    people,
+    actions: [],
+  }
+  const writes = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url, init) => {
+      if (!url.endsWith('/7/main'))
+        return reply({handle: 'M1', photo, actions: []})
+      writes.push({
+        body: JSON.parse(init.body),
+        key: init.headers['Idempotency-Key'],
+      })
+      if (writes.length === 1) return Promise.reject(new Error('offline'))
+      photo = {...photo, people: [people[0], {...people[1], crop: null}]}
+      return reply(photo)
+    })
+  )
+  const panel = mount('grampsjs-photo-actions', {
+    handle: 'M1',
+    person: 'P1',
+    portraitOnly: true,
+  })
+  const button = () => panel.renderRoot.querySelector('[data-action=portrait]')
+  await vi.waitFor(() => expect(button()?.textContent).toBe('Change crop'))
+  button().click()
+  const editor = panel.renderRoot.querySelector('grampsjs-photo-crop')
+  await vi.waitFor(() =>
+    expect(editor.renderRoot.querySelector('dialog').open).toBe(true)
+  )
+  editor.renderRoot.querySelector('#whole').click()
+  await vi.waitFor(() =>
+    expect(editor.renderRoot.querySelector('[role=alert]')).toBeTruthy()
+  )
+  expect(editor.renderRoot.querySelector('dialog').open).toBe(true)
+  editor.renderRoot.querySelector('#whole').click()
+  await vi.waitFor(() =>
+    expect(panel.renderRoot.querySelector('[role=status]')?.textContent).toBe(
+      'Done'
+    )
+  )
+  expect(writes).toEqual([
+    {
+      body: {person: 'P1', link_id: 13, crop: null, from_crop: people[1].crop},
+      key: expect.any(String),
+    },
+    writes[0],
+  ])
+})
+
+test.each(['save', 'cancel'])(
+  'two open crop dialogs preserve the second draft on conflict before %s',
+  async next => {
+    const original = [0, 20, 100, 80]
+    const link = {
+      handle: 'P1',
+      link_id: 13,
+      state: 'shown',
+      main: true,
+      crop: original,
+      actions: ['edit_crop'],
+    }
+    const photo = {
+      id: 7,
+      handle: 'M1',
+      width: 300,
+      height: 500,
+      actions: [],
+    }
+    const writes = []
+    const fetch = vi.fn((url, init) => {
+      const currentPhoto = () => ({...photo, people: [link]})
+      if (!url.endsWith('/7/main'))
+        return reply({handle: 'M1', photo: currentPhoto(), actions: []})
+      const body = JSON.parse(init.body)
+      writes.push({body, key: init.headers['Idempotency-Key']})
+      if (JSON.stringify(body.from_crop) !== JSON.stringify(link.crop))
+        return reply({code: 'crop_changed', crop: link.crop}, 409)
+      link.crop = body.crop
+      return reply(currentPhoto())
+    })
+    vi.stubGlobal('fetch', fetch)
+    const openCrop = async portraitOnly => {
+      const panel = mount('grampsjs-photo-actions', {
+        handle: 'M1',
+        person: 'P1',
+        portraitOnly,
+      })
+      const button = () =>
+        panel.renderRoot.querySelector('[data-action=portrait]')
+      await vi.waitFor(() => expect(button()).toBeTruthy())
+      button().click()
+      const root = panel.renderRoot.querySelector(
+        'grampsjs-photo-crop'
+      ).renderRoot
+      await vi.waitFor(() =>
+        expect(root.querySelector('dialog').open).toBe(true)
+      )
+      return {panel, root, button}
+    }
+    const first = await openCrop(true)
+    const second = await openCrop(false)
+    const refreshed = vi.fn()
+    second.panel.addEventListener('photo:loaded', refreshed)
+    const {root} = second
+    const frame = root.querySelector('#crop-area')
+    frame.querySelector('img').dispatchEvent(new Event('load'))
+    frame.dispatchEvent(new KeyboardEvent('keydown', {key: '+'}))
+    await root.host.updateComplete
+    const zoom = root.querySelector('#zoom').value
+    const position = root.querySelector('#frame').getAttribute('style')
+
+    first.root.querySelector('#whole').click()
+    await vi.waitFor(() =>
+      expect(first.root.querySelector('dialog').open).toBe(false)
+    )
+    await vi.waitFor(() => expect(refreshed).toHaveBeenCalled())
+    root.querySelector('#save').click()
+    const message =
+      'Somebody changed this crop while you were working. Your new crop is still here. Save again to use yours.'
+    await vi.waitFor(() =>
+      expect(root.querySelector('[role=alert]')?.textContent).toBe(message)
+    )
+    expect(english[message]).toBe(message)
+    expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
+    expect(root.querySelector('dialog').open).toBe(true)
+    expect(root.querySelector('#zoom').value).toBe(zoom)
+    expect(root.querySelector('#frame').getAttribute('style')).toBe(position)
+    expect(writes[0].body.from_crop).toEqual(original)
+    expect(writes[1].body.from_crop).toEqual(original)
+    expect(link.crop).toBeNull()
+
+    refreshed.mockClear()
+    root.querySelector(`#${next}`).click()
+    await vi.waitFor(() =>
+      expect(root.querySelector('dialog').open).toBe(false)
+    )
+    if (next === 'save') {
+      expect(writes[2].body).toEqual({...writes[1].body, from_crop: null})
+      expect(writes[2].key).not.toBe(writes[1].key)
+      expect(link.crop).toEqual(writes[1].body.crop)
+    } else {
+      await vi.waitFor(() => expect(refreshed).toHaveBeenCalled())
+      expect(writes).toHaveLength(2)
+      expect(link.crop).toBeNull()
+      second.button().click()
+      await vi.waitFor(() =>
+        expect(root.querySelector('dialog').open).toBe(true)
+      )
+      expect(root.querySelector('#zoom').value).toBe('100')
+    }
+  }
+)
+
+test('a lost reply followed by a different current portrait does not report success', async () => {
+  const link = {
+    handle: 'P1',
+    link_id: 13,
+    state: 'shown',
+    main: true,
+    crop: [0, 20, 100, 80],
+    actions: ['edit_crop'],
+  }
+  const portrait = {
+    id: 7,
+    handle: 'M1',
+    width: 300,
+    height: 500,
+    people: [link],
+    actions: [],
+  }
+  const writes = []
+  const updated = vi.fn()
+  vi.stubGlobal('fetch', (url, init) => {
+    if (!url.endsWith('/7/main'))
+      return reply({handle: 'M1', photo: portrait, actions: []})
+    writes.push(init.headers['Idempotency-Key'])
+    if (writes.length === 1) return reply({}, 503)
+    return reply({
+      ...portrait,
+      people: [{...link, main: false, crop: null, actions: ['make_main']}],
+    })
+  })
+  const panel = mount('grampsjs-photo-actions', {handle: 'M1', person: 'P1'})
+  panel.addEventListener('photo:updated', updated)
+  const button = () => panel.renderRoot.querySelector('[data-action=portrait]')
+  await vi.waitFor(() => expect(button()).toBeTruthy())
+  button().click()
+  const editor = panel.renderRoot.querySelector('grampsjs-photo-crop')
+  const dialog = () => editor.renderRoot.querySelector('dialog')
+  await vi.waitFor(() => expect(dialog()?.open).toBe(true))
+  editor.renderRoot.querySelector('#whole').click()
+  await vi.waitFor(() =>
+    expect(editor.renderRoot.querySelector('[role=alert]')).toBeTruthy()
+  )
+  editor.renderRoot.querySelector('#whole').click()
+  await vi.waitFor(() => expect(writes).toHaveLength(2))
+  expect(writes[1]).toBe(writes[0])
+  await vi.waitFor(() =>
+    expect(editor.renderRoot.querySelector('[role=alert]')).toBeTruthy()
+  )
+  expect(dialog().open).toBe(true)
+  expect(updated).not.toHaveBeenCalled()
+})
+
+test('a refreshed permission refusal removes the open crop control', async () => {
+  const link = {
+    handle: 'P1',
+    link_id: 13,
+    state: 'shown',
+    main: true,
+    crop: null,
+    actions: ['edit_crop'],
+  }
+  let allowed = true
+  vi.stubGlobal('fetch', () =>
+    allowed
+      ? reply({
+          handle: 'M1',
+          photo: {...photo, width: 300, height: 500, people: [link]},
+          actions: [],
+        })
+      : reply({}, 403)
+  )
+  const panel = mount('grampsjs-photo-actions', {handle: 'M1', person: 'P1'})
+  const button = () => panel.renderRoot.querySelector('[data-action=portrait]')
+  await vi.waitFor(() => expect(button()).toBeTruthy())
+  button().click()
+  const editor = panel.renderRoot.querySelector('grampsjs-photo-crop')
+  const dialog = () => editor.renderRoot.querySelector('dialog')
+  await vi.waitFor(() => expect(dialog()?.open).toBe(true))
+  allowed = false
+  window.dispatchEvent(new Event('db:changed'))
+  await vi.waitFor(() => expect(button()).toBeNull())
+  expect(dialog().open).toBe(false)
 })

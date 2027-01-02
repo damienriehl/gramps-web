@@ -91,6 +91,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   window.history.replaceState(null, '', '/')
   localStorage.clear()
+  sessionStorage.clear()
 })
 
 const select = selector => root.querySelector(selector)
@@ -99,6 +100,7 @@ const wait = text => vi.waitFor(() => expect(words()).toContain(text))
 const toggle = index => root.querySelectorAll('.toggle')[index]
 const changeRoute = pageId => {
   view.appState = {...view.appState, path: route(pageId)}
+  return view.updateComplete
 }
 async function show(id = '') {
   view = mount('grampsjs-view-open-questions', {
@@ -536,11 +538,128 @@ it('clears retained question data and rendered answers immediately on detach', a
   expect(view._list).toBeNull()
   expect(view._detail).toBeNull()
   expect(words()).toBe('')
+  expect(sessionStorage.length).toBe(0)
   answers = []
   document.body.append(view)
   await wait('Send answer')
   expect(select('#answer').value).toBe('')
   expect(words()).not.toContain(answer.text)
+})
+
+it('restores drafts per question in a fresh view and deletes them on empty or sent', async () => {
+  await showEditor()
+  await wait('Send answer')
+  type('Orchard draft')
+  await openCloseForm()
+  type('1911', '#outcome')
+  await changeRoute('hill')
+  await wait('Send answer')
+  type('Hill draft')
+
+  // A new document starts with a fresh view, without removing the old one.
+  await show('orchard')
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('Orchard draft')
+  expect(select('#outcome')).toBeNull()
+  type('')
+  await changeRoute('hill')
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('Hill draft')
+  submit()
+  await wait('Answer sent.')
+
+  await show('hill')
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('')
+  await changeRoute('orchard')
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('')
+  expect(sessionStorage.length).toBe(0)
+})
+
+it('keeps drafts in memory when session storage is unavailable', async () => {
+  vi.stubGlobal('sessionStorage', undefined)
+  await show('orchard')
+  await wait('Send answer')
+  type('Orchard draft')
+  await changeRoute('hill')
+  await wait('Send answer')
+  await changeRoute('orchard')
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('Orchard draft')
+})
+
+it.each([401, 403])(
+  'keeps the list, question and answer after a renewable %s',
+  async status => {
+    const original = token(state.auth.claims)
+    const renewed = token({...state.auth.claims, exp: 9999999999})
+    let accessToken = original
+    state.auth.getValidAccessToken = vi.fn(async force => {
+      if (force) accessToken = renewed
+      return accessToken
+    })
+    await show('orchard')
+    await wait('Send answer')
+    type(answer.text)
+    fetch.mockResolvedValueOnce(
+      await reply(status === 403 ? {error: 'scoped_token'} : {}, status)
+    )
+    submit()
+    await wait('Try again')
+    expect(select('#question-error').textContent).toBe('Try again')
+    expect(words()).toContain('The farm hill')
+    expect(select('#answer').value).toBe(answer.text)
+    expect(select('.send').disabled).toBe(false)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    submit()
+    await wait('Answer sent.')
+    expect(fetch.mock.calls.at(-1)[1].headers.Authorization).toBe(
+      `Bearer ${renewed}`
+    )
+    expect(requests.at(-1).body).toEqual({text: answer.text})
+  }
+)
+
+it('asks the reader to sign in if a stale role cannot be refreshed', async () => {
+  const original = token(state.auth.claims)
+  state.auth.getValidAccessToken = async force =>
+    force ? Promise.reject(new Error('No refresh token found')) : original
+  await show('orchard')
+  await wait('Send answer')
+  type(answer.text)
+  fetch.mockResolvedValueOnce(await reply({error: 'scoped_token'}, 403))
+  submit()
+  await wait('Please sign in again.')
+  expect(select('#answer').value).toBe(answer.text)
+})
+
+it.each([
+  [401, 'Sign in again to see open questions.'],
+  [403, 'No access'],
+])('clears every draft after an ordinary %s', async (status, message) => {
+  await show('hill')
+  await wait('Send answer')
+  type('Hill draft')
+  await changeRoute('orchard')
+  await wait('Send answer')
+  type('Orchard draft')
+  fetch.mockResolvedValueOnce(await reply({}, status))
+  if (status === 401) {
+    fetch.mockResolvedValueOnce(await reply({}, 401))
+    changeRoute('hill')
+  } else submit()
+  await wait(message)
+  expect(select('#answer')).toBeNull()
+  expect(sessionStorage.length).toBe(0)
+  await changeRoute('')
+  await wait('The farm orchard')
+  await changeRoute('orchard')
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('')
+  await changeRoute('hill')
+  await wait('Send answer')
+  expect(select('#answer').value).toBe('')
 })
 
 it('leaves an answer visible and sendable when the service returns 503 during submission', async () => {
@@ -679,6 +798,7 @@ it('cancels late detail responses and clears drafts, answers and admin access on
   await vi.waitFor(() => expect(finish).toBeDefined())
   const signal = fetch.mock.calls.at(-1)[1].signal
   state.auth.session = {}
+  state.auth.claims.sub = 'briar'
   state.auth.claims.permissions.pop()
   view.appState = {
     ...view.appState,
@@ -687,6 +807,7 @@ it('cancels late detail responses and clears drafts, answers and admin access on
   }
   await wait('Send answer')
   expect(signal.aborted).toBe(true)
+  expect(sessionStorage.length).toBe(0)
   finish(await reply({question: rows[1], answers: [answer]}))
   await view.updateComplete
   expect(select('#answer').value).toBe('')

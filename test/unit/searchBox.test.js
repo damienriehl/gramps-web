@@ -63,6 +63,22 @@ afterEach(() => {
   mounted.splice(0).forEach(el => el.remove())
 })
 
+it('refreshes a submitted short search without submitting one still being typed', async () => {
+  const apiGet = vi.fn(async () => ({data: [person('I1')], total_count: '1'}))
+  const view = await mountSearch(await mount(apiGet))
+  const field = view.renderRoot.querySelector('#search-field')
+  field.value = 'R'
+  field.dispatchEvent(new Event('input'))
+  await vi.advanceTimersByTimeAsync(300)
+  window.dispatchEvent(new Event('photo:updated'))
+  expect(apiGet).not.toHaveBeenCalled()
+
+  field.dispatchEvent(new KeyboardEvent('keydown', {code: 'Enter'}))
+  expect(apiGet).toHaveBeenCalledTimes(1)
+  window.dispatchEvent(new Event('photo:updated'))
+  expect(apiGet).toHaveBeenCalledTimes(2)
+})
+
 describe('GrampsjsSearchBox', () => {
   it('shows the first results while typing', async () => {
     const apiGet = vi.fn(async () => ({

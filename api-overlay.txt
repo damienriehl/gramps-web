@@ -33,6 +33,8 @@ api/resources/transactions.py
 api/resources/user.py
 api/search/suggest.py
 auth/__init__.py
+undodb.py
+util/celery.py
 util/task_state.py
 api/access/birth_date_gate.py
 api/access/birth_dates.py
@@ -44,6 +46,7 @@ api/llm/deps.py
 api/llm/tools.py
 api/resources/facts.py
 api/resources/user_merge.py
+api/resources/util.py
 api/resources/verify.py
 api/resources/merge.py
 api/resources/objects.py
@@ -62,8 +65,10 @@ api/search/schema.py
 dbloader.py
 name_statistics.py
 tree_changes.py
+api/resources/db_backend.py
 api/resources/emit.py
 api/resources/families.py
+api/resources/file.py
 api/resources/filters.py
 api/resources/own_family.py
 api/resources/people.py

@@ -7,7 +7,7 @@ import {mdiPencil} from '@mdi/js'
 import {GrampsjsObject} from './GrampsjsObject.js'
 import './GrampsjsIcon.js'
 import './GrampsjsFormEditCitationDetails.js'
-import {emptyDate, fireEvent, linkUrls, objectIconPath} from '../util.js'
+import {emptyDate, submitEditAction, linkUrls, objectIconPath} from '../util.js'
 import {canOpenPage} from '../routing.js'
 import {displayDate} from '../displayDate.js'
 
@@ -118,9 +118,7 @@ export class GrampsjsCitation extends GrampsjsObject {
   }
 
   _handleSaveDetails(e) {
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateProp', data: e.detail.data})
     this.dialogContent = ''
   }
 }

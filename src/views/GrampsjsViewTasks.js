@@ -9,6 +9,7 @@ import '../components/GrampsjsIcon.js'
 import {GrampsjsStaleDataMixin} from '../mixins/GrampsjsStaleDataMixin.js'
 
 import {fireEvent, toWritableObject} from '../util.js'
+import {savedRecord} from '../recordSave.js'
 import {rulesEqual} from '../filterDefinitions.js'
 
 export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
@@ -38,6 +39,8 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     this._filters = []
     // URI of the latest request of the task list
     this._latestUri = ''
+    this._taskSaves = new Map()
+    this._savedTasks = new WeakMap()
   }
 
   render() {
@@ -109,24 +112,52 @@ export class GrampsjsViewTasks extends GrampsjsStaleDataMixin(GrampsjsView) {
     const {objects, key, value} = event.detail
     let error = ''
     for (const object of objects) {
-      const rest = toWritableObject(object)
-      rest.attribute_list = [
-        ...rest.attribute_list.filter(att => att.type !== key),
-        {_class: 'SrcAttribute', type: key, value},
-      ]
       // eslint-disable-next-line no-await-in-loop
-      const result = await this.appState.apiPut(
-        `/api/sources/${object.handle}`,
-        rest,
-        {dbChanged: false}
-      )
-      if ('error' in result && !error) {
+      const result = await this._saveTaskAttribute(object, key, value)
+      if (result) this._taskNeedsRefresh = true
+      if (result?.error && !error) {
         error = result.error
       }
     }
-    fireEvent(this, 'db:changed')
+    if (!this._taskSaves.size && this._taskNeedsRefresh) {
+      this._taskNeedsRefresh = false
+      fireEvent(this, 'db:changed')
+    }
     if (error) {
       fireEvent(this, 'grampsjs:error', {message: error})
+    }
+  }
+
+  async _saveTaskAttribute(object, key, value) {
+    const state = this.appState
+    const session = state.auth?.session
+    const {handle} = object
+    const previous = this._taskSaves.get(handle)
+    const save = (previous ?? Promise.resolve()).then(async () => {
+      if (this.appState.auth !== state.auth || state.auth?.session !== session)
+        return undefined
+      const base = this._savedTasks.get(object) ?? object
+      if (base.attribute_list.find(att => att.type === key)?.value === value)
+        return undefined
+      const payload = toWritableObject(base)
+      payload.attribute_list = [
+        ...payload.attribute_list.filter(att => att.type !== key),
+        {_class: 'SrcAttribute', type: key, value},
+      ]
+      const result = await state.apiPut(`/api/sources/${handle}`, payload, {
+        dbChanged: false,
+        refresh: () => this._fetchData(),
+      })
+      const saved = savedRecord(result, handle)
+      if (saved?.record_version !== undefined)
+        this._savedTasks.set(object, saved)
+      return result
+    })
+    this._taskSaves.set(handle, save)
+    try {
+      return await save
+    } finally {
+      if (this._taskSaves.get(handle) === save) this._taskSaves.delete(handle)
     }
   }
 

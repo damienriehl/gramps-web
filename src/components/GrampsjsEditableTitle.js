@@ -73,6 +73,7 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
       value: {type: String},
+      record: {attribute: false},
       prop: {type: String},
       placeholder: {type: String},
       editable: {type: Boolean},
@@ -194,6 +195,7 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
     this._invalid = false
     this._editing = true
     this._startValue = this.value ?? ''
+    this._openingRecord = this.record
     await this.updateComplete
     const input = this._input
     input.value = this._startValue
@@ -229,7 +231,7 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
   // A required title left empty is discarded when the input loses focus.
   // The focus stays where the user moved it.
   _handleBlur() {
-    if (!this._editing) {
+    if (!this._editing || !this.isConnected) {
       return
     }
     if (this.required && this._input.value.trim() === '') {
@@ -252,9 +254,14 @@ export class GrampsjsEditableTitle extends GrampsjsAppStateMixin(LitElement) {
       return
     }
     if (value !== this._startValue && value !== (this.value ?? '')) {
+      // A reload can supply a fresh record for unrelated changes. Keep the
+      // opening version if the title itself changed while this draft was open.
+      const openingRecord =
+        this._startValue !== (this.value ?? '') ? this._openingRecord : null
       fireEvent(this, 'edit:action', {
         action: 'updateProp',
         data: {[this.prop]: value},
+        ...(openingRecord && {openingRecord}),
       })
     }
     this._finishEditing(restoreFocus)

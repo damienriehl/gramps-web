@@ -153,7 +153,7 @@ class GrampsjsLightbox extends LitElement {
 
           #button-container {
             height: 48px;
-            justify-content: flex-end;
+            justify-content: safe flex-end;
             padding: 0 4px;
           }
         }

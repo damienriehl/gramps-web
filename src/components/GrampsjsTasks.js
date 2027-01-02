@@ -489,7 +489,7 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _setStatus(task, value) {
-    if (task && value !== taskAttribute(task, 'Status')) {
+    if (task) {
       fireEvent(this, 'tasks:update-attribute', {
         objects: [task],
         key: 'Status',
@@ -546,8 +546,6 @@ class GrampsjsTasks extends GrampsjsAppStateMixin(LitElement) {
         : this._tasks.map(task => task.handle)
   }
 
-  // Each update sends the whole task, so a second action before the list
-  // reloads would undo the first; clearing the selection prevents that
   _updateAttribute(key, value) {
     const objects = this.data.filter(task =>
       this._selectedHandles.includes(task.handle)

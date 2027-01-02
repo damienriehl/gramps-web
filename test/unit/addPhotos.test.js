@@ -40,6 +40,10 @@ const photo = {
 const files = ['one.jpg', 'two.heic', 'three.png'].map(
   name => new File(['image'], name)
 )
+const reviewLimitMessage =
+  "Some of your photos are waiting for an admin. You can add more after they've been looked at."
+const accountFullMessage =
+  "You've used all the photo space for one account. Ask a family admin if you need more."
 const open = async (handler, rights = options, state = appState) => {
   const fetch = vi.fn((url, init) =>
     url.includes('/options?')
@@ -767,6 +771,87 @@ test('closing after options change returns focus to the remaining photo message'
   expect(root.activeElement?.textContent).toContain('today')
 })
 
+test('explains the review limit when photo options disallow adding', async () => {
+  vi.stubGlobal('fetch', url =>
+    url.endsWith('/photos/options?person=P1')
+      ? reply({...options, can_add: false, reason: 'review_limit'})
+      : reply({photos: []})
+  )
+  const sheet = mount('grampsjs-add-photos', {person: 'P1'})
+  const root = sheet.renderRoot
+  await vi.waitFor(() => expect(root.querySelector('#reason')).toBeTruthy())
+  expect(root.querySelector('#reason').textContent.trim()).toBe(
+    reviewLimitMessage
+  )
+  expect(root.querySelector('#add')).toBeNull()
+  expect(english[reviewLimitMessage]).toBe(reviewLimitMessage)
+})
+
+test.each([
+  ['review_limit', 429, reviewLimitMessage, false],
+  ['review_limit', 429, reviewLimitMessage, true],
+  ['account_full', 507, accountFullMessage, true],
+])(
+  'keeps the file for retry after %s (%i, %s, checking a lost reply: %s)',
+  async (code, status, message, checkFirst) => {
+    const send = vi.fn()
+    if (checkFirst) send.mockRejectedValueOnce(new Error('offline'))
+    send
+      .mockImplementationOnce(() => reply({error: code}, status))
+      .mockImplementation(() => reply(photo))
+    const {root, sheet} = await open((url, init) =>
+      init.method === 'POST' ? send(url, init) : reply({}, 404)
+    )
+    filePicker(root)([files[0]])
+    if (checkFirst) {
+      await vi.waitFor(() =>
+        expect(root.querySelector('article')?.textContent).toContain(
+          'Check whether your photo arrived.'
+        )
+      )
+      await vi.waitFor(() => expect(sheet._busy).toBe(false))
+      root.querySelector('[data-retry]').click()
+    }
+    await vi.waitFor(() =>
+      expect(root.querySelector('article')?.textContent).toContain(message)
+    )
+    await vi.waitFor(() => expect(sheet._busy).toBe(false))
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(send).toHaveBeenCalledTimes(checkFirst ? 2 : 1)
+    root.querySelector('[data-retry]').click()
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('On the page now')
+    )
+    expect(send).toHaveBeenCalledTimes(checkFirst ? 3 : 2)
+    expect(send.mock.lastCall[0]).toBe(send.mock.calls[0][0])
+    expect(send.mock.lastCall[1].body).toBe(files[0])
+  }
+)
+
+test('explains the review limit from adding a tag without retrying', async () => {
+  const addTag = vi.fn(() => reply({error: 'review_limit'}, 429))
+  const {root} = await open((url, init) =>
+    url === '/companion/api/photos/7/people' ? addTag(url, init) : reply(photo)
+  )
+  filePicker(root)([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('grampsjs-form-select-object')).toBeTruthy()
+  )
+  root.querySelector('grampsjs-form-select-object').dispatchEvent(
+    new CustomEvent('select-object:changed', {
+      detail: {objects: [{handle: 'P2'}]},
+    })
+  )
+  await vi.waitFor(() =>
+    expect(root.querySelector('form [role=alert]')?.textContent).toBe(
+      reviewLimitMessage
+    )
+  )
+  expect(addTag).toHaveBeenCalledOnce()
+  expect(JSON.parse(addTag.mock.lastCall[1].body)).toEqual({person: 'P2'})
+  expect(rowNames(root)).toEqual([files[0].name])
+})
+
 test('a failed options refresh keeps the open sheet usable and a failed suggestion read keeps the page', async () => {
   const {sheet, root} = await open(() => reply(photo))
   vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')))
@@ -880,13 +965,15 @@ test.each([
   [
     'no_room',
     "There's no more room for photos right now. The family admins know.",
+    507,
   ],
+  ['account_full', accountFullMessage, 507],
   ['too_large', '25 MB'],
   ['not_a_picture', 'picture'],
   ['daily_limit', 'today'],
   ['taken_down', 'admin'],
-])('explains %s on the failed tile', async (code, message) => {
-  const {root, sheet} = await open(() => reply({code}, 403), {
+])('explains %s on the failed tile', async (code, message, status = 403) => {
+  const {root, sheet} = await open(() => reply({code}, status), {
     ...options,
     own_page: false,
   })
@@ -896,6 +983,22 @@ test.each([
     expect(root.querySelector('article')?.textContent).toContain(message)
   )
   expect(root.querySelector('[data-retry]')).toBeTruthy()
+})
+
+test('explains when account space prevents adding photos', async () => {
+  vi.stubGlobal('fetch', url =>
+    url.includes('/options?')
+      ? reply({enabled: true, can_add: false, reason: 'account_full'})
+      : reply({photos: []})
+  )
+  const {renderRoot: root} = mount('grampsjs-add-photos', {person: 'P1'})
+  await vi.waitFor(() =>
+    expect(root.querySelector('#reason')?.textContent).toContain(
+      accountFullMessage
+    )
+  )
+  expect(root.querySelector('#add')).toBeNull()
+  expect(english[accountFullMessage]).toBe(accountFullMessage)
 })
 
 test.each([
@@ -1234,4 +1337,180 @@ test('token acquisition does not use up the upload deadline', async () => {
   authorize('synthetic')
   expect(await sending).toEqual(photo)
   expect(timeout).toHaveBeenCalledWith(600000)
+})
+
+test('an older companion keeps its direct promotion and omits crop from the request', async () => {
+  const {sheet, root, fetch} = await open(() => reply(photo))
+  await sheet._choose(files.slice(0, 1))
+  const promote = () =>
+    [...root.querySelectorAll('article md-outlined-button')].find(button =>
+      button.textContent.includes('Use as main picture')
+    )
+  await vi.waitFor(() => expect(promote()).toBeTruthy())
+  promote().click()
+  await vi.waitFor(() => {
+    const request = fetch.mock.calls.find(([url]) => url.endsWith('/7/main'))
+    expect(JSON.parse(request[1].body)).toEqual({person: 'P1', link_id: 13})
+    expect(request[1].headers['Idempotency-Key']).toBeTruthy()
+  })
+  expect(
+    root.querySelector('grampsjs-photo-crop').renderRoot.querySelector('dialog')
+      .open
+  ).toBe(false)
+})
+
+test('a newly uploaded picture opens the crop editor and cancel sends no write', async () => {
+  const supported = {
+    ...photo,
+    width: 300,
+    height: 500,
+    people: [{...photo.people[0], crop: null}],
+  }
+  const {sheet, root, fetch} = await open(() => reply(supported))
+  await sheet._choose(files.slice(0, 1))
+  const promote = () =>
+    [...root.querySelectorAll('article md-outlined-button')].find(button =>
+      button.textContent.includes('Use as main picture')
+    )
+  const opensCrop = async () => {
+    promote().click()
+    const editor = root.querySelector('grampsjs-photo-crop')
+    await vi.waitFor(() =>
+      expect(editor.renderRoot.querySelector('dialog').open).toBe(true)
+    )
+    return editor.renderRoot
+  }
+  await vi.waitFor(() => expect(promote()).toBeTruthy())
+  const cancelled = await opensCrop()
+  cancelled.querySelector('#cancel').click()
+  expect(fetch.mock.calls.some(([url]) => url.endsWith('/7/main'))).toBe(false)
+  const saving = await opensCrop()
+  saving.querySelector('#crop-area img').dispatchEvent(new Event('load'))
+  await saving.host.updateComplete
+  saving.querySelector('#save').click()
+  await vi.waitFor(() => {
+    const request = fetch.mock.calls.find(([url]) => url.endsWith('/7/main'))
+    expect(JSON.parse(request[1].body)).toEqual({
+      person: 'P1',
+      link_id: 13,
+      crop: [0, 20, 100, 80],
+      from_crop: null,
+    })
+  })
+})
+
+test.each(['whole', 'cancel'])(
+  'the add-photo dialog handles a crop conflict before %s',
+  async next => {
+    const link = {...photo.people[0], crop: null}
+    const supported = {...photo, width: 300, height: 500, people: [link]}
+    const currentCrop = [0, 20, 100, 80]
+    const latest = crop => ({
+      ...supported,
+      people: [{...link, crop, main: true, actions: ['edit_crop']}],
+    })
+    const writes = []
+    const {sheet, root, fetch} = await open((url, init) => {
+      if (url.endsWith('/photos/7')) return reply(latest(currentCrop))
+      if (!url.endsWith('/7/main')) return reply(supported)
+      writes.push({
+        body: JSON.parse(init.body),
+        key: init.headers['Idempotency-Key'],
+      })
+      if (writes.length === 1)
+        return reply({code: 'crop_changed', crop: currentCrop}, 409)
+      if (writes.length === 2) return Promise.reject(new Error('offline'))
+      return reply(latest(null))
+    })
+    await sheet._choose(files.slice(0, 1))
+    const action = label =>
+      [...root.querySelectorAll('article md-outlined-button')].find(button =>
+        button.textContent.includes(label)
+      )
+    await vi.waitFor(() => expect(action('Use as main picture')).toBeTruthy())
+    action('Use as main picture').click()
+    const editor = root.querySelector('grampsjs-photo-crop').renderRoot
+    const dialog = editor.querySelector('dialog')
+    const whole = editor.querySelector('#whole')
+    await vi.waitFor(() => expect(dialog.open).toBe(true))
+    whole.click()
+    await vi.waitFor(() =>
+      expect(editor.querySelector('[role=alert]')?.textContent).toContain(
+        'Save again to use yours.'
+      )
+    )
+    expect(writes[0].body).toEqual({
+      person: 'P1',
+      link_id: 13,
+      crop: null,
+      from_crop: null,
+    })
+    editor.querySelector(`#${next}`).click()
+    if (next === 'cancel') {
+      await vi.waitFor(() => expect(action('Change crop')).toBeTruthy())
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('/photos/7'))).toBe(
+        true
+      )
+      expect(writes).toHaveLength(1)
+    } else {
+      await vi.waitFor(() =>
+        expect(editor.querySelector('[role=alert]')?.textContent).toBe(
+          'We could not save this photo.'
+        )
+      )
+      whole.click()
+      expect(writes[1].body).toEqual({
+        ...writes[0].body,
+        from_crop: currentCrop,
+      })
+      await vi.waitFor(() => expect(writes[2]).toEqual(writes[1]))
+      expect(writes[1].key).not.toBe(writes[0].key)
+    }
+    await vi.waitFor(() => expect(dialog.open).toBe(false))
+  }
+)
+
+test('a crop reply for a different link does not report a saved portrait', async () => {
+  const link = {...photo.people[0], crop: null}
+  const supported = {...photo, width: 300, height: 500, people: [link]}
+  const {sheet, root} = await open(url =>
+    reply(
+      url.endsWith('/7/main')
+        ? {
+            ...supported,
+            people: [link, {...link, handle: 'P2', link_id: 14, main: true}],
+          }
+        : supported
+    )
+  )
+  await sheet._choose(files.slice(0, 1))
+  const promote = () =>
+    [...root.querySelectorAll('article md-outlined-button')].find(button =>
+      button.textContent.includes('Use as main picture')
+    )
+  await vi.waitFor(() => expect(promote()).toBeTruthy())
+  promote().click()
+  const editor = root.querySelector('grampsjs-photo-crop')
+  const dialog = () => editor.renderRoot.querySelector('dialog')
+  await vi.waitFor(() => expect(dialog()?.open).toBe(true))
+  editor.renderRoot.querySelector('#whole').click()
+  await vi.waitFor(() =>
+    expect(editor.renderRoot.querySelector('[role=alert]')).toBeTruthy()
+  )
+  expect(dialog().open).toBe(true)
+  expect(sheet._rows[0].saved).toBe('')
+})
+
+test('an earlier closed tag does not hide the crop action for the same person', async () => {
+  const closed = {...photo.people[0], crop: null, state: 'closed', actions: []}
+  const shown = {...photo.people[0], crop: null, link_id: 14}
+  const supported = {...photo, width: 300, height: 500, people: [closed, shown]}
+  const {sheet, root} = await open(() => reply(supported))
+  await sheet._choose(files.slice(0, 1))
+  await vi.waitFor(() =>
+    expect(root.querySelector('article form')).toBeTruthy()
+  )
+  const text = root.querySelector('article').textContent
+  expect(text).toContain('Use as main picture')
+  expect(text).toContain('On the page now')
 })

@@ -2,7 +2,7 @@ import {html} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
-import {fireEvent, makeHandle} from '../util.js'
+import {fireEvent, submitEditAction, makeHandle} from '../util.js'
 import {renderIcon} from '../objectRender.js'
 import './GrampsjsFormCitation.js'
 import './GrampsjsFormNewCitation.js'
@@ -70,19 +70,15 @@ export class GrampsjsSourceCitations extends GrampsjsEditableList {
 
   _handleCitSave(e) {
     const handle = makeHandle()
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'newCitation',
       data: {handle, ...e.detail.data},
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleShareCitSave(e) {
-    fireEvent(this, 'edit:action', {action: 'addCitation', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addCitation', data: e.detail.data})
     this.dialogContent = ''
   }
 

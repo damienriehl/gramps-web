@@ -3,7 +3,12 @@ import {classMap} from 'lit/directives/class-map.js'
 
 import '@material/web/dialog/dialog.js'
 import '@material/web/button/text-button.js'
-import {fireEvent, objectIconPath, typeString} from '../util.js'
+import {
+  fireEvent,
+  submitEditAction,
+  objectIconPath,
+  typeString,
+} from '../util.js'
 import {nameText} from '../personName.js'
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import './GrampsjsFormEditName.js'
@@ -122,9 +127,7 @@ export class GrampsjsNames extends GrampsjsEditableList {
   }
 
   _handleNameAdd(e) {
-    fireEvent(this, 'edit:action', {action: 'addName', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addName', data: e.detail.data})
     this.dialogContent = ''
   }
 
@@ -139,12 +142,10 @@ export class GrampsjsNames extends GrampsjsEditableList {
   }
 
   _handleNameSave(handle, e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'updateName',
       data: {index: handle, name: e.detail.data},
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

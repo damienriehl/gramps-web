@@ -453,18 +453,39 @@ describe('blog post form: source link', () => {
 })
 
 describe('editor saved by its form', () => {
-  it('ignores the save button of edit mode', () => {
+  it('ignores the save button when form-owned and exits edit mode only on success', async () => {
     const editor = document.createElement('grampsjs-editor')
-    vi.spyOn(editor, 'dispatchEvent')
-
+    editor.appState = {i18n: {strings: {}}}
     editor.savedByForm = true
-    editor._handleSaveButton()
-    expect(editor.dispatchEvent).not.toHaveBeenCalled()
+    document.body.append(editor)
+    try {
+      await editor.updateComplete
+      const dispatch = vi.spyOn(editor, 'dispatchEvent')
+      const {promise, resolve} = Promise.withResolvers()
+      const save = vi
+        .fn()
+        .mockResolvedValueOnce(false)
+        .mockReturnValueOnce(promise)
+      const exitEdit = vi.fn()
+      editor.addEventListener('edit:action', e => e.detail.complete(save()))
+      editor.addEventListener('edit-mode:off', exitEdit)
 
-    editor.savedByForm = false
-    editor._handleSaveButton()
-    const types = editor.dispatchEvent.mock.calls.map(([e]) => e.type)
-    expect(types).toContain('edit:action')
-    expect(types).toContain('edit-mode:off')
+      await editor._handleSaveButton()
+      expect(dispatch).not.toHaveBeenCalled()
+
+      editor.savedByForm = false
+      await editor._handleSaveButton()
+      expect(save).toHaveBeenCalledOnce()
+      expect(exitEdit).not.toHaveBeenCalled()
+
+      const saving = editor._handleSaveButton()
+      expect(save).toHaveBeenCalledTimes(2)
+      expect(exitEdit).not.toHaveBeenCalled()
+      resolve(true)
+      await saving
+      expect(exitEdit).toHaveBeenCalledOnce()
+    } finally {
+      editor.remove()
+    }
   })
 })

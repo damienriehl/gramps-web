@@ -61,7 +61,7 @@ import {countSection} from './pageCounts.js'
 import {HistoryPoller, historyNotifications} from './historyPoller.js'
 import {fetchLinkedPerson, supportsPersonLink} from './userPersonLink.js'
 import {firstName} from './firstName.js'
-import {clearAllIdentityDrafts} from './identityDraft.js'
+import {clearAllIdentityDrafts, openQuestionDrafts} from './identityDraft.js'
 import {forgetTours} from './tours.js'
 import {
   LOADING_STATE_INITIAL,
@@ -444,6 +444,7 @@ export class GrampsJs extends LitElement {
           ? html`<p>${this._(this._refreshNotice)}</p>`
           : ''}
       </div>
+      <grampsjs-save-issues .appState=${this.appState}></grampsjs-save-issues>
       <grampsjs-snackbar
         id="app-snackbar"
         .appState="${this.appState}"
@@ -2159,6 +2160,7 @@ export class GrampsJs extends LitElement {
     // After an expired session the same relative goes on with the same words.
     if (!this._sessionExpired) {
       clearAllIdentityDrafts()
+      openQuestionDrafts.clearAll()
       clearPhotoReceipts()
       clearHiddenPhotos()
       forgetTours()
@@ -2201,6 +2203,7 @@ export class GrampsJs extends LitElement {
     // Somebody signed out in another tab, perhaps for somebody else.
     forgetTours()
     draftAccount()
+    openQuestionDrafts.clearAll()
     this.style.display = 'none'
     auth.invalidate()
     this._historyPoller.stop()

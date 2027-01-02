@@ -3,7 +3,7 @@
 import {css, html, LitElement} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 
-import {fireEvent} from '../util.js'
+import {fireEvent, submitEditAction} from '../util.js'
 import {
   mdiArrowDown,
   mdiArrowUp,
@@ -156,6 +156,7 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _handleSelected(i) {
+    this._pendingSelection = null
     this._selectedIndex = i
   }
 
@@ -180,7 +181,7 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
     e.preventDefault()
     e.stopPropagation()
     if (this.edit) {
-      this._selectedIndex = i
+      this._handleSelected(i)
       this._handleEdit()
       return
     }
@@ -293,14 +294,33 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
       this._selectedIndex = -1
       this._pendingSelection = null
       this.dialogContent = ''
-    } else if (changed.has('data') && this._pendingSelection) {
-      // Select the moved item again at its new position once the reordered
-      // data has arrived. If the move failed, another item is there.
-      const {index, item} = this._pendingSelection
-      if (JSON.stringify(this.data?.[index]) === item) {
-        this._selectedIndex = index
+    } else if (changed.has('data')) {
+      this._selectedIndex = -1
+      if (this._pendingSelection) {
+        // Select a moved item again only when the refreshed rows identify
+        // it unambiguously at the expected position.
+        const {index, item} = this._pendingSelection
+        const rows = this.sortData([...(this.data ?? [])]).map(row =>
+          JSON.stringify(row)
+        )
+        if (rows.indexOf(item) === index && rows.lastIndexOf(item) === index) {
+          this._selectedIndex = index
+        }
+        this._pendingSelection = null
       }
-      this._pendingSelection = null
+    }
+  }
+
+  async _saveDialog(event, detail) {
+    const form = event.target
+    if (form.saving) return
+    const dialog = this.dialogContent
+    form.saving = true
+    try {
+      const saved = await submitEditAction(this, event, detail)
+      if (saved && this.dialogContent === dialog) this.dialogContent = ''
+    } finally {
+      form.saving = false
     }
   }
 
@@ -320,7 +340,10 @@ export class GrampsjsEditableList extends GrampsjsAppStateMixin(LitElement) {
     // Clear selection to avoid highlighting the wrong item while the API
     // call completes, and remember the moved item and its new position to
     // select it again afterwards.
-    this._pendingSelection = {index: to, item: JSON.stringify(this.data[from])}
+    const rows = this.data.map(row => JSON.stringify(row))
+    const item = rows[from]
+    this._pendingSelection =
+      rows.indexOf(item) === rows.lastIndexOf(item) ? {index: to, item} : null
     this._selectedIndex = -1
     this._handleMove(from, to)
   }

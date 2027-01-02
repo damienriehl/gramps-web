@@ -3,8 +3,14 @@ import '@material/web/dialog/dialog.js'
 import '@material/web/iconbutton/icon-button.js'
 import {mdiLinkPlus, mdiPlus} from '@mdi/js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {fireEvent} from '../util.js'
-import {linkParent, linkChild, linkSpouse} from '../util/familyLinks.js'
+import {fireEvent, makeHandle} from '../util.js'
+import {createAndLink} from '../recordSave.js'
+import {
+  chartLinkTarget,
+  linkParent,
+  linkChild,
+  linkSpouse,
+} from '../util/familyLinks.js'
 import './GrampsjsFormNewPerson.js'
 import './GrampsjsFormNewChild.js'
 import './GrampsjsFormNewSpouse.js'
@@ -60,23 +66,44 @@ export class GrampsjsTreeChartAddPerson extends GrampsjsAppStateMixin(
     this._formOpen = true
   }
 
-  async _dispatch(handle, frel, mrel, relType) {
-    const personData = this._personData
+  async _dispatch(
+    handle,
+    frel,
+    mrel,
+    relType,
+    personData = this._personData,
+    relationship = this._relationship,
+    newFamilyHandle
+  ) {
     let result
-    if (this._relationship === 'father' || this._relationship === 'mother') {
+    if (relationship === 'father' || relationship === 'mother') {
       result = await linkParent(
         this.appState,
         personData,
         handle,
-        this._relationship
+        relationship,
+        newFamilyHandle
       )
-    } else if (this._relationship === 'child') {
-      result = await linkChild(this.appState, personData, handle, frel, mrel)
-    } else if (this._relationship === 'spouse') {
-      result = await linkSpouse(this.appState, personData, handle, relType)
+    } else if (relationship === 'child') {
+      result = await linkChild(
+        this.appState,
+        personData,
+        handle,
+        frel,
+        mrel,
+        newFamilyHandle
+      )
+    } else if (relationship === 'spouse') {
+      result = await linkSpouse(
+        this.appState,
+        personData,
+        handle,
+        relType,
+        newFamilyHandle
+      )
     }
     if (result && 'error' in result) {
-      fireEvent(this, 'grampsjs:error', {message: result.error})
+      fireEvent(this, 'grampsjs:error', {message: this._(result.error)})
       return false
     }
     return true
@@ -105,34 +132,77 @@ export class GrampsjsTreeChartAddPerson extends GrampsjsAppStateMixin(
   }
 
   async _handleNewPersonSave(e) {
+    if (this._creating) return
     const {processedData, frel, mrel, relType} = e.detail.data
-    const createResult = await this.appState.apiPost(
-      '/api/objects/',
-      processedData,
-      {dbChanged: false}
-    )
-    this._formOpen = false
-    if ('error' in createResult) {
-      fireEvent(this, 'grampsjs:error', {message: createResult.error})
-      // Reopen picker so user can retry with a different option
-      this._pickerOpen = true
-      this._relationship = ''
-      this._mode = ''
-      return
-    }
-    const handle = processedData.find(o => o._class === 'Person')?.handle
-    if (handle) {
-      const ok = await this._dispatch(handle, frel, mrel, relType)
-      if (!ok) {
-        // Person created but link failed; refresh so the orphan is visible.
-        fireEvent(this, 'db:changed')
-        this._pickerOpen = true
-        this._relationship = ''
-        this._mode = ''
-        return
+    const handle = processedData.find(obj => obj._class === 'Person')?.handle
+    if (!handle) return
+    const {appState, _personData: person, _relationship: relationship} = this
+    const target = chartLinkTarget(person, relationship)
+    const newFamilyHandle = target?.handle ? undefined : makeHandle()
+    this._creating = true
+    try {
+      const created = await createAndLink(
+        this,
+        processedData,
+        () => appState.apiPost('/api/objects/', processedData),
+        async retry => {
+          let data = person
+          if (retry) {
+            const url = `/api/families/${target?.handle ?? newFamilyHandle}`
+            const res = await appState.apiGet(url, {cache: 'no-store'})
+            if (res.data?.handle && newFamilyHandle) return true
+            if (
+              'error' in res &&
+              (target?.handle || res.errorDetail?.status !== 404)
+            ) {
+              fireEvent(this, 'grampsjs:error', {message: res.error})
+              return false
+            }
+            if (target?.handle) {
+              const key =
+                relationship === 'father' || relationship === 'mother'
+                  ? 'primary_parent_family'
+                  : 'families'
+              data = {
+                ...person,
+                extended: {
+                  ...person.extended,
+                  [key]: key === 'families' ? [res.data] : res.data,
+                },
+              }
+              if (
+                relationship === 'spouse' &&
+                !chartLinkTarget(data, relationship)
+              ) {
+                const alreadyLinked =
+                  res.data.father_handle === handle ||
+                  res.data.mother_handle === handle
+                if (!alreadyLinked)
+                  fireEvent(this, 'grampsjs:error', {
+                    message: this._('This parent is already set.'),
+                  })
+                return alreadyLinked
+              }
+            }
+          }
+          return this._dispatch(
+            handle,
+            frel,
+            mrel,
+            relType,
+            data,
+            relationship,
+            newFamilyHandle
+          )
+        }
+      )
+      if (created && this._personData === person) {
+        this._formOpen = false
+        this._reset()
       }
+    } finally {
+      this._creating = false
     }
-    this._reset()
   }
 
   _reset() {
@@ -213,6 +283,7 @@ export class GrampsjsTreeChartAddPerson extends GrampsjsAppStateMixin(
     if (isNew && isChild) {
       return html`
         <grampsjs-form-new-child
+          noReset
           @object:save="${this._handleNewPersonSave}"
           @object:cancel="${this._cancelForm}"
           .appState="${this.appState}"
@@ -239,6 +310,7 @@ export class GrampsjsTreeChartAddPerson extends GrampsjsAppStateMixin(
       return isSpouse
         ? html`
             <grampsjs-form-new-spouse
+              noReset
               @object:save="${this._handleNewPersonSave}"
               @object:cancel="${this._cancelForm}"
               .appState="${this.appState}"
@@ -247,6 +319,7 @@ export class GrampsjsTreeChartAddPerson extends GrampsjsAppStateMixin(
           `
         : html`
             <grampsjs-form-new-person
+              noReset
               @object:save="${this._handleNewPersonSave}"
               @object:cancel="${this._cancelForm}"
               .appState="${this.appState}"

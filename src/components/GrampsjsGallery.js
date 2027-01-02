@@ -20,11 +20,20 @@ import './GrampsjsRefDetails.js'
 import {refCountsStyles, refLists, renderRefCounts} from './refCounts.js'
 import './GrampsjsFormNewMedia.js'
 import '@material/web/iconbutton/icon-button.js'
-import {fireEvent} from '../util.js'
+import {
+  dispatchEditAction,
+  fireEvent,
+  moveTo,
+  submitEditAction,
+} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {DragReorderController} from '../dragReorderController.js'
 import {renderIcon, renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
-import {distinctPictures} from '../pictures.js'
+import {
+  distinctPictures,
+  hasCompanionCrop,
+  mainPictureIndex,
+} from '../pictures.js'
 import {hiddenPhoto} from '../photoVisibility.js'
 
 // what a media link applies to, by the endpoint of the object it is on
@@ -81,6 +90,22 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
         .tile grampsjs-img {
           position: absolute;
           inset: 0;
+        }
+
+        .open-photo {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          padding: 0;
+          border: 0;
+          background: none;
+          color: inherit;
+          cursor: pointer;
+        }
+
+        .open-photo:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: -3px;
         }
 
         .first-tile-badge {
@@ -185,6 +210,14 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     })
   }
 
+  willUpdate(changed) {
+    if (!changed.has('media') || this.edit || this.linkedTo !== 'people') return
+    const handle = changed.get('media')?.[this._lightboxSelected]?.handle
+    if (!handle) return
+    const index = this.media.findIndex(item => item?.handle === handle)
+    if (index >= 0) this._lightboxSelected = index
+  }
+
   updated(changed) {
     if (changed.has('edit') || changed.has('media')) {
       // the tiles under an ongoing drag may have changed
@@ -227,7 +260,8 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     const pictures = this._pictures
-    const firstTileIndex = this._firstTileIndex()
+    const firstTileIndex =
+      this.edit && this.firstTileLabel ? this._firstTileIndex() : -1
     return html`
       <div
         class="${classMap({gallery: true, reorderable: this.edit})}"
@@ -278,6 +312,9 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
         @lightbox:right="${this._handleRight}"
         @rect:clicked="${this._handleRectClick}"
         handle="${this.media[this._lightboxSelected]?.handle}"
+        .person=${!this.edit && this.linkedTo === 'people'
+          ? this.linkedHandle
+          : ''}
         ?hideLeftArrow="${pictures[0]?.index === this._lightboxSelected}"
         ?hideRightArrow="${pictures[pictures.length - 1]?.index ===
         this._lightboxSelected}"
@@ -288,9 +325,20 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  // the tile that is first once the ongoing drag, if any, is dropped
+  // The tile that gets the badge once the ongoing drag, if any, is dropped.
   _firstTileIndex() {
     const {target} = this._dragReorder
+    if (this.linkedTo === 'people') {
+      const indices = this.mediaRef.map((_, index) => index)
+      const order = target ? moveTo(indices, target.from, target.to) : indices
+      return order[
+        mainPictureIndex(
+          order.map(index => this.mediaRef[index]),
+          order.map(index => this.media[index]),
+          this.appState.hiddenPhotos
+        )
+      ]
+    }
     if (!target) {
       return 0
     }
@@ -302,25 +350,41 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderThumbnail({index: i, all}, firstTileIndex) {
-    const {handle, mime, checksum} = this.media[i]
+    const {handle, mime, checksum, desc} = this.media[i]
     const {rect} = this.mediaRef[i]
+    const whole =
+      this.linkedTo === 'people' &&
+      all.some(index => hasCompanionCrop(this.mediaRef[index]))
     const privacyIcon = renderPrivacyIcon(
       rowPrivacy(this.media[i], this.mediaRef[i]),
       this.appState,
       {inline: false}
     )
+    const keyboard = !this.edit && this.linkedTo === 'people'
+    const open = () => this._handleClick(i)
+    const image = html`<grampsjs-img
+      ?square=${!whole}
+      cover
+      ?contain=${whole}
+      handle="${handle}"
+      size="300"
+      .rect="${whole ? [] : rect || []}"
+      mime="${mime}"
+      checksum="${checksum}"
+      @click=${keyboard ? null : open}
+    ></grampsjs-img>`
     return html`
       <div class="tile">
-        <grampsjs-img
-          square
-          cover
-          handle="${handle}"
-          size="300"
-          .rect="${rect || []}"
-          mime="${mime}"
-          checksum="${checksum}"
-          @click="${() => this._handleClick(i)}"
-        ></grampsjs-img>
+        ${keyboard
+          ? html`<button
+              class="open-photo"
+              type="button"
+              aria-label=${desc?.trim() || this._('Photo')}
+              @click=${open}
+            >
+              ${image}
+            </button>`
+          : image}
         ${this.edit && this.firstTileLabel && i === firstTileIndex
           ? html`<span class="first-tile-badge">${this.firstTileLabel}</span>`
           : ''}
@@ -512,9 +576,7 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
 
   _handleMediaRefSaveEdit(e, index) {
     const {ref, ...data} = e.detail.data
-    fireEvent(this, 'edit:action', {action: 'updateMediaRef', index, data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateMediaRef', index, data})
     this.dialogContent = ''
   }
 
@@ -544,25 +606,54 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  _handleNewMediaSave(e) {
+  async _handleNewMediaSave(e) {
     e.preventDefault()
     e.stopPropagation()
-    const uploadForm = this.renderRoot.querySelector('grampsjs-form-new-media')
-    uploadForm.upload(e.detail.data).then(data => {
-      if ('data' in data) {
-        fireEvent(this, 'edit:action', {
-          action: 'addMediaRef',
-          data: {ref: data.data.handle},
-        })
+    const form = e.target
+    if (form.saving) return
+    form.saving = true
+    const dialog = this.dialogContent
+    const {auth} = form.appState
+    const session = auth?.session
+    const current = () =>
+      this.dialogContent === dialog &&
+      auth?.session === session &&
+      (auth?.isSessionCurrent?.(session) ?? true)
+    try {
+      const uploaded = await form.upload(e.detail.data)
+      if (!uploaded.data || !current()) return
+      const {handle} = uploaded.data
+      const opening = form.openingRecord
+      if (opening && this.linkedTo && form.linkRefused) {
+        const result = await form.appState.apiGet(
+          `/api/${this.linkedTo}/${opening.handle}`,
+          {cache: 'no-store'}
+        )
+        if (!current()) return
+        if (result.error) {
+          fireEvent(this, 'grampsjs:error', {message: result.error})
+          return
+        }
+        if (result.data.media_list?.some(ref => ref.ref === handle)) {
+          this.dialogContent = ''
+          return
+        }
+        form.openingRecord = result.data
       }
-    })
-    this.dialogContent = ''
+      const linked = await dispatchEditAction(this, {
+        action: 'addMediaRef',
+        data: {ref: handle},
+        openingRecord: form.openingRecord,
+      })
+      form.linkRefused = linked === false
+      if (!form.linkRefused && current()) this.dialogContent = ''
+    } finally {
+      form.saving = false
+    }
   }
 
   _handleMediaRefSave(e) {
-    fireEvent(this, 'edit:action', {action: 'addMediaRef', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addMediaRef', data: e.detail.data})
     this.dialogContent = ''
   }
 

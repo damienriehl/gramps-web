@@ -496,7 +496,6 @@ export class GrampsjsViewPerson extends GrampsjsViewObject {
         .companionUnavailable=${!!this._companionItems.error}
         .companionRetryDisabled=${this._companionItems.retryDisabled}
         .companionEnabled=${this.active && !!this._companionAuth}
-        @photo:updated=${() => this._updateData(false)}
         @companion:retry-items=${() => this._companionItems.retry()}
         @companion:item-updated=${this._onCompanionItem}
         @companion:item-conflict=${this._onCompanionItem}

@@ -2,7 +2,7 @@ import {html} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 import {mdiSignRealEstate} from '@mdi/js'
 
-import {fireEvent} from '../util.js'
+import {fireEvent, submitEditAction} from '../util.js'
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import './GrampsjsFormEditPlaceName.js'
 import './GrampsjsIcon.js'
@@ -83,24 +83,17 @@ export class GrampsjsPlaceNames extends GrampsjsEditableList {
   }
 
   _handlePlaceNameAdd(e) {
-    fireEvent(this, 'edit:action', {
-      action: 'addPlaceName',
-      data: e.detail.data,
-    })
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addPlaceName', data: e.detail.data})
     this.dialogContent = ''
   }
 
   _handlePlaceNameUpdate(e, index, originalObj) {
     const updatedData = {...originalObj, ...e.detail.data}
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'updatePlaceName',
       data: updatedData,
       index,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

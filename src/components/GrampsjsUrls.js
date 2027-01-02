@@ -6,7 +6,7 @@ import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import './GrampsjsFormEditUrl.js'
 import './GrampsjsIcon.js'
 
-import {fireEvent} from '../util.js'
+import {fireEvent, submitEditAction} from '../util.js'
 import {fixUrl} from '../urlUtil.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 
@@ -84,7 +84,8 @@ export class GrampsjsUrls extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    const url = this.data[this._selectedIndex]
+    const index = this._selectedIndex
+    const url = this.data[index]
     const data = {
       type: url.type || '',
       path: url.path || '',
@@ -93,7 +94,7 @@ export class GrampsjsUrls extends GrampsjsEditableList {
     }
     this.dialogContent = html`
       <grampsjs-form-edit-url
-        @object:save="${this._handleUrlSaveEdit}"
+        @object:save="${e => this._handleUrlSaveEdit(e, index)}"
         @object:cancel="${this._handleDialogCancel}"
         .appState="${this.appState}"
         .data="${data}"
@@ -110,23 +111,19 @@ export class GrampsjsUrls extends GrampsjsEditableList {
   }
 
   _handleUrlSave(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'addURL',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
-  _handleUrlSaveEdit(e) {
-    fireEvent(this, 'edit:action', {
+  _handleUrlSaveEdit(e, index) {
+    submitEditAction(this, e, {
       action: 'updateURL',
       data: e.detail.data,
-      index: this._selectedIndex,
+      index,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

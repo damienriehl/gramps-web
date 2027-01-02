@@ -7,7 +7,7 @@ import './GrampsjsFormEditAttribute.js'
 import './GrampsjsIcon.js'
 import './GrampsjsRefDetails.js'
 
-import {fireEvent, linkUrls} from '../util.js'
+import {fireEvent, submitEditAction, linkUrls} from '../util.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 
 export class GrampsjsAttributes extends GrampsjsEditableList {
@@ -94,7 +94,8 @@ export class GrampsjsAttributes extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    const attr = this.data[this._selectedIndex]
+    const index = this._selectedIndex
+    const attr = this.data[index]
     const data = {
       type: attr.type || '',
       value: attr.value || '',
@@ -110,7 +111,7 @@ export class GrampsjsAttributes extends GrampsjsEditableList {
       <grampsjs-form-edit-attribute
         ?nested="${this.nested}"
         attributeCategory="${this.attributeCategory}"
-        @object:save="${this._handleAttrSaveEdit}"
+        @object:save="${e => this._handleAttrSaveEdit(e, index)}"
         @object:cancel="${this._handleAttrCancel}"
         .appState="${this.appState}"
         .data="${data}"
@@ -127,23 +128,19 @@ export class GrampsjsAttributes extends GrampsjsEditableList {
   }
 
   _handleAttrSave(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'addAttribute',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
-  _handleAttrSaveEdit(e) {
-    fireEvent(this, 'edit:action', {
+  _handleAttrSaveEdit(e, index) {
+    submitEditAction(this, e, {
       action: 'updateAttribute',
       data: e.detail.data,
-      index: this._selectedIndex,
+      index,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

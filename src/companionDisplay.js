@@ -255,14 +255,22 @@ export const canSuggestCompanionChange = appState =>
 const photoErrors = {
   not_close_family: 'Only close family can add photos of living relatives.',
   no_room: "There's no more room for photos right now. The family admins know.",
+  account_full:
+    "You've used all the photo space for one account. Ask a family admin if you need more.",
   daily_limit: "You've added all the photos you can today.",
+  review_limit:
+    "Some of your photos are waiting for an admin. You can add more after they've been looked at.",
   too_large: 'Choose a photo up to 25 MB.',
   not_a_picture: 'We could not read this picture.',
   taken_down: 'This photo was taken down. Talk to a family admin.',
   cleaner_unavailable: 'We could not prepare this photo right now.',
   upload_conflict: 'Choose this photo again.',
+  reference_kept:
+    "This photo is still linked to this person in the family tree, so we couldn't remove it here. Ask a family admin.",
   invalid_input: 'Check the details and try again.',
   case_changed: 'Somebody else asked for this too. Please look again.',
+  crop_changed:
+    'Somebody changed this crop while you were working. Your new crop is still here. Save again to use yours.',
 }
 
 export function photoError(code, translate) {
