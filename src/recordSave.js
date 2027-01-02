@@ -106,6 +106,16 @@ export async function readSavedRecord(appState, url, saved, draft) {
   return {error: changedMessage}
 }
 
+export function mayBeDuplicate({status, response} = {}) {
+  if (response === undefined) return status === 400 || status === 409
+  // The same refusal can also mean a duplicate Gramps ID. Check the handle.
+  const message = response?.error?.message ?? response?.message
+  return (
+    (status === 400 && message === 'Error while adding object') ||
+    (status === 409 && message === 'Handle already exists.')
+  )
+}
+
 export async function createAndLink(view, draft, create, link) {
   const {appState} = view
   const {auth} = appState

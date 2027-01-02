@@ -35,6 +35,7 @@ import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
 import {
   changedMessage,
   createAndLink,
+  mayBeDuplicate,
   showRecordChanged,
 } from '../recordSave.js'
 import {deepEqual} from '../chatProposal.js'
@@ -599,9 +600,14 @@ export class GrampsjsViewObject extends GrampsjsView {
         'event_ref_list'
       )
     } else if (e.detail.action === 'addEventRef') {
-      this.addObject(e.detail.data, record, this._className, 'event_ref_list')
+      return this.addObject(
+        e.detail.data,
+        record,
+        this._className,
+        'event_ref_list'
+      )
     } else if (e.detail.action === 'updateEventRef') {
-      this.updateObjectByIndex(
+      return this.updateObjectByIndex(
         e.detail.index,
         e.detail.data,
         record,
@@ -609,11 +615,11 @@ export class GrampsjsViewObject extends GrampsjsView {
         'event_ref_list'
       )
     } else if (e.detail.action === 'updateLinkedEvent') {
-      this.updateLinkedEvent(e.detail.event, e.detail.data)
+      return this.updateLinkedEvent(e.detail.event, e.detail.data)
     } else if (e.detail.action === 'updateLinkedMedia') {
       this.updateLinkedMedia(e.detail.media, e.detail.data)
     } else if (e.detail.action === 'changeParticipantRef') {
-      this.changeParticipantRef(e.detail.change)
+      return this.changeParticipantRef(e.detail.change)
     } else if (e.detail.action === 'addPlaceRef') {
       this.addObject(e.detail.data, record, this._className, 'placeref_list')
     } else if (e.detail.action === 'updatePlaceRef') {
@@ -1158,7 +1164,19 @@ export class GrampsjsViewObject extends GrampsjsView {
     return createAndLink(
       this,
       draft,
-      () => this._postObject(draft, type),
+      async () => {
+        const result = await this._postObject(draft, type)
+        if (type === 'event' && mayBeDuplicate(result.errorDetail)) {
+          const existing = await appState.apiGet(
+            `/api/events/${draft.handle}`,
+            {
+              cache: 'no-store',
+            }
+          )
+          if (existing.data?.handle === draft.handle) return existing
+        }
+        return result
+      },
       async retry => {
         const res = retry
           ? await appState.apiGet(url, {cache: 'no-store'})

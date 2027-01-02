@@ -110,6 +110,7 @@ export class GrampsjsMediaObject extends GrampsjsObject {
       deletedRects: {type: Array},
       bbox: {type: Object},
       dbInfo: {type: Object},
+      replacingFile: {type: Boolean},
       _drawing: {type: Boolean},
       _ocr: {type: Boolean},
     }
@@ -332,6 +333,7 @@ export class GrampsjsMediaObject extends GrampsjsObject {
             this._replacementRecord = this.data
           }}"
           @formdata:changed="${this._handleFormData}"
+          ?disabled="${this.replacingFile}"
           preview
           id="upload"
           label="${this._('Replace file')}"

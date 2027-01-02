@@ -224,6 +224,7 @@ class GrampsjsFormEditEventInContext extends GrampsjsNewEventMixin(
   }
 
   _handleDialogSave() {
+    if (this.saving) return
     fireEvent(this, 'object:save', {
       data: eventInContextChanges(this.data, this.event),
       event: this.event,

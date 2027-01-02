@@ -21,6 +21,8 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     return {
       dbInfo: {type: Object},
       _photoStatus: {state: true},
+      _fileSavePending: {state: true},
+      _fileRefreshHandle: {state: true},
     }
   }
 
@@ -80,6 +82,8 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
         .dbInfo=${this.dbInfo}
         ?canEdit="${this.canEdit}"
         ?edit="${this.edit}"
+        ?replacingFile="${this._fileSavePending ||
+        this._fileRefreshHandle === this._data.handle}"
         @photo:loaded=${event => {
           this._photoStatus = event.detail
         }}
@@ -256,6 +260,7 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
   async _handleUploadFile(e) {
     if (this._fileSavePending) return
     const {record, data: selectedFile} = e.detail
+    if (this._fileRefreshHandle === record.handle) return
     const url = `/api/media/${record.handle}`
     const query = new URLSearchParams()
     if (record.record_version !== undefined)
@@ -274,14 +279,22 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
       )
       if ('data' in data) {
         this.error = false
-        this._updateData()
-        this._reloadImage()
       } else if ('error' in data) {
         fireEvent(this, 'grampsjs:error', {message: data.error})
+      }
+      if (this._data?.handle === record.handle) {
+        this._fileRefreshHandle = record.handle
+        await this._updateData(false, record.handle)
       }
     } finally {
       this._fileSavePending = false
     }
+  }
+
+  _handleObjectLoaded(record) {
+    if (record.handle !== this._fileRefreshHandle) return
+    this._fileRefreshHandle = undefined
+    this._reloadImage()
   }
 
   _reloadImage() {

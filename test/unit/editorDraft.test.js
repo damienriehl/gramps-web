@@ -79,15 +79,16 @@ describe('_restoreDraft', () => {
 })
 
 describe('discardDraft', () => {
-  it('cancels the pending save and clears the stored draft', () => {
-    vi.useFakeTimers()
+  it('stores an edit immediately and clears it when discarded', () => {
     const ed = editor(text('Original'))
     ed.data = text('Unsaved')
-    ed._saveDraftDebounced()
+    ed.handleChange()
+    expect(saveDraft).toHaveBeenCalledWith(
+      'task:T0001:task-note-editor',
+      ed.data,
+      ed.initialData
+    )
     ed.discardDraft()
-    vi.runAllTimers()
-    vi.useRealTimers()
-    expect(saveDraft).not.toHaveBeenCalled()
     expect(clearDraft).toHaveBeenCalledWith('task:T0001:task-note-editor')
   })
 

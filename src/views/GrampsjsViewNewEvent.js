@@ -228,16 +228,14 @@ export class GrampsjsViewNewEvent extends GrampsjsNewEventMixin(
   }
 
   async _createEvent() {
-    const eventHandle = makeHandle()
+    this._eventHandle ??= makeHandle()
+    const eventHandle = this._eventHandle
     const participants = this._participants
-    const data = await this.appState.apiPost(this.postUrl, {
-      ...this.data,
-      handle: eventHandle,
-    })
-    if (!('data' in data)) {
-      if ('error' in data) {
+    const result = await this._createRecord({...this.data, handle: eventHandle})
+    if (!result.grampsId) {
+      if ('error' in result) {
         this.error = true
-        this._errorMessage = data.error
+        this._errorMessage = result.error
       }
       return
     }
@@ -263,12 +261,9 @@ export class GrampsjsViewNewEvent extends GrampsjsNewEventMixin(
       fireEvent(window, 'db:changed')
     }
 
-    const eventObj = data.data.find(obj => obj.new?._class === 'Event')
-    if (!eventObj) return
-    const {gramps_id: grampsId} = eventObj.new
-
-    fireEvent(this, 'nav', {path: this._getItemPath(grampsId)})
-    this._reset()
+    if (result.openRecord)
+      fireEvent(this, 'nav', {path: this._getItemPath(result.grampsId)})
+    if (!result.preserveForm) this._reset()
   }
 
   async _addEventRef(handle, endpoint, eventHandle, role, record, onSaved) {
@@ -302,6 +297,7 @@ export class GrampsjsViewNewEvent extends GrampsjsNewEventMixin(
 
   _reset() {
     super._reset()
+    this._eventHandle = undefined
     this.data = {_class: 'Event'}
     this._participants = []
     this._showParticipantDialog = false

@@ -5,7 +5,6 @@ import {classMap} from 'lit/directives/class-map.js'
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import {
   fireEvent,
-  submitEditAction,
   objectDetail,
   makeHandle,
   eventTypeIconPath,
@@ -198,6 +197,17 @@ export class GrampsjsEvents extends GrampsjsEditableList {
     )
   }
 
+  updated(changed) {
+    super.updated(changed)
+    if (
+      changed.has('sorted') ||
+      (changed.has('eventRef') && !changed.has('data'))
+    ) {
+      this._selectedIndex = -1
+      this._pendingSelection = null
+    }
+  }
+
   _handleShare() {
     this.dialogContent = html`
       <grampsjs-form-eventref
@@ -260,38 +270,31 @@ export class GrampsjsEvents extends GrampsjsEditableList {
   }
 
   _handleNewEventSave(e) {
-    const handle = makeHandle()
-    submitEditAction(this, e, {
+    const form = e.target
+    form.eventHandle ??= makeHandle()
+    return this._saveDialog(e, {
       action: 'newEvent',
-      data: {handle, ...e.detail.data},
+      data: {...e.detail.data, handle: form.eventHandle},
     })
-    this.dialogContent = ''
   }
 
   _handleEventRefSave(e) {
-    submitEditAction(this, e, {action: 'addEventRef', data: e.detail.data})
-    this.dialogContent = ''
+    return this._saveDialog(e, {action: 'addEventRef', data: e.detail.data})
   }
 
   _handleEventRefSaveEdit(e, index) {
-    submitEditAction(this, e, {
+    return this._saveDialog(e, {
       action: 'updateEventRef',
       data: e.detail.data,
       index,
     })
-    this.dialogContent = ''
   }
 
   _handleEventInContextSave(e) {
     const {data, event} = e.detail
-    if (data) {
-      submitEditAction(this, e, {
-        action: 'updateLinkedEvent',
-        event,
-        data,
-      })
-    }
-    this.dialogContent = ''
+    if (data)
+      return this._saveDialog(e, {action: 'updateLinkedEvent', event, data})
+    this._handleDialogCancel()
   }
 
   // the event a reference points to, or undefined if it is missing

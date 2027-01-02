@@ -437,7 +437,11 @@ describe('create retries', () => {
       localStorage.setItem(
         'access_token',
         `fixture.${btoa(
-          JSON.stringify({tree: 'fixture', exp: 9999999999})
+          JSON.stringify({
+            sub: 'fixture-editor',
+            tree: 'fixture',
+            exp: 9999999999,
+          })
         )}.fixture`
       )
       const firstResponse = Promise.withResolvers()
@@ -525,7 +529,11 @@ describe('create retries', () => {
       localStorage.setItem(
         'access_token',
         `fixture.${btoa(
-          JSON.stringify({tree: 'fixture', exp: 9999999999})
+          JSON.stringify({
+            sub: 'fixture-editor',
+            tree: 'fixture',
+            exp: 9999999999,
+          })
         )}.fixture`
       )
       const firstResponse = Promise.withResolvers()

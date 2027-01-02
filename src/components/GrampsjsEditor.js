@@ -437,8 +437,6 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     this._suppressUndo = false
     // Position where tags ending there do not grow when text is typed
     this._tagBoundary = null
-    // Debounce timer for draft saving
-    this._draftSaveTimer = null
     // Bind methods that need to be added/removed as event listeners
     this._boundHandleSaveButton = this._handleSaveButton.bind(this)
     this._boundHandleBeforeUnload = this._handleBeforeUnload.bind(this)
@@ -1260,22 +1258,11 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     if (this._showDraftBanner) {
       this._showDraftBanner = false
     }
+    this._saveDraftNow()
     fireEvent(this, 'formdata:changed', {
       data: this.data,
       storageKeyPrefix: this._getStorageKeyPrefix(),
     })
-    this._saveDraftDebounced()
-  }
-
-  _saveDraftDebounced() {
-    // Clear existing timer
-    if (this._draftSaveTimer) {
-      clearTimeout(this._draftSaveTimer)
-    }
-    // Set new timer to save draft after 2000ms
-    this._draftSaveTimer = setTimeout(() => {
-      this._saveDraftNow()
-    }, 2000)
   }
 
   _saveDraftNow() {
@@ -1294,13 +1281,7 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
-  // Drop the pending and the stored draft. Hosts call this after saving or
-  // cancelling the edit.
   discardDraft(key = this._getStorageKey()) {
-    if (this._draftSaveTimer) {
-      clearTimeout(this._draftSaveTimer)
-      this._draftSaveTimer = null
-    }
     clearDraft(key)
   }
 
@@ -1742,11 +1723,6 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     if (this.savedByForm || this._savingText) {
       return
     }
-    // Cancel any pending draft save
-    if (this._draftSaveTimer) {
-      clearTimeout(this._draftSaveTimer)
-      this._draftSaveTimer = null
-    }
 
     const key = this._getStorageKey()
     const submitted = this.data
@@ -1795,11 +1771,6 @@ class GrampsjsEditor extends GrampsjsAppStateMixin(LitElement) {
     window.removeEventListener('edit:cancel', this._boundHandleCancel)
     window.removeEventListener('object:cancel', this._boundHandleCancel)
     document.removeEventListener('selectionchange', this._markSelectedImages)
-    // Clear any pending draft save timer
-    if (this._draftSaveTimer) {
-      clearTimeout(this._draftSaveTimer)
-      this._draftSaveTimer = null
-    }
     super.disconnectedCallback()
   }
 }

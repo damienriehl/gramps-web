@@ -13,7 +13,7 @@ import {GrampsjsViewDnaMatches} from '../../src/views/GrampsjsViewDnaMatches.js'
 import {GrampsjsViewYDna} from '../../src/views/GrampsjsViewYDna.js'
 import {GrampsjsViewTasks} from '../../src/views/GrampsjsViewTasks.js'
 import {saveObject} from '../../src/lessExactSave.js'
-import {getDraft, saveDraft} from '../../src/api.js'
+import {getDraft, saveDraft, storeAuthSession} from '../../src/api.js'
 import {fireEvent} from '../../src/util.js'
 import {linkChild} from '../../src/util/familyLinks.js'
 
@@ -644,28 +644,130 @@ it('reuses the current version when metadata is edited after a later upload fail
 })
 
 it('keeps the opening event snapshot when the event list reloads', async () => {
-  const {render} = await import('lit')
+  const {records, writes} = server()
+  const appState = state()
+  const url = '/api/events/event'
+  records[url] = {_class: 'Event', handle: 'event', description: 'Original'}
+  const {data: original} = await appState.apiGet(url)
+  const view = document.createElement('grampsjs-view-family')
+  view.appState = appState
   const list = document.createElement('grampsjs-events')
-  const original = {handle: 'event', record_version: firstVersion}
   list.data = [original]
   list.eventRef = [{ref: 'event'}]
+  list.profile = [{type: 'Birth'}]
+  list.edit = true
+  list.appState = appState
+  view.append(list)
+  document.body.append(view)
+  await list.updateComplete
   list._selectedIndex = 0
-  list.appState = state()
   list._handleEdit()
-  list.data = [{...original, record_version: nextVersion}]
-  const listener = vi.fn()
-  list.addEventListener('edit:action', listener)
-  const root = list.attachShadow({mode: 'open'})
-  render(list.dialogContent, root, {host: list})
-  fireEvent(
-    root.querySelector('grampsjs-form-edit-event-in-context'),
-    'object:save',
-    {
-      data: {description: 'My draft'},
-      event: original,
-    }
+  await list.updateComplete
+  const form = list.shadowRoot.querySelector(
+    'grampsjs-form-edit-event-in-context'
   )
-  expect(listener.mock.calls[0][0].detail.event).toBe(original)
+  await form.updateComplete
+  await appState.apiPut(url, {...original, description: 'Newer'})
+  list.data = [(await appState.apiGet(url)).data]
+  form.data = {...form.data, description: 'My draft'}
+  form._handleDialogSave()
+  await vi.waitFor(() => expect(writes).toHaveLength(2))
+  expect(writes[1]).toMatchObject({
+    handle: 'event',
+    record_version: firstVersion,
+    description: 'My draft',
+  })
+  expect(records[url].description).toBe('Newer')
+})
+
+it('keeps the linked event dialog and its text when the write fails', async () => {
+  const {fetch, records} = server()
+  const transport = fetch.getMockImplementation()
+  const appState = state()
+  const url = '/api/events/event'
+  records[url] = {_class: 'Event', handle: 'event', description: 'Original'}
+  const {data: original} = await appState.apiGet(url)
+  const view = document.createElement('grampsjs-view-family')
+  const list = document.createElement('grampsjs-events')
+  view.appState = appState
+  list.appState = appState
+  list.data = [original]
+  list.eventRef = [{ref: 'event'}]
+  list.profile = [{type: 'Birth'}]
+  list.edit = true
+  view.append(list)
+  document.body.append(view)
+  await list.updateComplete
+  list._selectedIndex = 0
+  list._handleEdit()
+  const dialog = list.dialogContent
+  await list.updateComplete
+  const form = list.shadowRoot.querySelector(
+    'grampsjs-form-edit-event-in-context'
+  )
+  await form.updateComplete
+  form.data = {...form.data, description: 'Typed description'}
+  fetch.mockImplementation((endpoint, options) => {
+    if (options.method === 'PUT') throw new TypeError('Network error')
+    return transport(endpoint, options)
+  })
+  form._handleDialogSave()
+  expect(list.dialogContent).toBe(dialog)
+  await vi.waitFor(() => expect(form.saving).toBe(false))
+  expect(list.dialogContent).toBe(dialog)
+  expect(form.data.description).toBe('Typed description')
+  expect(records[url].description).toBe('Original')
+  fetch.mockImplementation(transport)
+  form._handleDialogSave()
+  await vi.waitFor(() => expect(list.dialogContent).toBe(''))
+  expect(records[url].description).toBe('Typed description')
+})
+
+it('reuses the event already created for a linked-event dialog after a lost reply', async () => {
+  const {records, fetch} = server()
+  const transport = fetch.getMockImplementation()
+  const appState = state()
+  const view = document.createElement('grampsjs-view-family')
+  view.appState = appState
+  const familyUrl = '/api/families/family'
+  records[familyUrl].event_ref_list = []
+  view._data = (await appState.apiGet(familyUrl)).data
+  const list = document.createElement('grampsjs-events')
+  list.appState = appState
+  list.edit = true
+  view.append(list)
+  document.body.append(view)
+  await list.updateComplete
+  list._handleAdd()
+  await list.updateComplete
+  const form = list.shadowRoot.querySelector('grampsjs-form-new-event')
+  const submitted = []
+  fetch.mockImplementation(async (endpoint, options) => {
+    const url = new URL(endpoint, 'http://fixture.test')
+    if (options.method === 'POST' && url.pathname === '/api/events/') {
+      const payload = JSON.parse(options.body)
+      submitted.push(payload.handle)
+      const key = `/api/events/${payload.handle}`
+      if (records[key]) {
+        return Response.json(
+          {error: {code: 400, message: 'Error while adding object'}},
+          {status: 400}
+        )
+      }
+      records[key] = {...payload, gramps_id: 'E0001'}
+      throw new TypeError('Reply lost')
+    }
+    return transport(endpoint, options)
+  })
+  form.data = {_class: 'Event', description: 'Recorded by Aster'}
+  form._handleDialogSave()
+  await vi.waitFor(() => expect(form.saving).toBe(false))
+  expect(list.dialogContent).not.toBe('')
+  expect(records[familyUrl].event_ref_list).toEqual([])
+  form._handleDialogSave()
+  await vi.waitFor(() => expect(list.dialogContent).toBe(''))
+  expect(submitted).toEqual([submitted[0], submitted[0]])
+  expect(records[familyUrl].event_ref_list).toMatchObject([{ref: submitted[0]}])
 })
 
 it.each(['update', 'remove'])(
@@ -726,22 +828,106 @@ it('sends the opened media version with replacement bytes and shows a stale refu
   expect(records['/api/media/photo'].desc).toBe('Newer caption')
 })
 
-it('submits a new event once while Save is pending', async () => {
-  const view = new GrampsjsViewNewEvent()
-  let finish
-  view.appState = {
-    apiPost: vi.fn(
-      () =>
-        new Promise(resolve => {
-          finish = resolve
-        })
-    ),
+it.each([true, false])(
+  'keeps the replacement picker disabled until the media refresh arrives (saved: %s)',
+  async succeeds => {
+    const {render} = await import('lit')
+    const appState = state()
+    const view = new GrampsjsViewMedia()
+    view.appState = appState
+    view.grampsId = 'O0001'
+    view._reloadImage = vi.fn()
+    const opening = {...media, record_version: firstVersion}
+    view._data = opening
+    const root = document.createElement('div')
+    const pickerRoot = document.createElement('div')
+    const picker = () => {
+      render(view.renderElement(), root, {host: view})
+      const detail = root.querySelector('grampsjs-media-object')
+      render(detail._renderReplaceFile(), pickerRoot, {host: detail})
+      return pickerRoot.querySelector('grampsjs-form-upload')
+    }
+    let finishPut
+    const pendingPut = new Promise(resolve => {
+      finishPut = resolve
+    })
+    appState.apiPut = vi.fn().mockReturnValue(pendingPut)
+    let finishGet
+    const pendingGet = new Promise(resolve => {
+      finishGet = resolve
+    })
+    appState.apiGet = vi.fn().mockReturnValue(pendingGet)
+    const replace = record =>
+      view._handleUploadFile({
+        detail: {record, data: new File(['photo'], 'photo.jpg')},
+      })
+    expect(picker().disabled).toBe(false)
+    const replacing = replace(opening)
+    expect(picker().disabled).toBe(true)
+    await replace(opening)
+    expect(appState.apiPut).toHaveBeenCalledTimes(1)
+    finishPut(succeeds ? {data: []} : {error: 'Connection lost'})
+    await vi.waitFor(() => expect(appState.apiGet).toHaveBeenCalledTimes(1))
+    expect(picker().disabled).toBe(true)
+    await replace(opening)
+    expect(appState.apiPut).toHaveBeenCalledTimes(1)
+    const refreshed = {...opening, record_version: nextVersion}
+    finishGet({data: [refreshed]})
+    await replacing
+    expect(picker().disabled).toBe(false)
+    expect(view._data).toBe(refreshed)
+    await replace(refreshed)
+    expect(appState.apiPut.mock.calls[1][0]).toContain(nextVersion)
   }
+)
+
+it('submits a new event once at a time and reconciles a lost reply on retry', async () => {
+  const {fetch, records, writes} = server()
+  const transport = fetch.getMockImplementation()
+  const view = new GrampsjsViewNewEvent()
+  view.appState = state()
+  view._reset = vi.fn()
+  view._participants = [
+    {handle: 'parent', object_type: 'person', role: 'Primary'},
+  ]
+  const nav = vi.fn()
+  view.addEventListener('nav', nav)
+  const handles = []
+  let loseReply
+  fetch.mockImplementation(async (endpoint, options) => {
+    const url = new URL(endpoint, 'http://fixture.test')
+    if (options.method === 'POST' && url.pathname === '/api/events/') {
+      const created = JSON.parse(options.body)
+      handles.push(created.handle)
+      const key = `/api/events/${created.handle}`
+      if (records[key]) {
+        return Response.json(
+          {error: {code: 400, message: 'Error while adding object'}},
+          {status: 400}
+        )
+      }
+      records[key] = {...created, gramps_id: 'E0001'}
+      if (handles.length > 1) {
+        return Response.json(transaction('add', null, records[key]), {
+          status: 201,
+        })
+      }
+      return new Promise((_resolve, reject) => {
+        loseReply = () => reject(new TypeError('Network error'))
+      })
+    }
+    return transport(endpoint, options)
+  })
   const first = view._submit()
-  const second = view._submit()
-  expect(view.appState.apiPost).toHaveBeenCalledTimes(1)
-  finish({error: 'Network error'})
-  await Promise.all([first, second])
+  await view._submit()
+  await vi.waitFor(() => expect(handles).toHaveLength(1))
+  loseReply()
+  await first
+  expect(nav).not.toHaveBeenCalled()
+  await view._submit()
+  expect(handles).toEqual([handles[0], handles[0]])
+  expect(writes[0].event_ref_list[0].ref).toBe(handles[0])
+  expect(nav.mock.calls[0][0].detail.path).toBe('event/E0001')
 })
 
 it('queues two changes to a task using the version returned by its first write', async () => {
@@ -851,14 +1037,17 @@ it('keeps the opening owner and index when an attribute dialog outlives a page r
   const view = document.createElement('grampsjs-view-family')
   view.appState = appState
   const url = '/api/families/family'
-  records[url].attribute_list = [{type: 'Label', value: 'Opening'}]
+  records[url].attribute_list = [
+    {type: 'Label', value: 'Before'},
+    {type: 'Label', value: 'Opening'},
+  ]
   view._data = (await appState.apiGet(url)).data
   const list = document.createElement('grampsjs-attributes')
   list.appState = appState
   list.data = view._data.attribute_list
-  list._selectedIndex = 0
   view.append(list)
   document.body.append(view)
+  list._selectedIndex = 1
   list._handleEdit()
   const root = document.createElement('div')
   list.append(root)
@@ -870,11 +1059,16 @@ it('keeps the opening owner and index when an attribute dialog outlives a page r
   })
   view._data = (await appState.apiGet(url)).data
   list.data = view._data.attribute_list
+  list._selectedIndex = 0
   fireEvent(root.querySelector('grampsjs-form-edit-attribute'), 'object:save', {
     data: {value: 'My draft'},
   })
   await vi.waitFor(() => expect(writes).toHaveLength(2))
   expect(writes[1].record_version).toBe(firstVersion)
+  expect(writes[1].attribute_list.map(attr => attr.value)).toEqual([
+    'Before',
+    'My draft',
+  ])
   expect(records[url].attribute_list[0].value).toBe('Newer')
 })
 
@@ -923,6 +1117,47 @@ it('keeps a gallery form after metadata or link refusal and finishes the same up
   expect(link.mock.calls).toEqual([[{ref: 'photo'}], [{ref: 'photo'}]])
 })
 
+it('checks the displayed undo conflicts again before sending a forced request', async () => {
+  const {render} = await import('lit')
+  const view = document.createElement('grampsjs-view-revision')
+  view.transactionId = '1'
+  const secondRef = {
+    ...undoConflicts[0],
+    referrer_gramps_id: 'I0002',
+    referrer_handle: 'second',
+  }
+  const thirdRef = {...secondRef, referrer_handle: 'another'}
+  const check = conflicts => ({
+    data: {conflicts, can_undo_without_force: false},
+  })
+  view.appState = {
+    apiGet: vi
+      .fn()
+      .mockResolvedValueOnce(check([undoConflicts[0], secondRef]))
+      .mockResolvedValueOnce(check([undoConflicts[0], thirdRef]))
+      .mockResolvedValueOnce(check([thirdRef, undoConflicts[0]])),
+    apiPost: vi.fn().mockResolvedValue({data: []}),
+  }
+  await view._handleUndoClick()
+  await view._handleUndoConfirm(true)
+  expect(view.appState.apiPost).not.toHaveBeenCalled()
+  expect(view._undoDialogOpen).toBe(true)
+  expect(view._undoConflicts).toEqual([undoConflicts[0], thirdRef])
+  const root = document.createElement('div')
+  render(view._renderUndoDialog(), root, {host: view})
+  expect(root.textContent).toContain('Person I0002')
+  await view._handleUndoConfirm(true)
+  expect(view.appState.apiGet).toHaveBeenLastCalledWith(
+    '/api/transactions/history/1/undo',
+    {cache: 'no-store'}
+  )
+  expect(view.appState.apiPost).toHaveBeenCalledExactlyOnceWith(
+    '/api/transactions/history/1/undo?force=1',
+    null,
+    {saving: false, dbChanged: false}
+  )
+})
+
 it.each(['direct', 'finished', 'opaque'])(
   'shows conflicts after a %s undo refusal',
   async mode => {
@@ -953,6 +1188,10 @@ it.each(['direct', 'finished', 'opaque'])(
         detail: {
           status: {
             state: 'FAILURE',
+            info:
+              mode === 'opaque'
+                ? 'Task failed with an unreadable result'
+                : JSON.stringify({error}),
             result_object: mode === 'opaque' ? null : {error},
             result:
               mode === 'opaque'
@@ -963,6 +1202,17 @@ it.each(['direct', 'finished', 'opaque'])(
       })
     expect(view._undoDialogOpen).toBe(true)
     expect(view._undoConflicts).toEqual(undoConflicts)
+    if (mode !== 'direct') {
+      const {render} = await import('lit')
+      const root = document.createElement('div')
+      render(view._renderUndoDialog(), root, {host: view})
+      expect(root.querySelector('[role=alert]').textContent).toContain(
+        mode === 'opaque'
+          ? 'Task failed with an unreadable result'
+          : error.message
+      )
+      expect(root.textContent).toContain('Force undo')
+    }
     expect(view.appState.apiGet).toHaveBeenCalledTimes(
       mode === 'opaque' ? 1 : 0
     )
@@ -1032,26 +1282,84 @@ it('refreshes the owning page when the newest version is requested', async () =>
   expect(issues.shadowRoot.textContent).toContain('My unsaved draft')
 })
 
-it('hides another account’s draft and clears saved drafts on sign-out', async () => {
-  const appState = state()
-  saveDraft('note', {string: 'Private draft'}, {string: 'Original'})
-  const session = JSON.parse(localStorage.getItem('grampsjs_auth_session'))
-  const claims = {
-    sub: 'another-editor',
-    tree: 'tree',
-    exp: 9999999999,
-    permissions: ['EditObject'],
+it.each([true, false])(
+  'restores the last typed draft after expiry and same-account sign-in (refresh token: %s)',
+  async refresh => {
+    const {auth} = state()
+    const token = auth.accessToken
+    const signIn = (accessToken, refreshToken) =>
+      storeAuthSession({access_token: accessToken, refresh_token: refreshToken})
+    if (!refresh) {
+      signIn(token, null)
+      auth.unpinTree()
+    }
+    // A previous session can predate the local-data marker.
+    localStorage.removeItem('grampsjs_local_data_owner')
+    const draftStore = 'grampsjs_editor_drafts'
+    localStorage.setItem(
+      draftStore,
+      JSON.stringify({
+        tree: {
+          legacy: {data: {string: 'Unknown author'}, timestamp: Date.now()},
+        },
+      })
+    )
+    const base = {_class: 'StyledText', string: 'Original', tags: []}
+    const editorFor = () => {
+      const editor = document.createElement('grampsjs-editor')
+      editor.id = 'note-text-editor'
+      editor.initialData = base
+      editor.appState = {auth, path: {page: 'note', pageId: 'N0001'}}
+      return editor
+    }
+    const editor = editorFor()
+    editor.data = {...base, string: 'Last typed text'}
+    editor.handleChange()
+    const expired = vi.fn()
+    window.addEventListener('user:loggedout', expired, {once: true})
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(forbidden()))
+    await expect(auth.getValidAccessToken(true, token)).rejects.toThrow()
+    expect(expired.mock.calls[0][0].detail.sessionExpired).toBe(true)
+    expect(getDraft('note:N0001:note-text-editor')).toBeNull()
+    signIn(token, token)
+    auth.unpinTree()
+    const restored = editorFor()
+    restored._restoreDraft()
+    expect(restored.data.string).toBe('Last typed text')
+    expect(restored._showDraftBanner).toBe(true)
+    expect(
+      JSON.parse(localStorage.getItem(draftStore)).tree
+    ).not.toHaveProperty('legacy')
+
+    const another = `fixture.${btoa(
+      JSON.stringify({sub: 'another-editor', tree: 'tree'})
+    )}.fixture`
+    signIn(another, another)
+    auth.unpinTree()
+    expect(getDraft('note:N0001:note-text-editor')).toBeNull()
+    saveDraft('note:N0001:note-text-editor', {string: 'Different account'})
+    await auth.signout()
+    signIn(token, token)
+    auth.unpinTree()
+    expect(getDraft('note:N0001:note-text-editor').data.string).toBe(
+      'Last typed text'
+    )
+    await auth.signout()
+    expect(localStorage.getItem(draftStore)).toBeNull()
   }
-  const token = `fixture.${btoa(JSON.stringify(claims))}.fixture`
+)
+
+it('deletes an ownerless legacy draft when an editor tries to read it', () => {
+  state()
+  const key = 'grampsjs_editor_drafts'
   localStorage.setItem(
-    'grampsjs_auth_session',
-    JSON.stringify({...session, accessToken: token})
+    key,
+    JSON.stringify({
+      tree: {note: {data: {string: 'Unknown author'}, timestamp: Date.now()}},
+    })
   )
   expect(getDraft('note')).toBeNull()
-  localStorage.setItem('grampsjs_auth_session', JSON.stringify(session))
-  expect(getDraft('note').data.string).toBe('Private draft')
-  await appState.auth.signout()
-  expect(localStorage.getItem('grampsjs_editor_drafts')).toBeNull()
+  expect(localStorage.getItem(key)).toBeNull()
 })
 
 it('uses the opening participant version for an add after the selected record changes', async () => {
@@ -1147,6 +1455,53 @@ it('uses the person selected by the DNA match form after the person changes', as
   })
   expect(writes[1].record_version).toBe(firstVersion)
 })
+
+it.each([false, true])(
+  'links the first DNA segments note after a stale match save (segments edited: %s)',
+  async edited => {
+    const {posts, records, fetch} = server()
+    const transport = fetch.getMockImplementation()
+    const view = new GrampsjsViewDnaMatches()
+    view.appState = state()
+    view.dialogContent = 'open'
+    const url = '/api/people/parent'
+    const opening = await view.appState.apiGet(url)
+    await view.appState.apiPut(url, {...opening.data, private: true})
+    fetch.mockImplementation(async (endpoint, options) => {
+      const response = await transport(endpoint, options)
+      if (options.method === 'POST') {
+        const [entry] = await response.clone().json()
+        records['/api/notes/note'] = entry.new
+      }
+      return response
+    })
+    const form = document.createElement('grampsjs-form-new-match')
+    const save = segments =>
+      view._handleSaveMatch({
+        target: form,
+        detail: {
+          opening: Promise.resolve(opening),
+          data: {
+            source_handle: 'parent',
+            target_handle: 'child',
+            raw_data: [segments],
+          },
+        },
+      })
+    await save('First segments')
+    expect(view.dialogContent).toBe('open')
+    expect(records[url].person_ref_list).toEqual([])
+    const segments = edited ? 'Corrected segments' : 'First segments'
+    await save(segments)
+    expect(posts).toHaveLength(1)
+    expect(records['/api/notes/note'].text.string).toBe(segments)
+    expect(records[url].person_ref_list).toMatchObject([
+      {ref: 'child', rel: 'DNA', note_list: ['note']},
+    ])
+    expect(records[url].private).toBe(true)
+    expect(view.dialogContent).toBe('')
+  }
+)
 
 it('uses the opening person version when the Y-DNA editor saves', async () => {
   const {writes} = server()

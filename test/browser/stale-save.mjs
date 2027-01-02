@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
-import {extname, join, resolve} from 'node:path'
+import {extname, join, resolve as resolvePath} from 'node:path'
 
-const dist = resolve(process.env.DIST ?? 'dist')
+const dist = resolvePath(process.env.DIST ?? 'dist')
 const token = `fixture.${Buffer.from(
   JSON.stringify({
     sub: 'fixture-editor',
@@ -36,6 +36,14 @@ let family = {
   note_list: [],
   tag_list: [],
 }
+const note = {
+  _class: 'Note',
+  handle: 'note',
+  gramps_id: 'N0001',
+  type: 'General',
+  text: {_class: 'StyledText', string: 'Aster wrote this note.', tags: []},
+}
+let sessionExpired = false
 let revision = 1
 const version = () => String(revision).repeat(64)
 const writes = []
@@ -48,6 +56,25 @@ const server = createServer(async (req, res) => {
       'X-Total-Count': String(Array.isArray(data) ? data.length : 1),
     })
     res.end(JSON.stringify(data))
+  }
+  if (pathname === '/api/token/refresh/' && sessionExpired) {
+    return json(401, {message: 'Fixture session expired'})
+  }
+  if (pathname === '/api/token/' && req.method === 'POST') {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const {username, password} = JSON.parse(Buffer.concat(chunks))
+    if (username !== 'fixture-editor' || password !== 'fixture-input') {
+      return json(401, {message: 'Unknown fixture account'})
+    }
+    sessionExpired = false
+    return json(200, {access_token: token, refresh_token: token})
+  }
+  if (pathname === '/api/notes/note' && sessionExpired)
+    return json(401, {message: 'Fixture session expired'})
+  if (pathname === '/api/notes/' || pathname === '/api/notes/note') {
+    const stored = {...note, record_version: version()}
+    return json(200, pathname === '/api/notes/' ? [stored] : stored)
   }
   if (pathname === '/api/metadata/')
     return json(200, {
@@ -125,7 +152,7 @@ const server = createServer(async (req, res) => {
 
 const playwright = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
 const engine = playwright[process.env.BROWSER ?? 'chromium']
-await new Promise(ready => server.listen(0, '127.0.0.1', ready))
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const origin = `http://127.0.0.1:${server.address().port}`
 let browser
 let context
@@ -141,6 +168,8 @@ try {
       : route.abort()
   )
   await context.addInitScript(accessToken => {
+    if (sessionStorage.getItem('stale-save-fixture-initialized')) return
+    sessionStorage.setItem('stale-save-fixture-initialized', '1')
     localStorage.setItem(
       'grampsjs_auth_session',
       JSON.stringify({id: 'fixture', accessToken, refreshToken: accessToken})
@@ -198,8 +227,39 @@ try {
   console.log(
     'Passed: the stale page kept its draft and the child stayed linked'
   )
+
+  const noteView = first.locator('grampsjs-view-note[active]')
+  const openNoteEditor = async () => {
+    await first.goto(`${origin}/note/N0001`)
+    await noteView.locator('grampsjs-note').waitFor()
+    await noteView.locator('md-fab').click()
+    return noteView.locator('grampsjs-editor')
+  }
+  const editor = await openNoteEditor()
+  const input = editor.locator('#editor-content')
+  await input.press('End')
+  await first.keyboard.insertText(' My last edit.')
+  sessionExpired = true
+  await Promise.all([
+    first.waitForURL('**/login'),
+    first.evaluate(() =>
+      document.querySelector('gramps-js').appState.apiGet('/api/notes/note')
+    ),
+  ])
+  const login = first.locator('grampsjs-login')
+  await login.locator('#username').fill('fixture-editor')
+  await login.locator('#password').fill('fixture-input')
+  await login.locator('md-filled-button[type=submit]').click()
+  await first.waitForURL(url => url.pathname === '/')
+  const restored = await openNoteEditor()
+  await restored.getByText('Unsaved changes restored', {exact: false}).waitFor()
+  assert.match(
+    await restored.locator('#editor-content').textContent(),
+    /My last edit\./
+  )
+  console.log('Passed: the same account recovered the note draft after expiry')
 } finally {
   await context?.close()
   await browser?.close()
-  await new Promise(done => server.close(done))
+  await new Promise(resolve => server.close(resolve))
 }

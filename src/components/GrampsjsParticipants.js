@@ -180,7 +180,7 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
     e.preventDefault()
     e.stopPropagation()
     if (this.edit) {
-      this._selectedIndex = i
+      this._handleSelected(i)
       this._handleEdit()
       return
     }
@@ -223,16 +223,20 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
   _handleAddSave(e, eventHandle, backlinks) {
     const {ref, object_type: objectType, role, backlink} = e.detail.data
     if (ref && objectType) {
-      this._fireChange({
-        action: 'add',
-        objectType,
-        handle: ref,
-        eventHandle,
-        record: backlinks.find(obj => obj.handle === ref) ?? backlink,
-        role: typeString(role),
+      return this._saveDialog(e, {
+        action: 'changeParticipantRef',
+        change: {
+          action: 'add',
+          objectType,
+          handle: ref,
+          eventHandle,
+          record: backlinks.find(obj => obj.handle === ref) ?? backlink,
+          role: typeString(role),
+        },
       })
     }
-    this._closeDialog(e)
+    e.preventDefault()
+    e.stopPropagation()
   }
 
   _handleEdit() {
@@ -262,18 +266,23 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
   _handleEditSave(e, row) {
     const data = participantRefChanges(e.detail.data, row)
     if (data) {
-      this._fireChange({
-        action: 'update',
-        objectType: row.object_type,
-        handle: row.handle,
-        occurrence: row.occurrence,
-        original: row.original,
-        eventHandle: row.eventHandle,
-        record: row.backlink,
-        data,
+      return this._saveDialog(e, {
+        action: 'changeParticipantRef',
+        change: {
+          action: 'update',
+          objectType: row.object_type,
+          handle: row.handle,
+          occurrence: row.occurrence,
+          original: row.original,
+          eventHandle: row.eventHandle,
+          record: row.backlink,
+          data,
+        },
       })
     }
-    this._closeDialog(e)
+    e.preventDefault()
+    e.stopPropagation()
+    this._handleDialogCancel()
   }
 
   _handleDelete() {
@@ -290,12 +299,6 @@ export class GrampsjsParticipants extends GrampsjsEditableList {
       eventHandle: row.eventHandle,
       record: row.backlink,
     })
-  }
-
-  _closeDialog(e) {
-    e.preventDefault()
-    e.stopPropagation()
-    this.dialogContent = ''
   }
 
   _handleDialogCancel() {
