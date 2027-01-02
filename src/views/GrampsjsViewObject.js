@@ -1,8 +1,9 @@
 /* eslint-disable no-param-reassign */
 /* eslint-disable class-methods-use-this */
-import {css, html} from 'lit'
+import {css, html, nothing} from 'lit'
 
 import {mdiPencil} from '@mdi/js'
+import '@material/web/button/text-button.js'
 import '@material/web/fab/fab.js'
 import '../components/GrampsjsIcon.js'
 
@@ -143,6 +144,26 @@ export class GrampsjsViewObject extends GrampsjsView {
         objectEndpoint="${endpoint}"
       ></grampsjs-object-actions>
     `
+  }
+
+  render() {
+    const showRetry =
+      this.active &&
+      !this.loading &&
+      this.error &&
+      this._dataRequest?.retryable &&
+      this.appState.permissions?.canViewPrivate
+    const retry = showRetry
+      ? html`
+          <p>${this._errorMessage}</p>
+          <md-text-button
+            @click=${() => !this.loading && this._updateData(false)}
+          >
+            ${this._('Try again')}
+          </md-text-button>
+        `
+      : nothing
+    return html`${retry}${super.render()}`
   }
 
   renderContent() {
@@ -447,7 +468,11 @@ export class GrampsjsViewObject extends GrampsjsView {
           if (missing) this._clearAccessData()
           this._missing = Boolean(missing)
           this.error = !missing
-          if (this.error) this._errorMessage = data.error
+          if (this.error) {
+            this._errorMessage = data.error
+            request.retryable =
+              data.error === 'Network error' || data.errorDetail?.status >= 500
+          }
         }
       })
     }

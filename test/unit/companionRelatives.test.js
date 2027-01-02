@@ -284,12 +284,31 @@ describe('recovering a submission', () => {
 })
 
 describe('adding a child', () => {
-  it('offers only new arrangements on the legacy form without a server placement guard', async () => {
+  it.each([undefined, {picture: false}])(
+    'keeps the legacy parent and existing-family choices with features %j',
+    async companionFeatures => {
+      const {form, root} = await openForm(
+        'correction',
+        person({profile: {families: [couple]}})
+      )
+      form.appState = {...form.appState, companionFeatures}
+      await form.updateComplete
+      expect(root.querySelector('[data-kind="parent"]').label).toBe(
+        'Add a parent'
+      )
+      root.querySelector('[data-kind="birth"]').click()
+      await form.updateComplete
+      expect(root.querySelector('[data-value="F1"]')).toBeTruthy()
+      expect(root.querySelector('[data-value="new-parent"]')).toBeTruthy()
+    }
+  )
+
+  it('offers only new arrangements with the picture enabled and no server placement guard', async () => {
     const {form, root} = await openForm(
       'correction',
       person({profile: {families: [couple]}})
     )
-    form.appState = {...form.appState, companionFeatures: undefined}
+    form.appState = {...form.appState, companionFeatures: {picture: true}}
     await form.updateComplete
     expect(root.querySelector('[data-kind="parent"]')).toBeNull()
     root.querySelector('[data-kind="birth"]').click()

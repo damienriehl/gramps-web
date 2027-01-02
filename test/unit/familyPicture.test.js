@@ -356,6 +356,174 @@ test.each([
   }
 )
 
+test('uses the legacy family reads to show cropped, lazy portraits on visible cards', async () => {
+  const iona = {handle: 'IONA', gramps_id: 'I4', name_given: 'Iona'}
+  const lark = {handle: 'LARK', gramps_id: 'I5', name_given: 'Lark'}
+  const ash = {handle: 'ASH', gramps_id: 'I6', name_given: 'Ash'}
+  const parentFamily = {
+    handle: 'PARENTS',
+    gramps_id: 'F2',
+    mother: iona,
+    children: [nora, lark, {}],
+  }
+  const halfFamily = {handle: 'HALF', gramps_id: 'F3', children: [ash]}
+  const emptyFamily = {handle: 'EMPTY', gramps_id: 'F4', children: [{}]}
+  const person = {
+    ...nora,
+    profile: {
+      ...nora.profile,
+      primary_parent_family: parentFamily,
+      families: [{...couple, children: [lucas]}, emptyFamily],
+    },
+  }
+  const withPhoto = (relative, ref, properties = {}) => ({
+    handle: relative.handle,
+    media_list: [{ref, ...properties}],
+  })
+  const reads = {
+    'F1&extend=father_handle,mother_handle': {
+      father: withPhoto(mateo, 'partner-photo', {rect: [10, 20, 70, 80]}),
+      mother: withPhoto(nora, 'subject-photo'),
+    },
+    'F1&extend=child_ref_list': {children: [withPhoto(lucas, 'child-photo')]},
+    'F2&extend=father_handle,mother_handle': {
+      father: withPhoto({handle: 'OMITTED'}, 'omitted-photo'),
+      mother: withPhoto(iona, 'parent-photo'),
+    },
+    'F2&extend=child_ref_list': {children: [withPhoto(lark, 'sibling-photo')]},
+    'F3&extend=child_ref_list': {
+      children: [withPhoto(ash, 'half-sibling-photo')],
+    },
+  }
+  const prefix = '/api/families/?gramps_id='
+  const apiGet = vi.fn(async url => ({
+    data: [{extended: reads[url.slice(prefix.length)]}],
+  }))
+  const picture = mount('grampsjs-family-picture', {
+    appState: {...appState, companionFeatures: {picture: true}, apiGet},
+    person,
+  })
+  const thumbnail = id =>
+    picture.shadowRoot
+      .querySelector(`[href="/person/${id}"] grampsjs-img`)
+      ?.shadowRoot.querySelector('img')
+  await vi.waitFor(() => expect(thumbnail('I2')).toBeTruthy())
+  picture.halfSiblingFamilies = [halfFamily]
+  await vi.waitFor(() => expect(thumbnail('I6')).toBeTruthy())
+  for (const [id, path] of [
+    ['I2', 'partner-photo/cropped/10/20/70/80'],
+    ['I3', 'child-photo'],
+    ['I4', 'parent-photo'],
+    ['I5', 'sibling-photo'],
+    ['I6', 'half-sibling-photo'],
+  ]) {
+    const image = thumbnail(id)
+    expect(image?.getAttribute('src')).toContain(
+      `/api/media/${path}/thumbnail/40?`
+    )
+    expect(image.getAttribute('src')).toContain('square=true')
+    expect(image.getAttribute('alt')).toBe('')
+    expect(image.loading).toBe('lazy')
+    expect(image.classList.contains('round')).toBe(true)
+    expect(
+      image.getRootNode().host.closest('[aria-hidden="true"]')
+    ).toBeTruthy()
+  }
+  expect(
+    picture.shadowRoot.querySelectorAll('.card grampsjs-img')
+  ).toHaveLength(5)
+  expect(
+    picture.shadowRoot.querySelector('[href="/person/I3"]').textContent
+  ).toContain('2012')
+  expect(apiGet.mock.calls.map(([url]) => url).sort()).toEqual(
+    Object.keys(reads)
+      .map(key => prefix + key)
+      .sort()
+  )
+})
+
+test('hides unavailable portraits and never applies a reply from a previous reader', async () => {
+  const response = Promise.withResolvers()
+  const initial = {
+    ...appState,
+    companionFeatures: {picture: true},
+    apiGet: vi.fn(() => response.promise),
+  }
+  const picture = mount('grampsjs-family-picture', {
+    appState: initial,
+    person: nora,
+  })
+  const card = () => picture.shadowRoot.querySelector('[href="/person/I2"]')
+  const avatar = () => card().querySelector('[aria-hidden="true"]')
+  await picture.updateComplete
+  expect(initial.apiGet).toHaveBeenCalledOnce()
+  expect(avatar().querySelector('grampsjs-icon')).toBeTruthy()
+
+  const apiGet = vi.fn(async () => ({
+    data: [
+      {
+        extended: {
+          father: {
+            handle: mateo.handle,
+            media_list: [
+              {ref: 'removed-by-handle'},
+              {ref: 'removed-by-checksum'},
+            ],
+            extended: {
+              media: [{}, {checksum: 'removed-copy', mime: 'image/png'}],
+            },
+          },
+        },
+      },
+    ],
+  }))
+  picture.appState = {
+    ...initial,
+    auth: {...initial.auth, claims: {sub: 'new-reader'}},
+    hiddenPhotos: {handles: ['removed-by-handle'], checksums: ['removed-copy']},
+    apiGet,
+  }
+  await picture.updateComplete
+  response.resolve({
+    data: [
+      {
+        extended: {
+          father: {
+            handle: mateo.handle,
+            media_list: [{ref: 'previous-readers-photo'}],
+          },
+        },
+      },
+    ],
+  })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(apiGet).toHaveBeenCalledOnce()
+  expect(avatar().querySelector('grampsjs-img')).toBeNull()
+  expect(avatar().querySelector('grampsjs-icon')).toBeTruthy()
+  expect(card().textContent).toContain('Mateo Reed')
+
+  picture.appState = {
+    ...picture.appState,
+    hiddenPhotos: {handles: [], checksums: []},
+    photoStatus: 'pending',
+  }
+  await picture.updateComplete
+  expect(avatar().querySelector('grampsjs-img')).toBeNull()
+  picture.appState = {...picture.appState, photoStatus: 'ready'}
+  await vi.waitFor(() =>
+    expect(avatar().querySelector('grampsjs-img')).toBeTruthy()
+  )
+  expect(apiGet).toHaveBeenCalledOnce()
+  picture.appState = {
+    ...picture.appState,
+    permissions: {canViewPrivate: false},
+    apiGet: vi.fn(),
+  }
+  await picture.updateComplete
+  expect(picture.appState.apiGet).not.toHaveBeenCalled()
+  expect(avatar().querySelector('grampsjs-img')).toBeNull()
+})
+
 test.each([
   ['Birth', 'Adopted', 'Adoptive parents'],
   ['Stepchild', 'Birth', 'Stepparents'],
@@ -988,7 +1156,8 @@ test('keeps the same Undo mounted when the save finishes before Undo returns', a
   })
   let profileReads = 0
   const {picture} = await openPerson({
-    apiGet: async () => {
+    apiGet: async url => {
+      if (!url.startsWith('/api/people/?')) return {data: []}
       const person = fixture.load()
       if (++profileReads === 2) await profileGate.promise
       return {data: [person]}
@@ -1873,12 +2042,13 @@ test.each(['parent', 'death', 'changed offer', 'retry'])(
     const fetch = vi.fn(() => reply({gap}))
     stubCompanion(fetch)
     const read = Promise.withResolvers()
-    const apiGet = vi.fn(() => read.promise)
+    const readRelative = vi.fn(() => read.promise)
     const picture = mount('grampsjs-family-picture', {
       appState: {
         ...appState,
         companionFeatures: {picture: true, gaps: true},
-        apiGet,
+        apiGet: url =>
+          url.startsWith('/api/people/MATEO?') ? readRelative() : {data: []},
       },
       person: nora,
       saved: {
@@ -1894,7 +2064,7 @@ test.each(['parent', 'death', 'changed offer', 'retry'])(
       expect(receipt()?.querySelector('#gap-question')).toBeTruthy()
     )
     receipt().querySelector('#gap-question md-outlined-button').click()
-    await vi.waitFor(() => expect(apiGet).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(readRelative).toHaveBeenCalledOnce())
     if (scenario === 'retry') {
       read.resolve({error: 'Unavailable'})
       await vi.waitFor(() =>
@@ -1914,7 +2084,7 @@ test.each(['parent', 'death', 'changed offer', 'retry'])(
     await picture.updateComplete
     if (scenario === 'retry') {
       expect(picture.shadowRoot.querySelector('[role="alert"]')).toBeNull()
-      expect(apiGet).toHaveBeenCalledOnce()
+      expect(readRelative).toHaveBeenCalledOnce()
     } else {
       read.resolve({data: {handle: 'MATEO', profile: mateo}})
       if (scenario === 'changed offer')
