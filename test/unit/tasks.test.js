@@ -411,12 +411,6 @@ describe('GrampsjsTasks', () => {
     ])
   })
 
-  it('does not update a task to the status it has', async () => {
-    const el = await mount({data})
-    el._setStatus(data[2], 'Done')
-    expect(el.updates).toEqual([])
-  })
-
   it('shows viewers the status icon without a button', async () => {
     const el = await mount({data, appState: appStateFor({canEdit: false})})
     expect($(el, '.status-icon md-icon-button')).toBeNull()
@@ -459,14 +453,10 @@ describe('GrampsjsViewTasks filters', () => {
 })
 
 describe('GrampsjsViewTasks bulk update', () => {
-  // the view's state that the bulk update uses
   function makeView(results) {
-    const view = {
-      events: [],
-      appState: {apiPut: vi.fn(async () => results.shift())},
-      _handleUpdateAttribute:
-        GrampsjsViewTasks.prototype._handleUpdateAttribute,
-    }
+    const view = new GrampsjsViewTasks()
+    view.events = []
+    view.appState = {apiPut: vi.fn(async () => results.shift())}
     view.dispatchEvent = e => view.events.push(e)
     return view
   }
@@ -487,6 +477,13 @@ describe('GrampsjsViewTasks bulk update', () => {
       {_class: 'SrcAttribute', type: 'Status', value: 'Done'},
     ])
     expect(view.events.map(e => e.type)).toEqual(['db:changed'])
+  })
+
+  it('does not write or reload a task that already has the requested status', async () => {
+    const view = makeView([])
+    await view._handleUpdateAttribute(update([task('a', {status: 'Done'})]))
+    expect(view.appState.apiPut).not.toHaveBeenCalled()
+    expect(view.events).toEqual([])
   })
 
   it('reports the first failure and still reloads', async () => {

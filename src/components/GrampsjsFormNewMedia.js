@@ -5,7 +5,13 @@ import {GrampsjsNewMediaMixin} from '../mixins/GrampsjsNewMediaMixin.js'
 
 import './GrampsjsFormUpload.js'
 
-import {fireEvent, emptyDate, fileWithMimeType} from '../util.js'
+import {
+  fireEvent,
+  emptyDate,
+  fileWithMimeType,
+  toWritableObject,
+} from '../util.js'
+import {readSavedRecord, savedRecord} from '../recordSave.js'
 
 export class GrampsjsFormNewMedia extends GrampsjsNewMediaMixin(
   GrampsjsObjectForm
@@ -76,16 +82,46 @@ export class GrampsjsFormNewMedia extends GrampsjsNewMediaMixin(
       }
       this._uploaded = {file, media: data.data[0].new}
     }
-    const finalData = {...this._uploaded.media, ...submittedData}
-    const updateUrl = `/api/media/${finalData.handle}`
+    const uploaded = this._uploaded
+    if (uploaded.submitted === submittedData) return {data: uploaded.media}
+    const updateUrl = `/api/media/${uploaded.media.handle}`
+    const draft = {...uploaded.media, ...submittedData}
+    if (uploaded.current === undefined) {
+      const current = await readSavedRecord(
+        this.appState,
+        updateUrl,
+        uploaded.media,
+        draft
+      )
+      if ('error' in current) {
+        fireEvent(this, 'grampsjs:error', {message: current.error})
+        return {error: current.error}
+      }
+      uploaded.current = toWritableObject(current.data)
+    }
+    const finalData = {
+      ...uploaded.current,
+      ...submittedData,
+      record_version: uploaded.current.record_version,
+    }
+    if (finalData.record_version === undefined) delete finalData.record_version
     const data = await this.appState.apiPut(updateUrl, finalData, {
       dbChanged: false,
+      refresh: newest => {
+        uploaded.current = toWritableObject(newest)
+      },
     })
     if ('error' in data) {
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return {error: data.error}
     }
-    return {data: finalData}
+    uploaded.media = savedRecord(data, finalData.handle) ?? {
+      ...finalData,
+      record_version: undefined,
+    }
+    uploaded.submitted = submittedData
+    uploaded.current = undefined
+    return {data: uploaded.media}
   }
 }
 

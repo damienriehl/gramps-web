@@ -1,3 +1,4 @@
+import {readSavedRecord, savedRecord} from '../recordSave.js'
 import {html, css} from 'lit'
 
 import '@material/web/button/outlined-button.js'
@@ -96,6 +97,7 @@ export class GrampsjsViewNewBlogPost extends GrampsjsView {
   }
 
   _reset() {
+    this._savedMedia = new Map()
     this._form.reset()
     this._isSaving = false
   }
@@ -139,13 +141,28 @@ export class GrampsjsViewNewBlogPost extends GrampsjsView {
   // Saves the media objects whose privacy was changed in the form, and
   // resolves to whether all were saved
   async _saveMedia(formData) {
+    this._savedMedia ??= new Map()
     for (const {url, data} of blogMediaRequests(formData)) {
+      const ownMedia = this._savedMedia.get(url)
+      if (ownMedia && ownMedia.private === data.private) continue
+      const payload = ownMedia ? {...ownMedia, private: data.private} : data
       // eslint-disable-next-line no-await-in-loop
-      const res = await this.appState.apiPut(url, data)
+      const res = await this.appState.apiPut(url, payload)
       if ('error' in res) {
         this.error = true
         this._errorMessage = res.error
         return false
+      }
+      if (payload.record_version !== undefined) {
+        const saved = savedRecord(res, payload.handle) ?? {
+          ...payload,
+          record_version: undefined,
+        }
+        // eslint-disable-next-line no-await-in-loop
+        const current = await readSavedRecord(this.appState, url, saved)
+        if (current.data?.record_version !== undefined) {
+          this._savedMedia.set(url, current.data)
+        }
       }
     }
     return true

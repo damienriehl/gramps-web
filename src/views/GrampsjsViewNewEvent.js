@@ -1,3 +1,4 @@
+import {savedRecord} from '../recordSave.js'
 import {html, css} from 'lit'
 
 import '@material/web/iconbutton/icon-button.js'
@@ -217,15 +218,24 @@ export class GrampsjsViewNewEvent extends GrampsjsNewEventMixin(
   }
 
   async _submit() {
-    const eventHandle = makeHandle()
-    const data = await this.appState.apiPost(this.postUrl, {
-      ...this.data,
-      handle: eventHandle,
-    })
-    if (!('data' in data)) {
-      if ('error' in data) {
+    if (this._submitting) return
+    this._submitting = true
+    try {
+      await this._createEvent()
+    } finally {
+      this._submitting = false
+    }
+  }
+
+  async _createEvent() {
+    this._eventHandle ??= makeHandle()
+    const eventHandle = this._eventHandle
+    const participants = this._participants
+    const result = await this._createRecord({...this.data, handle: eventHandle})
+    if (!result.grampsId) {
+      if ('error' in result) {
         this.error = true
-        this._errorMessage = data.error
+        this._errorMessage = result.error
       }
       return
     }
@@ -233,14 +243,17 @@ export class GrampsjsViewNewEvent extends GrampsjsNewEventMixin(
     this.error = false
 
     let anyRefAdded = false
-    for (const p of this._participants) {
+    const savedParticipants = new Map()
+    for (const p of participants) {
       const endpoint = p.object_type === 'family' ? 'families' : 'people'
       // eslint-disable-next-line no-await-in-loop
       const ok = await this._addEventRef(
         p.handle,
         endpoint,
         eventHandle,
-        p.role
+        p.role,
+        savedParticipants.get(p.handle) ?? p.backlink,
+        saved => savedParticipants.set(p.handle, saved)
       )
       if (ok) anyRefAdded = true
     }
@@ -248,16 +261,16 @@ export class GrampsjsViewNewEvent extends GrampsjsNewEventMixin(
       fireEvent(window, 'db:changed')
     }
 
-    const eventObj = data.data.find(obj => obj.new._class === 'Event')
-    if (!eventObj) return
-    const {gramps_id: grampsId} = eventObj.new
-
-    fireEvent(this, 'nav', {path: this._getItemPath(grampsId)})
-    this._reset()
+    if (result.openRecord)
+      fireEvent(this, 'nav', {path: this._getItemPath(result.grampsId)})
+    if (!result.preserveForm) this._reset()
   }
 
-  async _addEventRef(handle, endpoint, eventHandle, role) {
-    const resp = await this.appState.apiGet(`/api/${endpoint}/${handle}`)
+  async _addEventRef(handle, endpoint, eventHandle, role, record, onSaved) {
+    const url = `/api/${endpoint}/${handle}`
+    const resp = record?.event_ref_list
+      ? {data: record}
+      : await this.appState.apiGet(url)
     if (!('data' in resp)) {
       fireEvent(this, 'grampsjs:error', {
         message: resp.error || `Failed to fetch ${endpoint}/${handle}`,
@@ -270,20 +283,21 @@ export class GrampsjsViewNewEvent extends GrampsjsNewEventMixin(
       eventHandle,
       {action: 'add', role}
     )
-    const putResp = await this.appState.apiPut(
-      `/api/${endpoint}/${handle}`,
-      objData,
-      {dbChanged: false}
-    )
+    const putResp = await this.appState.apiPut(url, objData, {dbChanged: false})
     if ('error' in putResp) {
       fireEvent(this, 'grampsjs:error', {message: putResp.error})
       return false
+    }
+    if (onSaved) {
+      const saved = savedRecord(putResp, handle)
+      if (saved?.record_version !== undefined) onSaved(saved)
     }
     return true
   }
 
   _reset() {
     super._reset()
+    this._eventHandle = undefined
     this.data = {_class: 'Event'}
     this._participants = []
     this._showParticipantDialog = false

@@ -444,6 +444,7 @@ export class GrampsJs extends LitElement {
           ? html`<p>${this._(this._refreshNotice)}</p>`
           : ''}
       </div>
+      <grampsjs-save-issues .appState=${this.appState}></grampsjs-save-issues>
       <grampsjs-snackbar
         id="app-snackbar"
         .appState="${this.appState}"

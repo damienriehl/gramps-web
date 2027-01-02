@@ -6,6 +6,13 @@ import {matchAssociation, matchSegmentNoteHandles} from '../dnaMatch.js'
 import './GrampsjsFormPrivate.js'
 
 import {fireEvent, toWritableObject} from '../util.js'
+import {
+  changedMessage,
+  recordChanged,
+  savedRecord,
+  showRecordChanged,
+} from '../recordSave.js'
+import {deepEqual} from '../chatProposal.js'
 
 export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
   GrampsjsAppStateMixin(LitElement)
@@ -14,6 +21,7 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
     return {
       // handle of the person whose association records the match
       personHandle: {type: String},
+      original: {attribute: false},
       // the association that records the match
       association: {type: Object},
       // the privacy chosen with the switch, null until it is switched
@@ -71,14 +79,27 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
   }
 
   firstUpdated() {
+    this._originalMatch = this.original
+    this._originalAssociation = this.association
+    this._openingPerson = this.appState.apiGet(
+      `/api/people/${this.personHandle}`,
+      {cache: 'no-store'}
+    )
+    this._openingNotes = new Map(
+      matchSegmentNoteHandles(this.association, this.data).map(handle => [
+        handle,
+        this.appState.apiGet(`/api/notes/${handle}`, {cache: 'no-store'}),
+      ])
+    )
     this._loadNotePrivacy()
   }
 
   async _loadNotePrivacy() {
     const notes = await Promise.all(
-      matchSegmentNoteHandles(this.association, this.data).map(handle =>
-        this.appState.apiGet(`/api/notes/${handle}`)
-      )
+      this._openingNotes?.values() ??
+        matchSegmentNoteHandles(this.association, this.data).map(handle =>
+          this.appState.apiGet(`/api/notes/${handle}`)
+        )
     )
     this._notePrivate = notes.some(note => note.data?.private)
   }
@@ -96,10 +117,15 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
   // reload and remove this form while it is saving. Edit mode ends and the
   // change is announced after the last write, while the form is connected.
   async _handleSaveButton() {
-    const changed = await this._save()
-    fireEvent(this, 'edit-mode:off')
-    if (changed) {
-      fireEvent(this, 'db:changed')
+    if (this._saving) return
+    this._saving = true
+    this._saveConflict = false
+    try {
+      const changed = await this._save()
+      if (!this._saveConflict) fireEvent(this, 'edit-mode:off')
+      if (changed) fireEvent(this, 'db:changed')
+    } finally {
+      this._saving = false
     }
   }
 
@@ -113,7 +139,10 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
     const noteText = match.raw_data?.[0]
     const textHandle = noteText ? match.note_handles?.[0] : undefined
 
-    const person = await this._fetchWritable(`/api/people/${this.personHandle}`)
+    const person = await this._fetchWritable(
+      `/api/people/${this.personHandle}`,
+      this._openingPerson
+    )
     if (person === null) return false
     const association = matchAssociation(person, match)
     const privacyHandles = matchSegmentNoteHandles(association, match)
@@ -121,7 +150,12 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
       Boolean
     )
     const notes = await Promise.all(
-      handles.map(handle => this._fetchWritable(`/api/notes/${handle}`))
+      handles.map(handle =>
+        this._fetchWritable(
+          `/api/notes/${handle}`,
+          this._openingNotes?.get(handle)
+        )
+      )
     )
     if (notes.includes(null)) return false
 
@@ -131,6 +165,38 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
         notes.some(
           (note, i) => privacyHandles.includes(handles[i]) && note.private
         ))
+
+    const desiredText = {_class: 'StyledText', string: noteText, tags: []}
+    const currentTextNote = notes[handles.indexOf(textHandle)]
+    const original = this._originalMatch ?? this.original
+    const openingAssociation = this._originalAssociation ?? this.association
+    const initialText = original?.raw_data?.[0]
+    if (
+      currentTextNote?.record_version !== undefined &&
+      initialText !== undefined &&
+      currentTextNote.text?.string !== initialText
+    ) {
+      return this._reportConflict(
+        `/api/notes/${textHandle}`,
+        {text: desiredText},
+        {text: {...desiredText, string: initialText}}
+      )
+    }
+    if (
+      person.record_version !== undefined &&
+      original &&
+      (!association ||
+        (openingAssociation && !deepEqual(association, openingAssociation)))
+    ) {
+      return this._reportConflict(
+        `/api/people/${this.personHandle}`,
+        {
+          person_ref_list: [{...openingAssociation, private: isPrivate}],
+          text: desiredText,
+        },
+        {person_ref_list: openingAssociation ? [openingAssociation] : []}
+      )
+    }
 
     let changed = false
     for (const [i, handle] of handles.entries()) {
@@ -142,12 +208,13 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
         // eslint-disable-next-line no-await-in-loop
         const saved = await this._put(`/api/notes/${handle}`, {
           ...note,
-          ...(textChanged && {
-            text: {_class: 'StyledText', string: noteText, tags: []},
-          }),
+          ...(textChanged && {text: desiredText}),
           ...(privacyChanged && {private: isPrivate}),
         })
         if (!saved) return changed
+        if (textChanged && original) {
+          this._originalMatch = {...original, raw_data: [noteText]}
+        }
         changed = true
       }
     }
@@ -165,10 +232,17 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
     return changed
   }
 
+  _reportConflict(url, draft, before) {
+    this._saveConflict = true
+    showRecordChanged(this.appState, url, draft, before)
+    fireEvent(this, 'grampsjs:error', {message: this._(changedMessage)})
+    return false
+  }
+
   // The object at `url` without its read-only parts, or null after reporting
   // an error
-  async _fetchWritable(url) {
-    const data = await this.appState.apiGet(url)
+  async _fetchWritable(url, opening) {
+    const data = await (opening ?? this.appState.apiGet(url))
     if ('error' in data) {
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return null
@@ -181,8 +255,16 @@ export class GrampsjsFormEditMatch extends GrampsjsEditMatchMixin(
   async _put(url, object) {
     const data = await this.appState.apiPut(url, object, {dbChanged: false})
     if ('error' in data) {
+      this._saveConflict = recordChanged(data)
       fireEvent(this, 'grampsjs:error', {message: data.error})
       return false
+    }
+    const saved = savedRecord(data, object.handle)
+    if (
+      saved?.record_version !== undefined &&
+      this._openingNotes?.has(object.handle)
+    ) {
+      this._openingNotes.set(object.handle, {data: saved})
     }
     return true
   }

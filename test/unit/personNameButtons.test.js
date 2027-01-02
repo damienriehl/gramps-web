@@ -78,6 +78,8 @@ describe('name buttons beside the heading of a person', () => {
     expect(actions).toHaveBeenCalledExactlyOnceWith({
       action: 'updateName',
       data: {index: 0, name},
+      openingRecord: undefined,
+      complete: expect.any(Function),
     })
     expect(person.dialogContent).toBe('')
   })
@@ -92,6 +94,8 @@ describe('name buttons beside the heading of a person', () => {
     expect(actions).toHaveBeenCalledExactlyOnceWith({
       action: 'addName',
       data: name,
+      openingRecord: undefined,
+      complete: expect.any(Function),
     })
     expect(person.data.primary_name).toEqual(birthName)
   })

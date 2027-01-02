@@ -5,7 +5,7 @@ import {mdiArchive} from '@mdi/js'
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import './GrampsjsIcon.js'
 import './GrampsjsFormRepoRef.js'
-import {fireEvent} from '../util.js'
+import {fireEvent, submitEditAction} from '../util.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 
 export class GrampsjsRepositories extends GrampsjsEditableList {
@@ -72,11 +72,12 @@ export class GrampsjsRepositories extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    const repoRefData = this.data[this._selectedIndex] || {}
-    const repoData = this.extended[this._selectedIndex] || {}
+    const index = this._selectedIndex
+    const repoRefData = this.data[index] || {}
+    const repoData = this.extended[index] || {}
     this.dialogContent = html`
       <grampsjs-form-reporef
-        @object:save="${this._handleRepoRefEdit}"
+        @object:save="${e => this._handleRepoRefEdit(e, index)}"
         @object:cancel="${this._handleDialogCancel}"
         .appState="${this.appState}"
         objType="${this.objType}"
@@ -90,26 +91,22 @@ export class GrampsjsRepositories extends GrampsjsEditableList {
 
   _handleRepoRefAdd(e) {
     if (e.detail.data.ref) {
-      fireEvent(this, 'edit:action', {
+      submitEditAction(this, e, {
         action: 'addRepoRef',
         data: e.detail.data,
       })
     }
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
-  _handleRepoRefEdit(e) {
+  _handleRepoRefEdit(e, index) {
     if (e.detail.data.ref) {
-      fireEvent(this, 'edit:action', {
+      submitEditAction(this, e, {
         action: 'updateRepoRef',
-        index: this._selectedIndex,
+        index,
         data: e.detail.data,
       })
     }
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
