@@ -190,6 +190,7 @@ function fixture(url, headers = {}, method = 'GET') {
       },
     ]
   if (pathname === '/api/news/') {
+    if (pathname + url.search !== newsUrl) return [400, {}]
     return [
       200,
       people.map(({handle}, index) => ({
