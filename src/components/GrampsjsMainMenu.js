@@ -32,6 +32,8 @@ import {
   mdiClipboardCheck,
   mdiClipboardTextOutline,
   mdiClipboardText,
+  mdiCommentQuestion,
+  mdiCommentQuestionOutline,
   mdiDownload,
   mdiDownloadOutline,
   mdiFileExport,
@@ -44,7 +46,7 @@ import {
 import {sharedStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {isGuestIdentity} from '../companionJoin.js'
-import {canExport, LISTS_PAGES} from '../routing.js'
+import {canExport, canOpenPage, LISTS_PAGES} from '../routing.js'
 import {TREE_CONFIG_PLUGIN_MENU} from '../api.js'
 import {getViews, translate} from '../plugins/registry.js'
 import './GrampsjsIcon.js'
@@ -79,6 +81,12 @@ const MAIN = [
     href: '/my-suggestions',
     pages: ['my-suggestions'],
     label: 'My suggestions',
+  },
+  {
+    id: 'open-questions',
+    href: '/open-questions',
+    pages: ['open-questions'],
+    label: 'Open questions',
   },
   {
     id: 'bookmarks',
@@ -139,6 +147,7 @@ const ICONS = {
   review: [mdiClipboardCheckOutline, mdiClipboardCheck],
   activity: [mdiHistory],
   'my-suggestions': [mdiClipboardTextOutline, mdiClipboardText],
+  'open-questions': [mdiCommentQuestionOutline, mdiCommentQuestion],
   blog: [mdiRss],
   tree: [mdiFamilyTree],
   stories: [mdiBookOpenVariantOutline, mdiBookOpenVariant],
@@ -334,6 +343,7 @@ class GrampsjsMainMenu extends GrampsjsAppStateMixin(LitElement) {
     if (isGuestIdentity(this.appState)) {
       return ['home', 'tree', 'bookmarks'].includes(id)
     }
+    if (id === 'open-questions') return canOpenPage(this.appState, id)
     if (id === 'my-suggestions') return !!this.appState.auth
     if (id === 'export' || id === 'reports') return canExport(this.appState)
     if (id === 'chat') return this.canUseChat

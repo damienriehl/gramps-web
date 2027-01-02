@@ -6,7 +6,11 @@ import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import '@material/web/textfield/outlined-text-field.js'
 import {getMediaUrl, getThumbnailUrl} from '../api.js'
-import {companionRequest, uploadPhoto} from '../companionApi.js'
+import {
+  companionRequest,
+  photosUnsupported,
+  uploadPhoto,
+} from '../companionApi.js'
 import {mainPhotoBody, mainPhotoMatches, photoCropAction} from '../photoCrop.js'
 import {
   photoReceiptKey,
@@ -167,6 +171,19 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       if (this._rows.some(row => row.pending)) this._send()
     }
     this._refresh = () => this._load()
+    this._resumeReading = ({detail}) => {
+      if (detail.auth === this.appState.auth) this._retryOptions()
+    }
+    this._reopen = event => {
+      if (event.persisted) this._retryOptions()
+    }
+    this._stopLoading = () => {
+      this._session?.signal?.removeEventListener('abort', this._stopLoading)
+      clearTimeout(this._loadTimer)
+      this._loadTimer = undefined
+      this._request?.abort()
+      this._request = null
+    }
     this._warn = event => {
       if (!this._unfinished) return
       event.preventDefault()
@@ -201,6 +218,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     this._session = null
     this.requestUpdate()
     window.addEventListener('db:changed', this._refresh)
+    window.addEventListener('reading:resumed', this._resumeReading)
+    window.addEventListener('pageshow', this._reopen)
     document.addEventListener('visibilitychange', this._resume)
     window.addEventListener('beforeunload', this._warn)
     window.addEventListener('click', this._leave, true)
@@ -209,20 +228,34 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
 
   disconnectedCallback() {
     window.removeEventListener('db:changed', this._refresh)
+    window.removeEventListener('reading:resumed', this._resumeReading)
+    window.removeEventListener('pageshow', this._reopen)
     document.removeEventListener('visibilitychange', this._resume)
     window.removeEventListener('beforeunload', this._warn)
     window.removeEventListener('click', this._leave, true)
     window.removeEventListener('popstate', this._onBack, true)
+    this._stopLoading()
     this._reset()
     super.disconnectedCallback()
   }
 
-  willUpdate(changed) {
+  get _photoSession() {
     const {auth, permissions} = this.appState
-    const session = permissions?.canViewPrivate && (auth?.session ?? auth)
+    return permissions?.canViewPrivate && (auth?.session ?? auth)
+  }
+
+  willUpdate(changed) {
+    if (!this.isConnected) return
+    const {auth, hiddenPhotos, photoStatus} = this.appState
+    const session = this._photoSession
+    const previous = changed.get('appState')
     if (session !== this._session || this.person !== this._person) {
+      this._stopLoading()
       this._reset()
       this._session = session
+      session?.signal?.addEventListener('abort', this._stopLoading, {
+        once: true,
+      })
       this._person = this.person
       this._completed = []
       this._journal = session && photoReceiptKey(auth, this.person)
@@ -230,11 +263,19 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       this._interrupted = receipt.rows
       this._receiptName = receipt.name
       this._options = undefined
+      this._optionsFailed = false
+      this._retried = false
       this._suggestions = []
       this._load()
     } else if (
-      changed.has('appState') &&
-      changed.get('appState')?.hiddenPhotos !== this.appState.hiddenPhotos
+      previous &&
+      (previous.hiddenPhotos !== hiddenPhotos ||
+        (previous.photoStatus === 'pending' &&
+          photoStatus !== 'pending' &&
+          !this._request) ||
+        (previous.photoStatus !== 'ready' &&
+          photoStatus === 'ready' &&
+          this._optionsFailed))
     )
       this._load()
   }
@@ -248,27 +289,71 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     )
   }
 
-  async _load() {
-    const {auth, permissions} = this.appState
-    if (!auth || !permissions?.canViewPrivate || !this.person) return
+  _retryOptions() {
+    if (this._optionsFailed) this._load()
+  }
+
+  async _load(skipVisibility = false) {
+    const {auth, photoStatus} = this.appState
+    const session = this._photoSession
+    if (
+      !this.isConnected ||
+      !this.person ||
+      this.person !== this._person ||
+      !session ||
+      session !== this._session ||
+      session.signal?.aborted
+    )
+      return
+    if (photoStatus === 'pending' && !this._request && !skipVisibility) {
+      this._loadTimer ??= setTimeout(() => this._load(true), 1000)
+      return
+    }
+    clearTimeout(this._loadTimer)
+    this._loadTimer = undefined
     this._request?.abort()
     const request = new AbortController()
     this._request = request
+    this._optionsFailed = false
+    const current = () =>
+      this._request === request &&
+      this.person === this._person &&
+      this._photoSession === session
     const person = encodeURIComponent(this.person)
+    let missing = false
     const options = await companionRequest(
       auth,
       `/photos/options?person=${person}`,
       {signal: request.signal}
-    ).catch(() => null)
-    if (request !== this._request) return
-    if (options || !this._options) this._options = options
-    if (!options || typeof options.enabled !== 'boolean') return
+    ).catch(error => {
+      missing = error?.status === 404
+      return null
+    })
+    if (!current()) return
+    if (photosUnsupported(auth)) {
+      this._options = null
+      this._suggestions = []
+      return
+    }
+    if (typeof options?.enabled !== 'boolean') {
+      this._optionsFailed = true
+      this._options ??= null
+      if (!missing && !this._retried) {
+        this._loadTimer = setTimeout(() => {
+          this._retried = true
+          this._retryOptions()
+        }, 2000)
+      }
+      return
+    }
+    this._options = options
+    this._retried = false
     const result = await companionRequest(
       auth,
       `/photos?person=${person}&state=suggested`,
       {signal: request.signal}
     ).catch(() => null)
-    if (request === this._request && Array.isArray(result?.photos))
+    if (current() && Array.isArray(result?.photos))
       this._suggestions = result.photos.filter(photo =>
         Array.isArray(photo?.people)
       )
@@ -282,15 +367,6 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       window.history.replaceState(state, '')
     }
     this._sheetId = null
-    if (
-      !this.isConnected ||
-      this.person !== this._person ||
-      !this.appState.permissions?.canViewPrivate ||
-      (this.appState.auth?.session ?? this.appState.auth) !== this._session
-    ) {
-      this._request?.abort()
-      this._request = null
-    }
     this._transfer?.abort()
     this._transfer = null
     this._busy = false
