@@ -4,6 +4,7 @@ import '@material/web/button/text-button.js'
 
 import {changeRows, deepEqual, formatDate, recordPart} from './chatProposal.js'
 import {GrampsjsAppStateMixin} from './mixins/GrampsjsAppStateMixin.js'
+import {personName} from './personName.js'
 import {fireEvent, objectTypeToEndpoint, toWritableObject} from './util.js'
 
 const recordUrl =
@@ -156,23 +157,26 @@ function recordParts(before, after) {
 }
 
 class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
-  static properties = {
-    _issues: {state: true},
+  static get properties() {
+    return {
+      ...super.properties,
+      _issues: {state: true},
+    }
   }
 
-  static styles = css`
-    h2 {
-      margin: 0;
-      font: inherit;
-    }
-
-    pre {
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      font: inherit;
-      user-select: text;
-    }
-  `
+  static get styles() {
+    return [
+      super.styles ?? [],
+      css`
+        pre {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          font: inherit;
+          user-select: text;
+        }
+      `,
+    ]
+  }
 
   constructor() {
     super()
@@ -250,8 +254,12 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
     const labels = new Map(
       await Promise.all(
         [...refs].map(async ([key, ref]) => {
-          const response = await issue.reference?.(ref.objClass, ref.handle)
-          return [key, response?.data?.gramps_id]
+          const {data} =
+            (await issue.reference?.(ref.objClass, ref.handle)) ?? {}
+          const id = data?.gramps_id
+          const name =
+            ref.objClass === 'person' ? personName(data, {unnamed: ''}) : ''
+          return [key, {id, name}]
         })
       )
     )
@@ -280,8 +288,9 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
     if (value.kind === 'label') return this._(value.text)
     if (value.kind === 'date') return formatDate(value.date, s => this._(s))
     if (value.kind === 'ref') {
-      const id = labels?.get(`${value.objClass}:${value.handle}`)
       const type = value.objClass
+      const {id, name} = labels?.get(`${type}:${value.handle}`) ?? {}
+      if (name) return id ? `${name} (${id})` : name
       const label = this._(type.charAt(0).toUpperCase() + type.slice(1))
       return id ? `${label} ${id}` : label
     }
@@ -313,7 +322,7 @@ class GrampsjsSaveIssues extends GrampsjsAppStateMixin(LitElement) {
     const draft = this._draft(issue)
     return html`
       <md-dialog open @cancel=${() => this._dismiss(issue)}>
-        <h2 slot="headline">${this._(issue.message)}</h2>
+        <div slot="headline">${this._(issue.message)}</div>
         <div slot="content">
           ${issue.latest
             ? html`

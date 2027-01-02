@@ -4,8 +4,9 @@ import {GrampsjsGallery} from '../../src/components/GrampsjsGallery.js'
 
 const appState = {i18n: {strings: {}}}
 
-const saveEvent = data => ({
+const saveEvent = (data, target) => ({
   detail: {data},
+  target,
   preventDefault: vi.fn(),
   stopPropagation: vi.fn(),
 })
@@ -58,15 +59,19 @@ describe('person profile picture actions', () => {
     gallery.addEventListener('edit:action', action)
     const mediaRef = {ref: 'existing', rect: [10, 20, 80, 90]}
     gallery._handleMediaRefSave(saveEvent(mediaRef))
+    expect(action).toHaveBeenCalledOnce()
     expect(action.mock.calls[0][0].detail).toEqual({
       action: 'addMediaRef',
       data: mediaRef,
+      openingRecord: undefined,
+      complete: expect.any(Function),
     })
   })
 
   it('links newly uploaded media only after successful upload', async () => {
     const gallery = makeGallery()
     const form = document.createElement('grampsjs-form-new-media')
+    form.appState = appState
     let resolveUpload
     form.upload = vi.fn(
       () =>
@@ -75,29 +80,32 @@ describe('person profile picture actions', () => {
         })
     )
     gallery.renderRoot.append(form)
-    const action = vi.fn()
+    const action = vi.fn(e => e.detail.complete(Promise.resolve(true)))
     gallery.addEventListener('edit:action', action)
     const submitted = {desc: 'Portrait'}
-    gallery._handleNewMediaSave(saveEvent(submitted))
+    const saving = gallery._handleNewMediaSave(saveEvent(submitted, form))
     expect(form.upload).toHaveBeenCalledWith(submitted)
     expect(action).not.toHaveBeenCalled()
     resolveUpload({data: {handle: 'new-picture'}})
-    await Promise.resolve()
+    await saving
+    expect(action).toHaveBeenCalledOnce()
     expect(action.mock.calls[0][0].detail).toEqual({
       action: 'addMediaRef',
       data: {ref: 'new-picture'},
+      openingRecord: undefined,
+      complete: expect.any(Function),
     })
   })
 
   it('does not link media if its upload fails', async () => {
     const gallery = makeGallery()
     const form = document.createElement('grampsjs-form-new-media')
+    form.appState = appState
     form.upload = vi.fn().mockResolvedValue({error: 'Upload failed'})
     gallery.renderRoot.append(form)
     const action = vi.fn()
     gallery.addEventListener('edit:action', action)
-    gallery._handleNewMediaSave(saveEvent({desc: 'Portrait'}))
-    await Promise.resolve()
+    await gallery._handleNewMediaSave(saveEvent({desc: 'Portrait'}, form))
     expect(action).not.toHaveBeenCalled()
   })
 })

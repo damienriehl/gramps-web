@@ -1,3 +1,4 @@
+/* eslint-env node */
 // Build with npm run build, then run node test/browser/stale-save.mjs on the host.
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -42,6 +43,9 @@ const note = {
   gramps_id: 'N0001',
   type: 'General',
   text: {_class: 'StyledText', string: 'Aster wrote this note.', tags: []},
+  backlinks: {},
+  extended: {},
+  profile: {},
 }
 let sessionExpired = false
 let revision = 1
@@ -120,6 +124,7 @@ const server = createServer(async (req, res) => {
   if (pathname === '/api/families/' || pathname === familyUrl) {
     const body = {
       ...family,
+      backlinks: {},
       ...(url.searchParams.get('versions') === '1' && {
         record_version: version(),
       }),
@@ -150,31 +155,7 @@ const server = createServer(async (req, res) => {
   }
 })
 
-const playwright = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
-const engine = playwright[process.env.BROWSER ?? 'chromium']
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-const origin = `http://127.0.0.1:${server.address().port}`
-let browser
-let context
-try {
-  browser = await engine.launch()
-  context = await browser.newContext({
-    viewport: {width: 390, height: 844},
-    serviceWorkers: 'block',
-  })
-  await context.route('**/*', route =>
-    new URL(route.request().url()).origin === origin
-      ? route.continue()
-      : route.abort()
-  )
-  await context.addInitScript(accessToken => {
-    if (sessionStorage.getItem('stale-save-fixture-initialized')) return
-    sessionStorage.setItem('stale-save-fixture-initialized', '1')
-    localStorage.setItem(
-      'grampsjs_auth_session',
-      JSON.stringify({id: 'fixture', accessToken, refreshToken: accessToken})
-    )
-  }, token)
+async function runCases(context, origin) {
   const first = await context.newPage()
   const second = await context.newPage()
   await Promise.all(
@@ -185,37 +166,48 @@ try {
     await view(page).locator('grampsjs-family').waitFor()
   }
   const edit = (page, action, data) =>
-    view(page).dispatchEvent('edit:action', {
-      detail: {action, data},
-      bubbles: true,
-      composed: true,
-    })
-  const childSaved = first.waitForResponse(
-    res => res.url().endsWith(familyUrl) && res.request().method() === 'PUT'
-  )
-  await edit(first, 'addChildRef', {_class: 'ChildRef', ref: 'child'})
-  assert.equal((await childSaved).status(), 200)
+    view(page).evaluate(
+      (element, detail) =>
+        element.dispatchEvent(
+          new CustomEvent('edit:action', {
+            detail,
+            bubbles: true,
+            composed: true,
+          })
+        ),
+      {action, data}
+    )
+  const waitForFamilySave = page =>
+    page.waitForResponse(
+      res => res.url().endsWith(familyUrl) && res.request().method() === 'PUT'
+    )
+  const [childSaved] = await Promise.all([
+    waitForFamilySave(first),
+    edit(first, 'addChildRef', {_class: 'ChildRef', ref: 'child'}),
+  ])
+  assert.equal(childSaved.status(), 200)
   const draft = 'A note from the other page'
-  const refused = second.waitForResponse(
-    res => res.url().endsWith(familyUrl) && res.request().method() === 'PUT'
-  )
-  await edit(second, 'addAttribute', {
-    _class: 'Attribute',
-    type: 'Description',
-    value: draft,
-  })
-  assert.equal((await refused).status(), 409)
+  const [refused] = await Promise.all([
+    waitForFamilySave(second),
+    edit(second, 'addAttribute', {
+      _class: 'Attribute',
+      type: 'Description',
+      value: draft,
+    }),
+  ])
+  assert.equal(refused.status(), 409)
   const dialog = second.locator('grampsjs-save-issues md-dialog')
   await dialog
     .getByRole('heading', {
       name: 'Somebody else changed this page. Your change was not saved.',
     })
     .waitFor()
+  assert.equal(await dialog.getByRole('heading').count(), 1)
   await dialog.locator('pre').getByText(draft).waitFor()
   await dialog.getByRole('button', {name: 'Show the newest version'}).click()
   await dialog.getByText('Changed parts · Children', {exact: true}).waitFor()
   await dialog.locator('pre').getByText(draft).waitFor()
-  await dialog.getByText('Person I0001', {exact: false}).waitFor()
+  await dialog.getByText('Aster Finch (I0001)', {exact: false}).waitFor()
   await dialog.getByRole('button', {name: 'Dismiss'}).click()
   await view(second)
     .locator('grampsjs-children')
@@ -258,6 +250,42 @@ try {
     /My last edit\./
   )
   console.log('Passed: the same account recovered the note draft after expiry')
+}
+
+const playwright = await import(process.env.PLAYWRIGHT_MODULE ?? 'playwright')
+const engine = playwright[process.env.BROWSER ?? 'chromium']
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+const origin = `http://127.0.0.1:${server.address().port}`
+let browser
+let context
+try {
+  browser = await engine.launch()
+  context = await browser.newContext({
+    viewport: {width: 390, height: 844},
+    serviceWorkers: 'block',
+  })
+  await context.route('**/*', route =>
+    new URL(route.request().url()).origin === origin
+      ? route.continue()
+      : route.abort()
+  )
+  await context.addInitScript(accessToken => {
+    if (location.origin === 'null') return // the empty start page has no storage
+    if (sessionStorage.getItem('stale-save-fixture-initialized')) return
+    sessionStorage.setItem('stale-save-fixture-initialized', '1')
+    localStorage.setItem(
+      'grampsjs_auth_session',
+      JSON.stringify({id: 'fixture', accessToken, refreshToken: accessToken})
+    )
+  }, token)
+  const pageError = new Promise((resolve, reject) => {
+    context.on('page', page => {
+      page.on('pageerror', error => {
+        reject(new Error(`${page.url()}: ${error.message}`, {cause: error}))
+      })
+    })
+  })
+  await Promise.race([pageError, runCases(context, origin)])
 } finally {
   await context?.close()
   await browser?.close()

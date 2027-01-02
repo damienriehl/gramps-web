@@ -203,20 +203,31 @@ it('gets nested versions only for editors and strips versions from POST', async 
 })
 
 it('refuses a stale family save and keeps the draft beside the newest changes', async () => {
-  const {records, writes} = server()
+  const {fetch, records, writes} = server()
+  records['/api/people/child'].primary_name = {
+    first_name: 'Aster',
+    surname_list: [{surname: 'Finch'}],
+  }
+  const transport = fetch.getMockImplementation()
+  fetch.mockImplementation((url, options) =>
+    new URL(url, 'http://fixture.test').pathname === '/api/people/hidden'
+      ? Promise.resolve(forbidden())
+      : transport(url, options)
+  )
   const appState = state()
   const issues = document.createElement('grampsjs-save-issues')
   issues.appState = appState
   document.body.append(issues)
   const url = '/api/families/family'
   const old = (await appState.apiGet(url)).data
+  const children = [{ref: 'child'}, {ref: 'hidden'}]
   await appState.apiPut(url, {
     ...old,
-    child_ref_list: [{ref: 'child'}],
+    child_ref_list: children,
   })
   const result = await appState.apiPut(url, {...old, name: 'Draft Finch'})
   expect(result.error).toBe(changed)
-  expect(records[url].child_ref_list).toEqual([{ref: 'child'}])
+  expect(records[url].child_ref_list).toEqual(children)
   expect(writes).toHaveLength(2)
   await issues.updateComplete
   const root = issues.shadowRoot
@@ -225,9 +236,10 @@ it('refuses a stale family save and keeps the draft beside the newest changes', 
   root.querySelector('[data-action="newest"]').click()
   await vi.waitFor(() => expect(root.textContent).toContain('Children'))
   expect(root.textContent).toContain('Draft Finch')
-  expect(root.textContent).toContain('Person I0002')
-  expect(root.textContent).not.toContain('child')
-  expect(root.querySelector('[slot="headline"]').textContent.trim()).toBe(
+  const comparison = root.querySelector('pre').textContent.trim().split('\n')
+  expect(comparison).toContain('Children: Aster Finch (I0002)')
+  expect(comparison).toContain('Children: Person')
+  expect(root.querySelector('div[slot="headline"]').textContent.trim()).toBe(
     changed
   )
   expect(writes).toHaveLength(2)
