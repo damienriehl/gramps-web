@@ -81,6 +81,7 @@ const cases = {
   'answer-closed-while-typing': 'linked',
   'answer-limit': 'linked',
   'hidden-on-back': 'linked',
+  'draft-reload': 'linked',
 }
 export const issue = sub =>
   `fixture.${Buffer.from(
@@ -568,6 +569,22 @@ async function scenario(browser, origin, width, colorScheme, name) {
           await page.goForward()
           await field.waitFor()
           assert.equal(await field.inputValue(), note)
+        } else if (name === 'draft-reload') {
+          await field.fill(note)
+          await page.reload()
+          await field.waitFor()
+          assert.equal(await field.inputValue(), note)
+          await screenshot()
+          await page.getByRole('button', {name: 'Settings'}).tap()
+          await page.getByRole('menuitem', {name: 'Log out'}).tap()
+          await field.waitFor({state: 'hidden'})
+          await page.waitForFunction(
+            () => !localStorage.getItem('grampsjs_auth_session')
+          )
+          // The fixture signs the same invented account in on the next load.
+          await page.goto(pagePath + '/orchard')
+          await field.waitFor()
+          assert.equal(await field.inputValue(), '')
         } else if (name === 'hidden-on-back') {
           state.hidden = true
           await page.goBack()
