@@ -778,6 +778,11 @@ try {
         await current
           .locator(`md-filled-button[href="${personPath}"]`)
           .waitFor()
+      // On a busy computer the page can stay silent before its first read.
+      const until = Date.now() + timeout
+      const silent = () => endpoint && !count(requests, endpoint)
+      while (silent() && Date.now() < until)
+        await new Promise(resolve => setTimeout(resolve, 75))
       await quiet()
       if (endpoint)
         assert.ok(
