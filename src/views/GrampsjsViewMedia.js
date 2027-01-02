@@ -1,4 +1,5 @@
 import {html} from 'lit'
+import {cache} from 'lit/directives/cache.js'
 
 import {GrampsjsViewObject} from './GrampsjsViewObject.js'
 import '../components/GrampsjsMediaObject.js'
@@ -62,18 +63,28 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
   }
 
   renderElement() {
-    if (this._hidden)
-      return html` <p role="status">
-          ${this._('This photo is no longer available.')}
-        </p>
-        <grampsjs-photo-actions
-          hideNotice
-          .handle=${this._data.handle}
-          .appState=${this.appState}
-          @photo:loaded=${event => {
-            this._photoStatus = event.detail
-          }}
-        ></grampsjs-photo-actions>`
+    const content = this._hidden
+      ? this._renderHiddenPhoto()
+      : this._renderMediaObject()
+    // Keep an unfinished edit if a take-down temporarily hides this record.
+    return this.edit ? cache(content) : content
+  }
+
+  _renderHiddenPhoto() {
+    return html` <p role="status">
+        ${this._('This photo is no longer available.')}
+      </p>
+      <grampsjs-photo-actions
+        hideNotice
+        .handle=${this._data.handle}
+        .appState=${this.appState}
+        @photo:loaded=${event => {
+          this._photoStatus = event.detail
+        }}
+      ></grampsjs-photo-actions>`
+  }
+
+  _renderMediaObject() {
     return html`
       <grampsjs-media-object
         .data=${this._data}

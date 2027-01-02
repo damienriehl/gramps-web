@@ -118,7 +118,14 @@ export class GrampsjsViewObject extends GrampsjsView {
       )
         this._updateData(false)
     }
-    this._onCompanionSlotSave = ({detail}) => {
+    this._onDbChanged = ({detail}) => {
+      if (
+        detail?.companionPhotoChanged &&
+        (this._className === 'person' || this._className === 'media')
+      ) {
+        if (this.active) this._updateData(false)
+        else this._photoRecordStale = true
+      }
       if (detail?.companionSlotSaved && this.active && !this.edit)
         this._refreshAfterCompanionSlotSave(detail.afterNavigation)
     }
@@ -312,7 +319,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   connectedCallback() {
     super.connectedCallback()
-    window.addEventListener('db:changed', this._onCompanionSlotSave)
+    window.addEventListener('db:changed', this._onDbChanged)
     window.addEventListener('reading:resumed', this._resumeReading)
     window.addEventListener('edit-mode:off', this._boundDisableEditMode)
     window.addEventListener('edit-mode:delete', this._boundDeleteSelf)
@@ -324,7 +331,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   disconnectedCallback() {
     this._lessExact?.(false)
-    window.removeEventListener('db:changed', this._onCompanionSlotSave)
+    window.removeEventListener('db:changed', this._onDbChanged)
     window.removeEventListener('reading:resumed', this._resumeReading)
     this.removeEventListener('edit:record', this._boundProvideEditRecord)
     this.removeEventListener('edit:action', this._boundHandleEditAction)
@@ -377,7 +384,11 @@ export class GrampsjsViewObject extends GrampsjsView {
       this._lessExact?.(false)
     }
     super.update(changed)
-    if (this.active && changed.has('grampsId')) {
+    if (
+      this.active &&
+      (changed.has('grampsId') ||
+        (changed.has('active') && this._photoRecordStale))
+    ) {
       this._updateData()
     }
     if (changed.has('active') && this.active) {
@@ -410,6 +421,7 @@ export class GrampsjsViewObject extends GrampsjsView {
       return Promise.resolve()
     }
     if (this.grampsId !== undefined && this.grampsId) {
+      this._photoRecordStale = false
       if (clearData && this._data?.gramps_id !== this.grampsId) {
         this._clearData()
       }

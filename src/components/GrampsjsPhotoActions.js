@@ -280,7 +280,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       (crop, options) => this._savePortrait(photo.id, link, crop, options),
       () => {
         fireEvent(this, 'photo:updated')
-        fireEvent(window, 'db:changed')
+        fireEvent(window, 'db:changed', {companionPhotoChanged: true})
       }
     )
   }
@@ -324,7 +324,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       this._media = {...this._media, photo: result}
       this._answered = this._('Done')
       fireEvent(this, 'photo:updated')
-      fireEvent(window, 'db:changed')
+      fireEvent(window, 'db:changed', {companionPhotoChanged: true})
     } catch (error) {
       if (isPhotoCropConflict(error)) {
         writes.delete(key)
@@ -634,7 +634,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       fireEvent(this, 'photo:answered', {message})
       if (this.handle)
         fireEvent(this, 'photo:loaded', {handle: this.handle, media: result})
-      fireEvent(window, 'db:changed')
+      fireEvent(window, 'db:changed', {companionPhotoChanged: true})
       if (stillLinked) focusCompanionMessage(this, '#photo-action-status')
     } catch (error) {
       if (attempt !== this._key) return

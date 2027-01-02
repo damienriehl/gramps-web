@@ -613,7 +613,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
   _changed() {
     this._hasChanges = false
     fireEvent(this, 'photo:updated')
-    fireEvent(window, 'db:changed')
+    fireEvent(window, 'db:changed', {companionPhotoChanged: true})
   }
 
   async _write(row, path, body, method = 'POST', freshKey = false) {

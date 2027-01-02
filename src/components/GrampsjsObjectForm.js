@@ -273,7 +273,8 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
   connectedCallback() {
     super.connectedCallback()
     fireEvent(this, 'edit:record', record => {
-      this.openingRecord = record
+      // A temporarily detached dialog still edits the record it opened with.
+      this.openingRecord ??= record
     })
   }
 

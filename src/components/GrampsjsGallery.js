@@ -20,11 +20,20 @@ import './GrampsjsRefDetails.js'
 import {refCountsStyles, refLists, renderRefCounts} from './refCounts.js'
 import './GrampsjsFormNewMedia.js'
 import '@material/web/iconbutton/icon-button.js'
-import {dispatchEditAction, fireEvent, submitEditAction} from '../util.js'
+import {
+  dispatchEditAction,
+  fireEvent,
+  moveTo,
+  submitEditAction,
+} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {DragReorderController} from '../dragReorderController.js'
 import {renderIcon, renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
-import {distinctPictures, hasCompanionCrop} from '../pictures.js'
+import {
+  distinctPictures,
+  hasCompanionCrop,
+  mainPictureIndex,
+} from '../pictures.js'
 import {hiddenPhoto} from '../photoVisibility.js'
 
 // what a media link applies to, by the endpoint of the object it is on
@@ -251,7 +260,8 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     const pictures = this._pictures
-    const firstTileIndex = this._firstTileIndex()
+    const firstTileIndex =
+      this.edit && this.firstTileLabel ? this._firstTileIndex() : -1
     return html`
       <div
         class="${classMap({gallery: true, reorderable: this.edit})}"
@@ -315,9 +325,20 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  // the tile that is first once the ongoing drag, if any, is dropped
+  // The tile that gets the badge once the ongoing drag, if any, is dropped.
   _firstTileIndex() {
     const {target} = this._dragReorder
+    if (this.linkedTo === 'people') {
+      const indices = this.mediaRef.map((_, index) => index)
+      const order = target ? moveTo(indices, target.from, target.to) : indices
+      return order[
+        mainPictureIndex(
+          order.map(index => this.mediaRef[index]),
+          order.map(index => this.media[index]),
+          this.appState.hiddenPhotos
+        )
+      ]
+    }
     if (!target) {
       return 0
     }

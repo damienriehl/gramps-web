@@ -155,6 +155,7 @@ export class GrampsjsMediaObject extends GrampsjsObject {
       <h2>
         <grampsjs-editable-title
           .value="${this.data.desc}"
+          .record=${this.data}
           prop="desc"
           placeholder="${this._('Media Object')}"
           ?editable="${this.edit}"

@@ -3,6 +3,7 @@ import {getInitialAppState} from '../../src/appState.js'
 import '../../src/views/GrampsjsViewFamily.js'
 import '../../src/views/GrampsjsViewEvent.js'
 import '../../src/views/GrampsjsViewNote.js'
+import '../../src/views/GrampsjsViewPerson.js'
 import '../../src/views/GrampsjsViewRevision.js'
 import '../../src/components/GrampsjsTreeChartAddPerson.js'
 import {GrampsjsViewMedia} from '../../src/views/GrampsjsViewMedia.js'
@@ -103,12 +104,17 @@ function server() {
     '/api/people/child': {...person, handle: 'child', gramps_id: 'I0002'},
   }
   const versions = new Map()
+  const changeRecord = (key, record) => {
+    records[key] = record
+    versions.set(key, (versions.get(key) ?? 0) + 1)
+  }
   const currentVersion = key =>
     [firstVersion, nextVersion, thirdVersion][versions.get(key) ?? 0]
   const writes = []
   const posts = []
   const read = (url, key) => ({
     ...records[key],
+    ...(key === '/api/media/photo' && {profile: {}, extended: {}}),
     ...(url.searchParams.get('versions') === '1' && {
       record_version: currentVersion(key),
     }),
@@ -117,6 +123,7 @@ function server() {
     const url = new URL(endpoint, 'http://fixture.test')
     const key = url.pathname
     if (method === 'GET') {
+      if (key === '/api/media/photo/face_detection') return Response.json([])
       if (key === '/api/people/') {
         return Response.json([
           {
@@ -127,6 +134,9 @@ function server() {
       }
       if (key === '/api/families/') {
         return Response.json([read(url, '/api/families/family')])
+      }
+      if (key === '/api/media/') {
+        return Response.json([read(url, '/api/media/photo')])
       }
       return Response.json(read(url, key))
     }
@@ -168,8 +178,7 @@ function server() {
     }
     const {record_version: _, ...saved} = payload
     const old = records[recordKey]
-    records[recordKey] = saved
-    versions.set(recordKey, (versions.get(recordKey) ?? 0) + 1)
+    changeRecord(recordKey, saved)
     return Response.json(
       transaction(
         'update',
@@ -180,7 +189,7 @@ function server() {
     )
   })
   vi.stubGlobal('fetch', fetch)
-  return {records, writes, posts, fetch}
+  return {records, writes, posts, fetch, changeRecord}
 }
 
 afterEach(() => {
@@ -812,6 +821,201 @@ it.each(['update', 'remove'])(
     expect(issues.shadowRoot.textContent).toContain(changed)
   }
 )
+
+async function openPhotoPage(page, appState, edit = false) {
+  const view = document.createElement(`grampsjs-view-${page}`)
+  if (page === 'person') view.renderElement = () => ''
+  Object.assign(view, {
+    appState,
+    active: true,
+    grampsId: page === 'media' ? media.gramps_id : person.gramps_id,
+    edit,
+  })
+  document.body.append(view)
+  await vi.waitFor(() => expect(view._data.record_version).toBe(firstVersion))
+  return view
+}
+
+it.each([true, false])(
+  'refreshes person and media versions after a companion move (person active: %s)',
+  async personActive => {
+    const {records, writes, fetch, changeRecord} = server()
+    const personUrl = '/api/people/parent'
+    const mediaUrl = '/api/media/photo'
+    const remaining = {
+      ref: 'portrait',
+      rect: [10, 20, 70, 80],
+      attribute_list: [{type: 'Main picture', value: '1', private: true}],
+    }
+    const other = {ref: 'other-photo'}
+    records[personUrl] = {
+      ...person,
+      media_list: [{ref: 'photo'}, remaining, other],
+    }
+    records[mediaUrl] = {...media, _class: 'Media', mime: 'image/jpeg'}
+    const link = {
+      handle: 'parent',
+      link_id: 13,
+      revision: 2,
+      actions: ['move'],
+    }
+    const photo = {id: 7, handle: 'photo', people: [link], actions: []}
+    const transport = fetch.getMockImplementation()
+    fetch.mockImplementation((url, options) => {
+      if (url === '/companion/api/photos/7/people/parent/move') {
+        changeRecord(personUrl, {...person, media_list: [remaining, other]})
+        changeRecord(mediaUrl, {...records[mediaUrl], private: true})
+        return Response.json({
+          ...photo,
+          people: [{...link, handle: 'child', revision: 3}],
+        })
+      }
+      return transport(url, options)
+    })
+    const appState = state()
+    const personPage = await openPhotoPage('person', appState, true)
+    const mediaPage = await openPhotoPage('media', appState, true)
+    personPage.active = personActive
+    await personPage.updateComplete
+    const panel = document.createElement('grampsjs-photo-actions')
+    Object.assign(panel, {
+      appState: {
+        ...appState,
+        permissions: {canViewPrivate: true, canManageUsers: true},
+      },
+      item: {type: 'photo', id: 'photo-13', photo},
+    })
+    document.body.append(panel)
+    await panel.updateComplete
+    panel._removal('move')
+    panel._moveTarget = {handle: 'child', name: 'Aster Finch'}
+    await panel._act('move')
+    personPage.active = true
+
+    await vi.waitFor(() => {
+      expect(personPage._data.record_version).toBe(nextVersion)
+      expect(mediaPage._data.record_version).toBe(nextVersion)
+    })
+    expect(personPage.edit).toBe(true)
+    expect(mediaPage.edit).toBe(true)
+    fireEvent(personPage, 'edit:action', {
+      action: 'moveListItem',
+      prop: 'media_list',
+      index: 0,
+      to: 1,
+    })
+    await vi.waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({
+      record_version: nextVersion,
+      media_list: [other, remaining],
+    })
+    expect(records[personUrl].media_list).toEqual([other, remaining])
+  }
+)
+
+it.each([false, true])(
+  'keeps a typed media caption through refresh (stored caption changed: %s)',
+  async captionChanged => {
+    const {records, writes, changeRecord} = server()
+    const url = '/api/media/photo'
+    records[url] = {...media, _class: 'Media', mime: 'image/jpeg'}
+    const view = await openPhotoPage('media', state(), true)
+    const issues = document.createElement('grampsjs-save-issues')
+    issues.appState = view.appState
+    document.body.append(issues)
+    const title = view.renderRoot
+      .querySelector('grampsjs-media-object')
+      .renderRoot.querySelector('grampsjs-editable-title')
+    await title._handleEdit()
+    title._input.value = 'Aster at the station'
+    changeRecord(url, {
+      ...records[url],
+      private: true,
+      desc: captionChanged ? 'Finch family at the station' : media.desc,
+    })
+    await view._updateData(false)
+    await title.updateComplete
+    expect(title._input.value).toBe('Aster at the station')
+    title._save()
+
+    await vi.waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0].record_version).toBe(
+      captionChanged ? firstVersion : nextVersion
+    )
+    expect(records[url]).toMatchObject({
+      private: true,
+      desc: captionChanged
+        ? 'Finch family at the station'
+        : 'Aster at the station',
+    })
+    if (captionChanged) {
+      await vi.waitFor(() =>
+        expect(issues.shadowRoot.textContent).toContain(changed)
+      )
+      expect(issues.shadowRoot.textContent).toContain('Aster at the station')
+    }
+  }
+)
+
+it('keeps the caption draft when a photo is hidden and restored', async () => {
+  const {records, writes, changeRecord} = server()
+  const url = '/api/media/photo'
+  records[url] = {...media, _class: 'Media', mime: 'image/jpeg'}
+  const appState = state()
+  const view = await openPhotoPage('media', appState, true)
+  const mediaObject = () =>
+    view.renderRoot.querySelector('grampsjs-media-object')
+  const caption = mediaObject().renderRoot.querySelector(
+    'grampsjs-editable-title'
+  )
+  await caption._handleEdit()
+  caption._input.value = 'Aster at the station'
+  view.appState = {
+    ...appState,
+    hiddenPhotos: {handles: ['photo'], checksums: []},
+  }
+  await view.updateComplete
+  expect(mediaObject()).toBeNull()
+  expect(writes).toHaveLength(0)
+
+  changeRecord(url, {...records[url], private: true})
+  view.appState = appState
+  await view._updateData(false)
+  await view.updateComplete
+  expect(
+    mediaObject().renderRoot.querySelector('grampsjs-editable-title')
+  ).toBe(caption)
+  expect(caption._input.value).toBe('Aster at the station')
+})
+
+it('keeps an open media form tied to its opening version across take-down and restore', async () => {
+  const {records, changeRecord} = server()
+  const url = '/api/media/photo'
+  records[url] = {...media, _class: 'Media', mime: 'image/jpeg'}
+  const appState = state()
+  const view = await openPhotoPage('media', appState, true)
+  const object = view.renderRoot.querySelector('grampsjs-media-object')
+  object._handleEditDate()
+  await object.updateComplete
+  const form = object.renderRoot.querySelector('grampsjs-form-edit-date')
+  const opening = form.openingRecord
+  expect(opening.record_version).toBe(firstVersion)
+
+  view.appState = {
+    ...appState,
+    hiddenPhotos: {handles: ['photo'], checksums: []},
+  }
+  await view.updateComplete
+  expect(form.isConnected).toBe(false)
+  changeRecord(url, {...records[url], private: true})
+  await view._updateData(false)
+  view.appState = appState
+  await view.updateComplete
+
+  expect(form.isConnected).toBe(true)
+  expect(view._data.record_version).toBe(nextVersion)
+  expect(form.openingRecord).toBe(opening)
+})
 
 it('sends the opened media version with replacement bytes and shows a stale refusal', async () => {
   const {records, writes} = server()
