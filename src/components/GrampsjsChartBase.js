@@ -14,7 +14,10 @@ export class GrampsjsChartBase extends GrampsjsChartCanvasMixin(
       css`
         div#container {
           display: flex;
-          height: calc(var(--grampsjs-content-height) - 85px);
+          height: var(
+            --grampsjs-chart-height,
+            calc(var(--grampsjs-content-height) - 85px)
+          );
         }
       `,
     ]

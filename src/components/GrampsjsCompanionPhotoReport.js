@@ -143,7 +143,11 @@ class GrampsjsCompanionPhotoReport extends GrampsjsAppStateMixin(LitElement) {
   }
 
   render() {
-    if (!this.media?.length || !canSuggestCompanionChange(this.appState))
+    if (
+      !this.media?.length ||
+      this.appState.permissions?.canEdit ||
+      !canSuggestCompanionChange(this.appState)
+    )
       return ''
     return html`
       ${this._open

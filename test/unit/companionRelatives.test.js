@@ -39,7 +39,9 @@ const couple = {
 
 async function openForm(kind, target = person(), outcome = undefined) {
   const posts = []
+  const requests = []
   stubCompanion((url, options) => {
+    requests.push([url, options.body])
     posts.push([url, JSON.parse(options.body)])
     if (url.endsWith('/validate'))
       return reply({source: 'ready', admin_review: false})
@@ -52,7 +54,7 @@ async function openForm(kind, target = person(), outcome = undefined) {
   }
   const form = mount('grampsjs-companion-suggest', {
     person: target,
-    appState: {...appState, auth},
+    appState: {...appState, auth, companionFeatures: {placement: true}},
   })
   await form.updateComplete
   const root = form.renderRoot
@@ -77,8 +79,47 @@ async function openForm(kind, target = person(), outcome = undefined) {
   }
   const text = selector =>
     root.querySelector(selector)?.textContent.replace(/\s+/g, ' ').trim()
-  return {form, root, posts, type, choose, send, text}
+  return {form, root, posts, requests, type, choose, send, text}
 }
+
+it.each([{}, {picture: false}])(
+  'keeps the legacy existing-partner date and place request with features %j',
+  async companionFeatures => {
+    const {form, root, requests, type, send} = await openForm('marriage')
+    form.appState = {...form.appState, companionFeatures}
+    await form.updateComplete
+    expect(root.querySelector('[name=date]').value).toBe('')
+    for (const [kind, handle, label] of [
+      ['person', 'P2', 'Marcus Testerman'],
+      ['place', 'VENUE', 'Town Hall'],
+    ]) {
+      root.querySelector(`[data-picker=${kind}]`).dispatchEvent(
+        new CustomEvent('select-object:changed', {
+          detail: {objects: [{handle, label}]},
+        })
+      )
+      await form.updateComplete
+    }
+    await type('date', '2012')
+    await type('source', 'Marriage register')
+    await send()
+    await vi.waitFor(() =>
+      expect(requests).toEqual([
+        [
+          '/companion/api/items',
+          JSON.stringify({
+            kind: 'marriage',
+            person: 'P1',
+            source: 'Marriage register',
+            value: {date: '2012', place: 'VENUE', spouse: 'P2'},
+            field: 'spouse',
+            ask_namesakes: true,
+          }),
+        ],
+      ])
+    )
+  }
+)
 
 it('keeps a raw percent in an in-app ID and decodes the other parts', () => {
   const app = {
@@ -243,6 +284,39 @@ describe('recovering a submission', () => {
 })
 
 describe('adding a child', () => {
+  it.each([undefined, {picture: false}])(
+    'keeps the legacy parent and existing-family choices with features %j',
+    async companionFeatures => {
+      const {form, root} = await openForm(
+        'correction',
+        person({profile: {families: [couple]}})
+      )
+      form.appState = {...form.appState, companionFeatures}
+      await form.updateComplete
+      expect(root.querySelector('[data-kind="parent"]').label).toBe(
+        'Add a parent'
+      )
+      root.querySelector('[data-kind="birth"]').click()
+      await form.updateComplete
+      expect(root.querySelector('[data-value="F1"]')).toBeTruthy()
+      expect(root.querySelector('[data-value="new-parent"]')).toBeTruthy()
+    }
+  )
+
+  it('offers only new arrangements with the picture enabled and no server placement guard', async () => {
+    const {form, root} = await openForm(
+      'correction',
+      person({profile: {families: [couple]}})
+    )
+    form.appState = {...form.appState, companionFeatures: {picture: true}}
+    await form.updateComplete
+    expect(root.querySelector('[data-kind="parent"]')).toBeNull()
+    root.querySelector('[data-kind="birth"]').click()
+    await form.updateComplete
+    expect(root.querySelector('[data-value="F1"]')).toBeNull()
+    expect(root.querySelector('[data-value="new-parent"]')).toBeTruthy()
+  })
+
   it('previews and submits adoption in the selected family', async () => {
     const drafts = []
     const {root, type, send, posts} = await openForm(

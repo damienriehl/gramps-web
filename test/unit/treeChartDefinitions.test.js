@@ -607,13 +607,30 @@ describe('expanded branches', () => {
 
   it('keeps the expanded branches when the people are fetched again', async () => {
     const {view, apiGet, expand} = makeBranchView()
-    expand('F')
-    await flush()
-    view.handleUpdateStaleData()
-    expect(apiGet).toHaveBeenCalledTimes(2)
-    expect(lastRules(apiGet)).toHaveLength(3)
-    await flush()
-    expect([...view._expanded]).toEqual(['F'])
+    view.appState = {
+      ...view.appState,
+      path: {page: 'tree', pageId: 'ancestor', pageId2: 'I1'},
+      permissions: {canViewPrivate: false},
+      i18n: {lang: 'en', strings: {}},
+    }
+    view.active = true
+    document.body.append(view)
+    try {
+      await view.updateComplete
+      await flush()
+      expand('F')
+      await flush()
+      expect([...view._expanded]).toEqual(['F'])
+      apiGet.mockClear()
+      window.dispatchEvent(new Event('db:changed'))
+      await view.updateComplete
+      await flush()
+      expect(apiGet).toHaveBeenCalledOnce()
+      expect(lastRules(apiGet)).toHaveLength(3)
+      expect([...view._expanded]).toEqual(['F'])
+    } finally {
+      view.remove()
+    }
   })
 
   it('forgets the branches of another person', async () => {

@@ -143,6 +143,13 @@ export class GrampsjsViewPeople extends GrampsjsViewObjectsBase {
     this._totalCount = -1
   }
 
+  handleUpdateStaleData() {
+    // Read after willUpdate has restored the account's current scope.
+    this._listRequest = null
+    this._oldUrl = ''
+    this.requestUpdate()
+  }
+
   _fetchData() {
     if (
       !this._familyScope ||

@@ -1,5 +1,65 @@
 import {css, html} from 'lit'
 import {rateLimitBusy} from './api.js'
+import {isGuestIdentity} from './companionJoin.js'
+
+const verifiedLinkPending = Symbol('Verified link awaiting its handle')
+
+export function companionGrant(appState) {
+  const {auth, permissions, identity, linkedPerson} = appState
+  const {sub, tree, permissions: claimsPermissions} = auth?.claims ?? {}
+  const tokenPermissions = Array.isArray(claimsPermissions)
+    ? claimsPermissions
+    : []
+  return [
+    auth,
+    auth?.session,
+    sub,
+    tree,
+    permissions?.canViewPrivate,
+    permissions?.canEdit,
+    permissions?.canAdd,
+    tokenPermissions.includes('ViewPrivate'),
+    tokenPermissions.includes('EditObject'),
+    tokenPermissions.includes('AddObject'),
+    isGuestIdentity(appState),
+    identity?.verified_link === false || linkedPerson === null
+      ? null
+      : linkedPerson?.handle ??
+        (identity?.verified_link === true ? verifiedLinkPending : undefined),
+  ]
+}
+
+const sameCompanionGrant = (previous, current) =>
+  Boolean(previous && current.every((part, i) => part === previous[i]))
+
+export const hasCompanionGrant = (appState, grant) =>
+  sameCompanionGrant(grant, companionGrant(appState))
+
+// An unresolved link can settle without changing the reader's access.
+export function settlesCompanionLink(previous, current) {
+  if (!previous) return false
+  const previousLink = previous.at(-1)
+  const link = current.at(-1)
+  return (
+    ((previousLink === undefined && link !== undefined) ||
+      (previousLink === verifiedLinkPending && typeof link === 'string')) &&
+    previous.slice(0, -1).every((part, i) => part === current[i])
+  )
+}
+
+export function canKeepCompanionGrant(appState, previous) {
+  const current = companionGrant(appState)
+  return (
+    sameCompanionGrant(previous, current) ||
+    settlesCompanionLink(previous, current)
+  )
+}
+
+export const isRecordUnavailable = ({error, errorDetail}) =>
+  error === 'Not Found' || [401, 403, 404].includes(errorDetail?.status)
+
+export const isAppliedCompanionResult = ({applied, item}) =>
+  applied || ['applied', 'validated'].includes(item.state)
 
 const kinds = {
   birth: 'Birth',
@@ -175,8 +235,22 @@ export function renderCompanionPlacementGuidance(placement, translate) {
   </p>`
 }
 
-export const canSuggestCompanionChange = ({auth, permissions}) =>
-  !!auth && !!permissions?.canViewPrivate && !permissions.canEdit
+export const canShowFamilyPicture = ({auth, permissions, companionFeatures}) =>
+  !!auth && !!permissions?.canViewPrivate && companionFeatures?.picture === true
+
+export const guardsFamilyPlacement = appState =>
+  appState.companionFeatures?.placement === true
+
+export const canAddAtPlacement = (appState, kind, family) =>
+  guardsFamilyPlacement(appState) ||
+  ((kind !== 'parent' || Boolean(family)) &&
+    (!['birth', 'adoption'].includes(kind) || !family))
+
+export const canSuggestCompanionChange = appState =>
+  canShowFamilyPicture(appState) ||
+  (!!appState.auth &&
+    !!appState.permissions?.canViewPrivate &&
+    !appState.permissions.canEdit)
 
 const photoErrors = {
   not_close_family: 'Only close family can add photos of living relatives.',
@@ -209,6 +283,8 @@ export function companionAuthorName(author, translate) {
 
 export function companionErrorMessage(error, translate) {
   if (error.status === 429) return translate(rateLimitBusy)
+  if (error.code === 'placement_changed')
+    return translate('Reopen the form to check the family.')
   if (error.retryRequired) return translate('Try again')
   const fallback = translate(
     errors[error.status] ?? 'Could not reach the suggestion service. Try again.'

@@ -1,6 +1,12 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {GrampsJs} from '../../src/GrampsJs.js'
 import {GrampsjsViewPeople} from '../../src/views/GrampsjsViewPeople.js'
+import {
+  EVERYONE,
+  MY_FAMILY,
+  ownFamilyPreferenceKey,
+  rememberOwnFamilyChoice,
+} from '../../src/ownFamily.js'
 
 const row = (id, given) => ({
   gramps_id: id,
@@ -358,6 +364,34 @@ describe('the People family scope', () => {
       {...familyRule, values: [relative.gramps_id]},
     ])
   })
+
+  it.each([MY_FAMILY, EVERYONE])(
+    'reads the newly saved relative once when returning to %s as the save completes',
+    async scope => {
+      const newRelative = row('I004', 'Lark')
+      let saved = false
+      const apiGet = vi.fn(async url => {
+        const {data} = apiResponse(url)
+        return payload(saved ? [...data, newRelative] : data)
+      })
+      const {view} = open({apiGet})
+      const key = ownFamilyPreferenceKey(view.appState)
+      rememberOwnFamilyChoice(key, scope === MY_FAMILY ? EVERYONE : MY_FAMILY)
+      await paint(view)
+      view.active = false
+      await paint(view)
+      rememberOwnFamilyChoice(key, scope)
+      apiGet.mockClear()
+      saved = true
+      view.active = true
+      window.dispatchEvent(new Event('db:changed'))
+      await paint(view)
+      expect(apiGet.mock.calls.map(([url]) => rulesFor(url))).toEqual([
+        scope === MY_FAMILY ? [familyRule] : [],
+      ])
+      expect(names(view)).toContain('Lark')
+    }
+  )
 
   it('loads the configured home person on Home after skipping it on People', async () => {
     const load = GrampsJs.prototype._loadHomePersonInfo

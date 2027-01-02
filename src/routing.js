@@ -110,7 +110,7 @@ export function signInHeading(appState, translate) {
     : translate('Sign in to the family tree')
 }
 
-// Pages where the Gramps ID is used as the page title
+// Record pages whose document titles follow the app bar
 export const OBJECT_PAGES = new Set([
   'person',
   'family',
@@ -123,6 +123,8 @@ export const OBJECT_PAGES = new Set([
   'note',
   'task',
 ])
+
+export const FAMILY_RECORD_TITLES = {person: 'Person', family: 'Family'}
 
 // Map from route name to translatable title string
 export const PAGE_TITLES = {
@@ -301,7 +303,11 @@ export function pageTitleDetail({page, pageId}, pageTitle) {
 // in DETAIL_PAGES ends with `detail`, the title its view reported, once known.
 // A DNA match has the title of the matches page, leading to the matches of
 // the first of its two people; the page names the match itself.
-export function pageTitleParts({page, pageId, pageId2}, detail = '') {
+export function pageTitleParts(
+  {page, pageId, pageId2},
+  detail = '',
+  familyPicture = false
+) {
   if (page in DETAIL_PAGES && detail) {
     const [title, path] = DETAIL_PAGES[page]
     return [{title, href: `/${path}`}, {title: detail}]
@@ -311,9 +317,12 @@ export function pageTitleParts({page, pageId, pageId2}, detail = '') {
   }
   if (page in OBJECT_LIST_PAGES && pageId) {
     const [title, path] = OBJECT_LIST_PAGES[page]
+    const fallback = familyPicture && FAMILY_RECORD_TITLES[page]
     return [
       {title, href: `/${path}`},
-      {title: detail || pageId, literal: true},
+      !detail && fallback
+        ? {title: fallback}
+        : {title: detail || pageId, literal: true},
     ]
   }
   if (LISTS_PAGES.includes(page)) {

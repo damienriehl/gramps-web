@@ -769,6 +769,7 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
     )
     switch (sectionKey) {
       case 'relationships':
+        if (this._showFamilyPicture) return this._renderFamilyPicture()
         return html`<grampsjs-relationships
           grampsId="${this.data.gramps_id}"
           .appState="${this.appState}"
@@ -1047,7 +1048,8 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
     }
     return Object.keys(_allTabs).filter(
       key =>
-        _allTabs[key].condition(this.data) &&
+        (_allTabs[key].condition(this.data) ||
+          (key === 'relationships' && this._showFamilyPicture)) &&
         (this._showReferences || key !== 'references') &&
         (key !== 'map' || canOpenPage(this.appState, 'map')) &&
         (key !== 'revisions' || this._showRevisions())

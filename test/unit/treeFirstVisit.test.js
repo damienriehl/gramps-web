@@ -54,7 +54,7 @@ test('offers the named default and starts its chart when selected', async () => 
   )
   expect(view.appState.apiGet).toHaveBeenCalledExactlyOnceWith(
     '/api/people/aster-person?profile=self',
-    {background: true}
+    {background: true, signal: expect.any(AbortSignal)}
   )
   button().click()
   expect(navigate.mock.lastCall[0].detail.path).toBe('tree/ancestor/I1')
@@ -86,4 +86,29 @@ test('loads one companion list for the rendered chart and aborts it when leaving
   view.active = false
   await view.updateComplete
   expect(signal.aborted).toBe(true)
+})
+
+test('keeps the selected-person companion list when the first link arrives', async () => {
+  const items = Promise.withResolvers()
+  const fetch = vi.fn(() => items.promise)
+  vi.stubGlobal('fetch', fetch)
+  const apiGet = vi.fn(async () => ({data: [defaultPerson]}))
+  const view = mount('grampsjs-view-tree', {
+    active: true,
+    appState: {
+      ...appState,
+      path: {page: 'tree', pageId: 'hourglass', pageId2: 'I1'},
+      apiGet,
+    },
+  })
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce())
+  const [[url, {signal}]] = fetch.mock.calls
+  expect(url).toBe('/companion/api/people/aster-person/items')
+  view.appState = {...view.appState, linkedPerson: {handle: 'aster-person'}}
+  await view.updateComplete
+  items.resolve(Response.json({items: []}))
+  await vi.waitFor(() => expect(view._companionItems.retryDisabled).toBe(false))
+  expect(apiGet).toHaveBeenCalledOnce()
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(signal.aborted).toBe(false)
 })

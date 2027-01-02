@@ -411,6 +411,52 @@ describe('the Map family scope', () => {
     expect(urls(apiGet).every(url => scopeFor(url) === null)).toBe(true)
   })
 
+  it.each([MY_FAMILY, EVERYONE])(
+    'reads the new relative and place once when returning to %s as the save completes',
+    async scope => {
+      const added = place('Lark Grove', 47)
+      const relative = {handle: 'lark', event_ref_list: [{ref: 'lark-birth'}]}
+      const event = {
+        handle: 'lark-birth',
+        type: 'Birth',
+        place: added.handle,
+        date: date(1980),
+      }
+      let saved = false
+      const apiGet = vi.fn(async url => {
+        const result = respond(url)
+        if (!saved) return result
+        if (url.startsWith(coordinates)) return payload([...result.data, added])
+        if (url.startsWith(peopleUrl))
+          return payload([...result.data, relative])
+        if (url.startsWith(eventsUrl)) return payload([...result.data, event])
+        return result
+      })
+      const {view} = open({apiGet})
+      const key = ownFamilyPreferenceKey(view.appState)
+      rememberOwnFamilyChoice(key, scope === MY_FAMILY ? EVERYONE : MY_FAMILY)
+      await ready(view)
+      view.active = false
+      await view.updateComplete
+      rememberOwnFamilyChoice(key, scope)
+      apiGet.mockClear()
+      saved = true
+      view.active = true
+      window.dispatchEvent(new Event('db:changed'))
+      await ready(view)
+      const expected = scope === MY_FAMILY ? me.gramps_id : null
+      for (const url of apiUrls.slice(0, 4)) {
+        expect(
+          urls(apiGet)
+            .filter(call => call.startsWith(url))
+            .map(scopeFor)
+        ).toEqual([expected])
+      }
+      expect(pins(view)).toContain(added.handle)
+      expect(view._links.people.has(relative.handle)).toBe(true)
+    }
+  )
+
   it('restores the Everyone pins on return after clearing a temporary person selection', async () => {
     const auth = member()
     rememberOwnFamilyChoice(ownFamilyPreferenceKey({auth}), EVERYONE)

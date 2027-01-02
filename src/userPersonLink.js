@@ -1,4 +1,4 @@
-import {fetchList, incompleteListMessage} from './paging.js'
+import {fetchList} from './paging.js'
 import {mainPictureIndex} from './pictures.js'
 import {apiVersionAtLeast} from './util.js'
 
@@ -53,23 +53,43 @@ export function personHandleChange(before, after) {
 export const LINKED_PERSON_KEYS =
   'handle,gramps_id,media_list,extended&extend=media_list'
 
-// The person the signed-in user is linked to, or null.
-export async function fetchLinkedPerson(appState) {
-  return (await readLinkedPerson(appState)).data ?? null
+let linkedPersonReads = new WeakMap()
+window.addEventListener('db:changed', () => {
+  linkedPersonReads = new WeakMap()
+})
+
+// Null means there is no visible link. Undefined leaves the link unresolved.
+export function fetchLinkedPerson(appState) {
+  const {apiGet, auth} = appState
+  const session = auth?.session
+  const pending = linkedPersonReads.get(apiGet)
+  if (pending && pending.auth === auth && pending.session === session)
+    return pending.promise
+
+  const request = {auth, session}
+  const current = () =>
+    auth?.session === session && linkedPersonReads.get(apiGet) === request
+  linkedPersonReads.set(apiGet, request)
+  request.promise = readLinkedPerson(appState, current)
+    .then(person => (current() ? person : undefined))
+    .finally(() => {
+      if (linkedPersonReads.get(apiGet) === request)
+        linkedPersonReads.delete(apiGet)
+    })
+  return request.promise
 }
 
-// Keep an unsuccessful lookup distinct from a confirmed missing link.
-export async function readLinkedPerson(appState) {
+async function readLinkedPerson(appState, current) {
   const res = await appState.apiGet('/api/users/-/', {background: true})
-  if (!res?.data) return {error: res?.error || incompleteListMessage}
+  if (!current() || !res?.data) return undefined
   const handle = res.data.person_handle
-  if (!handle) return {data: null}
+  if (!handle) return null
   const people = await readLinkedPeople(appState, [handle], LINKED_PERSON_KEYS)
-  if (people.error) return people
+  if (people.error) return undefined
   const person = people.data.find(row => row.handle === handle)
-  if (!person) return {data: null}
+  if (!person) return null
   const {extended, media_list: refs, ...rest} = person
-  if (!refs) return {data: rest}
+  if (!refs) return rest
   const main = refs[mainPictureIndex(refs, extended?.media)]
-  return {data: {...rest, media_list: main ? [main] : []}}
+  return {...rest, media_list: main ? [main] : []}
 }

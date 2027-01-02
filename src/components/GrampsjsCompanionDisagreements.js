@@ -19,6 +19,7 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
     return {
       item: {attribute: false},
       review: {type: Boolean},
+      kinConfirmation: {type: Boolean},
       hideDisagree: {type: Boolean, attribute: 'hide-disagree'},
       disagreements: {attribute: false},
       capabilities: {attribute: false},
@@ -193,13 +194,17 @@ class GrampsjsCompanionDisagreements extends GrampsjsAppStateMixin(LitElement) {
       empty ||
       loading
     return html`
-      ${!this.hideDisagree && this._capabilities?.can_post
+      ${!this.hideDisagree &&
+      (this._capabilities?.can_post ||
+        (this.kinConfirmation && this._capabilities === undefined))
         ? html`<md-outlined-button
             id="disagree"
             aria-expanded=${this._form?.mode === 'post'}
             ?disabled=${this._busy || !!this._form}
             @click=${this._startComment}
-            >${this._('Disagree')}</md-outlined-button
+            >${this._(
+              this.kinConfirmation ? 'That’s not right' : 'Disagree'
+            )}</md-outlined-button
           >`
         : ''}
       ${canToggle

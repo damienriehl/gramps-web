@@ -198,6 +198,26 @@ afterEach(() => {
 })
 
 describe('personal home', () => {
+  it('refreshes once on return after a save while Home is inactive', async () => {
+    const dashboard = document.createElement('grampsjs-view-dashboard')
+    dashboard.appState = state()
+    dashboard.active = true
+    document.body.append(dashboard)
+    await settle(dashboard)
+    expect(lists()).toContain('/api/people/?keys=a')
+
+    dashboard.active = false
+    await dashboard.updateComplete
+    apiGet.mockClear()
+    window.dispatchEvent(new Event('db:changed'))
+    await settle(dashboard)
+    expect(lists().filter(url => !url.startsWith('/api/sources/'))).toEqual([])
+
+    dashboard.active = true
+    await settle(dashboard)
+    expect(lists().filter(url => url === '/api/people/?keys=a')).toHaveLength(1)
+  })
+
   it('shows a lead, small pictures and stories for a linked reader', async () => {
     const el = await mount()
     const root = el.renderRoot

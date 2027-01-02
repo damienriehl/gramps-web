@@ -1,8 +1,9 @@
 /* eslint-disable no-param-reassign */
 /* eslint-disable class-methods-use-this */
-import {css, html} from 'lit'
+import {css, html, nothing} from 'lit'
 
 import {mdiPencil} from '@mdi/js'
+import '@material/web/button/text-button.js'
 import '@material/web/fab/fab.js'
 import '../components/GrampsjsIcon.js'
 
@@ -16,9 +17,18 @@ import {
   toWritableObject,
 } from '../util.js'
 import {isGuestIdentity} from '../companionJoin.js'
+import {
+  canKeepCompanionGrant,
+  canShowFamilyPicture,
+  companionGrant,
+  hasCompanionGrant,
+  isRecordUnavailable,
+  settlesCompanionLink,
+} from '../companionDisplay.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import '../components/GrampsjsObjectActions.js'
 import {familyProfileName} from '../personName.js'
+import {FAMILY_RECORD_TITLES} from '../routing.js'
 import {countRecord} from '../pageCounts.js'
 import {splitTechnical} from '../technicalRecords.js'
 import {renderSaveQuestion, saveObject} from '../lessExactSave.js'
@@ -97,6 +107,10 @@ export class GrampsjsViewObject extends GrampsjsView {
       )
         this._updateData(false)
     }
+    this._onCompanionSlotSave = ({detail}) => {
+      if (detail?.companionSlotSaved && this.active && !this.edit)
+        this._refreshAfterCompanionSlotSave(detail.afterNavigation)
+    }
   }
 
   get canEdit() {
@@ -130,6 +144,26 @@ export class GrampsjsViewObject extends GrampsjsView {
         objectEndpoint="${endpoint}"
       ></grampsjs-object-actions>
     `
+  }
+
+  render() {
+    const showRetry =
+      this.active &&
+      !this.loading &&
+      this.error &&
+      this._dataRequest?.retryable &&
+      this.appState.permissions?.canViewPrivate
+    const retry = showRetry
+      ? html`
+          <p>${this._errorMessage}</p>
+          <md-text-button
+            @click=${() => !this.loading && this._updateData(false)}
+          >
+            ${this._('Try again')}
+          </md-text-button>
+        `
+      : nothing
+    return html`${retry}${super.render()}`
   }
 
   renderContent() {
@@ -201,8 +235,7 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
   }
 
-  // The name of the record for the app bar. Relatives see it in place of the
-  // Gramps ID, which stays where there is no name.
+  // The name of the record for the app bar.
   _pageTitle() {
     const {profile, name, desc, title} = this._data ?? {}
     switch (this._className) {
@@ -242,7 +275,11 @@ export class GrampsjsViewObject extends GrampsjsView {
         if (endpoint && handle)
           fireEvent(this, 'record:opened', `/api/${endpoint}/${handle}`)
       }
-      const title = !this.appState.permissions?.canEdit ? this._pageTitle() : ''
+      const useRecordName =
+        !this.appState.permissions?.canEdit ||
+        (Object.hasOwn(FAMILY_RECORD_TITLES, this._className) &&
+          canShowFamilyPicture(this.appState))
+      const title = useRecordName ? this._pageTitle() : ''
       if (
         !changed.has('active') &&
         this._reportedTitle?.pageId === this.grampsId &&
@@ -264,6 +301,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   connectedCallback() {
     super.connectedCallback()
+    window.addEventListener('db:changed', this._onCompanionSlotSave)
     window.addEventListener('reading:resumed', this._resumeReading)
     window.addEventListener('edit-mode:off', this._boundDisableEditMode)
     window.addEventListener('edit-mode:delete', this._boundDeleteSelf)
@@ -274,6 +312,7 @@ export class GrampsjsViewObject extends GrampsjsView {
 
   disconnectedCallback() {
     this._lessExact?.(false)
+    window.removeEventListener('db:changed', this._onCompanionSlotSave)
     window.removeEventListener('reading:resumed', this._resumeReading)
     this.removeEventListener('edit:action', this._boundHandleEditAction)
     window.removeEventListener('edit-mode:off', this._boundDisableEditMode)
@@ -281,6 +320,39 @@ export class GrampsjsViewObject extends GrampsjsView {
     window.removeEventListener('edit-mode:delete-check', this._boundCheckDelete)
     window.removeEventListener('edit-mode:toggle', this._boundToggleEditMode)
     super.disconnectedCallback()
+  }
+
+  _refreshAfterCompanionSlotSave(afterNavigation) {
+    // An attached form's save handler already refreshes its record.
+    if (afterNavigation) this._updateData(false)
+  }
+
+  shouldUpdate(changed) {
+    return (
+      super.shouldUpdate() ||
+      (this._grant &&
+        (changed.get('active') === true ||
+          (changed.has('appState') &&
+            !hasCompanionGrant(this.appState, this._grant))))
+    )
+  }
+
+  _syncCompanionGrant(changed) {
+    if (hasCompanionGrant(this.appState, this._grant)) return
+    const previous = this._grant
+    this._grant = companionGrant(this.appState)
+    if (!previous || settlesCompanionLink(previous, this._grant)) return
+
+    this._dataRequestId += 1
+    this._dataRequest = null
+    this._interrupted = false
+    this.loading = false
+    this.error = false
+    this._errorMessage = ''
+    this._clearAccessData()
+    // The usual update starts the read when the record or the active page changes.
+    if (this.active && !changed.has('grampsId') && !changed.has('active'))
+      this._updateData(false)
   }
 
   update(changed) {
@@ -319,8 +391,8 @@ export class GrampsjsViewObject extends GrampsjsView {
     }
   }
 
-  // Resolves once the response has been handled
-  _updateData(clearData = true) {
+  // Resolves with the record from a successful, current response.
+  _updateData(clearData = true, expectedHandle) {
     if (this._url === '') {
       return Promise.resolve()
     }
@@ -339,12 +411,16 @@ export class GrampsjsViewObject extends GrampsjsView {
         session: auth?.session,
         permissions,
         grants: readerGrants(auth),
+        companionGrant: this._grant,
       }
       this._dataRequest = request
       return this.appState.apiGet(request.url).then(data => {
-        if (requestId !== this._dataRequestId) {
-          // A newer request was sent in the meantime (e.g. after the
-          // language was loaded); only its response is applied.
+        if (
+          requestId !== this._dataRequestId ||
+          (request.companionGrant &&
+            !canKeepCompanionGrant(this.appState, request.companionGrant))
+        ) {
+          // Only a reply for the current request and access may be shown.
           return
         }
         request.failed = 'error' in data
@@ -361,8 +437,16 @@ export class GrampsjsViewObject extends GrampsjsView {
         )
         if (this._interrupted) return
         if ('data' in data) {
-          ;[this._data] = data.data
+          const record = data.data?.[0]
           this.error = false
+          if (!record) {
+            this._clearAccessData()
+            this._missing = true
+            return
+          }
+          if (expectedHandle && record.handle !== expectedHandle) return
+          this._missing = false
+          this._data = record
           if (this._className !== '') {
             this.dispatchEvent(
               new CustomEvent('object:loaded', {
@@ -373,13 +457,21 @@ export class GrampsjsViewObject extends GrampsjsView {
             )
             this._handleObjectLoaded(this._data)
           }
+          return this._data
         } else if ('error' in data) {
           // The server refuses a private record as it refuses an unknown one.
-          this._missing =
-            data.error === 'Not Found' && isGuestIdentity(this.appState)
-          if (!this._missing) {
-            this.error = true
+          const notFound = data.error === 'Not Found'
+          const unavailable =
+            request.companionGrant && isRecordUnavailable(data)
+          const missing =
+            unavailable || (notFound && isGuestIdentity(this.appState))
+          if (missing) this._clearAccessData()
+          this._missing = Boolean(missing)
+          this.error = !missing
+          if (this.error) {
             this._errorMessage = data.error
+            request.retryable =
+              data.error === 'Network error' || data.errorDetail?.status >= 500
           }
         }
       })
@@ -410,8 +502,24 @@ export class GrampsjsViewObject extends GrampsjsView {
   }
 
   _clearData() {
+    const title = this._reportedTitle
+    this._reportedTitle = null
+    if (this.active && title?.title && title.pageId === this.grampsId)
+      fireEvent(this, 'page-title:changed', {...title, title: ''})
     this._missing = false
     this._data = {}
+    this._splitData = null
+    this._splitResult = null
+  }
+
+  _clearAccessData() {
+    this._clearData()
+    this._lessExact?.(false)
+    this.editDialogContent = ''
+    if (this.edit) {
+      this._disableEditMode()
+      if (this.active) fireEvent(this, 'edit-mode:off', {})
+    }
   }
 
   _handleObjectLoaded() {}

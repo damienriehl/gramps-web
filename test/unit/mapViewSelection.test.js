@@ -636,14 +636,28 @@ describe('map view: whose places', () => {
 
   it('reads the relatives again after the tree changes', async () => {
     const {view} = makeLinkedView()
-    choose(view, {kind: 'person', person: mine.handle, scope: 'both'})
-    view.active = true
-    view.appState.apiGet.mockImplementation(async url =>
-      url.startsWith('/api/families/?') ? {data: []} : readMap(url)
-    )
-    view.handleUpdateStaleData()
-    await flushPromises()
-    expect(visiblePlaces(view)).to.deep.equal(['P1'])
+    const map = vi
+      .spyOn(customElements.get('grampsjs-map').prototype, '_createMap')
+      .mockImplementation(() => {})
+    try {
+      view.appState.apiGet.mockImplementation(async url => readMap(url))
+      view.active = true
+      document.body.append(view)
+      await view.updateComplete
+      await flushPromises()
+      choose(view, {kind: 'person', person: mine.handle, scope: 'both'})
+      expect(visiblePlaces(view)).to.deep.equal(['P1', 'P2'])
+      view.appState.apiGet.mockImplementation(async url =>
+        url.startsWith('/api/families/?') ? {data: []} : readMap(url)
+      )
+      window.dispatchEvent(new Event('db:changed'))
+      await view.updateComplete
+      await flushPromises()
+      expect(visiblePlaces(view)).to.deep.equal(['P1'])
+    } finally {
+      view.remove()
+      map.mockRestore()
+    }
   })
 
   it('lists places that share a spot, then opens one with its matching events', () => {

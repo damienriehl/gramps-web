@@ -2085,11 +2085,13 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
 
   willUpdate(changed) {
     super.willUpdate(changed)
-    if (this.active && (changed.has('active') || changed.has('appState'))) {
+    if (
+      this.active &&
+      (changed.has('active') || changed.has('appState') || this._isStale)
+    ) {
       const entering = changed.has('active')
       // Resolve a changed preference and a stale map together on return.
-      const refresh = entering && this._isStale
-      if (refresh) this._isStale = false
+      const refresh = this._isStale
       const request = this._mapRequest
       const linkedPersonChanged =
         changed.has('appState') &&
@@ -2099,6 +2101,15 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       if (request === this._mapRequest && (entering || linkedPersonChanged)) {
         this._applyPlaceFilter()
       }
+      if (
+        refresh &&
+        this._familyScope === EVERYONE_SCOPE &&
+        this._personFilter &&
+        !(this._resumeMapRead && this._personFilter.stalled)
+      ) {
+        this._loadPersonFilter(this._personFilter.person)
+      }
+      this._resumeMapRead = false
     }
   }
 
@@ -2164,6 +2175,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       return
     }
     const request = {scope, id, key, auth, session: auth?.session}
+    this._isStale = false
     this._mapRequest = request
     this._searchRequest = null
     this._toursRequest = null
@@ -2523,14 +2535,8 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
   }
 
   handleUpdateStaleData(resumed) {
-    this._syncMapScope({refresh: true})
-    if (
-      this._familyScope === EVERYONE_SCOPE &&
-      this._personFilter &&
-      !(resumed && this._personFilter.stalled)
-    ) {
-      this._loadPersonFilter(this._personFilter.person)
-    }
+    this._resumeMapRead = resumed
+    this._isStale = true
   }
 }
 

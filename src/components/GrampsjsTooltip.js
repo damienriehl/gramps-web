@@ -101,6 +101,8 @@ export class GrampsjsTooltip extends GrampsjsAppStateMixin(LitElement) {
   }
 
   updated(changedProperties) {
+    // A queued update may run after the tooltip has been disconnected.
+    if (!this._tippy.setContent) return
     if (changedProperties.has('content') && this.content) {
       this._tippy.setContent(this.content)
     }

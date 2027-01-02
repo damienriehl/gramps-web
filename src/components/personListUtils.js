@@ -8,10 +8,11 @@ import './GrampsjsIcon.js'
 import {displayDate} from '../displayDate.js'
 import {mainPictureIndex} from '../pictures.js'
 
-export function renderPersonAvatar(extPerson) {
+export function renderPersonAvatar(extPerson, options) {
   const refs = extPerson?.media_list ?? []
-  const {ref: handle = '', rect = []} =
-    refs[mainPictureIndex(refs, extPerson?.extended?.media)] ?? {}
+  const media = extPerson?.extended?.media
+  const index = mainPictureIndex(refs, media, options?.hidden)
+  const {ref: handle = '', rect = []} = refs[index] ?? {}
   // box-shadow sits flush against the circular edge; works on both grampsjs-img and grampsjs-icon
   const style = 'box-shadow: 0 0 0 1px var(--grampsjs-portrait-ring-color);'
   if (handle) {
@@ -22,6 +23,7 @@ export function renderPersonAvatar(extPerson) {
       square
       size="40"
       .rect="${rect}"
+      .checksum="${options ? media?.[index]?.checksum ?? null : null}"
       mime=""
       fallbackIcon="${objectIconPath.person}"
       style="${style}"

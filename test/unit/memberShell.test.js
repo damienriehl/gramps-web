@@ -469,9 +469,10 @@ it('names a family by its people in the app bar, for relatives', async () => {
       mother: {name_given: 'Euphemia', name_surname: 'Birch'},
     },
   }
-  for (const [permissions, title] of [
+  for (const [permissions, title, companionFeatures] of [
     [{canViewPrivate: true}, 'Otto Finch & Euphemia Birch'],
     [admin, ''],
+    [admin, 'Otto Finch & Euphemia Birch', {picture: true}],
   ]) {
     const titles = []
     const view = document.createElement('grampsjs-view-family')
@@ -479,7 +480,11 @@ it('names a family by its people in the app bar, for relatives', async () => {
     Object.assign(view, {
       active: true,
       grampsId: 'F1',
-      appState: state({permissions, apiGet: async () => ({data: [data]})}),
+      appState: state({
+        permissions,
+        companionFeatures,
+        apiGet: async () => ({data: [data]}),
+      }),
     })
     document.body.append(view)
     await vi.waitFor(() =>

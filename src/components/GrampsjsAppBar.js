@@ -29,6 +29,7 @@ import './GrampsjsSearchBox.js'
 
 import {fireEvent} from '../util.js'
 import {getTreeName} from '../api.js'
+import {canShowFamilyPicture} from '../companionDisplay.js'
 import {canOpenPage, pageTitleParts, pageTitleDetail} from '../routing.js'
 import {getViews, translate} from '../plugins/registry.js'
 import {sharedStyles, appBarIconButtonStyles} from '../SharedStyles.js'
@@ -374,7 +375,11 @@ class GrampsjsAppBar extends GrampsjsAppStateMixin(LitElement) {
     const allParts =
       path.page === 'plugin'
         ? this._pluginTitleParts(path)
-        : pageTitleParts(path, pageTitleDetail(path, this.pageTitle))
+        : pageTitleParts(
+            path,
+            pageTitleDetail(path, this.pageTitle),
+            canShowFamilyPicture(this.appState)
+          )
     const parts = this._small ? allParts.slice(-1) : allParts
     const treeName = this.showTreeName ? getTreeName(this.appState) : ''
     return html`

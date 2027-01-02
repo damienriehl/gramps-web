@@ -274,6 +274,60 @@ export class TreeChart extends ChartCanvas {
 
   drawExtras(nodes, options) {
     this._updateButtons(nodes, options)
+    const {interactive, justAdded, justAddedLabel, justAddedName} = options
+    const added = node => interactive && justAdded && node.handle === justAdded
+    const cards = nodes
+      .select('.person-card')
+      .attr('tabindex', node => (added(node) ? -1 : null))
+      .attr('role', node => (added(node) ? 'img' : null))
+      .attr('aria-label', node =>
+        added(node) ? `${justAddedName(node.person)} · ${justAddedLabel}` : null
+      )
+    cards
+      .selectChildren('.just-added-badge')
+      .data(node => (added(node) ? [node] : []))
+      .join(enter => {
+        const badge = enter
+          .append('g')
+          .attr('class', 'just-added-badge')
+          .attr('aria-hidden', 'true')
+          .attr('pointer-events', 'none')
+        badge
+          .append('rect')
+          .attr('class', 'just-added-outline')
+          .attr('x', -boxWidth / 2)
+          .attr('y', -boxHeight / 2)
+          .attr('width', boxWidth)
+          .attr('height', boxHeight)
+          .attr('rx', 8)
+        badge
+          .append('rect')
+          .attr('class', 'just-added-background')
+          .attr('x', -boxWidth / 2)
+          .attr('y', -boxHeight / 2)
+          .attr('width', boxWidth)
+          .attr('height', 16)
+          .attr('rx', 6)
+        badge
+          .append('text')
+          .attr('class', 'just-added-label')
+          .attr('text-anchor', 'middle')
+          .attr('y', -boxHeight / 2 + 12)
+        return badge
+      })
+      .select('text')
+      .text(justAddedLabel)
+  }
+
+  focusJustAdded() {
+    const card = this._nodes
+      .selectAll('.person-card[tabindex="-1"]')
+      .filter((_, i) => i === 0)
+    if (card.empty()) return false
+    this.viewport.centreOn(...place(card.datum()))
+    card.node().scrollIntoView({block: 'nearest'})
+    card.node().focus({preventScroll: true})
+    return true
   }
 
   // A button is a chevron pointing away from the card

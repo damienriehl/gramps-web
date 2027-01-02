@@ -27,9 +27,33 @@ describe('pageTitleParts', () => {
   })
 
   it('leads from an object page to its list', () => {
+    expect(
+      pageTitleParts({page: 'person', pageId: 'I0044'}, 'Nora Ruiz')
+    ).toEqual([
+      {title: 'People', href: '/people'},
+      {title: 'Nora Ruiz', literal: true},
+    ])
+  })
+
+  it('uses record types while person and family names are unavailable', () => {
+    expect(pageTitleParts({page: 'person', pageId: 'I0044'}, '', true)).toEqual(
+      [{title: 'People', href: '/people'}, {title: 'Person'}]
+    )
+    expect(pageTitleParts({page: 'family', pageId: 'F0044'}, '', true)).toEqual(
+      [{title: 'Families', href: '/families'}, {title: 'Family'}]
+    )
+  })
+
+  it('keeps the record ID in the breadcrumb without the picture', () => {
     expect(pageTitleParts({page: 'person', pageId: 'I0044'})).toEqual([
       {title: 'People', href: '/people'},
       {title: 'I0044', literal: true},
+    ])
+    expect(
+      pageTitleParts({page: 'family', pageId: 'F0044'}, '', false)
+    ).toEqual([
+      {title: 'Families', href: '/families'},
+      {title: 'F0044', literal: true},
     ])
   })
 

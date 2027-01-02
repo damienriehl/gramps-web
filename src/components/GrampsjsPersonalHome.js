@@ -126,6 +126,7 @@ const idle = () =>
 class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
   static get properties() {
     return {
+      active: {type: Boolean},
       _view: {state: true},
       _waiting: {state: true},
       _gaveUp: {state: true},
@@ -478,6 +479,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
 
   constructor() {
     super()
+    this.active = true
     this._view = null
     this._waiting = false
     this._token = 0
@@ -598,7 +600,18 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
     return JSON.stringify([joinAccountKey(auth), linkedPerson?.handle ?? null])
   }
 
-  updated() {
+  updated(changed) {
+    if (!this.active) {
+      clearTimeout(this._timer)
+      this._timer = null
+      if (this._waiting) {
+        this._token += 1
+        this._started = ''
+        this._waiting = false
+      }
+      return
+    }
+    if (changed.has('active')) this._startDeadline()
     const account = joinAccountKey(this.appState?.auth)
     if (account !== this._account) {
       // a new account: its eight seconds start anew
@@ -630,7 +643,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
   // The count starts at the first visible moment; once started, hiding the
   // page neither pauses nor restarts it
   _startDeadline(force = false) {
-    if (this._gaveUp || this._delivered) return
+    if (!this.active || this._gaveUp || this._delivered) return
     if (this._timer && !force) return
     clearTimeout(this._timer)
     this._timer = null
@@ -657,6 +670,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
   // A new account or linked person, or changed data, begins again
   _restart() {
     this._started = ''
+    this._token += 1
     this._startDeadline(document.visibilityState === 'hidden')
     this._maybeStart()
   }
@@ -800,7 +814,7 @@ class GrampsjsPersonalHome extends GrampsjsAppStateMixin(LitElement) {
 
   _maybeStart() {
     const identity = this._identity
-    if (!identity || identity === this._started) return
+    if (!this.active || !identity || identity === this._started) return
     if (document.visibilityState === 'hidden') return
     if (this._gaveUp) return
     this._started = identity

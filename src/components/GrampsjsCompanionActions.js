@@ -91,6 +91,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       allowed: {attribute: false},
       undoOnly: {type: Boolean},
       discussion: {type: Boolean},
+      kinConfirmation: {type: Boolean},
       discussionCapabilities: {attribute: false},
       disagreements: {attribute: false},
       parentPlacement: {attribute: false},
@@ -239,7 +240,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
         (!this.allowed || this.allowed.includes(action))
     )
     const discussion =
-      this.discussion && Number.isInteger(this.item?.open_disagreements)
+      this.discussion &&
+      (this.kinConfirmation || Number.isInteger(this.item?.open_disagreements))
     // An admin can decide without a vote.
     const reason = this.item?.vote_refusal
     const refusal =
@@ -293,6 +295,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
           .capabilities=${this.discussionCapabilities}
           .disagreements=${this.disagreements}
           .review=${Boolean(review)}
+          .kinConfirmation=${this.kinConfirmation}
           ?hide-disagree=${review && !this._more}
         ></grampsjs-companion-disagreements>`
       : ''
@@ -389,15 +392,20 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _button(action, card, first, otherParent) {
-    const label = card
-      ? {
-          accept: card.death ? 'Confirm' : 'Accept',
-          close: card.namesake ? 'Same person' : 'Close the case',
-          park: 'Later',
-          unpark: 'Decide now',
-          reverse: 'Undo',
-        }[action] ?? labels[action]
-      : labels[action]
+    const label =
+      this.kinConfirmation && action === 'agree'
+        ? 'Yes, that’s right'
+        : this.undoOnly && action === 'reverse'
+        ? 'Undo'
+        : card
+        ? {
+            accept: card.death ? 'Confirm' : 'Accept',
+            close: card.namesake ? 'Same person' : 'Close the case',
+            park: 'Later',
+            unpark: 'Decide now',
+            reverse: 'Undo',
+          }[action] ?? labels[action]
+        : labels[action]
     const main =
       card &&
       !this._prompt &&
@@ -593,7 +601,8 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
               ${this._(
                 placement
                   ? 'Accept and change the tree'
-                  : action === 'reverse' && this.appState.permissions?.canEdit
+                  : action === 'reverse' &&
+                    (this.undoOnly || this.appState.permissions?.canEdit)
                   ? 'Undo'
                   : labels[action]
               )}
@@ -785,7 +794,7 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
       }
       fireEvent(this, 'companion:item-updated', {item, message, action})
     } catch (error) {
-      if (!isCurrent()) return
+      if (!isCurrent() || !this.isConnected) return
       if (
         action === 'accept' &&
         error.status === 409 &&
@@ -862,6 +871,13 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
             name: fields?.name,
           }
         : null
+      const undo = ['reverse', 'undo'].includes(action)
+      const undoMessage =
+        undo && error.status === 409
+          ? error.item?.state === 'reversed'
+            ? this._('Someone already undid this.')
+            : error.message || companionErrorMessage(error, this._.bind(this))
+          : undefined
       if (error.status === 409 && error.item) {
         this._prompt = ''
         fireEvent(this, 'companion:item-conflict', {
@@ -869,14 +885,11 @@ class GrampsjsCompanionActions extends GrampsjsAppStateMixin(LitElement) {
           acceptConflict: stale,
           votesRestarted,
           placementConflict: Boolean(placement),
-          // the service says what blocks an undo, and what to do first
-          undoMessage:
-            ['reverse', 'undo'].includes(action) && error.code !== 'conflict'
-              ? error.message
-              : undefined,
+          undoMessage,
         })
       } else if (!placement) {
-        this._error = companionErrorMessage(error, this._.bind(this))
+        this._error =
+          undoMessage || companionErrorMessage(error, this._.bind(this))
       }
       if (placement && dialogWasOpen) this._focusPlacement()
       if (this._error) focusCompanionMessage(this, '#action-error')

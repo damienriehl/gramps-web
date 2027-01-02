@@ -24,6 +24,7 @@ export class CompanionError extends Error {
       disagreement,
       placement,
       field,
+      role,
       retryRequired,
       account,
       down,
@@ -42,6 +43,7 @@ export class CompanionError extends Error {
     this.disagreement = disagreement
     this.placement = placement
     this.field = field
+    this.role = role
     this.retryRequired = retryRequired
   }
 }
@@ -55,14 +57,19 @@ export function photosUnsupported(auth) {
 export async function companionRequest(
   auth,
   path,
-  {method = 'GET', body, idempotencyKey, signal, etag} = {}
+  {method = 'GET', body, idempotencyKey, signal, etag, finishInFlight} = {}
 ) {
   if (!auth) throw new CompanionError(401)
   const session = auth.session ?? auth
   if (path.startsWith('/photos') && photosUnsupported(auth))
     throw new CompanionError(404)
   try {
-    return await request(path, method, body, auth, idempotencyKey, signal, etag)
+    return await request(path, method, body, auth, {
+      idempotencyKey,
+      pageSignal: signal,
+      etag,
+      finishInFlight,
+    })
   } catch (error) {
     // A person, media handle, or upload receipt can be missing on its own.
     if (
@@ -203,14 +210,15 @@ async function request(
   method,
   body,
   auth,
-  idempotencyKey,
-  pageSignal,
-  etag
+  {idempotencyKey, pageSignal, etag, finishInFlight}
 ) {
   const binary = body instanceof Blob
   const payload = binary ? body : JSON.stringify(body)
   const session = auth?.session
   const {signal, cleanup} = combineAbortSignals(session?.signal, pageSignal)
+  // A tree write already sent can finish after navigation. Still check the
+  // page signal before each fetch, including an authentication retry.
+  const requestSignal = finishInFlight ? session?.signal : signal
   let deadline
   try {
     signal?.throwIfAborted()
@@ -239,11 +247,15 @@ async function request(
           path.startsWith('/photos/uploads/')
         ) {
           deadline?.cleanup?.()
-          deadline = combineAbortSignals(signal, AbortSignal.timeout(600000))
+          deadline = combineAbortSignals(
+            requestSignal,
+            AbortSignal.timeout(600000)
+          )
         }
+        const fetchSignal = deadline?.signal ?? requestSignal
         const response = await fetch(`/companion/api${path}`, {
           method,
-          signal: deadline?.signal ?? signal,
+          signal: fetchSignal,
           headers: {
             ...(body !== undefined && {
               'Content-Type': binary
@@ -259,8 +271,7 @@ async function request(
           cache: 'no-store',
           referrerPolicy: 'no-referrer',
         })
-        deadline?.signal.throwIfAborted()
-        signal?.throwIfAborted()
+        fetchSignal?.throwIfAborted()
         return response
       },
       {
@@ -272,8 +283,8 @@ async function request(
     if (response.status === 304 && path === '/photos/hidden') return null
     const data =
       response.status === 204 ? null : await response.json().catch(() => null)
-    deadline?.signal.throwIfAborted()
-    signal?.throwIfAborted()
+    const responseSignal = deadline?.signal ?? requestSignal
+    responseSignal?.throwIfAborted()
     auth?.assertSession?.(session)
     if (!response.ok || (!data && response.status !== 204)) {
       readingRefusal(auth, response, data, generation)

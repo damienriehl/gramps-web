@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest'
 import {GrampsJs} from '../../src/GrampsJs.js'
 import {relationshipsFor} from '../../src/companionIntroduction.js'
+import {listReader} from '../../src/paging.js'
 import {
   clearAllIdentityDrafts,
   readIdentityDraft,
@@ -281,6 +282,44 @@ it('notices on focus that another tab said who this is', async () => {
   expect(app._loadLinkedPerson).toHaveBeenCalledOnce()
 })
 
+it.each([
+  ['focus', {picture: false}],
+  ['focus', undefined],
+  ['identity', undefined],
+])(
+  'ignores an older %s profile after a newer focus response sets features to %j',
+  async (reader, features) => {
+    const first = Promise.withResolvers()
+    const second = Promise.withResolvers()
+    const profiles = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    vi.stubGlobal('fetch', url =>
+      url.endsWith('/me')
+        ? profiles()
+        : reply({verified_link: false, required: true})
+    )
+    const app = shell()
+    app.appState.companionFeatures = {picture: true}
+    const {_refreshIdentity: refresh, _loadIdentity: load} = GrampsJs.prototype
+    const older = (reader === 'focus' ? refresh : load).call(app)
+    await vi.waitFor(() => expect(profiles).toHaveBeenCalledOnce())
+    app._identityRefreshedAt = 0
+    const newer = refresh.call(app)
+    await vi.waitFor(() => expect(profiles).toHaveBeenCalledTimes(2))
+
+    second.resolve(await reply({verified_link: false, features}))
+    await newer
+    expect(app.appState.companionFeatures).toEqual(features)
+    first.resolve(
+      await reply({verified_link: false, features: {picture: true}})
+    )
+    await older
+    expect(app.appState.companionFeatures).toEqual(features)
+  }
+)
+
 it('shows eight of many at first', async () => {
   answers.guesses = []
   answers.found = Array.from({length: 12}, (_, n) => card(`p${n}`))
@@ -450,6 +489,204 @@ const shell = (extra = {}) => ({
   ...extra,
 })
 
+it.each([undefined, {picture: false}, {picture: true}])(
+  'offers identity on sign-in while the link is still loading with switches %j',
+  async features => {
+    const linked = Promise.withResolvers()
+    vi.stubGlobal('fetch', url =>
+      url.endsWith('/me')
+        ? reply({verified_link: false, features})
+        : reply({verified_link: false, required: true})
+    )
+    const app = shell({
+      isConnected: true,
+      updateComplete: Promise.resolve(),
+      setPermissions: vi.fn(),
+      _loadTreeConfig: vi.fn(),
+      _loadLinkedPerson: () => linked.promise,
+      _loadIdentity: GrampsJs.prototype._loadIdentity,
+      appState: {
+        ...member,
+        path: {page: 'home'},
+        identity: undefined,
+        linkedPerson: undefined,
+        loadActiveTasks: vi.fn(),
+      },
+    })
+    GrampsJs.prototype._setReady.call(app)
+    try {
+      await vi.waitFor(() =>
+        expect(app._handleNav).toHaveBeenCalledWith({
+          detail: {path: 'identity'},
+        })
+      )
+      expect(app.appState.linkedPerson).toBeUndefined()
+    } finally {
+      app.isConnected = false
+      linked.resolve()
+    }
+  }
+)
+
+it('loads the initial linked person before publishing family picture features', async () => {
+  const linked = Promise.withResolvers()
+  vi.stubGlobal('fetch', url =>
+    url.endsWith('/me')
+      ? reply({verified_link: false, features: {picture: true}})
+      : reply({verified_link: false, required: false})
+  )
+  const app = shell({
+    isConnected: true,
+    updateComplete: Promise.resolve(),
+    setPermissions: vi.fn(),
+    _loadTreeConfig: vi.fn(),
+    appState: {...member, identity: undefined, loadActiveTasks: vi.fn()},
+    async _loadLinkedPerson() {
+      this._updateAppState({linkedPerson: await linked.promise})
+    },
+    _loadIdentity: GrampsJs.prototype._loadIdentity,
+  })
+
+  GrampsJs.prototype._setReady.call(app)
+  await vi.waitFor(() =>
+    expect(app.appState.identity?.verified_link).toBe(false)
+  )
+  expect(app.appState.companionFeatures).toBeUndefined()
+  linked.resolve(older)
+  await vi.waitFor(() =>
+    expect(app.appState.companionFeatures).toEqual({picture: true})
+  )
+  expect(app.appState.linkedPerson).toBe(older)
+})
+
+it('enables the picture after the reader leaves identity while their link is loading', async () => {
+  const linked = Promise.withResolvers()
+  vi.stubGlobal('fetch', url =>
+    url.endsWith('/me')
+      ? reply({verified_link: false, features: {picture: true}})
+      : reply({verified_link: false, required: true})
+  )
+  const app = shell({
+    isConnected: true,
+    updateComplete: Promise.resolve(),
+    setPermissions: vi.fn(),
+    _loadTreeConfig: vi.fn(),
+    _disableEditMode: vi.fn(),
+    _closeDrawer: vi.fn(),
+    _loadIdentity: GrampsJs.prototype._loadIdentity,
+    async _loadLinkedPerson() {
+      this._updateAppState({linkedPerson: await linked.promise})
+    },
+    _handleNav({detail: {path}}) {
+      GrampsJs.prototype._loadPage.call(
+        this,
+        path === 'home' ? '/' : '/' + path
+      )
+    },
+    appState: {
+      ...member,
+      path: {page: 'home'},
+      identity: undefined,
+      linkedPerson: undefined,
+      loadActiveTasks: vi.fn(),
+    },
+  })
+  GrampsJs.prototype._setReady.call(app)
+  await vi.waitFor(() => {
+    expect(app.appState.path.page).toBe('identity')
+    expect(app.appState.identity?.verified_link).toBe(false)
+  })
+  GrampsJs.prototype._leaveIdentity.call(app)
+  expect(app.appState.path.page).toBe('home')
+  linked.resolve(null)
+  await vi.waitFor(() =>
+    expect(app.appState.companionFeatures).toEqual({picture: true})
+  )
+})
+
+it('publishes initial picture features together with the settled identity grant', async () => {
+  const identity = Promise.withResolvers()
+  const readIdentity = vi.fn(() => identity.promise)
+  vi.stubGlobal('fetch', url =>
+    url.endsWith('/me')
+      ? reply({verified_link: false, features: {picture: true}})
+      : readIdentity()
+  )
+  const app = shell({
+    appState: {...member, linkedPerson: older, identity: undefined},
+  })
+  const load = GrampsJs.prototype._loadIdentity.call(app, true)
+  await vi.waitFor(() => expect(readIdentity).toHaveBeenCalledOnce())
+  expect(app.appState.companionFeatures).toBeUndefined()
+  identity.resolve(await reply({verified_link: false, required: false}))
+  await load
+  expect(app.appState.identity.verified_link).toBe(false)
+  expect(app.appState.companionFeatures).toEqual({picture: true})
+})
+
+it('keeps the linked person when a second batch save interrupts its refresh', async () => {
+  const people = Promise.withResolvers()
+  const apiGet = vi.fn(url =>
+    url === '/api/users/-/'
+      ? Promise.resolve({data: {person_handle: older.handle}})
+      : people.promise
+  )
+  const app = shell({
+    appState: {
+      ...member,
+      dbInfo: {gramps_webapi: {version: '3.27.0'}},
+      linkedPerson: older,
+      apiGet: listReader(apiGet, auth),
+    },
+    _linkedPersonGeneration: 0,
+    _loadLinkedPerson: GrampsJs.prototype._loadLinkedPerson,
+    _setHomePersonFromLink: vi.fn(),
+  })
+
+  // The first save's metadata response has started reading the linked person.
+  const refresh = app._loadLinkedPerson()
+  await vi.waitFor(() => expect(apiGet).toHaveBeenCalledTimes(2))
+  // The second save retires the list before its metadata response can start
+  // a newer linked-person refresh.
+  window.dispatchEvent(new Event('db:changed'))
+  people.resolve({data: [older]})
+  await refresh
+  expect(app.appState.linkedPerson).toBe(older)
+  expect(app._setHomePersonFromLink).not.toHaveBeenCalled()
+
+  apiGet.mockResolvedValueOnce({data: {person_handle: null}})
+  await app._loadLinkedPerson()
+  expect(app.appState.linkedPerson).toBeNull()
+})
+
+it('keeps the initial scope pending and retries a failed linked-person lookup', async () => {
+  const apiGet = vi
+    .fn()
+    .mockResolvedValueOnce({error: 'Network error'})
+    .mockResolvedValueOnce({data: {person_handle: older.handle}})
+    .mockResolvedValueOnce({data: [older]})
+  const app = shell({
+    appState: {...member, apiGet, linkedPerson: undefined},
+    _linkedPersonGeneration: 0,
+    _loadLinkedPerson: GrampsJs.prototype._loadLinkedPerson,
+    _setHomePersonFromLink: vi.fn(),
+  })
+
+  await app._loadLinkedPerson({checkVersion: false})
+  expect(app.appState.linkedPerson).toBeUndefined()
+  expect(app.appState.linkedPersonError).toBe(true)
+  expect(apiGet).toHaveBeenCalledOnce()
+
+  await app._loadLinkedPerson({checkVersion: false})
+  expect(app.appState.linkedPerson).toEqual(older)
+  expect(app.appState.linkedPersonError).toBe(false)
+  expect(apiGet.mock.calls.map(([url]) => url)).toEqual([
+    '/api/users/-/',
+    '/api/users/-/',
+    expect.stringContaining(`handles=${older.handle}&`),
+  ])
+})
+
 it('opens the own page with a welcome, and takes it back', async () => {
   const app = shell()
   app.appState.path = {page: 'identity'}
@@ -467,6 +704,26 @@ it('opens the own page with a welcome, and takes it back', async () => {
   expect(app._handleNav).toHaveBeenLastCalledWith({
     detail: {path: 'identity', replace: true},
   })
+})
+
+it('retires the withdrawn link before the follow-up reads finish', async () => {
+  const read = Promise.withResolvers()
+  const app = shell({
+    appState: {
+      ...member,
+      linkedPerson: older,
+      identity: {verified_link: true},
+    },
+    _loadLinkedPerson: () => read.promise,
+  })
+  const withdraw = GrampsJs.prototype._identityUndone.call(app)
+  try {
+    expect(app.appState.identity?.verified_link).toBe(false)
+    expect(app.appState.linkedPerson).toBeNull()
+  } finally {
+    read.resolve()
+    await withdraw
+  }
 })
 
 it('offers That’s not me on the own page while it still counts', () => {
