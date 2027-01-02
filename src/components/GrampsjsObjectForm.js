@@ -85,6 +85,7 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
       // itemPath: {type: String},
       // objClass: {type: String},
       isFormValid: {type: Boolean},
+      saving: {state: true},
       new: {type: Boolean},
       dialogTitle: {type: String},
       // docs path for a help button after the dialog title, such as
@@ -191,7 +192,7 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
           <md-filled-button
             class="edit ${this.hideSaveButton ? 'hide' : ''}"
             @click="${this._handleDialogSave}"
-            ?disabled="${!this.isValid}"
+            ?disabled="${!this.isValid || this.saving}"
           >
             ${this._('_Save')}
           </md-filled-button>
@@ -269,9 +270,27 @@ export class GrampsjsObjectForm extends GrampsjsAppStateMixin(LitElement) {
     }
   }
 
+  connectedCallback() {
+    super.connectedCallback()
+    fireEvent(this, 'edit:record', record => {
+      this.openingRecord = record
+    })
+  }
+
+  captureSelectedPerson(handle) {
+    this.openingPerson = handle
+      ? this.appState.apiGet?.(`/api/people/${handle}`, {cache: 'no-store'})
+      : undefined
+  }
+
   _handleDialogSave() {
+    if (this.saving || this._submitted) return
+    this._submitted = true
     fireEvent(this, 'object:save', {data: this.data})
-    if (!this.noReset) this._reset()
+    if (!this.noReset && !this.saving) this._reset()
+    queueMicrotask(() => {
+      this._submitted = false
+    })
   }
 
   _handleDialogKeydown(e) {

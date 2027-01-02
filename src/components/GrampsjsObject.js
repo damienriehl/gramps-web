@@ -36,7 +36,7 @@ import './GrampsjsObjectToc.js'
 import './GrampsjsObjectRevisions.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 
-import {fireEvent, endpointToObjectClass} from '../util.js'
+import {submitEditAction, endpointToObjectClass} from '../util.js'
 import {getMediaUrl} from '../api.js'
 import {canOpenPage} from '../routing.js'
 import {lockMeaning} from '../objectRender.js'
@@ -1078,22 +1078,18 @@ export class GrampsjsObject extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _handleSaveTag(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'updateProp',
       data: {tag_list: e.detail.data},
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleSaveType(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'updateProp',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

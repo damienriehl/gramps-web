@@ -9,7 +9,7 @@ import {GrampsjsObject} from './GrampsjsObject.js'
 import './GrampsjsEditableTitle.js'
 import './GrampsjsIcon.js'
 import './GrampsjsFormEditSourceData.js'
-import {fireEvent, linkUrls, objectIconPath} from '../util.js'
+import {submitEditAction, linkUrls, objectIconPath} from '../util.js'
 
 export class GrampsjsSource extends GrampsjsObject {
   constructor() {
@@ -96,9 +96,7 @@ export class GrampsjsSource extends GrampsjsObject {
   }
 
   _handleSaveProps(e) {
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateProp', data: e.detail.data})
     this.dialogContent = ''
   }
 

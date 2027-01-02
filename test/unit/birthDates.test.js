@@ -288,8 +288,13 @@ it.each(['event', 'person'])(
     expect(apiPut).toHaveBeenCalledTimes(1)
     view.renderRoot.querySelector('md-dialog [value="ok"]').click()
     expect(await save).toBe(true)
-    const [url, payload] = apiPut.mock.calls[0]
-    expect(apiPut.mock.calls[1]).toEqual([url + '?less_exact=1', payload])
+    expect(apiPut).toHaveBeenCalledTimes(2)
+    const [url, payload, options] = apiPut.mock.calls[0]
+    expect(apiPut.mock.calls[1]).toEqual([
+      url + '?less_exact=1',
+      payload,
+      options,
+    ])
   }
 )
 

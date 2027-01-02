@@ -12,7 +12,7 @@ import {
 } from '@mdi/js'
 
 import {sharedStyles} from '../SharedStyles.js'
-import {fireEvent} from '../util.js'
+import {fireEvent, submitEditAction} from '../util.js'
 import './GrampsjsConnectedChildren.js'
 import './GrampsjsConnectedParents.js'
 import './GrampsjsFormAddPersonToFamily.js'
@@ -310,32 +310,26 @@ export class GrampsjsRelationships extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _handleAddToFamilySave(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'addPersonToExistingFamily',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleNewParentFamilySave(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'newParentFamily',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleNewPartnerFamilySave(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'newPartnerFamily',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

@@ -34,6 +34,8 @@ export class GrampsjsFormNewYDna extends GrampsjsEditYDnaMixin(
 
   _handleFormData(e) {
     super._handleFormData(e)
+    if (e.composedPath()[0].id === 'ydna-person-list')
+      this.captureSelectedPerson(this.data.person_handle)
     this.checkFormValidity()
   }
 

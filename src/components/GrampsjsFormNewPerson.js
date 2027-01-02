@@ -15,7 +15,7 @@ export class GrampsjsFormNewPerson extends GrampsjsNewObjectTagsMixin(
     }
 
     fireEvent(this, 'object:save', {data})
-    this._reset()
+    if (!this.noReset) this._reset()
   }
 }
 

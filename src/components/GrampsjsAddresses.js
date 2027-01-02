@@ -7,7 +7,7 @@ import './GrampsjsFormEditAddress.js'
 import './GrampsjsIcon.js'
 import './GrampsjsRefDetails.js'
 
-import {dateIsEmpty, fireEvent} from '../util.js'
+import {dateIsEmpty, fireEvent, submitEditAction} from '../util.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 import {toDate} from '../date.js'
 
@@ -123,11 +123,12 @@ export class GrampsjsAddresses extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    const data = {...this.data[this._selectedIndex]}
+    const index = this._selectedIndex
+    const data = {...this.data[index]}
     this.dialogContent = html`
       <grampsjs-form-edit-address
         dialogTitle="${this._('Address')}"
-        @object:save="${this._handleAddressSaveEdit}"
+        @object:save="${e => this._handleAddressSaveEdit(e, index)}"
         @object:cancel="${this._handleDialogCancel}"
         .appState="${this.appState}"
         .data="${data}"
@@ -144,23 +145,19 @@ export class GrampsjsAddresses extends GrampsjsEditableList {
   }
 
   _handleAddressSave(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'addAddress',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
-  _handleAddressSaveEdit(e) {
-    fireEvent(this, 'edit:action', {
+  _handleAddressSaveEdit(e, index) {
+    submitEditAction(this, e, {
       action: 'updateAddress',
       data: e.detail.data,
-      index: this._selectedIndex,
+      index,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

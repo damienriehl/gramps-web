@@ -3,7 +3,7 @@ import {classMap} from 'lit/directives/class-map.js'
 
 import {GrampsjsEditableList} from './GrampsjsEditableList.js'
 import './GrampsjsFormPlaceRef.js'
-import {fireEvent, placeTypeIconPath} from '../util.js'
+import {fireEvent, submitEditAction, placeTypeIconPath} from '../util.js'
 import {renderIcon} from '../objectRender.js'
 
 export class GrampsjsPlaceRefs extends GrampsjsEditableList {
@@ -102,12 +102,13 @@ export class GrampsjsPlaceRefs extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    if (this._selectedIndex === -1) return
-    const placeRef = this.data[this._selectedIndex]
-    const place = this._places[this._selectedIndex] || {}
+    const index = this._selectedIndex
+    if (index === -1) return
+    const placeRef = this.data[index]
+    const place = this._places[index] || {}
     this.dialogContent = html`
       <grampsjs-form-placeref
-        @object:save="${e => this._handlePlaceRefEdit(e, this._selectedIndex)}"
+        @object:save="${e => this._handlePlaceRefEdit(e, index)}"
         @object:cancel="${this._handlePlaceRefCancel}"
         .appState="${this.appState}"
         .data="${placeRef}"
@@ -126,22 +127,18 @@ export class GrampsjsPlaceRefs extends GrampsjsEditableList {
   }
 
   _handlePlaceRefAdd(e) {
-    fireEvent(this, 'edit:action', {action: 'addPlaceRef', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addPlaceRef', data: e.detail.data})
     this.dialogContent = ''
   }
 
   _handlePlaceRefEdit(e, index) {
     if (e.detail.data.ref) {
-      fireEvent(this, 'edit:action', {
+      submitEditAction(this, e, {
         action: 'updatePlaceRef',
         index,
         data: e.detail.data,
       })
     }
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

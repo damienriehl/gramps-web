@@ -9,18 +9,9 @@ import {GrampsjsView} from './GrampsjsView.js'
 import '../components/GrampsjsIcon.js'
 import {clearDraftsWithPrefix} from '../api.js'
 import {saveUnknown} from '../appState.js'
+import {mayBeDuplicate} from '../recordSave.js'
 import {fireEvent, makeHandle, objectTypeToEndpoint} from '../util.js'
 import {GrampsjsNewObjectTagsMixin} from '../mixins/GrampsjsNewObjectTagsMixin.js'
-
-function mayBeDuplicate({status, response} = {}) {
-  if (response === undefined) return status === 400 || status === 409
-  // The server also uses this error for duplicate Gramps IDs, which these six forms never send.
-  const message = response?.error?.message ?? response?.message
-  return (
-    (status === 400 && message === 'Error while adding object') ||
-    (status === 409 && message === 'Handle already exists.')
-  )
-}
 
 export class GrampsjsViewNewObject extends GrampsjsNewObjectTagsMixin(
   GrampsjsView

@@ -71,19 +71,19 @@ export class GrampsjsViewTask extends GrampsjsViewSource {
   // leaves the description more public than the task.
   async handleEditAction(e) {
     const isPrivate = e.detail.data?.private
-    const note = taskNote(this._data)
+    const record = e.detail.openingRecord ?? this._data
+    const note = taskNote(record)
     if (
       e.detail.action !== 'updateProp' ||
       isPrivate === undefined ||
       !note ||
       Boolean(note.private) === isPrivate
     ) {
-      super.handleEditAction(e)
-      return
+      return super.handleEditAction(e)
     }
     const updateTask = () =>
       this.updateProp(
-        this._data,
+        record,
         this._className,
         e.detail.data,
         e.detail.editorDraftPrefix

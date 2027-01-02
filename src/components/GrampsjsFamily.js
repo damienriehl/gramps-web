@@ -4,7 +4,7 @@ import '@material/web/iconbutton/icon-button.js'
 
 import {mdiLinkOff, mdiLinkPlus, mdiPencil, mdiPlus} from '@mdi/js'
 
-import {fireEvent, objectIconPath} from '../util.js'
+import {objectIconPath, submitEditAction} from '../util.js'
 import {familyProfileName, personProfileName} from '../personName.js'
 import {canShowFamilyPicture} from '../companionDisplay.js'
 import './GrampsjsIcon.js'
@@ -275,7 +275,7 @@ export class GrampsjsFamily extends GrampsjsObject {
   _handleParentChanged(e, parent) {
     const handle = e.detail.data?.ref ?? ''
     const updatedFamily = {[`${parent}_handle`]: handle}
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: updatedFamily})
+    submitEditAction(this, e, {action: 'updateProp', data: updatedFamily})
     this.dialogContent = ''
   }
 
@@ -300,19 +300,15 @@ export class GrampsjsFamily extends GrampsjsObject {
       ...e.detail.data,
       parent,
     }
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'newParent',
       data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleSaveDetails(e) {
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateProp', data: e.detail.data})
     this.dialogContent = ''
   }
 }

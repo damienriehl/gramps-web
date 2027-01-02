@@ -77,7 +77,6 @@ const LOCAL_DATA_KEYS = [
   'chatMessages',
   'chatMessageHistoryRaw',
   'chatTaskId',
-  'grampsjs_editor_drafts',
   'grampsjs_map_viewport',
   'grampsjs_map_group',
   'grampsjs_saved_filters',
@@ -203,6 +202,7 @@ export function clearLocalUserData(keepFor = null) {
 // (and so adopts un-keyed bookmarks); a new sign-in does not, but gets back
 // what this account set aside at its last sign-out.
 export function claimLocalUserData(accessToken, {signIn = false} = {}) {
+  if (signIn) cleanOldDrafts()
   const claims = tokenClaims(accessToken)
   const user = userKey(claims)
   if (!user) return
@@ -222,6 +222,7 @@ export function claimLocalUserData(accessToken, {signIn = false} = {}) {
       // An unreadable owner keeps nothing.
     }
     clearLocalUserData(before)
+    if (!signIn) cleanOldDrafts()
   }
   localStorage.setItem(LOCAL_DATA_OWNER_KEY, owner)
   restoreLocalUserData(claims)
@@ -244,6 +245,9 @@ export function storeAuthSession(data) {
 }
 
 export function doLogout(detail) {
+  if (!detail?.sessionExpired) {
+    cleanOldDrafts(userKey(tokenClaims(readAuthSession().accessToken)))
+  }
   clearAuthSession()
   tabAuth?.invalidate()
   fireEvent(window, 'user:loggedout', detail)
@@ -649,161 +653,116 @@ export function setChatMessageHistoryRaw(blob, onlyIfEquals = undefined) {
 }
 
 // Editor draft management
+const DRAFTS_KEY = 'grampsjs_editor_drafts'
 const DRAFT_EXPIRY_DAYS = 7
 
-// `base` is the text the draft was started from
-export function saveDraft(key, data, base) {
-  const tree = getTreeId()
-  if (!tree || !key) {
-    return
-  }
-  try {
-    const stringDataAll = localStorage.getItem('grampsjs_editor_drafts')
-    const objectDataAll = stringDataAll ? JSON.parse(stringDataAll) : {}
-    const treeDrafts = objectDataAll[tree] || {}
+function draftKey(owner, key) {
+  return `${JSON.stringify(owner)}:${key}`
+}
 
-    treeDrafts[key] = {
+function writeDrafts(drafts) {
+  if (Object.keys(drafts).length) {
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts))
+  } else {
+    localStorage.removeItem(DRAFTS_KEY)
+  }
+}
+
+// `base` is the text the draft was started from
+export function saveDraft(key, data, base, previous) {
+  const owner = userKey(tokenClaims(getSessionAccessToken()))
+  const tree = getTreeId()
+  if (!owner || !tree || !key) return
+  try {
+    const drafts = readJson(DRAFTS_KEY)
+    const treeDrafts = drafts[tree] ?? {}
+    // Replace an older entry for this account that used only the editor key.
+    if (treeDrafts[key]?.owner === owner) delete treeDrafts[key]
+    treeDrafts[draftKey(owner, key)] = {
       data,
       base,
+      previous,
+      owner,
       timestamp: Date.now(),
     }
-
-    objectDataAll[tree] = treeDrafts
-    localStorage.setItem(
-      'grampsjs_editor_drafts',
-      JSON.stringify(objectDataAll)
-    )
-  } catch (e) {
-    // Silently fail if localStorage is full or unavailable
-    console.warn('Failed to save draft:', e)
+    drafts[tree] = treeDrafts
+    writeDrafts(drafts)
+  } catch {
+    // Drafts are best effort if storage is unavailable.
   }
 }
 
 export function getDraft(key) {
+  const owner = userKey(tokenClaims(getSessionAccessToken()))
   const tree = getTreeId()
-  if (!tree || !key) {
+  if (!owner || !tree || !key) return null
+  const drafts = readJson(DRAFTS_KEY)[tree]
+  const draft = drafts?.[draftKey(owner, key)] ?? drafts?.[key]
+  if (!draft) return null
+  const ageInDays = (Date.now() - draft.timestamp) / (1000 * 60 * 60 * 24)
+  if (!draft.owner || ageInDays > DRAFT_EXPIRY_DAYS) {
+    cleanOldDrafts()
     return null
   }
+  return draft.owner === owner ? draft : null
+}
+
+function clearMatchingDrafts(matches) {
+  const owner = userKey(tokenClaims(getSessionAccessToken()))
+  const tree = getTreeId()
+  if (!owner || !tree) return
   try {
-    const stringDataAll = localStorage.getItem('grampsjs_editor_drafts')
-    if (!stringDataAll) {
-      return null
-    }
-    const objectDataAll = JSON.parse(stringDataAll)
-    const treeDrafts = objectDataAll[tree] || {}
-    const draft = treeDrafts[key]
-
-    if (!draft) {
-      return null
-    }
-
-    // Check if draft is expired
-    const ageInDays = (Date.now() - draft.timestamp) / (1000 * 60 * 60 * 24)
-    if (ageInDays > DRAFT_EXPIRY_DAYS) {
-      // Clean up expired draft
-      delete treeDrafts[key]
-      objectDataAll[tree] = treeDrafts
-      localStorage.setItem(
-        'grampsjs_editor_drafts',
-        JSON.stringify(objectDataAll)
-      )
-      return null
-    }
-
-    return draft
-  } catch (e) {
-    return null
+    const drafts = readJson(DRAFTS_KEY)
+    const treeDrafts = drafts[tree] ?? {}
+    const prefix = draftKey(owner, '')
+    Object.entries(treeDrafts).forEach(([key, draft]) => {
+      if (
+        draft?.owner === owner &&
+        matches(key.startsWith(prefix) ? key.slice(prefix.length) : key)
+      ) {
+        delete treeDrafts[key]
+      }
+    })
+    if (!Object.keys(treeDrafts).length) delete drafts[tree]
+    writeDrafts(drafts)
+  } catch {
+    // Drafts are best effort if storage is unavailable.
   }
 }
 
 export function clearDraft(key) {
-  const tree = getTreeId()
-  if (!tree || !key) {
-    return
-  }
-  try {
-    const stringDataAll = localStorage.getItem('grampsjs_editor_drafts')
-    if (!stringDataAll) {
-      return
-    }
-    const objectDataAll = JSON.parse(stringDataAll)
-    const treeDrafts = objectDataAll[tree] || {}
-
-    if (treeDrafts[key]) {
-      delete treeDrafts[key]
-      objectDataAll[tree] = treeDrafts
-      localStorage.setItem(
-        'grampsjs_editor_drafts',
-        JSON.stringify(objectDataAll)
-      )
-    }
-  } catch (e) {
-    // Silently fail
-  }
+  if (key) clearMatchingDrafts(candidate => candidate === key)
 }
 
 export function clearDraftsWithPrefix(prefix) {
-  const tree = getTreeId()
-  if (!tree || !prefix) {
-    return
-  }
-  try {
-    const stringDataAll = localStorage.getItem('grampsjs_editor_drafts')
-    if (!stringDataAll) {
-      return
-    }
-    const objectDataAll = JSON.parse(stringDataAll)
-    const treeDrafts = objectDataAll[tree] || {}
-
-    // Delete all keys that start with the prefix
-    const keysToDelete = []
-    Object.keys(treeDrafts).forEach(key => {
-      if (key.startsWith(prefix)) {
-        keysToDelete.push(key)
-      }
-    })
-
-    if (keysToDelete.length > 0) {
-      keysToDelete.forEach(key => {
-        delete treeDrafts[key]
-      })
-      objectDataAll[tree] = treeDrafts
-      localStorage.setItem(
-        'grampsjs_editor_drafts',
-        JSON.stringify(objectDataAll)
-      )
-    }
-  } catch (e) {
-    // Silently fail
-  }
+  if (prefix) clearMatchingDrafts(key => key.startsWith(prefix))
 }
 
-export function cleanOldDrafts() {
+export function cleanOldDrafts(leavingOwner) {
   try {
-    const stringDataAll = localStorage.getItem('grampsjs_editor_drafts')
-    if (!stringDataAll) {
-      return
-    }
-    const objectDataAll = JSON.parse(stringDataAll)
+    if (!localStorage.getItem(DRAFTS_KEY)) return
+    const drafts = readJson(DRAFTS_KEY)
     const cutoffTime = Date.now() - DRAFT_EXPIRY_DAYS * 24 * 60 * 60 * 1000
-
-    // Clean all trees
-    Object.keys(objectDataAll).forEach(treeId => {
-      const treeDrafts = objectDataAll[treeId] || {}
-      Object.keys(treeDrafts).forEach(key => {
-        if (treeDrafts[key].timestamp < cutoffTime) {
+    Object.entries(drafts).forEach(([tree, treeDrafts]) => {
+      if (!treeDrafts || typeof treeDrafts !== 'object') {
+        delete drafts[tree]
+        return
+      }
+      Object.entries(treeDrafts).forEach(([key, draft]) => {
+        if (
+          typeof draft?.owner !== 'string' ||
+          !draft.owner ||
+          draft.owner === leavingOwner ||
+          draft.timestamp < cutoffTime
+        ) {
           delete treeDrafts[key]
         }
       })
-      objectDataAll[treeId] = treeDrafts
+      if (!Object.keys(treeDrafts).length) delete drafts[tree]
     })
-
-    localStorage.setItem(
-      'grampsjs_editor_drafts',
-      JSON.stringify(objectDataAll)
-    )
-  } catch (e) {
-    // Silently fail
+    writeDrafts(drafts)
+  } catch {
+    // Drafts are best effort if storage is unavailable.
   }
 }
 
@@ -1653,6 +1612,7 @@ export class Auth {
     const oidcProvider = this.claims.oidc_provider
     const {idToken} = readAuthSession()
     const leaving = this.claims
+    cleanOldDrafts(userKey(leaving))
     clearAuthSession()
     this.invalidate()
     clearLocalUserData(leaving)
@@ -2002,7 +1962,11 @@ export async function apiPutPostDelete(
     if (isJson) {
       headers['Content-Type'] = 'application/json'
     }
-    const body = isJson ? JSON.stringify(payload) : payload
+    const stripVersion = (key, value) =>
+      key === 'record_version' ? undefined : value
+    const body = isJson
+      ? JSON.stringify(payload, method === 'POST' ? stripVersion : undefined)
+      : payload
     const url = `${__APIHOST__}${endpoint}`
     // PUT replaces resource state and DELETE removes it. POST may create
     // another object or task, so only replay it with a caller-supplied key.

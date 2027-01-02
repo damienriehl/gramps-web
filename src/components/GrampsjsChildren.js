@@ -1,7 +1,7 @@
 import {css, html} from 'lit'
 import {classMap} from 'lit/directives/class-map.js'
 
-import {fireEvent} from '../util.js'
+import {fireEvent, submitEditAction} from '../util.js'
 import {renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
 import {personProfileName} from '../personName.js'
 import {renderPersonAvatar, renderPersonDates} from './personListUtils.js'
@@ -129,17 +129,18 @@ export class GrampsjsChildren extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    const childRef = this.data[this._selectedIndex]
+    const index = this._selectedIndex
+    const childRef = this.data[index]
     if (!childRef) {
       return
     }
     this.dialogContent = html`
       <grampsjs-form-childref
-        @object:save="${e => this._handleChildRefEdit(e, this._selectedIndex)}"
+        @object:save="${e => this._handleChildRefEdit(e, index)}"
         @object:cancel="${this._handleDialogCancel}"
         .appState="${this.appState}"
         .data="${childRef}"
-        .summary="${this._rowContent(childRef, this._selectedIndex)}"
+        .summary="${this._rowContent(childRef, index)}"
         objType="${this.objType}"
         dialogTitle=${this._('Child')}
       >
@@ -160,30 +161,24 @@ export class GrampsjsChildren extends GrampsjsEditableList {
   }
 
   _handleNewChildSave(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'newChild',
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleChildRefSave(e) {
-    fireEvent(this, 'edit:action', {action: 'addChildRef', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addChildRef', data: e.detail.data})
     this.dialogContent = ''
   }
 
   _handleChildRefEdit(e, index) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'updateChildRef',
       index,
       data: e.detail.data,
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 

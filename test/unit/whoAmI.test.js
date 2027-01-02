@@ -4,6 +4,7 @@ import {relationshipsFor} from '../../src/companionIntroduction.js'
 import {listReader} from '../../src/paging.js'
 import {
   clearAllIdentityDrafts,
+  openQuestionDrafts,
   readIdentityDraft,
   saveIdentityDraft,
 } from '../../src/identityDraft.js'
@@ -260,6 +261,39 @@ it('forgets typed words at sign-out, but not at an expired session', () => {
   expect(readIdentityDraft(auth)).toEqual({})
   expect(sessionStorage.getItem('other')).toBe('stays')
 })
+
+it.each(['this tab', 'another tab'])(
+  'clears every stored answer draft when the reader signs out in %s',
+  tab => {
+    const accounts = ['rowan', 'briar'].map(sub =>
+      JSON.stringify([sub, 'tree'])
+    )
+    accounts.forEach(account =>
+      openQuestionDrafts.save(account, {hill: 'A draft'})
+    )
+    const app = shell({
+      style: {},
+      _historyPoller: {stop: vi.fn()},
+      appState: {
+        ...member,
+        auth: {
+          ...auth,
+          unpinTree: vi.fn(),
+          isSessionCurrent: () => false,
+          adoptSameAccountSession: () => false,
+          invalidate: vi.fn(),
+        },
+        clearSessionState: vi.fn(),
+      },
+    })
+    vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+    if (tab === 'this tab') GrampsJs.prototype._handleLogout.call(app)
+    else GrampsJs.prototype._checkTabSession.call(app)
+    accounts.forEach(account =>
+      expect(openQuestionDrafts.read(account)).toEqual({})
+    )
+  }
+)
 
 it('notices on focus that another tab said who this is', async () => {
   let profile = {verified_link: false, person_handle: null}

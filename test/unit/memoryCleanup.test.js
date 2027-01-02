@@ -44,7 +44,13 @@ describe('memory cleanup for event-driven components', () => {
     const addSpy = vi.spyOn(window, 'addEventListener')
     const removeSpy = vi.spyOn(window, 'removeEventListener')
     const element = new GrampsjsFormEditMatch()
-    element.appState = {i18n: {strings: {}}, permissions: {}, dbInfo: {}}
+    element.personHandle = 'fixture-person'
+    element.appState = {
+      i18n: {strings: {}},
+      permissions: {},
+      dbInfo: {},
+      apiGet: vi.fn().mockResolvedValue({data: {handle: element.personHandle}}),
+    }
 
     element.connectedCallback()
     element.disconnectedCallback()

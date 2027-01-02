@@ -211,6 +211,15 @@ const SKIPPED_FIELDS = new Set([
   'primary',
 ])
 
+export function recordPart(field) {
+  if (SKIPPED_FIELDS.has(field)) return ''
+  if (field === 'primary_name' || field === 'alternate_names') return 'Name'
+  if (field === 'father_handle' || field === 'mother_handle') return 'Parents'
+  if (field === 'media_list') return 'Photos'
+  if (field === 'desc') return 'Description'
+  return FIELD_LABELS[field] ?? field.replaceAll('_', ' ')
+}
+
 // Fields that hold the handle of a record, or a list of them
 const HANDLE_FIELDS = {
   father_handle: 'person',

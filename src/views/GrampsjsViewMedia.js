@@ -13,6 +13,7 @@ import {
   removeMediaRegion,
   fireEvent,
   fileWithMimeType,
+  toWritableObject,
 } from '../util.js'
 
 export class GrampsjsViewMedia extends GrampsjsViewObject {
@@ -20,6 +21,8 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     return {
       dbInfo: {type: Object},
       _photoStatus: {state: true},
+      _fileSavePending: {state: true},
+      _fileRefreshHandle: {state: true},
     }
   }
 
@@ -79,6 +82,8 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
         .dbInfo=${this.dbInfo}
         ?canEdit="${this.canEdit}"
         ?edit="${this.edit}"
+        ?replacingFile="${this._fileSavePending ||
+        this._fileRefreshHandle === this._data.handle}"
         @photo:loaded=${event => {
           this._photoStatus = event.detail
         }}
@@ -151,7 +156,14 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     if (!('objHandle' in data)) {
       return
     }
-    this.delMediaRef(data.objHandle, data.objType, data.mediaHandle, data.rect)
+    return this.delMediaRef(
+      data.objHandle,
+      data.objType,
+      data.mediaHandle,
+      data.rect,
+      true,
+      data.record
+    )
   }
 
   async addMediaRef(
@@ -175,7 +187,10 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     if ('error' in resp) {
       return false
     }
-    const obj = {_class: endpointToObjectClass[endpoint], ...resp.data}
+    const obj = {
+      _class: endpointToObjectClass[endpoint],
+      ...toWritableObject(resp.data),
+    }
     obj.media_list = addMediaRegion(
       obj.media_list || [],
       mediaHandle,
@@ -205,7 +220,7 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     const url = `/api/${objectTypeToEndpoint[objType]}/${objHandle}`
     const resp = await this.appState.apiGet(url)
     if (!('error' in resp)) {
-      const obj = resp.data
+      const obj = toWritableObject(resp.data)
       obj.media_list = replaceMediaRegion(
         obj.media_list,
         mediaHandle,
@@ -217,16 +232,24 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     this._updateData(false)
   }
 
-  async delMediaRef(objHandle, objType, mediaHandle, rect, reload = true) {
+  async delMediaRef(
+    objHandle,
+    objType,
+    mediaHandle,
+    rect,
+    reload = true,
+    record
+  ) {
     const url = `/api/${objectTypeToEndpoint[objType]}/${objHandle}`
-    let resp = await this.appState.apiGet(url)
-    if ('error' in resp) {
-      return
-    }
-    const obj = resp.data
+    let resp = record ? {data: record} : await this.appState.apiGet(url)
+    if ('error' in resp) return
+    const obj = toWritableObject(resp.data)
     obj.media_list = removeMediaRegion(obj.media_list, mediaHandle, rect)
-    resp = await this.appState.apiPut(url, obj)
+    resp = await this.appState.apiPut(url, obj, {
+      refresh: () => this._updateData(false),
+    })
     if ('error' in resp) {
+      fireEvent(this, 'grampsjs:error', {message: resp.error})
       return
     }
     if (reload) {
@@ -234,19 +257,44 @@ export class GrampsjsViewMedia extends GrampsjsViewObject {
     }
   }
 
-  _handleUploadFile(e) {
-    const putUrl = `/api/media/${e.detail.handle}/file`
-    const file = fileWithMimeType(e.detail.data)
-    this.appState.apiPut(putUrl, file, {isJson: false}).then(data => {
+  async _handleUploadFile(e) {
+    if (this._fileSavePending) return
+    const {record, data: selectedFile} = e.detail
+    if (this._fileRefreshHandle === record.handle) return
+    const url = `/api/media/${record.handle}`
+    const query = new URLSearchParams()
+    if (record.record_version !== undefined)
+      query.set('record_version', record.record_version)
+    const file = fileWithMimeType(selectedFile)
+    this._fileSavePending = true
+    try {
+      const data = await this.appState.apiPut(
+        `${url}/file${query.size ? `?${query}` : ''}`,
+        file,
+        {
+          isJson: false,
+          draft: record,
+          refresh: () => this._updateData(false),
+        }
+      )
       if ('data' in data) {
         this.error = false
-        this._updateData()
-        this._reloadImage()
       } else if ('error' in data) {
-        this.error = true
-        this._errorMessage = data.error
+        fireEvent(this, 'grampsjs:error', {message: data.error})
       }
-    })
+      if (this._data?.handle === record.handle) {
+        this._fileRefreshHandle = record.handle
+        await this._updateData(false, record.handle)
+      }
+    } finally {
+      this._fileSavePending = false
+    }
+  }
+
+  _handleObjectLoaded(record) {
+    if (record.handle !== this._fileRefreshHandle) return
+    this._fileRefreshHandle = undefined
+    this._reloadImage()
   }
 
   _reloadImage() {
