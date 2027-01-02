@@ -133,6 +133,116 @@ test.each(['take_back', 'remove'])(
   }
 )
 
+const stillLinkedMessage =
+  'Your tag is gone, but the photo is still linked in the family tree. Ask a family admin if it should come down.'
+
+test.each([
+  {page: 'media page', outcome: {}, message: 'Done'},
+  {
+    page: 'media page',
+    outcome: {result: 'still_linked'},
+    message: stillLinkedMessage,
+  },
+  {
+    page: 'person gallery',
+    outcome: {result: 'still_linked'},
+    message: stillLinkedMessage,
+  },
+])(
+  'reports the take-back outcome on the $page ($outcome)',
+  async ({page, outcome, message}) => {
+    const gallery = page === 'person gallery'
+    const data = {
+      handle: 'M1',
+      mime: 'image/jpeg',
+      gramps_id: 'O1',
+      backlinks: {},
+    }
+    const after = {
+      handle: 'M1',
+      photo: {...photo, people: []},
+      actions: [],
+      down: null,
+    }
+    let takenBack = false
+    const fetch = vi.fn((url, init) => {
+      if (init?.method === 'POST') {
+        expect(url).toBe('/companion/api/photos/media/M1/removal')
+        expect(JSON.parse(init.body)).toEqual({action: 'take_back'})
+        takenBack = true
+        return reply({...after, ...outcome})
+      }
+      return reply(
+        takenBack ? after : {...after, photo, actions: ['take_back']}
+      )
+    })
+    vi.stubGlobal('fetch', fetch)
+    const state = {
+      ...appState,
+      apiGet: async url => ({
+        data: url.startsWith('/api/media/?') ? [data] : data,
+      }),
+    }
+    const view = gallery
+      ? mount('grampsjs-gallery', {
+          media: [data],
+          mediaRef: [{ref: 'M1'}],
+          linkedTo: 'people',
+          linkedHandle: 'P1',
+          appState: state,
+        })
+      : mount('grampsjs-view-media', {
+          active: true,
+          grampsId: 'O1',
+          appState: state,
+        })
+    const surface = () =>
+      view.renderRoot.querySelector(
+        gallery ? 'grampsjs-view-media-lightbox' : 'grampsjs-media-object'
+      )
+    if (gallery) {
+      await view.updateComplete
+      view.renderRoot.querySelector('.open-photo').click()
+    }
+    const panel = () =>
+      surface()?.renderRoot.querySelector('grampsjs-photo-actions')
+    const action = name =>
+      panel()?.renderRoot.querySelector(`[data-action=${name}]`)
+    if (gallery) {
+      await vi.waitFor(() => expect(action('actions')).toBeTruthy())
+      action('actions').click()
+    }
+    await vi.waitFor(() => expect(action('take_back')).toBeTruthy())
+    action('take_back').click()
+    await panel().updateComplete
+    panel().renderRoot.querySelector('[data-confirm]').click()
+
+    await vi.waitFor(() => expect(takenBack).toBe(true))
+    const refreshedState = {
+      ...state,
+      hiddenPhotos: {handles: [], checksums: []},
+    }
+    view.appState = refreshedState
+    await vi.waitFor(() =>
+      expect(
+        fetch.mock.calls.filter(
+          ([url, init]) =>
+            url === '/companion/api/photos/media/M1' && init.method === 'GET'
+        ).length
+      ).toBeGreaterThan(1)
+    )
+    const status = () => panel().renderRoot.querySelector('[role=status]')
+    await vi.waitFor(() => expect(status()?.textContent.trim()).toBe(message))
+    expect(surface().renderRoot.querySelector('grampsjs-img')).toBeTruthy()
+    expect(action(gallery ? 'actions' : 'take_back')).toBeNull()
+    expect(panel().renderRoot.querySelector('dialog').open).toBe(false)
+    if (outcome.result) {
+      expect(panel().renderRoot.activeElement).toBe(status())
+      expect(english[stillLinkedMessage]).toBe(stillLinkedMessage)
+    }
+  }
+)
+
 test('shows a sentence for a removed picture without a broken image', async () => {
   vi.stubGlobal('fetch', () => reply({photo: null, actions: [], down: {}}))
   const panel = mount('grampsjs-photo-actions', {handle: 'M1'})
