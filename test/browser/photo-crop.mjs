@@ -67,16 +67,18 @@ const cropOK = rect =>
 async function walk(engine, name) {
   const browser = await engine.launch()
   try {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: {width: 360, height: 740},
       hasTouch: true,
     })
+    const page = await context.newPage()
     const errors = []
     page.on('pageerror', error => errors.push(String(error)))
     let main = 'prior'
     let uploaded = false
     let crop = null
     const writes = []
+    const attempts = []
     const link = (handle, linkId) => ({
       handle: 'P1',
       link_id: linkId,
@@ -95,7 +97,7 @@ async function walk(engine, name) {
       actions: [],
       people: [link(handle, linkId)],
     })
-    await page.route('**/*', async route => {
+    await context.route('**/*', async route => {
       const request = route.request()
       const url = new URL(request.url())
       const path = url.pathname
@@ -156,12 +158,27 @@ async function walk(engine, name) {
       if (path === '/companion/api/photos/media/prior')
         return route.fulfill({json: {photo: null, actions: []}})
       if (/^\/companion\/api\/photos\/[78]\/main$/.test(path)) {
-        const {person, link_id: linkId, crop: rect} = request.postDataJSON()
+        const {
+          person,
+          link_id: linkId,
+          crop: rect,
+          from_crop: fromCrop,
+        } = request.postDataJSON()
+        const key = request.headers()['idempotency-key']
         assert.equal(person, 'P1')
-        assert(request.headers()['idempotency-key'])
+        assert(key)
         assert(rect === null || cropOK(rect), JSON.stringify(rect))
-        main = path.endsWith('/7/main') ? 'upload' : 'existing'
-        assert.equal(linkId, main === 'upload' ? 17 : 18)
+        assert(fromCrop === null || Array.isArray(fromCrop))
+        const target = path.endsWith('/7/main') ? 'upload' : 'existing'
+        assert.equal(linkId, target === 'upload' ? 17 : 18)
+        const current = link(target, linkId).crop
+        attempts.push({rect, fromCrop, key})
+        if (JSON.stringify(current) !== JSON.stringify(fromCrop))
+          return route.fulfill({
+            status: 409,
+            json: {code: 'crop_changed', crop: current},
+          })
+        main = target
         crop = rect
         writes.push({main, crop})
         return route.fulfill({
@@ -249,9 +266,49 @@ async function walk(engine, name) {
     await header.getByRole('button', {name: 'Change crop'}).click()
     await editor.waitFor()
     assert.notEqual(await zoom.inputValue(), '100')
+
+    const other = await context.newPage()
+    other.on('pageerror', error => errors.push(String(error)))
+    await other.goto(`${origin}/test/browser/photo-crop-fixture.html`)
+    await other.getByRole('button', {name: 'Change crop'}).click()
+    const otherEditor = other.getByRole('dialog', {name: 'Crop main picture'})
+    const otherZoom = otherEditor.getByRole('slider', {name: 'Zoom'})
+    const otherSave = otherEditor.getByRole('button', {
+      name: 'Save',
+      exact: true,
+    })
+    await otherZoom.fill('210')
+    await zoom.fill('150')
+    await button('Save').click()
+    await editor.waitFor({state: 'hidden'})
+    const draftFrame = await otherEditor.locator('#frame').getAttribute('style')
+    await otherSave.click()
+    const alert = otherEditor.getByRole('alert')
+    await otherEditor.locator('[role="alert"]:focus').waitFor()
+    assert.equal(
+      await alert.innerText(),
+      'Somebody changed this crop while you were working. Your new crop is still here. Save again to use yours.'
+    )
+    assert.equal(await otherZoom.inputValue(), '210')
+    assert.equal(
+      await otherEditor.locator('#frame').getAttribute('style'),
+      draftFrame
+    )
+    assert.deepEqual(attempts[2].fromCrop, writes[0].crop)
+    assert.deepEqual(crop, writes[1].crop)
+    await otherSave.click()
+    await otherEditor.waitFor({state: 'hidden'})
+    assert.deepEqual(attempts[3].fromCrop, writes[1].crop)
+    assert.deepEqual(attempts[3].rect, attempts[2].rect)
+    assert.notEqual(attempts[3].key, attempts[2].key)
+    assert.deepEqual(crop, attempts[3].rect)
+    await other.close()
+    await page.reload()
+    await header.getByRole('button', {name: 'Change crop'}).click()
+
     await button('Use whole photo').click()
     await header.locator('img[src*="/cropped/"]').waitFor({state: 'detached'})
-    assert.deepEqual(writes[1], {main: 'upload', crop: null})
+    assert.deepEqual(writes[3], {main: 'upload', crop: null})
 
     const gallery = page.locator('grampsjs-gallery')
     await page.evaluate(() => {
@@ -275,13 +332,13 @@ async function walk(engine, name) {
     await screenshot('phone-large-text')
     await button('Save').click()
     await editor.waitFor({state: 'hidden'})
-    assert.equal(writes[2].main, 'existing')
+    assert.equal(writes[4].main, 'existing')
     await header.locator('img[src*="/existing/cropped/"]').waitFor()
     const tile = gallery.locator('.tile grampsjs-img[handle="existing"] img')
     assert.doesNotMatch(await tile.getAttribute('src'), /cropped/)
     assert.deepEqual(errors, [])
     console.log(
-      `${name}: upload, cancel, drag, zoom, recrop, clear, gallery, and layout passed`
+      `${name}: upload, cancel, drag, zoom, crop conflict, clear, gallery, and layout passed`
     )
   } finally {
     await browser.close()

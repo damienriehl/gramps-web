@@ -42,6 +42,8 @@ const files = ['one.jpg', 'two.heic', 'three.png'].map(
 )
 const reviewLimitMessage =
   "Some of your photos are waiting for an admin. You can add more after they've been looked at."
+const accountFullMessage =
+  "You've used all the photo space for one account. Ask a family admin if you need more."
 const open = async (handler, rights = options, state = appState) => {
   const fetch = vi.fn((url, init) =>
     url.includes('/options?')
@@ -785,13 +787,17 @@ test('explains the review limit when photo options disallow adding', async () =>
   expect(english[reviewLimitMessage]).toBe(reviewLimitMessage)
 })
 
-test.each([false, true])(
-  'keeps the refused file for manual retry after a review limit (checking a lost reply: %s)',
-  async checkFirst => {
+test.each([
+  ['review_limit', 429, reviewLimitMessage, false],
+  ['review_limit', 429, reviewLimitMessage, true],
+  ['account_full', 507, accountFullMessage, true],
+])(
+  'keeps the file for retry after %s (%i, %s, checking a lost reply: %s)',
+  async (code, status, message, checkFirst) => {
     const send = vi.fn()
     if (checkFirst) send.mockRejectedValueOnce(new Error('offline'))
     send
-      .mockImplementationOnce(() => reply({error: 'review_limit'}, 429))
+      .mockImplementationOnce(() => reply({error: code}, status))
       .mockImplementation(() => reply(photo))
     const {root, sheet} = await open((url, init) =>
       init.method === 'POST' ? send(url, init) : reply({}, 404)
@@ -807,9 +813,7 @@ test.each([false, true])(
       root.querySelector('[data-retry]').click()
     }
     await vi.waitFor(() =>
-      expect(root.querySelector('article')?.textContent).toContain(
-        reviewLimitMessage
-      )
+      expect(root.querySelector('article')?.textContent).toContain(message)
     )
     await vi.waitFor(() => expect(sheet._busy).toBe(false))
     document.dispatchEvent(new Event('visibilitychange'))
@@ -961,13 +965,15 @@ test.each([
   [
     'no_room',
     "There's no more room for photos right now. The family admins know.",
+    507,
   ],
+  ['account_full', accountFullMessage, 507],
   ['too_large', '25 MB'],
   ['not_a_picture', 'picture'],
   ['daily_limit', 'today'],
   ['taken_down', 'admin'],
-])('explains %s on the failed tile', async (code, message) => {
-  const {root, sheet} = await open(() => reply({code}, 403), {
+])('explains %s on the failed tile', async (code, message, status = 403) => {
+  const {root, sheet} = await open(() => reply({code}, status), {
     ...options,
     own_page: false,
   })
@@ -977,6 +983,22 @@ test.each([
     expect(root.querySelector('article')?.textContent).toContain(message)
   )
   expect(root.querySelector('[data-retry]')).toBeTruthy()
+})
+
+test('explains when account space prevents adding photos', async () => {
+  vi.stubGlobal('fetch', url =>
+    url.includes('/options?')
+      ? reply({enabled: true, can_add: false, reason: 'account_full'})
+      : reply({photos: []})
+  )
+  const {renderRoot: root} = mount('grampsjs-add-photos', {person: 'P1'})
+  await vi.waitFor(() =>
+    expect(root.querySelector('#reason')?.textContent).toContain(
+      accountFullMessage
+    )
+  )
+  expect(root.querySelector('#add')).toBeNull()
+  expect(english[accountFullMessage]).toBe(accountFullMessage)
 })
 
 test.each([
@@ -1372,9 +1394,81 @@ test('a newly uploaded picture opens the crop editor and cancel sends no write',
       person: 'P1',
       link_id: 13,
       crop: [0, 20, 100, 80],
+      from_crop: null,
     })
   })
 })
+
+test.each(['whole', 'cancel'])(
+  'the add-photo dialog handles a crop conflict before %s',
+  async next => {
+    const link = {...photo.people[0], crop: null}
+    const supported = {...photo, width: 300, height: 500, people: [link]}
+    const currentCrop = [0, 20, 100, 80]
+    const latest = crop => ({
+      ...supported,
+      people: [{...link, crop, main: true, actions: ['edit_crop']}],
+    })
+    const writes = []
+    const {sheet, root, fetch} = await open((url, init) => {
+      if (url.endsWith('/photos/7')) return reply(latest(currentCrop))
+      if (!url.endsWith('/7/main')) return reply(supported)
+      writes.push({
+        body: JSON.parse(init.body),
+        key: init.headers['Idempotency-Key'],
+      })
+      if (writes.length === 1)
+        return reply({code: 'crop_changed', crop: currentCrop}, 409)
+      if (writes.length === 2) return Promise.reject(new Error('offline'))
+      return reply(latest(null))
+    })
+    await sheet._choose(files.slice(0, 1))
+    const action = label =>
+      [...root.querySelectorAll('article md-outlined-button')].find(button =>
+        button.textContent.includes(label)
+      )
+    await vi.waitFor(() => expect(action('Use as main picture')).toBeTruthy())
+    action('Use as main picture').click()
+    const editor = root.querySelector('grampsjs-photo-crop').renderRoot
+    const dialog = editor.querySelector('dialog')
+    const whole = editor.querySelector('#whole')
+    await vi.waitFor(() => expect(dialog.open).toBe(true))
+    whole.click()
+    await vi.waitFor(() =>
+      expect(editor.querySelector('[role=alert]')?.textContent).toContain(
+        'Save again to use yours.'
+      )
+    )
+    expect(writes[0].body).toEqual({
+      person: 'P1',
+      link_id: 13,
+      crop: null,
+      from_crop: null,
+    })
+    editor.querySelector(`#${next}`).click()
+    if (next === 'cancel') {
+      await vi.waitFor(() => expect(action('Change crop')).toBeTruthy())
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('/photos/7'))).toBe(
+        true
+      )
+      expect(writes).toHaveLength(1)
+    } else {
+      await vi.waitFor(() =>
+        expect(editor.querySelector('[role=alert]')?.textContent).toBe(
+          'We could not save this photo.'
+        )
+      )
+      whole.click()
+      expect(writes[1].body).toEqual({
+        ...writes[0].body,
+        from_crop: currentCrop,
+      })
+      await vi.waitFor(() => expect(writes[2]).toEqual(writes[1]))
+      expect(writes[1].key).not.toBe(writes[0].key)
+    }
+    await vi.waitFor(() => expect(dialog.open).toBe(false))
+  }
+)
 
 test('a crop reply for a different link does not report a saved portrait', async () => {
   const link = {...photo.people[0], crop: null}
