@@ -20,11 +20,20 @@ import './GrampsjsRefDetails.js'
 import {refCountsStyles, refLists, renderRefCounts} from './refCounts.js'
 import './GrampsjsFormNewMedia.js'
 import '@material/web/iconbutton/icon-button.js'
-import {fireEvent} from '../util.js'
+import {
+  dispatchEditAction,
+  fireEvent,
+  moveTo,
+  submitEditAction,
+} from '../util.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {DragReorderController} from '../dragReorderController.js'
 import {renderIcon, renderPrivacyIcon, rowPrivacy} from '../objectRender.js'
-import {distinctPictures, hasCompanionCrop} from '../pictures.js'
+import {
+  distinctPictures,
+  hasCompanionCrop,
+  mainPictureIndex,
+} from '../pictures.js'
 import {hiddenPhoto} from '../photoVisibility.js'
 
 // what a media link applies to, by the endpoint of the object it is on
@@ -251,7 +260,8 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
 
   render() {
     const pictures = this._pictures
-    const firstTileIndex = this._firstTileIndex()
+    const firstTileIndex =
+      this.edit && this.firstTileLabel ? this._firstTileIndex() : -1
     return html`
       <div
         class="${classMap({gallery: true, reorderable: this.edit})}"
@@ -315,9 +325,20 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  // the tile that is first once the ongoing drag, if any, is dropped
+  // The tile that gets the badge once the ongoing drag, if any, is dropped.
   _firstTileIndex() {
     const {target} = this._dragReorder
+    if (this.linkedTo === 'people') {
+      const indices = this.mediaRef.map((_, index) => index)
+      const order = target ? moveTo(indices, target.from, target.to) : indices
+      return order[
+        mainPictureIndex(
+          order.map(index => this.mediaRef[index]),
+          order.map(index => this.media[index]),
+          this.appState.hiddenPhotos
+        )
+      ]
+    }
     if (!target) {
       return 0
     }
@@ -555,9 +576,7 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
 
   _handleMediaRefSaveEdit(e, index) {
     const {ref, ...data} = e.detail.data
-    fireEvent(this, 'edit:action', {action: 'updateMediaRef', index, data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateMediaRef', index, data})
     this.dialogContent = ''
   }
 
@@ -587,25 +606,54 @@ export class GrampsjsGallery extends GrampsjsAppStateMixin(LitElement) {
     `
   }
 
-  _handleNewMediaSave(e) {
+  async _handleNewMediaSave(e) {
     e.preventDefault()
     e.stopPropagation()
-    const uploadForm = this.renderRoot.querySelector('grampsjs-form-new-media')
-    uploadForm.upload(e.detail.data).then(data => {
-      if ('data' in data) {
-        fireEvent(this, 'edit:action', {
-          action: 'addMediaRef',
-          data: {ref: data.data.handle},
-        })
+    const form = e.target
+    if (form.saving) return
+    form.saving = true
+    const dialog = this.dialogContent
+    const {auth} = form.appState
+    const session = auth?.session
+    const current = () =>
+      this.dialogContent === dialog &&
+      auth?.session === session &&
+      (auth?.isSessionCurrent?.(session) ?? true)
+    try {
+      const uploaded = await form.upload(e.detail.data)
+      if (!uploaded.data || !current()) return
+      const {handle} = uploaded.data
+      const opening = form.openingRecord
+      if (opening && this.linkedTo && form.linkRefused) {
+        const result = await form.appState.apiGet(
+          `/api/${this.linkedTo}/${opening.handle}`,
+          {cache: 'no-store'}
+        )
+        if (!current()) return
+        if (result.error) {
+          fireEvent(this, 'grampsjs:error', {message: result.error})
+          return
+        }
+        if (result.data.media_list?.some(ref => ref.ref === handle)) {
+          this.dialogContent = ''
+          return
+        }
+        form.openingRecord = result.data
       }
-    })
-    this.dialogContent = ''
+      const linked = await dispatchEditAction(this, {
+        action: 'addMediaRef',
+        data: {ref: handle},
+        openingRecord: form.openingRecord,
+      })
+      form.linkRefused = linked === false
+      if (!form.linkRefused && current()) this.dialogContent = ''
+    } finally {
+      form.saving = false
+    }
   }
 
   _handleMediaRefSave(e) {
-    fireEvent(this, 'edit:action', {action: 'addMediaRef', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addMediaRef', data: e.detail.data})
     this.dialogContent = ''
   }
 

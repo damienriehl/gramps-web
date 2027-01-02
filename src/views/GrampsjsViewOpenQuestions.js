@@ -7,6 +7,8 @@ import {
   companionErrorMessage,
   focusCompanionMessage,
 } from '../companionDisplay.js'
+import {joinAccountKey} from '../companionJoin.js'
+import {openQuestionDrafts} from '../identityDraft.js'
 import {canOpenPage} from '../routing.js'
 import {fireEvent} from '../util.js'
 import '../components/GrampsjsIcon.js'
@@ -22,6 +24,8 @@ const strengths = new Map([
   ['medium', 'Medium clue'],
   ['strong', 'Strong clue'],
 ])
+const scopedToken = error =>
+  error.status === 403 && error.code === 'scoped_token'
 
 function bookLink(value) {
   if (!value) return null
@@ -272,10 +276,12 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       this.isConnected && canOpenPage(this.appState, 'open-questions')
         ? auth
         : null
-    const changedReader =
+    const account = reader ? joinAccountKey(reader) : null
+    const changedSession =
       this._auth !== reader ||
       this._session !== reader?.session ||
-      this._admin !== admin
+      this._account !== account
+    const changedReader = changedSession || this._admin !== admin
     const id = this.active && reader ? path?.pageId || '' : ''
     const refresh = this._refresh
     this._refresh = false
@@ -283,7 +289,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
       return
 
     if (this._answerUnavailable && (changedReader || id !== this._id)) {
-      this._drafts.delete(this._id)
+      this._setDraft('')
       this._answerUnavailable = false
     }
     this._returnTo = this._id && !id && !changedReader ? this._id : ''
@@ -296,8 +302,13 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     )
       this._list = null
     this._stop()
+    if (changedSession) {
+      this._clearDrafts()
+      this._account = account
+      if (account)
+        this._drafts = new Map(Object.entries(openQuestionDrafts.read(account)))
+    }
     if (changedReader) {
-      this._drafts.clear()
       this._closeDrafts.clear()
       this._page = 1
       this._auth = reader
@@ -312,6 +323,19 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     this._errorStatus = null
     this._needsLoad = this.active && !!reader && (!this._list || !!id)
     this.loading = this._needsLoad
+  }
+
+  _setDraft(value) {
+    if (value) this._drafts.set(this._id, value)
+    else this._drafts.delete(this._id)
+    if (this._drafts.size)
+      openQuestionDrafts.save(this._account, Object.fromEntries(this._drafts))
+    else openQuestionDrafts.clear(this._account)
+  }
+
+  _clearDrafts() {
+    this._drafts.clear()
+    if (this._account) openQuestionDrafts.clear(this._account)
   }
 
   updated(changed) {
@@ -360,6 +384,8 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
 
   async _questionRequest(request, path, options) {
     const {signal} = request
+    const auth = this._auth
+    const session = auth.session
     signal.throwIfAborted()
     let onAbort
     const aborted = new Promise((resolve, reject) => {
@@ -372,7 +398,20 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
     try {
       return await Promise.race([
         aborted,
-        companionRequest(this._auth, '/questions' + path, {...options, signal}),
+        companionRequest(auth, '/questions' + path, {...options, signal}).catch(
+          async error => {
+            if (scopedToken(error)) {
+              signal.throwIfAborted()
+              const previous = auth.accessToken
+              // The 401 recovery path does not refresh this stale role.
+              const renewed = await auth
+                .getValidAccessToken(true, undefined, session)
+                .catch(() => null)
+              if (renewed && renewed !== previous) error.retryRequired = true
+            }
+            throw error
+          }
+        ),
       ])
     } finally {
       clearTimeout(timer)
@@ -425,8 +464,14 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
   }
 
   _showError(error, action) {
-    this._errorStatus = error.status
-    if (action === 'answer' && error.name === 'TimeoutError') {
+    const retryAuth =
+      (error.status === 401 || scopedToken(error)) && error.retryRequired
+    this._errorStatus = retryAuth ? null : error.status
+    if (retryAuth) {
+      this._error = companionErrorMessage(error, this._.bind(this))
+    } else if (scopedToken(error)) {
+      this._error = this._('Please sign in again.')
+    } else if (action === 'answer' && error.name === 'TimeoutError') {
       this._error = this._(
         'Your answer may have been sent. It is safe to send it again.'
       )
@@ -452,7 +497,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
         error.code === 'answer_limit'
       if (action && error.status === 409 && !answerLimited) this._detail = null
       if (error.status === 401 || error.status === 403) {
-        this._drafts.clear()
+        this._clearDrafts()
         this._closeDrafts.clear()
         this._answerUnavailable = false
         this._detail = null
@@ -523,7 +568,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
           answers: add(answers),
           all: all && add(all),
         }
-        this._drafts.delete(this._id)
+        this._setDraft('')
         this._length = 0
         this._message = this._('Answer sent. An admin will read it.')
       } else {
@@ -799,7 +844,7 @@ class GrampsjsViewOpenQuestions extends GrampsjsView {
           .value=${this._drafts.get(this._id) ?? ''}
           @input=${event => {
             const {value} = event.target
-            this._drafts.set(this._id, value)
+            this._setDraft(value)
             this._length = value.length
             this._message = ''
             this._error = ''

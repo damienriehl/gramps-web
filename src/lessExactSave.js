@@ -1,4 +1,5 @@
 import {html} from 'lit'
+import {saveGrant, showSaveIssue} from './recordSave.js'
 import '@material/web/dialog/dialog.js'
 import '@material/web/button/text-button.js'
 
@@ -21,11 +22,12 @@ export function renderSaveQuestion(translate, answer) {
 }
 
 // A confirmation belongs to this one save, including its original payload.
-export async function saveObject(view, url, payload) {
+export async function saveObject(view, url, payload, options) {
   const {appState: state, grampsId} = view
   const {auth} = state
   const session = auth?.session
-  const result = await state.apiPut(url, payload)
+  const grant = saveGrant(auth)
+  const result = await state.apiPut(url, payload, options)
   const detail = result.errorDetail
   if (
     detail?.status !== 409 ||
@@ -38,13 +40,21 @@ export async function saveObject(view, url, payload) {
     view.active &&
     view.grampsId === grampsId &&
     view.appState.auth === auth &&
-    auth?.session === session
+    auth?.session === session &&
+    saveGrant(auth) === grant
   if (!current() || view._lessExact) return null
   const confirmed = await new Promise(resolve => {
     view._lessExact = resolve
   })
   view._lessExact = null
-  return confirmed && current()
-    ? state.apiPut(`${url}?less_exact=1`, payload)
-    : null
+  if (!current()) return null
+  if (confirmed) {
+    return state.apiPut(
+      `${url}${url.includes('?') ? '&' : '?'}less_exact=1`,
+      payload,
+      options
+    )
+  }
+  showSaveIssue(state, {message: 'Your change was not saved.', draft: payload})
+  return null
 }

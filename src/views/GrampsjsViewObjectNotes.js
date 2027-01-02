@@ -12,8 +12,14 @@ import '../components/GrampsjsFormNewNote.js'
 import '../components/GrampsjsFormEditNote.js'
 import '../components/GrampsjsIcon.js'
 import '../components/GrampsjsTooltip.js'
-import {fireEvent, makeHandle, toWritableObject} from '../util.js'
+import {
+  fireEvent,
+  submitEditAction,
+  makeHandle,
+  toWritableObject,
+} from '../util.js'
 import {textToHtml} from '../legacyHtml.js'
+import {readSavedRecord, savedRecord} from '../recordSave.js'
 
 export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
   static get styles() {
@@ -229,21 +235,43 @@ export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
       return
     }
     form.saving = true
-    const res = await this.appState.apiPut(`/api/notes/${data.handle}`, data)
-    form.saving = false
+    editor._saveDraftNow()
+    const res = await this.appState.apiPut(`/api/notes/${data.handle}`, data, {
+      refresh: () => {
+        if (form.isConnected) this.dialogContent = ''
+        return this._reloadNotes()
+      },
+    })
     if ('error' in res) {
+      form.saving = false
       fireEvent(this, 'grampsjs:error', {message: res.error})
       return
     }
     this._reloadNotes()
     // Keep editing if the text changed in the meantime
     if (editor.data !== data.text) {
+      if (data.record_version !== undefined) {
+        const saved = savedRecord(res, data.handle) ?? {
+          ...data,
+          record_version: undefined,
+        }
+        const current = await readSavedRecord(
+          this.appState,
+          `/api/notes/${data.handle}`,
+          saved
+        )
+        if (current.data?.record_version !== undefined) {
+          form.data = toWritableObject(current.data)
+        }
+      }
       form.markSaved(data.text)
+      form.saving = false
       return
     }
+    form.saving = false
     // The dialog may have been cancelled, and another opened, meanwhile
     if (form.isConnected) {
-      editor.discardDraft()
+      editor.finishDraft()
       this.dialogContent = ''
     }
   }
@@ -259,19 +287,15 @@ export class GrampsjsViewObjectNotes extends GrampsjsViewObjectsDetail {
 
   _handleNewNoteSave(e) {
     const handle = makeHandle()
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'newNote',
       data: {handle, ...e.detail.data},
     })
-    e.preventDefault()
-    e.stopPropagation()
     this.dialogContent = ''
   }
 
   _handleNoteRefSave(e) {
-    fireEvent(this, 'edit:action', {action: 'addNoteRef', ...e.detail})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'addNoteRef', ...e.detail})
     this.dialogContent = ''
   }
 

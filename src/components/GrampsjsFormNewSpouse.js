@@ -8,7 +8,7 @@ export class GrampsjsFormNewSpouse extends GrampsjsFormNewPerson {
     const relType = this.data?.type
     const processedData = this._processedData()
     fireEvent(this, 'object:save', {data: {processedData, relType}})
-    this._reset()
+    if (!this.noReset) this._reset()
   }
 
   renderForm() {

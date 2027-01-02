@@ -28,7 +28,7 @@ import './GrampsjsTooltip.js'
 import './GrampsjsNoteContent.js'
 import './GrampsjsConnectedNote.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
-import {fireEvent, objectIconPath} from '../util.js'
+import {fireEvent, objectIconPath, submitEditAction} from '../util.js'
 
 // A task, edited in place by editors. Empty sections are hidden from
 // viewers; editors see their headings with the button that fills them.
@@ -554,12 +554,10 @@ export class GrampsjsTask extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _handleSaveTag(e) {
-    fireEvent(this, 'edit:action', {
+    submitEditAction(this, e, {
       action: 'updateProp',
       data: {tag_list: e.detail.data},
     })
-    e.preventDefault()
-    e.stopPropagation()
     this._dialogContent = ''
   }
 }

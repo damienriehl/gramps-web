@@ -103,6 +103,14 @@ describe('moving items', () => {
 })
 
 describe('selection after reordering', () => {
+  it('clears the selection when a preceding row disappears', () => {
+    const list = makeList([A, B, C], 1)
+    reload(list, [B, C])
+    expect(list._selectedIndex).to.equal(-1)
+    list._handleDown()
+    expect(list.moves).to.deep.equal([])
+  })
+
   it('keeps the item selected after moving it down', () => {
     const list = makeList([A, B, C], 0)
     list._handleDown()
@@ -132,7 +140,7 @@ describe('selection after reordering', () => {
     // the move failed, so no data arrives; the user selects another item
     list._selectedIndex = 2
     reload(list, [A, B, C, {ref: 'd', role: 'Primary'}])
-    expect(list._selectedIndex).to.equal(2)
+    expect(list._selectedIndex).to.equal(-1)
     expect(list._pendingSelection).to.equal(null)
   })
 

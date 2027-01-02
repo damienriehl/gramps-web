@@ -1,3 +1,5 @@
+import {changedMessage, showRecordChanged} from '../recordSave.js'
+import {deepEqual} from '../chatProposal.js'
 import {html, css} from 'lit'
 
 import '@material/web/select/filled-select'
@@ -156,16 +158,22 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
   _editRawSnpData() {
     const currentPerson = this.selectedPerson
     if (!currentPerson) return
+    const original = this._ydnaAttribute
+    const opening = this.appState.apiGet(
+      `/api/people/${currentPerson.handle}`,
+      {cache: 'no-store'}
+    )
 
     this.dialogContent = html`
       <grampsjs-form-edit-ydna
         .appState="${this.appState}"
         .data="${{
-          raw_data: this._dnaData?.data?.raw_data || '',
-          private: !!this._ydnaAttribute?.private,
+          raw_data: original?.value ?? this._dnaData?.data?.raw_data ?? '',
+          private: !!original?.private,
         }}"
         .personHandle="${currentPerson.handle}"
-        @object:save="${this._handleClickSaveYDna}"
+        @object:save="${event =>
+          this._handleClickSaveYDna(event, original, opening)}"
         @dialog:cancel="${this._handleCancelDialog}"
       ></grampsjs-form-edit-ydna>
     `
@@ -245,6 +253,7 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
   _handleClickAdd() {
     this.dialogContent = html`
       <grampsjs-form-new-ydna
+        noReset
         .appState="${this.appState}"
         @object:save="${this._handleClickSaveYDna}"
         @object:cancel="${this._handleCancelDialog}"
@@ -254,19 +263,37 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
     `
   }
 
-  async _handleClickSaveYDna(e) {
-    const personHandle = e?.detail?.data?.person_handle
-    const rawSnpData = e?.detail?.data?.raw_data
-    const isPrivate = !!e?.detail?.data?.private
-    await this._saveYdnaData(personHandle, rawSnpData, isPrivate)
-    this.dialogContent = ''
+  async _handleClickSaveYDna(e, original, opening = e?.target?.openingPerson) {
+    const form = e.target
+    if (form?.saving) return
+    if (form) form.saving = true
+    const {
+      person_handle: personHandle,
+      raw_data: rawSnpData,
+      private: isPrivate,
+    } = e.detail.data
+    try {
+      if (
+        await this._saveYdnaData(
+          personHandle,
+          rawSnpData,
+          !!isPrivate,
+          original,
+          opening
+        )
+      ) {
+        this.dialogContent = ''
+      }
+    } finally {
+      if (form) form.saving = false
+    }
   }
 
-  async _saveYdnaData(personHandle, rawData, isPrivate) {
+  async _saveYdnaData(personHandle, rawData, isPrivate, original, opening) {
     if (!rawData || !personHandle) return
 
-    // Get the full person data from the API
-    const res = await this.appState.apiGet(`/api/people/${personHandle}`)
+    const url = `/api/people/${personHandle}`
+    const res = await (opening ?? this.appState.apiGet(url))
     if ('error' in res) {
       fireEvent(this, 'grampsjs:error', {message: res.error})
       return
@@ -275,7 +302,7 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
     const personData = res.data ?? {}
 
     // Update the Y-DNA attribute
-    const existingAttrs = personData.attribute_list || []
+    const existingAttrs = [...(personData.attribute_list || [])]
     const ydnaAttrIndex = ydnaAttributeIndex(existingAttrs)
 
     const ydnaAttribute = {
@@ -302,12 +329,22 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
       attribute_list: existingAttrs,
     }
 
-    const result = await this.appState.apiPut(
-      `/api/people/${personHandle}`,
-      updatedPersonData
-    )
+    const stored = personData.attribute_list?.[ydnaAttrIndex] ?? null
+    if (
+      personData.record_version !== undefined &&
+      original !== undefined &&
+      !deepEqual(stored, original)
+    ) {
+      const before = {attribute_list: original ? [original] : []}
+      const draft = {attribute_list: [ydnaAttribute]}
+      showRecordChanged(this.appState, url, draft, before)
+      fireEvent(this, 'grampsjs:error', {message: this._(changedMessage)})
+      return false
+    }
+    const result = await this.appState.apiPut(url, updatedPersonData)
     if ('error' in result) {
       fireEvent(this, 'grampsjs:error', {message: result.error})
+      return false
     }
     // if we just created Y-DNA for a different person, navigate to that person
     const newGrampsId = result?.data?.[0]?.new?.gramps_id
@@ -316,6 +353,7 @@ export class GrampsjsViewYDna extends GrampsjsViewDnaBase {
         path: `ydna/${newGrampsId}`,
       })
     }
+    return true
   }
 }
 

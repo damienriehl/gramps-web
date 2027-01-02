@@ -12,10 +12,11 @@ const makeView = () => {
   const posted = []
   view.appState = {
     path: {page: 'new_event', pageId: ''},
+    i18n: {strings: {}},
     apiPost: async (url, payload) => {
       posted.push(payload)
       return {
-        data: [{new: {_class: 'Event', gramps_id: `E000${posted.length}`}}],
+        data: [{new: {...payload, gramps_id: `E000${posted.length}`}}],
       }
     },
   }

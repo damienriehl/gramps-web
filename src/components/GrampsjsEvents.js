@@ -197,6 +197,17 @@ export class GrampsjsEvents extends GrampsjsEditableList {
     )
   }
 
+  updated(changed) {
+    super.updated(changed)
+    if (
+      changed.has('sorted') ||
+      (changed.has('eventRef') && !changed.has('data'))
+    ) {
+      this._selectedIndex = -1
+      this._pendingSelection = null
+    }
+  }
+
   _handleShare() {
     this.dialogContent = html`
       <grampsjs-form-eventref
@@ -214,7 +225,8 @@ export class GrampsjsEvents extends GrampsjsEditableList {
   }
 
   _handleEdit() {
-    const data = this.eventRef[this._selectedIndex]
+    const index = this._selectedIndex
+    const data = this.eventRef[index]
     const event = this._eventForRef(data)
     if (event) {
       this.dialogContent = html`
@@ -233,7 +245,7 @@ export class GrampsjsEvents extends GrampsjsEditableList {
     this.dialogContent = html`
       <grampsjs-form-eventref
         id="edit-event-ref"
-        @object:save="${this._handleEventRefSaveEdit}"
+        @object:save="${e => this._handleEventRefSaveEdit(e, index)}"
         @object:cancel="${this._handleDialogCancel}"
         .appState="${this.appState}"
         objType="${this.objType}"
@@ -258,46 +270,31 @@ export class GrampsjsEvents extends GrampsjsEditableList {
   }
 
   _handleNewEventSave(e) {
-    const handle = makeHandle()
-    fireEvent(this, 'edit:action', {
+    const form = e.target
+    form.eventHandle ??= makeHandle()
+    return this._saveDialog(e, {
       action: 'newEvent',
-      data: {handle, ...e.detail.data},
+      data: {...e.detail.data, handle: form.eventHandle},
     })
-    e.preventDefault()
-    e.stopPropagation()
-    this.dialogContent = ''
   }
 
   _handleEventRefSave(e) {
-    fireEvent(this, 'edit:action', {action: 'addEventRef', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
-    this.dialogContent = ''
+    return this._saveDialog(e, {action: 'addEventRef', data: e.detail.data})
   }
 
-  _handleEventRefSaveEdit(e) {
-    fireEvent(this, 'edit:action', {
+  _handleEventRefSaveEdit(e, index) {
+    return this._saveDialog(e, {
       action: 'updateEventRef',
       data: e.detail.data,
-      index: this._selectedIndex,
+      index,
     })
-    e.preventDefault()
-    e.stopPropagation()
-    this.dialogContent = ''
   }
 
   _handleEventInContextSave(e) {
-    const {data} = e.detail
-    if (data) {
-      fireEvent(this, 'edit:action', {
-        action: 'updateLinkedEvent',
-        event: this._eventForRef(this.eventRef[this._selectedIndex]),
-        data,
-      })
-    }
-    e.preventDefault()
-    e.stopPropagation()
-    this.dialogContent = ''
+    const {data, event} = e.detail
+    if (data)
+      return this._saveDialog(e, {action: 'updateLinkedEvent', event, data})
+    this._handleDialogCancel()
   }
 
   // the event a reference points to, or undefined if it is missing

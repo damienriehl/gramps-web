@@ -365,3 +365,33 @@ describe('blog post page: deleting', () => {
     expect(view.appState.apiDelete).not.toHaveBeenCalled()
   })
 })
+
+it('keeps a versioned blog draft based on the source it originally loaded', async () => {
+  const original = makeSource({record_version: 'old'})
+  const apiPut = vi.fn().mockResolvedValue({
+    error: 'Somebody else changed this page. Your change was not saved.',
+    errorDetail: {status: 409, response: {error: {reason: 'record_changed'}}},
+  })
+  const view = makeView({source: original, apiPut})
+  view.appState.apiGet = vi.fn(async url =>
+    url.startsWith('/api/sources/')
+      ? {
+          data: [
+            makeSource({
+              title: "Another person's title",
+              record_version: 'new',
+            }),
+          ],
+        }
+      : {data: [{handle: 'blog-tag', name: 'Blog'}]}
+  )
+  view._toggleEditMode()
+  view._form.data = formData({title: 'My typed title'})
+  await view._handleSave()
+  await view._handleSave()
+  expect(apiPut.mock.calls.map(([, data]) => data.record_version)).toEqual([
+    'old',
+    'old',
+  ])
+  expect(view._form.data.title).toBe('My typed title')
+})

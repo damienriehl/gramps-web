@@ -9,7 +9,12 @@ import './GrampsjsFormEditEventDetails.js'
 import './GrampsjsFormEditTitle.js'
 import './GrampsjsIcon.js'
 import './GrampsjsTooltip.js'
-import {emptyDate, fireEvent, objectIconPath} from '../util.js'
+import {
+  emptyDate,
+  fireEvent,
+  submitEditAction,
+  objectIconPath,
+} from '../util.js'
 import {personProfileName} from '../personName.js'
 import './GrampsjsObjectLink.js'
 import {canOpenPage} from '../routing.js'
@@ -225,9 +230,7 @@ export class GrampsjsEvent extends GrampsjsObject {
   }
 
   _handleSaveDetails(e) {
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateProp', data: e.detail.data})
     this.dialogContent = ''
   }
 
@@ -245,9 +248,7 @@ export class GrampsjsEvent extends GrampsjsObject {
   }
 
   _handleSaveDesc(e) {
-    fireEvent(this, 'edit:action', {action: 'updateProp', data: e.detail.data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action: 'updateProp', data: e.detail.data})
     this.dialogContent = ''
   }
 

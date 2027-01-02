@@ -6,22 +6,41 @@ import {GrampsjsObjectForm} from './GrampsjsObjectForm.js'
 import {fireEvent} from '../util.js'
 
 class GrampsjsFormAddPersonToFamily extends GrampsjsObjectForm {
-  _handleFormData(e) {
+  async _handleFormData(e) {
     super._handleFormData(e)
     const originalTarget = e.composedPath()[0]
     if (originalTarget.id === 'family-select-list') {
       const [handle] = e.detail.data
       if (handle) {
-        this.data = {...this.data, familyHandle: handle}
+        this.data = {...this.data, familyHandle: handle, family: undefined}
+        const request = this.appState.apiGet(`/api/families/${handle}`, {
+          cache: 'no-store',
+        })
+        this._familyRequest = request
+        const result = await request
+        if (
+          this._familyRequest !== request ||
+          this.data.familyHandle !== handle ||
+          !this.isConnected
+        )
+          return
+        if (result.error) {
+          fireEvent(this, 'grampsjs:error', {message: result.error})
+          return
+        }
+        this.data = {...this.data, family: result.data}
       } else {
-        const {familyHandle, ...rest} = this.data
+        const {familyHandle, family, ...rest} = this.data
         this.data = rest
       }
     }
   }
 
   get isValid() {
-    return !!this.data?.familyHandle
+    return (
+      !!this.data.familyHandle &&
+      this.data.family?.handle === this.data.familyHandle
+    )
   }
 
   _handleDialogSave() {

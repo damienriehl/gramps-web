@@ -24,6 +24,20 @@ describe('first tile badge', () => {
   it('stays on the first tile for moves behind it', () => {
     expect(galleryDragging({from: 1, to: 3})._firstTileIndex()).to.equal(0)
   })
+
+  it('follows the explicit profile picture when a different picture is dragged first', () => {
+    const gallery = galleryDragging({from: 0, to: 1})
+    gallery.linkedTo = 'people'
+    gallery.media = [{mime: 'image/jpeg'}, {mime: 'image/jpeg'}]
+    gallery.mediaRef = [
+      {
+        ref: 'portrait',
+        attribute_list: [{type: 'Main picture', value: '1', private: true}],
+      },
+      {ref: 'other-photo'},
+    ]
+    expect(gallery._firstTileIndex()).toBe(0)
+  })
 })
 
 describe('media privacy on the gallery', () => {

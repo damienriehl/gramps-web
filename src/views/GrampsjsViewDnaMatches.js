@@ -15,6 +15,7 @@ import {GrampsjsViewDnaBase} from './GrampsjsViewDnaBase.js'
 
 import {fireEvent, toWritableObject} from '../util.js'
 import {personName} from '../personName.js'
+import {readSavedRecord, savedRecord} from '../recordSave.js'
 
 export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
   static get styles() {
@@ -169,6 +170,7 @@ export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
   _handleClickAdd() {
     this.dialogContent = html`
       <grampsjs-form-new-match
+        noReset
         .appState="${this.appState}"
         .sourcePersonInitial="${this.selectedPerson ?? {}}"
         @object:save="${this._handleSaveMatch}"
@@ -322,22 +324,53 @@ export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
   }
 
   async _handleSaveMatch(e) {
-    const sourceHandle = e.detail.data.source_handle
-    const targetHandle = e.detail.data.target_handle
-    const personData = await this.appState.apiGet(`/api/people/${sourceHandle}`)
+    const form = e.target
+    if (form?.saving) return
+    if (form) form.saving = true
+    try {
+      await this._addMatch(
+        e.detail.data,
+        e.detail.opening ?? form?.openingPerson,
+        form
+      )
+    } finally {
+      if (form) form.saving = false
+    }
+  }
+
+  async _addMatch(
+    {
+      source_handle: sourceHandle,
+      target_handle: targetHandle,
+      private: isPrivate,
+      raw_data: raw,
+    },
+    opening,
+    form
+  ) {
+    const url = `/api/people/${sourceHandle}`
+    const note = form?.createdNote
+    const personData = await ((!note && opening) ||
+      this.appState.apiGet(url, {cache: 'no-store'}))
     if ('error' in personData) {
       fireEvent(this, 'grampsjs:error', {message: personData.error})
       return
     }
     const person = toWritableObject(personData.data)
     // the association and the note with its segments share the privacy
-    const isPrivate = !!e.detail.data.private
-    const noteHandle = await this._createNote(
-      e.detail.data.raw_data[0],
-      isPrivate
-    )
-    // _createNote has already reported the error
-    if (!noteHandle) {
+    const saved = await this._saveSegmentsNote(raw[0], !!isPrivate, note)
+    if (!saved) return
+    if (form) form.createdNote = saved
+    const noteHandle = saved.handle
+    if (
+      person.person_ref_list.some(
+        ref =>
+          ref.ref === targetHandle &&
+          ref.rel === 'DNA' &&
+          ref.note_list?.includes(noteHandle)
+      )
+    ) {
+      this.dialogContent = ''
       return
     }
     const newPersonRef = {
@@ -345,16 +378,13 @@ export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
       ref: targetHandle,
       rel: 'DNA',
       note_list: [noteHandle],
-      private: isPrivate,
+      private: !!isPrivate,
     }
     const updatedPerson = {
       ...person,
       person_ref_list: [...person.person_ref_list, newPersonRef],
     }
-    const result = await this.appState.apiPut(
-      `/api/people/${sourceHandle}`,
-      updatedPerson
-    )
+    const result = await this.appState.apiPut(url, updatedPerson)
     if ('error' in result) {
       fireEvent(this, 'grampsjs:error', {message: result.error})
       return
@@ -362,30 +392,48 @@ export class GrampsjsViewDnaMatches extends GrampsjsViewDnaBase {
     this.dialogContent = ''
   }
 
-  async _createNote(noteContent, isPrivate) {
-    const note = {
+  async _saveSegmentsNote(noteContent, isPrivate, saved) {
+    const changes = {
       _class: 'Note',
       text: {_class: 'StyledText', string: noteContent},
       private: isPrivate,
     }
-    const data = await this.appState.apiPost('/api/notes/', note, true, false)
-    let noteHandle
-    if ('data' in data) {
-      this.error = false
-      noteHandle = data.data?.[0]?.new?.handle
-      if (noteHandle === undefined) {
-        this.error = true
-        this._errorMessage = this._('Error creating note')
-        return ''
+    const {appState} = this
+    if (saved) {
+      if (saved.text?.string === noteContent && !!saved.private === isPrivate) {
+        return saved
       }
-      return noteHandle
+      const url = `/api/notes/${saved.handle}`
+      const base = await readSavedRecord(appState, url, saved, {
+        ...saved,
+        ...changes,
+      })
+      if (base.error) {
+        fireEvent(this, 'grampsjs:error', {message: base.error})
+        return undefined
+      }
+      const draft = {...toWritableObject(base.data), ...changes}
+      const result = await appState.apiPut(url, draft)
+      if (result.error) {
+        fireEvent(this, 'grampsjs:error', {message: result.error})
+        return undefined
+      }
+      return (
+        savedRecord(result, saved.handle) ?? {
+          ...draft,
+          record_version: undefined,
+        }
+      )
     }
-    if ('error' in data) {
-      this.error = data
-      this._errorMessage = data.error
-      return ''
+
+    const result = await appState.apiPost('/api/notes/', changes)
+    const created = result.data?.[0]?.new
+    this.error = !created?.handle
+    if (this.error) {
+      this._errorMessage = result.error || this._('Error creating note')
+      return undefined
     }
-    return ''
+    return created
   }
 
   get selectedHandle() {

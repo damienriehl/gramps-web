@@ -138,6 +138,7 @@ export class GrampsjsDnaMatch extends GrampsjsAppStateMixin(LitElement) {
             .appState="${this.appState}"
             @object:save="${this._handleSaveMatch}"
             .data="${this.data}"
+            .original="${this.data}"
             .personHandle="${this.person.handle}"
             .association="${this._association}"
           ></grampsjs-form-edit-match>

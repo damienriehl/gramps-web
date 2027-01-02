@@ -50,13 +50,14 @@ describe('_restoreDraft', () => {
     expect(clearDraft).not.toHaveBeenCalled()
   })
 
-  it('discards a draft whose base text has changed since', () => {
+  it('keeps a separate copy of a draft whose base text has changed', () => {
     const current = text('Changed elsewhere')
     getDraft.mockReturnValue({data: text('Unsaved'), base: text('Original')})
     const ed = editor(current)
     ed._restoreDraft()
     expect(ed.data).toEqual(current)
-    expect(clearDraft).toHaveBeenCalled()
+    expect(ed._olderDraft.data).toEqual(text('Unsaved'))
+    expect(clearDraft).not.toHaveBeenCalled()
   })
 
   it('restores a draft stored without a base', () => {
@@ -78,15 +79,16 @@ describe('_restoreDraft', () => {
 })
 
 describe('discardDraft', () => {
-  it('cancels the pending save and clears the stored draft', () => {
-    vi.useFakeTimers()
+  it('stores an edit immediately and clears it when discarded', () => {
     const ed = editor(text('Original'))
     ed.data = text('Unsaved')
-    ed._saveDraftDebounced()
+    ed.handleChange()
+    expect(saveDraft).toHaveBeenCalledWith(
+      'task:T0001:task-note-editor',
+      ed.data,
+      ed.initialData
+    )
     ed.discardDraft()
-    vi.runAllTimers()
-    vi.useRealTimers()
-    expect(saveDraft).not.toHaveBeenCalled()
     expect(clearDraft).toHaveBeenCalledWith('task:T0001:task-note-editor')
   })
 

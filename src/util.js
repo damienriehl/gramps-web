@@ -657,6 +657,27 @@ export function fireEvent(target, name, detail) {
   )
 }
 
+// A form submission keeps the owning record from when the form opened.
+export function submitEditAction(target, event, detail) {
+  event.preventDefault()
+  event.stopPropagation()
+  return dispatchEditAction(target, {
+    ...detail,
+    openingRecord: event.target?.openingRecord,
+  })
+}
+
+export function dispatchEditAction(target, detail) {
+  let result
+  fireEvent(target, 'edit:action', {
+    ...detail,
+    complete: value => {
+      result = value
+    },
+  })
+  return result
+}
+
 // Shows `message` under a required md text field while it is empty and
 // clears it once the field has a value. Give the field supporting-text="&nbsp;"
 // so the message line keeps its height and the layout does not shift. Focus

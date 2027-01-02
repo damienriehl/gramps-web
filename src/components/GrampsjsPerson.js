@@ -35,7 +35,12 @@ import {isFamilySlotItem} from './GrampsjsFamilyPicture.js'
 import './GrampsjsAddPhotos.js'
 import {renderPersonSuggestion} from './GrampsjsCompanionSuggest.js'
 import './GrampsjsContacts.js'
-import {fireEvent, objectIconPath, menuSelectionHandler} from '../util.js'
+import {
+  fireEvent,
+  submitEditAction,
+  objectIconPath,
+  menuSelectionHandler,
+} from '../util.js'
 import {personName, personProfileName} from '../personName.js'
 import {canOpenPage} from '../routing.js'
 import {displayDate} from '../displayDate.js'
@@ -445,9 +450,7 @@ export class GrampsjsPerson extends GrampsjsObject {
   }
 
   _handleNameSave(e, action, data) {
-    fireEvent(this, 'edit:action', {action, data})
-    e.preventDefault()
-    e.stopPropagation()
+    submitEditAction(this, e, {action, data})
     this.dialogContent = ''
   }
 
