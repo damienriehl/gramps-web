@@ -19,6 +19,15 @@ const makeGallery = () => {
 }
 
 describe('person profile picture actions', () => {
+  it('stacks the crop control at the portrait’s left edge in narrow headers', () => {
+    const styles = GrampsjsPerson.styles.at(-1).cssText
+    const layout = styles.match(
+      /@container \(width < 600px\)\s*{\s*#picture:has\(> grampsjs-photo-actions\)\s*{([^}]+)}/
+    )?.[1]
+    expect(layout).toContain('display: grid')
+    expect(layout).toContain('justify-items: start')
+  })
+
   it('opens the existing upload and link flows only in edit mode', () => {
     const person = new GrampsjsPerson()
     person.renderRoot = person.createRenderRoot()

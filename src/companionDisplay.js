@@ -225,6 +225,8 @@ const photoErrors = {
   not_close_family: 'Only close family can add photos of living relatives.',
   no_room: "There's no more room for photos right now. The family admins know.",
   daily_limit: "You've added all the photos you can today.",
+  review_limit:
+    "Some of your photos are waiting for an admin. You can add more after they've been looked at.",
   too_large: 'Choose a photo up to 25 MB.',
   not_a_picture: 'We could not read this picture.',
   taken_down: 'This photo was taken down. Talk to a family admin.',

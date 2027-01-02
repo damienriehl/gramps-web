@@ -45,12 +45,23 @@ export function photoLink(item) {
   return item.photo?.people?.find(link => item.id === `photo-${link.link_id}`)
 }
 
+export function photoReview(link, translate, fallbackName) {
+  if (link?.outcome_reason === 'person_missing')
+    return {
+      question: translate('Where does this photo belong?'),
+      explanation: translate("This person's entry was merged or removed."),
+      actions: (link.actions ?? []).filter(
+        action => action === 'close' || action === 'move'
+      ),
+    }
+  return {
+    question: translate('Is this a photo of %s?', link?.name ?? fallbackName),
+    explanation: '',
+    actions: link?.actions,
+  }
+}
+
 function question(item, translate) {
-  if (item.type === 'photo')
-    return translate(
-      'Is this a photo of %s?',
-      photoLink(item)?.name ?? item.person?.name
-    )
   if (item.type === 'photo_down')
     return translate('Should this photo stay down?')
   const name =
@@ -213,7 +224,11 @@ function reviewOutcome(item, translate) {
 }
 
 export function reviewCard(item, translate) {
-  const actions = photoLink(item)?.actions ?? item.actions ?? []
+  const photo =
+    item.type === 'photo'
+      ? photoReview(photoLink(item), translate, item.person?.name)
+      : null
+  const actions = photo?.actions ?? item.actions ?? []
   const disputed = item.open_disagreements > 0
   const death = awaitsConfirmation(item)
   const outcome = reviewOutcome(item, translate)
@@ -227,8 +242,8 @@ export function reviewCard(item, translate) {
           person => person.role === 'other_parent' && person.can_use === true
         )
       : []
-  let explanation = ''
-  let heading = question(item, translate)
+  let explanation = photo?.explanation ?? ''
+  let heading = photo?.question ?? question(item, translate)
   let first = ['accept', 'reject', 'reverse']
   if (death) {
     explanation = translate(

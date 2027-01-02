@@ -223,6 +223,105 @@ test('the queue shows each suggestion and saved preview beside one question', ()
   expect(host.textContent).toContain('Should this photo stay down?')
 })
 
+const missingTag = {
+  ...photo.people[0],
+  name: "This person's entry was merged or removed. Check where the photo belongs.",
+  outcome_reason: 'person_missing',
+  state: 'suggested',
+  actions: ['close', 'move', 'unlink'],
+}
+const missingQuestion = 'Where does this photo belong?'
+const missingExplanation = "This person's entry was merged or removed."
+
+test('an ordinary photo tag can still use the queue person’s name', () => {
+  const item = {
+    id: 'photo-9',
+    type: 'photo',
+    person: {name: 'Iris Finch'},
+    photo: {...photo, people: [{link_id: 9, actions: ['accept']}]},
+  }
+  expect(reviewCard(item, translate).question).toBe(
+    'Is this a photo of Iris Finch?'
+  )
+})
+
+test('the queue and detail explain a missing person only for the matching photo tag', async () => {
+  const other = {...photo.people[0], link_id: 1, handle: 'P2'}
+  const item = {
+    id: 'photo-9',
+    type: 'photo',
+    person: {name: missingTag.name},
+    photo: {...photo, people: [other, missingTag]},
+  }
+  vi.stubGlobal('fetch', url =>
+    url.includes('/queue?')
+      ? reply({items: [item, {...item, id: 'photo-1', person: other}]})
+      : reply({role: 4})
+  )
+  const view = mount('grampsjs-view-review', {
+    active: true,
+    appState: {
+      ...appState,
+      permissions: {canEdit: true, canViewPrivate: true, canManageUsers: true},
+    },
+  })
+  const root = view.renderRoot
+  await vi.waitFor(() =>
+    expect(root.querySelectorAll('.queue-row')).toHaveLength(2)
+  )
+  const row = root.querySelector('[value="photo-9"]')
+  const normal = root.querySelector('[value="photo-1"]')
+  expect(normal.textContent).toContain('Is this a photo of Iris Finch?')
+  expect(normal.textContent).not.toContain(missingExplanation)
+  row.click()
+  await vi.waitFor(() =>
+    expect(root.querySelector('.selection h2')).toBeTruthy()
+  )
+  for (const heading of [
+    row.querySelector('strong'),
+    root.querySelector('.selection h2'),
+  ]) {
+    expect(heading.textContent.trim()).toBe(missingQuestion)
+    expect(heading.nextElementSibling.textContent.trim()).toBe(
+      missingExplanation
+    )
+  }
+  expect(root.textContent).not.toContain(missingTag.name)
+  const actions = root.querySelector('grampsjs-photo-actions').renderRoot
+  expect(actions.querySelector('[data-action=close]')).toBeTruthy()
+  expect(actions.querySelector('[data-action=move]')).toBeTruthy()
+  expect(english[missingQuestion]).toBe(missingQuestion)
+  expect(english[missingExplanation]).toBe(missingExplanation)
+})
+
+test.each(['review', 'suggestion'])(
+  'a missing person never offers Yes in a %s even with stale actions',
+  async surface => {
+    const link = {
+      ...missingTag,
+      name: 'Unrelated placeholder',
+      actions: ['accept', 'agree', 'close'],
+    }
+    const tagged = {...photo, people: [link]}
+    const panel = mount(
+      'grampsjs-photo-actions',
+      surface === 'review'
+        ? {item: {id: 'photo-9', type: 'photo', photo: tagged}}
+        : {suggestion: tagged, person: link.handle}
+    )
+    await panel.updateComplete
+    const root = panel.renderRoot
+    expect(
+      root.querySelector('[data-action=accept], [data-action=agree]')
+    ).toBeNull()
+    if (surface === 'suggestion') {
+      expect(root.textContent).toContain(missingQuestion)
+      expect(root.textContent).toContain(missingExplanation)
+      expect(root.textContent).not.toContain(link.name)
+    }
+  }
+)
+
 test('a refused Review thumbnail checks for a reading break', async () => {
   const view = document.createElement('grampsjs-view-review')
   const auth = {...appState.auth, claims: {sub: 'reviewer', tree: 'tree'}}
@@ -1538,6 +1637,16 @@ test('a failed visibility read stays retryable, a missing route stops the sessio
   expect(
     fetch.mock.calls.filter(([url]) => url.includes('/photos'))
   ).toHaveLength(2)
+})
+
+test('the phone portrait button keeps its label on one line and a 44px tap target', () => {
+  const styles = customElements.get('grampsjs-photo-actions').styles
+  expect(styles.at(-1).cssText).toMatch(
+    /@container \(width < 600px\)[^}]*:host\(\[portraitonly\]\) \[data-action='portrait'\]\s*{[^}]*white-space: nowrap/
+  )
+  expect(styles[0].cssText).toMatch(
+    /md-outlined-button,[^{]*{[^}]*min-block-size: 44px/
+  )
 })
 
 test('changing the current portrait uses the matching link and retries the same rectangle', async () => {

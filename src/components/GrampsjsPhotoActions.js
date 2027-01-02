@@ -9,7 +9,7 @@ import {
   photoError,
   photoResult,
 } from '../companionDisplay.js'
-import {namesakeName, photoLink} from '../reviewCard.js'
+import {namesakeName, photoLink, photoReview} from '../reviewCard.js'
 import {fireEvent} from '../util.js'
 import {checkImageReading, getMediaUrl, getThumbnailUrl} from '../api.js'
 import {mainPhotoBody, mainPhotoMatches, photoCropAction} from '../photoCrop.js'
@@ -108,6 +108,11 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
           height: auto;
           text-wrap: wrap;
           text-align: center;
+        }
+        @container (width < 600px) {
+          :host([portraitonly]) [data-action='portrait'] {
+            white-space: nowrap;
+          }
         }
       `,
     ]
@@ -334,9 +339,10 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     const description = photo?.description?.trim()
     const link = this._link
     const down = this._down
+    const review = link && photoReview(link, this._.bind(this))
     const actions = down
       ? this._media?.actions ?? this.item?.actions ?? photo?.actions
-      : link?.actions
+      : review?.actions
     const canRestore = down?.version != null && actions?.includes('restore')
     const choices = down
       ? canRestore
@@ -373,8 +379,11 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
                   )}
                 />`
               : nothing}
-            ${this.suggestion && link
-              ? html`<p>${this._('Is this a photo of %s?', link.name)}</p>`
+            ${this.suggestion && review
+              ? html`<p>${review.question}</p>
+                  ${review.explanation
+                    ? html`<p>${review.explanation}</p>`
+                    : nothing}`
               : nothing}
             ${author ? html`<p>${this._('Added by %s', author)}</p>` : nothing}
             ${description ? html`<p>${description}</p>` : nothing}
@@ -506,9 +515,12 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         403: 'You do not have permission to move this photo tag.',
         404: 'The photo or the chosen person is no longer available.',
       }
-      this._error = this._(
-        refusals[error.status] ?? 'We could not move this photo tag.'
-      )
+      this._error =
+        error.code === 'review_limit'
+          ? photoError(error.code, this._.bind(this))
+          : this._(
+              refusals[error.status] ?? 'We could not move this photo tag.'
+            )
     }
     focusCompanionMessage(this, '#photo-action-error')
   }

@@ -145,6 +145,22 @@ test('asks once, then retries a lost reply with the same version and key', async
   expect(card.renderRoot.querySelector('dialog').open).toBe(false)
 })
 
+test('explains the review limit when moving a tag is refused', async () => {
+  const move = vi.fn(() => reply({error: 'review_limit'}, 429))
+  stubMove(move)
+  const card = mountCard()
+  const confirm = await choosePerson(card)
+  confirm.click()
+  await vi.waitFor(() =>
+    expect(
+      card.renderRoot.querySelector('#photo-action-error')?.textContent.trim()
+    ).toBe(
+      "Some of your photos are waiting for an admin. You can add more after they've been looked at."
+    )
+  )
+  expect(move).toHaveBeenCalledOnce()
+})
+
 test.each([
   [
     'a different destination',

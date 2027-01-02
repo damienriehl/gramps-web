@@ -48,6 +48,13 @@ export class GrampsjsPerson extends GrampsjsObject {
       super.styles,
       buttonColorStyles,
       css`
+        @container (width < 600px) {
+          #picture:has(> grampsjs-photo-actions) {
+            display: grid;
+            justify-items: start;
+          }
+        }
+
         .profile-picture-actions {
           position: relative;
         }

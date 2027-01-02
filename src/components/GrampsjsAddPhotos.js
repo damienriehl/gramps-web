@@ -496,13 +496,15 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         this._hasChanges = true
       } catch (error) {
         if (controller.signal.aborted) return
+        const {code, status} = error
         row.uncertain =
-          error.code !== 'send_again' &&
-          (checkFirst || !error.code || error.status === 401)
+          code !== 'send_again' &&
+          code !== 'review_limit' &&
+          (checkFirst || !code || status === 401)
         row.error =
-          row.uncertain || error.code === 'send_again'
+          row.uncertain || code === 'send_again'
             ? this._retryMessage(row.uncertain)
-            : photoError(error.code, this._.bind(this))
+            : photoError(code, this._.bind(this))
       } finally {
         clearTimeout(slow)
         row.slow = false
