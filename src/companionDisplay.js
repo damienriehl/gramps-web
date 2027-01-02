@@ -2,30 +2,61 @@ import {css, html} from 'lit'
 import {rateLimitBusy} from './api.js'
 import {isGuestIdentity} from './companionJoin.js'
 
+const verifiedLinkPending = Symbol('Verified link awaiting its handle')
+
 export function companionGrant(appState) {
   const {auth, permissions, identity, linkedPerson} = appState
+  const {sub, tree, permissions: claimsPermissions} = auth?.claims ?? {}
+  const tokenPermissions = Array.isArray(claimsPermissions)
+    ? claimsPermissions
+    : []
   return [
     auth,
     auth?.session,
+    sub,
+    tree,
     permissions?.canViewPrivate,
     permissions?.canEdit,
     permissions?.canAdd,
+    tokenPermissions.includes('ViewPrivate'),
+    tokenPermissions.includes('EditObject'),
+    tokenPermissions.includes('AddObject'),
     isGuestIdentity(appState),
-    identity?.verified_link !== false ? linkedPerson?.handle : undefined,
+    identity?.verified_link === false || linkedPerson === null
+      ? null
+      : linkedPerson?.handle ??
+        (identity?.verified_link === true ? verifiedLinkPending : undefined),
   ]
 }
 
-export const hasCompanionGrant = (appState, grant) =>
-  Boolean(
-    grant && companionGrant(appState).every((part, i) => part === grant[i])
-  )
+const sameCompanionGrant = (previous, current) =>
+  Boolean(previous && current.every((part, i) => part === previous[i]))
 
-// Settling the first link leaves the reader and their tree permissions intact.
-export const gainsCompanionLink = (previous, current) =>
-  previous &&
-  !previous.at(-1) &&
-  Boolean(current.at(-1)) &&
-  previous.slice(0, -1).every((part, i) => part === current[i])
+export const hasCompanionGrant = (appState, grant) =>
+  sameCompanionGrant(grant, companionGrant(appState))
+
+// An unresolved link can settle without changing the reader's access.
+export function settlesCompanionLink(previous, current) {
+  if (!previous) return false
+  const previousLink = previous.at(-1)
+  const link = current.at(-1)
+  return (
+    ((previousLink === undefined && link !== undefined) ||
+      (previousLink === verifiedLinkPending && typeof link === 'string')) &&
+    previous.slice(0, -1).every((part, i) => part === current[i])
+  )
+}
+
+export function canKeepCompanionGrant(appState, previous) {
+  const current = companionGrant(appState)
+  return (
+    sameCompanionGrant(previous, current) ||
+    settlesCompanionLink(previous, current)
+  )
+}
+
+export const isRecordUnavailable = ({error, errorDetail}) =>
+  error === 'Not Found' || [401, 403, 404].includes(errorDetail?.status)
 
 export const isAppliedCompanionResult = ({applied, item}) =>
   applied || ['applied', 'validated'].includes(item.state)
@@ -225,11 +256,15 @@ const photoErrors = {
   not_close_family: 'Only close family can add photos of living relatives.',
   no_room: "There's no more room for photos right now. The family admins know.",
   daily_limit: "You've added all the photos you can today.",
+  review_limit:
+    "Some of your photos are waiting for an admin. You can add more after they've been looked at.",
   too_large: 'Choose a photo up to 25 MB.',
   not_a_picture: 'We could not read this picture.',
   taken_down: 'This photo was taken down. Talk to a family admin.',
   cleaner_unavailable: 'We could not prepare this photo right now.',
   upload_conflict: 'Choose this photo again.',
+  reference_kept:
+    "This photo is still linked to this person in the family tree, so we couldn't remove it here. Ask a family admin.",
   invalid_input: 'Check the details and try again.',
   case_changed: 'Somebody else asked for this too. Please look again.',
 }

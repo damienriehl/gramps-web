@@ -1,6 +1,7 @@
 import {afterEach, expect, test, vi} from 'vitest'
 
 import '../../src/views/GrampsjsViewPerson.js'
+import {listReader} from '../../src/paging.js'
 import {
   appState,
   item,
@@ -75,32 +76,48 @@ test.each([false, true])(
   }
 )
 
-test('delivers a pending timeline when the initial account link arrives', async () => {
-  stubCompanion(() => reply({items: []}))
-  const timeline = Promise.withResolvers()
-  const state = {
-    ...personState(false),
-    companionFeatures: undefined,
-    apiGet: vi.fn(url =>
-      url.includes('/timeline')
-        ? timeline.promise
-        : Promise.resolve({data: [person]})
-    ),
-  }
-  const {view} = await openPerson(false, state)
-  const profile = view.renderRoot.querySelector('grampsjs-person')
-  profile.dispatchEvent(
-    new Event('person:timeline-needed', {bubbles: true, composed: true})
-  )
-  expect(view._timelineLoading).toBe(true)
+test.each([
+  ['pending', {handle: 'reader'}],
+  ['pending', null],
+  ['loaded', {handle: 'reader'}],
+  ['loaded', null],
+])(
+  'keeps a %s timeline when the first link settles to %j',
+  async (status, linkedPerson) => {
+    stubCompanion(() => reply({items: []}))
+    const timeline = Promise.withResolvers()
+    const state = {
+      ...personState(false),
+      companionFeatures: undefined,
+      apiGet: vi.fn(url =>
+        url.includes('/timeline')
+          ? timeline.promise
+          : Promise.resolve({data: [person]})
+      ),
+    }
+    const {view} = await openPerson(false, state)
+    const profile = view.renderRoot.querySelector('grampsjs-person')
+    profile.dispatchEvent(
+      new Event('person:timeline-needed', {bubbles: true, composed: true})
+    )
+    expect(view._timelineLoading).toBe(true)
 
-  view.appState = {...state, linkedPerson: {handle: 'reader'}}
-  await view.updateComplete
-  const birth = {handle: 'synthetic-birth', type: 'Birth'}
-  timeline.resolve({data: [birth]})
-  await vi.waitFor(() => expect(profile.timelineData).toEqual([birth]))
-  expect(view._timelineLoading).toBe(false)
-})
+    const birth = {handle: 'synthetic-birth', type: 'Birth'}
+    if (status === 'loaded') {
+      timeline.resolve({data: [birth]})
+      await vi.waitFor(() => expect(profile.timelineData).toEqual([birth]))
+    }
+    view.appState = {...state, linkedPerson}
+    await view.updateComplete
+    timeline.resolve({data: [birth]})
+    await vi.waitFor(() => expect(profile.timelineData).toEqual([birth]))
+    expect(view._timelineLoading).toBe(false)
+    expect(
+      state.apiGet.mock.calls.filter(([url]) => url.includes('/timeline'))
+    ).toHaveLength(1)
+    expect(profileReads(state.apiGet)).toHaveLength(1)
+  }
+)
 
 test('renders a loaded person even when the response has no birth date', async () => {
   stubCompanion(vi.fn(() => reply({items: []})))
@@ -113,6 +130,436 @@ test('renders a loaded person even when the response has no birth date', async (
   expect(view.loading).toBe(false)
   expect(root.querySelector('h2').textContent).toContain('Aster')
   expect(root.querySelector('span.event')).toBeNull()
+})
+
+const profileReads = apiGet =>
+  apiGet.mock.calls.filter(
+    ([url]) =>
+      url.startsWith('/api/people/?gramps_id=I1&') &&
+      url.includes('profile=all') &&
+      url.includes('extend=all')
+  )
+
+test.each([{handle: 'P1'}, null])(
+  'keeps the first person read in flight when the link lookup returns %j',
+  async linkedPerson => {
+    const profile = Promise.withResolvers()
+    const apiGet = vi.fn(() => profile.promise)
+    const state = {...personState(false), apiGet}
+    const list = vi.fn(() => reply({items: []}))
+    stubCompanion(url =>
+      url.endsWith('/people/P1/items') ? list() : reply({})
+    )
+    const view = mount('grampsjs-view-person', {
+      active: true,
+      grampsId: 'I1',
+      appState: state,
+    })
+    await view.updateComplete
+    expect(profileReads(apiGet)).toHaveLength(1)
+    view.appState = {...state, linkedPerson}
+    await view.updateComplete
+    expect(view.loading).toBe(true)
+    expect(profileReads(apiGet)).toHaveLength(1)
+    profile.resolve({data: [person]})
+    await vi.waitFor(() => {
+      expect(view._data).toBe(person)
+      expect(view.loading).toBe(false)
+      expect(list).toHaveBeenCalledOnce()
+    })
+  }
+)
+
+test('uses the new link for kin and relationships on the existing profile', async () => {
+  const waiting = item({
+    kind: 'death',
+    state: 'applied',
+    awaiting_confirmation: true,
+    actions: ['agree'],
+  })
+  const confirmations = vi.fn(() => reply({person_confirmed: true}))
+  stubCompanion(url =>
+    url.endsWith('/me/confirmations')
+      ? confirmations()
+      : reply({items: [waiting]})
+  )
+  const reader = {handle: 'KIN', name_given: 'Reed'}
+  const parent = {handle: 'ELM', name_given: 'Elm'}
+  const parents = {handle: 'PARENTS', mother: parent, children: [person]}
+  const otherFamily = {handle: 'HALF', mother: parent, children: [reader]}
+  const timeline = Promise.withResolvers()
+  const siblings = Promise.withResolvers()
+  const readSiblings = vi.fn(() => siblings.promise)
+  const profile = {
+    ...person,
+    profile: {...person.profile, primary_parent_family: parents},
+    extended: {families: [{father_handle: 'KIN', mother_handle: 'P1'}]},
+  }
+  const apiGet = vi.fn(async url => {
+    if (url.startsWith('/api/people/?gramps_id=')) return {data: [profile]}
+    if (url.startsWith('/api/people/ELM?')) return readSiblings()
+    if (url.startsWith('/api/people/P1/timeline')) return timeline.promise
+    if (url.startsWith('/api/relations/KIN/P1?'))
+      return {data: {relationship_string: 'partner'}}
+    return {data: []}
+  })
+  const state = {
+    ...personState(false),
+    apiGet,
+    companionFeatures: {picture: true, siblings: true},
+  }
+  const {view, root} = await openPerson(false, state)
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  expect(view._timelineLoading).toBe(true)
+  expect(readSiblings).toHaveBeenCalledOnce()
+  view.homePersonDetails = reader
+  view.appState = {
+    ...state,
+    linkedPerson: reader,
+    identity: {verified_link: true},
+  }
+  await view.updateComplete
+  timeline.resolve({data: []})
+  siblings.resolve({data: {profile: {families: [otherFamily]}}})
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain('Relationship to you')
+    expect(root.querySelector('grampsjs-person-relationship').person1).toBe(
+      reader.handle
+    )
+    expect(view._kinConfirmation).toBe(true)
+    expect(view._halfSiblingFamilies).toEqual([otherFamily])
+    expect(confirmations).toHaveBeenCalledOnce()
+  })
+  expect(profileReads(apiGet)).toHaveLength(1)
+  expect(readSiblings).toHaveBeenCalledOnce()
+  expect(view._timelineLoading).toBe(false)
+})
+
+test.each([
+  'account',
+  'session',
+  'tree',
+  'link',
+  'unlink',
+  'new link',
+  'token permission',
+])('discards a pending person read when the %s changes', async change => {
+  const first = Promise.withResolvers()
+  const next = Promise.withResolvers()
+  const apiGet = vi
+    .fn()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValue(next.promise)
+  const auth = {
+    ...appState.auth,
+    session: {},
+    claims: {
+      sub: 'aster-account',
+      tree: 'finch-tree',
+      permissions: ['ViewPrivate'],
+    },
+  }
+  const state = {
+    ...personState(false),
+    apiGet,
+    auth,
+    linkedPerson: change === 'new link' ? null : {handle: 'P1'},
+  }
+  stubCompanion(() => reply({items: []}))
+  const view = mount('grampsjs-view-person', {
+    active: true,
+    grampsId: 'I1',
+    appState: state,
+  })
+  await view.updateComplete
+  const updates = {
+    account: () => (auth.claims.sub = 'reed-account'),
+    session: () => (auth.session = {}),
+    tree: () => (auth.claims.tree = 'reed-tree'),
+    link: () => (state.linkedPerson = {handle: 'P2'}),
+    unlink: () => (state.linkedPerson = null),
+    'new link': () => (state.linkedPerson = {handle: 'P2'}),
+    'token permission': () => (auth.claims.permissions = []),
+  }
+  updates[change]()
+  view.appState = {...state}
+  await view.updateComplete
+  first.resolve({data: [person]})
+  await view.updateComplete
+  expect(view._data.handle).toBeUndefined()
+  expect(view.loading).toBe(true)
+  expect(profileReads(apiGet)).toHaveLength(2)
+  const refreshed = {...person, handle: 'refreshed-person'}
+  next.resolve({data: [refreshed]})
+  await vi.waitFor(() => expect(view._data).toBe(refreshed))
+})
+
+test('clears a private person, title, editor and pending timeline when access changes', async () => {
+  stubCompanion(() => reply({items: []}))
+  const timeline = Promise.withResolvers()
+  const reread = Promise.withResolvers()
+  const apiGet = vi.fn(url =>
+    url.includes('/timeline')
+      ? timeline.promise
+      : Promise.resolve({data: [person]})
+  )
+  const view = mount('grampsjs-view-person', {
+    active: true,
+    grampsId: 'I1',
+    appState: {
+      ...personState(true),
+      companionFeatures: {picture: true},
+      apiGet,
+    },
+  })
+  const titles = []
+  view.addEventListener('page-title:changed', event =>
+    titles.push(event.detail.title)
+  )
+  await vi.waitFor(() => expect(titles.at(-1)).toBe('Aster Finch'))
+  const original = view.renderRoot.querySelector('grampsjs-person')
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  view._activateEditMode()
+  await view.updateComplete
+  expect(view.edit).toBe(true)
+  expect(view._timelineLoading).toBe(true)
+
+  apiGet.mockReturnValueOnce(reread.promise)
+  view.appState = {
+    ...view.appState,
+    permissions: {canViewPrivate: false, canEdit: false},
+  }
+  await view.updateComplete
+  expect(original.isConnected).toBe(false)
+  expect(titles.at(-1)).toBe('')
+  expect(view.edit).toBe(false)
+  expect(view._timelineLoading).toBe(false)
+  expect(profileReads(apiGet)).toHaveLength(2)
+
+  timeline.resolve({data: [{handle: 'private-birth', type: 'Birth'}]})
+  reread.resolve({data: []})
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain("This page isn't available.")
+  )
+  expect(view._timelineData).toEqual([])
+  expect(view.renderRoot.querySelector('grampsjs-person')).toBeNull()
+  expect(titles.at(-1)).toBe('')
+})
+
+test('clears a verified profile and rejects its late timeline if the link is revoked before its handle arrives', async () => {
+  stubCompanion(() => reply({items: []}))
+  const timeline = Promise.withResolvers()
+  const apiGet = vi.fn(url =>
+    url.includes('/timeline')
+      ? timeline.promise
+      : Promise.resolve({data: [person]})
+  )
+  const {view} = await openPerson(false, {
+    ...personState(false),
+    identity: {verified_link: true},
+    linkedPerson: undefined,
+    apiGet,
+  })
+  const profile = view.renderRoot.querySelector('grampsjs-person')
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  const signal = apiGet.mock.lastCall[1].signal
+  apiGet.mockResolvedValueOnce({data: []})
+  view.appState = {...view.appState, identity: {verified_link: false}}
+  await view.updateComplete
+  expect(signal.aborted).toBe(true)
+  expect(profile.isConnected).toBe(false)
+  timeline.resolve({data: [{handle: 'private-birth', type: 'Birth'}]})
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain("This page isn't available.")
+  )
+  expect(view._timelineData).toEqual([])
+})
+
+test('stops at two person reads when a verified link settles without a visible person', async () => {
+  stubCompanion(() => reply({items: []}))
+  const state = {...personState(false), identity: {verified_link: true}}
+  const {view} = await openPerson(false, state)
+  expect(profileReads(state.apiGet)).toHaveLength(1)
+
+  view.appState = {...state, linkedPerson: null}
+  await vi.waitFor(() => {
+    expect(profileReads(state.apiGet)).toHaveLength(2)
+    expect(view.loading).toBe(false)
+    expect(view._data).toBe(person)
+  })
+
+  // Publishing the same missing link, then confirming its revocation, both
+  // leave the view with the grant that its second read already used.
+  view.appState = {...view.appState, identity: {...state.identity}}
+  await view.updateComplete
+  expect(profileReads(state.apiGet)).toHaveLength(2)
+  view.appState = {...view.appState, identity: {verified_link: false}}
+  await view.updateComplete
+  expect(profileReads(state.apiGet)).toHaveLength(2)
+})
+
+test('shows an unavailable page when an open member profile is refused on refresh', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {view} = await openPerson()
+  view.appState.apiGet.mockResolvedValue({
+    error: 'Forbidden',
+    errorDetail: {status: 403},
+  })
+  window.dispatchEvent(
+    new CustomEvent('db:changed', {
+      detail: {companionSlotSaved: true, afterNavigation: true},
+    })
+  )
+  await vi.waitFor(() => expect(view._data).toEqual({}))
+  expect(view.renderRoot.textContent).toContain("This page isn't available.")
+})
+
+test('keeps the mounted person when a refresh fails with a server error', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {view} = await openPerson()
+  const profile = view.renderRoot.querySelector('grampsjs-person')
+  view.appState.apiGet.mockResolvedValueOnce({
+    error: 'Internal Server Error',
+    errorDetail: {status: 500},
+  })
+  window.dispatchEvent(
+    new CustomEvent('db:changed', {
+      detail: {companionSlotSaved: true, afterNavigation: true},
+    })
+  )
+  await vi.waitFor(() =>
+    expect(
+      view.renderRoot.querySelector('md-text-button')?.textContent.trim()
+    ).toBe('Try again')
+  )
+  expect(view.renderRoot.querySelector('grampsjs-person')).toBe(profile)
+})
+
+test('closes a private profile editor when the refreshed result omits the record', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {view} = await openPerson(true)
+  view._activateEditMode()
+  await view.updateComplete
+  expect(view.edit).toBe(true)
+  view.appState.apiGet.mockResolvedValue({data: []})
+  view.appState = {...view.appState, i18n: {...view.appState.i18n, lang: 'de'}}
+  await vi.waitFor(() =>
+    expect(view.renderRoot.textContent).toContain("This page isn't available.")
+  )
+  expect(view.edit).toBe(false)
+})
+
+test('removes the old timeline when the server refuses a refresh without changing the profile', async () => {
+  stubCompanion(() => reply({items: []}))
+  const getTimeline = vi
+    .fn()
+    .mockResolvedValueOnce({data: [{handle: 'private-birth', type: 'Birth'}]})
+    .mockResolvedValueOnce({error: 'Forbidden', errorDetail: {status: 403}})
+  const apiGet = vi.fn(url =>
+    url.includes('/timeline')
+      ? getTimeline()
+      : Promise.resolve({data: [person]})
+  )
+  const {view} = await openPerson(false, {...personState(false), apiGet})
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  await vi.waitFor(() => expect(view._timelineData).toHaveLength(1))
+  window.dispatchEvent(
+    new CustomEvent('db:changed', {
+      detail: {companionSlotSaved: true},
+    })
+  )
+  await vi.waitFor(() => {
+    expect(getTimeline).toHaveBeenCalledTimes(2)
+    expect(view._timelineLoading).toBe(false)
+  })
+  expect(view._timelineData).toEqual([])
+  expect(view.renderRoot.querySelector('grampsjs-person').timelineData).toEqual(
+    []
+  )
+})
+
+test('reads timeline pages again instead of reusing a private page after access changes', async () => {
+  stubCompanion(() => reply({items: []}))
+  const auth = {...appState.auth, session: {}}
+  const privateBirth = {handle: 'private-birth', type: 'Birth'}
+  const publicDeath = {handle: 'public-death', type: 'Death'}
+  const firstPage = vi
+    .fn()
+    .mockResolvedValueOnce({data: [privateBirth], total_count: 2})
+    .mockResolvedValueOnce({data: [publicDeath], total_count: 1})
+  const apiGet = listReader(
+    vi.fn(async url => {
+      if (url.includes('page=2')) {
+        auth.readingBlock = true
+        return {error: 'Reading paused'}
+      }
+      if (url.includes('/timeline')) return firstPage()
+      return {data: [person]}
+    }),
+    auth
+  )
+  const {view} = await openPerson(false, {...personState(false), auth, apiGet})
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  await vi.waitFor(() => expect(view._timelineLoading).toBe(false))
+
+  auth.readingBlock = false
+  view.appState = {...view.appState, permissions: {canViewPrivate: false}}
+  await vi.waitFor(() => {
+    expect(profileReads(apiGet)).toHaveLength(2)
+    expect(view.renderRoot.querySelector('grampsjs-person')).toBeTruthy()
+  })
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  await vi.waitFor(() => expect(view._timelineData).toEqual([publicDeath]))
+  expect(firstPage).toHaveBeenCalledTimes(2)
+})
+
+test('tracks link settlement while a previously opened person page is inactive', async () => {
+  stubCompanion(() => reply({items: []}))
+  const {view} = await openPerson()
+  const {apiGet} = view.appState
+  view.active = false
+  await view.updateComplete
+
+  view.appState = {...view.appState, linkedPerson: null}
+  await view.updateComplete
+  expect(view._data).toBe(person)
+  view.appState = {...view.appState, linkedPerson: {handle: 'cedar-person'}}
+  await view.updateComplete
+  expect(view._data).toEqual({})
+  expect(profileReads(apiGet)).toHaveLength(1)
+
+  const refreshed = {...person, profile: {...person.profile, name_given: 'Elm'}}
+  apiGet.mockResolvedValueOnce({data: [refreshed]})
+  view.active = true
+  await vi.waitFor(() => expect(view._data).toBe(refreshed))
+  expect(profileReads(apiGet)).toHaveLength(2)
+})
+
+test('refreshes the open profile and timeline when a relative addition is applied', async () => {
+  stubCompanion(() => reply({items: []}))
+  const birth = {handle: 'public-birth', type: 'Birth'}
+  const death = {handle: 'public-death', type: 'Death'}
+  const timeline = vi
+    .fn()
+    .mockResolvedValueOnce({data: [birth]})
+    .mockResolvedValueOnce({data: [birth, death]})
+  const apiGet = vi.fn(url =>
+    url.includes('/timeline') ? timeline() : Promise.resolve({data: [person]})
+  )
+  const {view} = await openPerson(false, {...personState(false), apiGet})
+  const profile = view.renderRoot.querySelector('grampsjs-person')
+  view.dispatchEvent(new Event('person:timeline-needed'))
+  await vi.waitFor(() => expect(profile.timelineData).toEqual([birth]))
+  // A save can finish after the app publishes the link and before Lit updates.
+  view.appState = {...view.appState, linkedPerson: null}
+  profile.dispatchEvent(
+    new CustomEvent('companion:item-updated', {
+      detail: {item: item({kind: 'birth', state: 'applied'})},
+    })
+  )
+  await vi.waitFor(() => expect(profile.timelineData).toEqual([birth, death]))
+  expect(profileReads(apiGet)).toHaveLength(2)
+  expect(timeline).toHaveBeenCalledTimes(2)
 })
 
 test.each([
@@ -191,6 +638,35 @@ async function openForm(root, kind) {
   return formRoot
 }
 
+test.each([false, undefined])(
+  'keeps a finished profile and typed draft when the first link arrives with picture %s',
+  async picture => {
+    const fetch = vi.fn(() => reply({items: []}))
+    stubCompanion(fetch)
+    const state = {
+      ...personState(false),
+      companionFeatures: picture === undefined ? undefined : {picture},
+    }
+    const {view, root} = await openPerson(false, state)
+    const form = await openForm(root, 'death')
+    const source = form.querySelector('[name=source]')
+    source.value = 'Finch family register'
+    source.dispatchEvent(new Event('input'))
+    const itemReads = () =>
+      fetch.mock.calls.filter(([url]) => url.endsWith('/people/P1/items'))
+        .length
+    expect(itemReads()).toBe(1)
+    view.appState = {...state, linkedPerson: {handle: 'P1'}}
+    await view.updateComplete
+    await form.host.updateComplete
+    expect(form.host.isConnected).toBe(true)
+    expect(form.querySelector('[name=source]')).toBe(source)
+    expect(source.value).toBe('Finch family register')
+    expect(profileReads(state.apiGet)).toHaveLength(1)
+    expect(itemReads()).toBe(1)
+  }
+)
+
 function submit(formRoot, fields) {
   for (const [name, value] of Object.entries(fields)) {
     formRoot.querySelector(`[name="${name}"]`).value = value
@@ -200,7 +676,12 @@ function submit(formRoot, fields) {
     .dispatchEvent(new Event('submit', {cancelable: true}))
 }
 
-test.each([undefined, {picture: false}])(
+test.each([
+  undefined,
+  {picture: false},
+  {placement: true},
+  {picture: false, placement: true},
+])(
   'keeps the live parent and existing-family child suggestion flows with switches %j',
   async companionFeatures => {
     const send = vi.fn((url, {body, method}) => {
@@ -624,7 +1105,13 @@ test.each([
         : reply({item: item({mine: true}), applied: false}, 201)
     )
     stubCompanion(fetch)
-    const {root} = await openPerson()
+    const state = Object.hasOwn(body, 'expected_placement')
+      ? {
+          ...personState(false),
+          companionFeatures: {picture: true, placement: true},
+        }
+      : personState(false)
+    const {root} = await openPerson(false, state)
     const form = await openForm(
       root,
       body.kind === 'adoption' ? 'birth' : body.kind
@@ -740,7 +1227,10 @@ test('keeps the form input available after an unsuccessful request', async () =>
 async function openParentForm() {
   const suggest = mount('grampsjs-companion-suggest', {
     person: {...person, parent_family_list: ['Fparent', 'Fother']},
-    appState: {...appState, companionFeatures: {placement: true}},
+    appState: {
+      ...appState,
+      companionFeatures: {picture: true, placement: true},
+    },
   })
   await suggest.updateComplete
   const root = suggest.renderRoot

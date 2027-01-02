@@ -24,6 +24,7 @@ const fixture = `<!doctype html>
 <section id="portrait"></section>
 <grampsjs-add-photos person="P1" grampsId="I1" personName="Rowan Vale"></grampsjs-add-photos>
 <grampsjs-gallery></grampsjs-gallery>
+<script>globalThis.process = {env: {NODE_ENV: "production"}}</script>
 <script type="module">
   import {render} from '/node_modules/lit/index.js'
   import '/src/components/GrampsjsPerson.js'
@@ -137,7 +138,10 @@ async function walk(engine, name) {
       if (path === '/companion/api/photos' && request.method() === 'GET')
         return route.fulfill({json: {photos: []}})
       if (path === '/companion/api/photos' && request.method() === 'POST') {
-        assert.deepEqual(request.postDataBuffer(), portrait)
+        const bytes = request.postDataBuffer()
+        // WebKit may omit the body for a file upload.
+        if (bytes !== null || name !== 'webkit')
+          assert.deepEqual(bytes, portrait)
         uploaded = true
         return route.fulfill({json: photo(7, 'upload', 17)})
       }

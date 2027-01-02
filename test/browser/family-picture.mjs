@@ -42,6 +42,13 @@ const ash = person(1008, 'ash', 'Ash', 'Hart', 2, 1992)
 const mary = person(1009, 'mary', 'Mary Ann', 'Van Dyke', 2)
 const wren = person(1010, 'wren', 'Wren', 'Reed', 2, 2017)
 
+const portraitPeople = [iona, mateo, iris, ash]
+const portraitRef = relative => `portrait-${relative.gramps_id}`
+const withPortrait = relative =>
+  portraitPeople.some(person => person.handle === relative?.handle)
+    ? {...relative, media_list: [{ref: portraitRef(relative)}]}
+    : relative
+
 const family = (id, key, mother, father, children) => ({
   handle: `walk-family-${key}`,
   gramps_id: `F-${id}`,
@@ -533,7 +540,17 @@ function answer(url, request, scenario, state) {
   if (pathname === '/api/trees/-/config') return {json: {}}
   if (pathname === `/api/people/${nora.handle}/timeline`) return {json: []}
   if (pathname === '/api/people/' || pathname === '/api/families/') {
-    const records = pathname === '/api/people/' ? people : families
+    const records =
+      pathname === '/api/people/'
+        ? people
+        : families.map(record => ({
+            ...record,
+            extended: {
+              father: withPortrait(record.extended.father),
+              mother: withPortrait(record.extended.mother),
+              children: record.extended.children.map(withPortrait),
+            },
+          }))
     const id = searchParams.get('gramps_id')
     const handles = searchParams.get('handles')?.split(',')
     return {
@@ -956,10 +973,10 @@ async function showScenario(page, scenario, label, viewPath) {
       [mateo, 'Mateo Reed'],
       [iris, 'Iris Reed'],
     ]) {
-      await legacy
+      const row = legacy
         .locator(`md-list-item[href="/person/${relative.gramps_id}"]`)
         .filter({hasText: name})
-        .waitFor()
+      await row.locator('grampsjs-img img').waitFor()
     }
     await page
       .locator('grampsjs-companion-suggest')
@@ -1180,6 +1197,37 @@ async function showScenario(page, scenario, label, viewPath) {
       .waitFor()
     for (const name of ['Mateo Reed', 'Iris Reed', 'Lucas Reed'])
       await coupleGroup.getByText(name, {exact: true}).waitFor()
+    for (const relative of portraitPeople) {
+      const card = picture.locator(
+        `a.card[href="/person/${relative.gramps_id}"]`
+      )
+      const image = card.locator('grampsjs-img img')
+      await image.scrollIntoViewIfNeeded()
+      assert.match(
+        await image.getAttribute('src'),
+        new RegExp(`/api/media/${portraitRef(relative)}/thumbnail/40\\?`)
+      )
+      assert.equal(await image.getAttribute('alt'), '')
+      assert.equal(await image.getAttribute('loading'), 'lazy')
+      assert.equal(await card.getByRole('img').count(), 0)
+      await image.evaluate(img => img.decode())
+    }
+    await picture
+      .locator(
+        `a.card[href="/person/${lucas.gramps_id}"] .card-portrait grampsjs-icon`
+      )
+      .waitFor()
+    const sizes = await picture
+      .locator('.card > [aria-hidden="true"]')
+      .evaluateAll(elements =>
+        elements.map(element => {
+          const avatar = element.firstElementChild
+          const {width, height} = avatar.getBoundingClientRect()
+          return [width, height, getComputedStyle(avatar).borderRadius]
+        })
+      )
+    assert.equal(sizes.length, 7)
+    for (const size of sizes) assert.deepEqual(size, [40, 40, '50%'])
     await childSlot.waitFor()
     assert.equal(await siblingSlot.count(), 0)
     assert.equal(
@@ -1476,12 +1524,14 @@ async function checkPhone(page) {
 }
 
 async function run(browser, scenario, label, viewport, reduced = false) {
+  const darkPortraits = label === 'portraits-dark-phone-big'
   const context = await browser.newContext({
     baseURL: origin,
     viewport,
     deviceScaleFactor: 2,
     locale: 'en-US',
     serviceWorkers: 'block',
+    ...(darkPortraits && {colorScheme: 'dark'}),
     ...(reduced && {reducedMotion: 'reduce'}),
   })
   context.setDefaultTimeout(WAIT)
@@ -1544,7 +1594,7 @@ async function run(browser, scenario, label, viewport, reduced = false) {
       {
         appOrigin: origin,
         bearer: token(scenario === 'admin-details'),
-        big: label === 'phone-big',
+        big: label.endsWith('phone-big'),
         dictation: scenario.startsWith('dictation') ? scenario : null,
         mime: dictationMime,
         clip: syntheticClip,
@@ -1570,6 +1620,12 @@ async function run(browser, scenario, label, viewport, reduced = false) {
       )
         return route.continue()
       try {
+        if (/^\/api\/media\/portrait-[^/]+\/thumbnail\//.test(url.pathname)) {
+          return route.fulfill({
+            contentType: 'image/svg+xml',
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#678"/></svg>',
+          })
+        }
         if (url.pathname === dictationPath && request.method() === 'POST') {
           assert.equal(
             scenario,
@@ -1677,7 +1733,12 @@ async function run(browser, scenario, label, viewport, reduced = false) {
         `Running CSS animations: ${animations.join(', ')}`
       )
     }
-    if (viewport.width === phone.width) await checkPhone(page)
+    if (viewport.width === phone.width || darkPortraits) await checkPhone(page)
+    if (darkPortraits)
+      assert.equal(
+        await page.locator('html').getAttribute('data-theme'),
+        'dark'
+      )
     assert.deepEqual(problems, [], 'Page or synthetic reply errors')
     return screenshot
   } catch (error) {
@@ -1711,6 +1772,18 @@ try {
     ),
     ...(selectedScenarios.includes('just-added')
       ? [() => run(browser, 'just-added', 'phone-reduced-motion', phone, true)]
+      : []),
+    ...(selectedScenarios.includes('picture')
+      ? [
+          () =>
+            run(
+              browser,
+              'picture',
+              'portraits-dark-phone-big',
+              {...phone, width: 360},
+              true
+            ),
+        ]
       : []),
   ]
   const results = new Array(jobs.length)

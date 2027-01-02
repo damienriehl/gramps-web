@@ -652,6 +652,12 @@ class GrampsjsViewReview extends GrampsjsView {
     }
     const selected =
       this._items.find(item => item.id === this._selected?.id) ?? this._selected
+    const card =
+      selected &&
+      reviewCard(
+        this._detail?.id === selected.id ? this._detail : selected,
+        this._.bind(this)
+      )
     return html`
       <div class="review ${this._selected ? 'has-selection' : ''}">
         <section class="inbox" aria-label=${this._('Review queue')}>
@@ -695,11 +701,10 @@ class GrampsjsViewReview extends GrampsjsView {
                 <md-text-button class="back" @click=${this._back}
                   >${this._('Back to queue')}</md-text-button
                 >
-                <h2 tabindex="-1">
-                  ${this._heading(
-                    this._detail?.id === selected.id ? this._detail : selected
-                  )}
-                </h2>
+                <h2 tabindex="-1">${card.question}</h2>
+                ${selected.type === 'photo' && card.explanation
+                  ? html`<p>${card.explanation}</p>`
+                  : nothing}
                 ${this._renderError('panel-error')}
                 ${this._result ? this._renderResult(selected.id) : nothing}
                 <div
@@ -826,6 +831,9 @@ class GrampsjsViewReview extends GrampsjsView {
         >
           <md-focus-ring inward></md-focus-ring>
           <strong>${card.question}</strong>
+          ${card.outcome ? html`<span>${card.outcome}</span>` : nothing}
+          ${card.saidDifferent.map(line => html`<span>${line}</span>`)}
+          ${card.explanation ? html`<span>${card.explanation}</span>` : nothing}
           ${item.type === 'photo_down' && item.down?.preview
             ? html`<img alt="" src=${item.down.preview} />`
             : item.type === 'photo' && item.photo?.handle
@@ -840,9 +848,6 @@ class GrampsjsViewReview extends GrampsjsView {
                 )}
               />`
             : nothing}
-          ${card.outcome ? html`<span>${card.outcome}</span>` : nothing}
-          ${card.saidDifferent.map(line => html`<span>${line}</span>`)}
-          ${card.explanation ? html`<span>${card.explanation}</span>` : nothing}
           ${item.open_disagreements > 0
             ? html`<span class="disagreement-badge"
                 >${this._('Disagreement (%s)', item.open_disagreements)}</span

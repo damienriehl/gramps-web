@@ -673,7 +673,7 @@ async function mapAfterReturn() {
         const revision = view(page, 'revision')
         await revision.locator('.undo-button').click()
         await revision
-          .locator('md-dialog[open] md-filled-button[slot="actions"]')
+          .locator('md-dialog[open] [slot="actions"] md-filled-button')
           .click()
         await page.waitForURL(origin + '/revisions')
         await quiet()

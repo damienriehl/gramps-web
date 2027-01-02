@@ -5,16 +5,20 @@ import {repeat} from 'lit/directives/repeat.js'
 import {companionRequest} from '../companionApi.js'
 import {
   canAddAtPlacement,
+  canKeepCompanionGrant,
   canShowFamilyPicture,
+  companionGrant,
   companionStyles,
   focusCompanionMessage,
   isOpenCompanionState,
 } from '../companionDisplay.js'
+import {listAvatarStyles} from '../SharedStyles.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {personProfileName} from '../personName.js'
 import {namesakeYears} from '../reviewCard.js'
 import {fireEvent} from '../util.js'
 import {canAskGap, gapSlots, renderJustAddedBadge} from './GrampsjsJustAdded.js'
+import {renderPersonAvatar} from './personListUtils.js'
 import './GrampsjsCompanionOverlays.js'
 import './GrampsjsSlotForm.js'
 import './GrampsjsSeveralChildren.js'
@@ -157,6 +161,39 @@ function familyGroups(person, halfSiblingFamilies = []) {
   return {parentFamilies, siblings, couples, alone}
 }
 
+function portraitSources(person, halfSiblingFamilies) {
+  const {parentFamilies, couples, alone} = familyGroups(
+    person,
+    halfSiblingFamilies
+  )
+  const sources = new Map()
+  const add = (family, extend, relatives) => {
+    const handles = relatives
+      .map(relative => relative?.handle)
+      .filter(handle => handle && handle !== person.handle)
+    if (!family.gramps_id || !handles.length) return
+    // These are the same family extensions used by the relationships list.
+    const url = `/api/families/?gramps_id=${encodeURIComponent(
+      family.gramps_id
+    )}&extend=${extend}`
+    const source = sources.get(url) ?? new Set()
+    handles.forEach(handle => source.add(handle))
+    sources.set(url, source)
+  }
+  for (const family of [...parentFamilies, ...couples]) {
+    add(family, 'father_handle,mother_handle', [family.father, family.mother])
+  }
+  for (const family of [
+    ...parentFamilies,
+    ...couples,
+    ...alone,
+    ...halfSiblingFamilies,
+  ]) {
+    add(family, 'child_ref_list', family.children ?? [])
+  }
+  return sources
+}
+
 const relativesIn = (
   {parentFamilies, siblings, couples, alone},
   slot,
@@ -257,6 +294,7 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   static get styles() {
     return [
       companionStyles,
+      listAvatarStyles,
       css`
         :host,
         section,
@@ -298,10 +336,22 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
         }
         .card {
           display: grid;
-          align-content: center;
+          grid-template-columns: 40px minmax(0, 1fr);
+          align-items: center;
+          gap: 12px;
           min-block-size: 44px;
           box-sizing: border-box;
           background: var(--companion-surface);
+        }
+        .card-portrait {
+          inline-size: 40px;
+          block-size: 40px;
+          border-radius: 50%;
+          background: var(--grampsjs-color-icon-background);
+        }
+        .card-details {
+          display: grid;
+          min-inline-size: 0;
         }
         a.card {
           color: var(--companion-accent);
@@ -349,9 +399,12 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     this.items = []
     this.halfSiblingFamilies = []
     this._batchSaved = []
+    this._portraitReads = new Map()
   }
 
   willUpdate(changed) {
+    this._syncPortraits()
+    this._portraits = this._readablePortraits()
     const features = this.appState.companionFeatures
     const former = changed.get('appState')
     if (
@@ -395,9 +448,82 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
     if (this._gapOpening && !this._gapOpening.isCurrent()) this._cancelGapOpen()
   }
 
+  connectedCallback() {
+    super.connectedCallback()
+    this.requestUpdate()
+  }
+
   disconnectedCallback() {
+    this._clearPortraits()
     this._cancelGapOpen()
     super.disconnectedCallback()
+  }
+
+  _clearPortraits() {
+    for (const {controller} of this._portraitReads.values()) controller.abort()
+    this._portraitReads.clear()
+  }
+
+  _syncPortraits() {
+    const {appState, person} = this
+    const eligible =
+      this.isConnected && person && canShowFamilyPicture(appState)
+    if (
+      !eligible ||
+      this._portraitPerson !== person ||
+      !canKeepCompanionGrant(appState, this._portraitGrant)
+    ) {
+      this._clearPortraits()
+      this._portraitPerson = person
+      this._portraitGrant = companionGrant(appState)
+    }
+    if (!eligible || !appState.apiGet) return
+
+    const sources = portraitSources(person, this.halfSiblingFamilies)
+    for (const [url, read] of this._portraitReads) {
+      if (sources.has(url)) {
+        read.handles = sources.get(url)
+      } else {
+        read.controller.abort()
+        this._portraitReads.delete(url)
+      }
+    }
+    for (const [url, handles] of sources) {
+      if (this._portraitReads.has(url)) continue
+      const read = {handles, controller: new AbortController()}
+      this._portraitReads.set(url, read)
+      this._readPortraits(url, read)
+    }
+  }
+
+  async _readPortraits(url, read) {
+    const {signal} = read.controller
+    try {
+      const {data} = await this.appState.apiGet(url, {background: true, signal})
+      const extended = data?.[0]?.extended
+      if (signal.aborted || !extended) return
+      read.people = [
+        extended.father,
+        extended.mother,
+        ...(extended.children ?? []),
+      ]
+      this.requestUpdate()
+    } catch {
+      // Keep the usual icons when the optional family read fails.
+    }
+  }
+
+  _readablePortraits() {
+    const portraits = new Map()
+    const {photoStatus} = this.appState
+    if (photoStatus === 'pending' || photoStatus === 'failed') return portraits
+    for (const {handles, people} of this._portraitReads.values()) {
+      for (const person of people ?? []) {
+        if (handles.has(person?.handle) && person.media_list?.length)
+          portraits.set(person.handle, person)
+      }
+    }
+    return portraits
   }
 
   _cancelGapOpen() {
@@ -621,14 +747,21 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
       this._.bind(this)
     )
     const content = html`
-      <strong>${name}</strong>
-      ${subtitle ? html`<small>${this._(subtitle)}</small>` : nothing}
-      ${highlighted && role
-        ? html`<span>${years ? this._('%s, %s', role, years) : role}</span>`
-        : years
-        ? html`<span>${years}</span>`
-        : nothing}
-      ${highlighted ? renderJustAddedBadge(this._.bind(this)) : nothing}
+      <div class="card-portrait" aria-hidden="true">
+        ${renderPersonAvatar(this._portraits.get(profile.handle), {
+          hidden: this.appState.hiddenPhotos,
+        })}
+      </div>
+      <div class="card-details">
+        <strong>${name}</strong>
+        ${subtitle ? html`<small>${this._(subtitle)}</small>` : nothing}
+        ${highlighted && role
+          ? html`<span>${years ? this._('%s, %s', role, years) : role}</span>`
+          : years
+          ? html`<span>${years}</span>`
+          : nothing}
+        ${highlighted ? renderJustAddedBadge(this._.bind(this)) : nothing}
+      </div>
     `
     const classes = highlighted ? 'card highlight' : 'card'
     return html`
@@ -824,10 +957,20 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
   }
 
   _renderParents(families) {
+    const pending = this._pending.filter(item => item.kind === 'parent')
+    const groups = families.length ? families : [{}]
+    if (
+      !pending.length &&
+      !groups.some(
+        family =>
+          parentHandles(family).length ||
+          canAddAtPlacement(this.appState, 'parent', family.handle)
+      )
+    )
+      return nothing
     const handles = new Set(
       families.map(family => family.handle).filter(Boolean)
     )
-    const groups = families.length ? families : [{}]
     const parents = this._('Parents')
     return html`<section aria-label=${parents}>
       <h4>${parents}</h4>
@@ -866,11 +1009,8 @@ export class GrampsjsFamilyPicture extends GrampsjsAppStateMixin(LitElement) {
           ${this._familyDetails(family, title)}
         </div>`
       })}
-      ${this._pending
-        .filter(
-          item =>
-            item.kind === 'parent' && !parentRoles.includes(item.parent_role)
-        )
+      ${pending
+        .filter(item => !parentRoles.includes(item.parent_role))
         .map(item => this._pendingSlot(item))}
     </section>`
   }

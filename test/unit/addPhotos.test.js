@@ -40,6 +40,8 @@ const photo = {
 const files = ['one.jpg', 'two.heic', 'three.png'].map(
   name => new File(['image'], name)
 )
+const reviewLimitMessage =
+  "Some of your photos are waiting for an admin. You can add more after they've been looked at."
 const open = async (handler, rights = options, state = appState) => {
   const fetch = vi.fn((url, init) =>
     url.includes('/options?')
@@ -592,6 +594,85 @@ test('closing after options change returns focus to the remaining photo message'
   root.querySelector('#done').click()
   await sheet.updateComplete
   expect(root.activeElement?.textContent).toContain('today')
+})
+
+test('explains the review limit when photo options disallow adding', async () => {
+  vi.stubGlobal('fetch', url =>
+    url.endsWith('/photos/options?person=P1')
+      ? reply({...options, can_add: false, reason: 'review_limit'})
+      : reply({photos: []})
+  )
+  const sheet = mount('grampsjs-add-photos', {person: 'P1'})
+  const root = sheet.renderRoot
+  await vi.waitFor(() => expect(root.querySelector('#reason')).toBeTruthy())
+  expect(root.querySelector('#reason').textContent.trim()).toBe(
+    reviewLimitMessage
+  )
+  expect(root.querySelector('#add')).toBeNull()
+  expect(english[reviewLimitMessage]).toBe(reviewLimitMessage)
+})
+
+test.each([false, true])(
+  'keeps the refused file for manual retry after a review limit (checking a lost reply: %s)',
+  async checkFirst => {
+    const send = vi.fn()
+    if (checkFirst) send.mockRejectedValueOnce(new Error('offline'))
+    send
+      .mockImplementationOnce(() => reply({error: 'review_limit'}, 429))
+      .mockImplementation(() => reply(photo))
+    const {root, sheet} = await open((url, init) =>
+      init.method === 'POST' ? send(url, init) : reply({}, 404)
+    )
+    filePicker(root)([files[0]])
+    if (checkFirst) {
+      await vi.waitFor(() =>
+        expect(root.querySelector('article')?.textContent).toContain(
+          'Check whether your photo arrived.'
+        )
+      )
+      await vi.waitFor(() => expect(sheet._busy).toBe(false))
+      root.querySelector('[data-retry]').click()
+    }
+    await vi.waitFor(() =>
+      expect(root.querySelector('article')?.textContent).toContain(
+        reviewLimitMessage
+      )
+    )
+    await vi.waitFor(() => expect(sheet._busy).toBe(false))
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(send).toHaveBeenCalledTimes(checkFirst ? 2 : 1)
+    root.querySelector('[data-retry]').click()
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain('On the page now')
+    )
+    expect(send).toHaveBeenCalledTimes(checkFirst ? 3 : 2)
+    expect(send.mock.lastCall[0]).toBe(send.mock.calls[0][0])
+    expect(send.mock.lastCall[1].body).toBe(files[0])
+  }
+)
+
+test('explains the review limit from adding a tag without retrying', async () => {
+  const addTag = vi.fn(() => reply({error: 'review_limit'}, 429))
+  const {root} = await open((url, init) =>
+    url === '/companion/api/photos/7/people' ? addTag(url, init) : reply(photo)
+  )
+  filePicker(root)([files[0]])
+  await vi.waitFor(() =>
+    expect(root.querySelector('grampsjs-form-select-object')).toBeTruthy()
+  )
+  root.querySelector('grampsjs-form-select-object').dispatchEvent(
+    new CustomEvent('select-object:changed', {
+      detail: {objects: [{handle: 'P2'}]},
+    })
+  )
+  await vi.waitFor(() =>
+    expect(root.querySelector('form [role=alert]')?.textContent).toBe(
+      reviewLimitMessage
+    )
+  )
+  expect(addTag).toHaveBeenCalledOnce()
+  expect(JSON.parse(addTag.mock.lastCall[1].body)).toEqual({person: 'P2'})
+  expect(rowNames(root)).toEqual([files[0].name])
 })
 
 test('a failed options refresh keeps the open sheet usable and a failed suggestion read keeps the page', async () => {
