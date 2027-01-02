@@ -60,6 +60,7 @@ api/resources/importers.py
 api/search/indexer.py
 api/search/schema.py
 dbloader.py
+name_statistics.py
 tree_changes.py
 api/resources/emit.py
 api/resources/families.py

@@ -32,7 +32,7 @@ function readAuthSession() {
   }
 }
 
-function tokenClaims(token) {
+export function tokenClaims(token) {
   try {
     return jwtDecode(token) ?? {}
   } catch {

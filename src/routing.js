@@ -133,6 +133,7 @@ export const PAGE_TITLES = {
   activity: 'Activity',
   recording: 'Recording',
   'my-suggestions': 'My suggestions',
+  'open-questions': 'Open questions',
   identity: 'Find yourself in the tree',
   blog: 'Blog',
   people: 'People',
@@ -201,8 +202,27 @@ export function isGuestPage(page, pageId) {
   return !page || GUEST_PAGES.has(page)
 }
 
+export function canReadOpenQuestions(claims) {
+  // The companion refuses scoped tokens, including ones with ViewPrivate.
+  return (
+    !!claims?.sub &&
+    !Object.hasOwn(claims, 'scope') &&
+    !Object.hasOwn(claims, 'limited_scope') &&
+    Array.isArray(claims.permissions) &&
+    claims.permissions.includes('ViewPrivate')
+  )
+}
+
 // Whether this reader can follow a link to a page, such as a place's
 export function canOpenPage(appState, page, pageId) {
+  if (page === 'open-questions') {
+    const {auth, permissions} = appState ?? {}
+    return (
+      permissions?.canViewPrivate === true &&
+      !auth?.session?.signal?.aborted &&
+      canReadOpenQuestions(auth?.claims)
+    )
+  }
   return (
     !isAdminPage(appState, page) &&
     (appState?.permissions?.canViewPrivate !== false ||

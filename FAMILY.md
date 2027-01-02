@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.45` and can be
+repository root. The image version defaults to `26.12.0-family.47` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -83,6 +83,10 @@ same name; it needs the companion of the same release.
 `family.44` also opens People and the map in the reader's own family, with one button for the whole tree, and asks for each page's data once. It needs the API at 74557c9 and no new companion.
 
 `family.45` also carries easier adding: partners, children and parents from the family picture on a person page. It needs companion rc3.23 and its switch `COMPANION_EDIT_PICTURE`; without them the pages stay as before.
+
+`family.46` also has a page with open questions that relatives can answer. It needs companion rc3.24.
+
+`family.47` also opens the map at once at the right place and asks for the photo options once. Name lists are counted without loading every person.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,
