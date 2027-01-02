@@ -395,7 +395,7 @@ export class GrampsjsViewSearch extends GrampsjsView {
     const params = new URLSearchParams({
       query: prefixSearchQuery(this._query),
       locale: this.appState.i18n.lang || 'en',
-      profile: 'all',
+      profile: 'self',
       page,
       pagesize: this._pageSize,
       type: this._getSelectedObjectTypes().join(','),

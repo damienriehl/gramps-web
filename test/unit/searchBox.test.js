@@ -76,6 +76,7 @@ describe('GrampsjsSearchBox', () => {
     expect(apiGet).toHaveBeenCalledTimes(1)
     const url = new URL(apiGet.mock.calls[0][0], 'http://x')
     expect(url.searchParams.get('pagesize')).toBe('8')
+    expect(url.searchParams.get('profile')).toBe('self')
     expect(el.shadowRoot.querySelector('.panel')).not.toBeNull()
     expect(
       el.shadowRoot.querySelector('grampsjs-search-result-list').data
@@ -226,6 +227,7 @@ describe('GrampsjsSearchBox', () => {
     view._executeSearch(2)
     const url = new URL(apiGet.mock.calls.at(-1)[0], 'http://fixture.invalid')
     expect(url.searchParams.get('pagesize')).toBe('1')
+    expect(url.searchParams.get('profile')).toBe('self')
   })
 
   it('cancels a queued live search when Enter runs it and the request fails', async () => {

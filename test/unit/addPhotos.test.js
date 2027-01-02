@@ -540,6 +540,179 @@ test('a guest never reads photo options and a role change cancels outstanding re
   expect(fetch.mock.calls[0][1].signal.aborted).toBe(true)
 })
 
+test.each([true, false])(
+  'loads options once after person and visibility are known (person first: %s)',
+  async personFirst => {
+    const fetch = vi.fn(url =>
+      url.includes('/options?') ? reply(options) : reply({photos: []})
+    )
+    vi.stubGlobal('fetch', fetch)
+    const initial = {...appState, hiddenPhotos: null, photoStatus: 'pending'}
+    const sheet = mount('grampsjs-add-photos', {
+      person: personFirst ? 'P1' : '',
+      appState: initial,
+    })
+    await sheet.updateComplete
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(fetch).not.toHaveBeenCalled()
+    sheet.appState = {
+      ...initial,
+      hiddenPhotos: {handles: ['M1'], checksums: []},
+      photoStatus: 'ready',
+    }
+    await sheet.updateComplete
+    if (!personFirst) {
+      expect(fetch).not.toHaveBeenCalled()
+      sheet.person = 'P1'
+    }
+    await vi.waitFor(() =>
+      expect(sheet.renderRoot.querySelector('#add')).toBeTruthy()
+    )
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      '/companion/api/photos/options?person=P1',
+      '/companion/api/photos?person=P1&state=suggested',
+    ])
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(false)
+  }
+)
+
+test.each([true, false])(
+  'uses fresh options and suggestions when visibility changes at startup (hidden: %s)',
+  async hidden => {
+    let isHidden = !hidden
+    const fetch = vi.fn(url =>
+      url.includes('/options?')
+        ? reply({...options, can_choose_main: !isHidden})
+        : reply({photos: isHidden ? [] : [photo]})
+    )
+    vi.stubGlobal('fetch', fetch)
+    const visibility = handles => ({handles, checksums: []})
+    const sheet = mount('grampsjs-add-photos', {
+      person: 'P1',
+      appState: {
+        ...appState,
+        hiddenPhotos: visibility(hidden ? [] : ['M1']),
+        photoStatus: 'pending',
+      },
+    })
+    await sheet.updateComplete
+    await new Promise(resolve => setTimeout(resolve, 0))
+    isHidden = hidden
+    sheet.appState = {
+      ...appState,
+      hiddenPhotos: visibility(hidden ? ['M1'] : []),
+      photoStatus: 'ready',
+    }
+    await vi.waitFor(() => {
+      expect(sheet._options?.can_choose_main).toBe(!hidden)
+      expect(
+        sheet.renderRoot.querySelectorAll('grampsjs-photo-actions')
+      ).toHaveLength(hidden ? 0 : 1)
+    })
+    expect(
+      fetch.mock.calls.filter(([url]) => url.includes('/options?'))
+    ).toHaveLength(1)
+  }
+)
+
+test.each([
+  ['failed', 503],
+  [undefined, undefined],
+])(
+  'opens Add Photo when first visibility ends as %s and supports refresh',
+  async (photoStatus, statusCode) => {
+    const fetch = vi.fn(url =>
+      url.endsWith('/photos/hidden')
+        ? reply({}, statusCode)
+        : url.includes('/options?')
+        ? reply(options)
+        : reply({photos: []})
+    )
+    vi.stubGlobal('fetch', fetch)
+    const sheet = mount('grampsjs-add-photos', {
+      person: 'P1',
+      appState: {
+        ...appState,
+        auth: {...appState.auth, session: {}},
+        photoStatus: 'pending',
+      },
+    })
+    await sheet.updateComplete
+    window.dispatchEvent(new Event('db:changed'))
+    await sheet._refresh()
+    expect(fetch).not.toHaveBeenCalled()
+    const root = Object.create(GrampsJs.prototype)
+    root.appState = sheet.appState
+    if (statusCode) {
+      root._photoSession = root.appState.auth.session
+      await root._refreshHiddenPhotos()
+    } else root.appState = {...root.appState, photoStatus: undefined}
+    expect(root.appState.photoStatus).toBe(photoStatus)
+    sheet.appState = root.appState
+    await vi.waitFor(() =>
+      expect(sheet.renderRoot.querySelector('#add')).toBeTruthy()
+    )
+    const requests = () =>
+      fetch.mock.calls.filter(([url]) => url.includes('/options?'))
+    expect(requests()).toHaveLength(1)
+    await sheet._refresh()
+    expect(requests()).toHaveLength(2)
+    window.dispatchEvent(new Event('db:changed'))
+    await vi.waitFor(() => expect(requests()).toHaveLength(3))
+  }
+)
+
+test('refreshes options for the new person and account and ignores old replies', async () => {
+  const requests = []
+  const fetch = vi.fn((url, {signal}) => {
+    if (!url.includes('/options?')) return reply({photos: []})
+    const response = Promise.withResolvers()
+    requests.push({url, signal, ...response})
+    return response.promise
+  })
+  vi.stubGlobal('fetch', fetch)
+  const sheet = mount('grampsjs-add-photos', {person: 'P1'})
+  await vi.waitFor(() => expect(requests).toHaveLength(1))
+  sheet.person = 'P2'
+  await vi.waitFor(() => expect(requests).toHaveLength(2))
+  const nextReader = {
+    ...appState,
+    auth: {getValidAccessToken: async () => 'other-synthetic-token'},
+  }
+  sheet.appState = nextReader
+  await vi.waitFor(() => expect(requests).toHaveLength(3))
+  sheet.appState = {
+    ...nextReader,
+    permissions: {...appState.permissions, canEdit: true},
+  }
+  await sheet.updateComplete
+  expect(requests.map(({url}) => new URL(url, location.href).search)).toEqual([
+    '?person=P1',
+    '?person=P2',
+    '?person=P2',
+  ])
+  expect(requests.map(({signal}) => signal.aborted)).toEqual([
+    true,
+    true,
+    false,
+  ])
+  requests[2].resolve(
+    reply({...options, can_add: false, reason: 'daily_limit'})
+  )
+  await vi.waitFor(() =>
+    expect(sheet.renderRoot.querySelector('#reason')).toBeTruthy()
+  )
+  requests.slice(0, 2).forEach(({resolve}) => resolve(reply(options)))
+  // Let the canceled transport replies finish after the current answer.
+  await new Promise(resolve => setTimeout(resolve, 0))
+  expect(sheet.renderRoot.querySelector('#add')).toBeNull()
+  expect(sheet.renderRoot.querySelector('#reason')).toBeTruthy()
+  expect(
+    fetch.mock.calls.filter(([url]) => url.includes('state=suggested'))
+  ).toHaveLength(1)
+  expect(requests).toHaveLength(3)
+})
+
 test('a late reply after closing cannot send the next file or announce the previous one', async () => {
   let finish
   const send = vi.fn(
