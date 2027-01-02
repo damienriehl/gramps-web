@@ -354,6 +354,7 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
     this._map.remove()
     this._map = undefined
     this._mapInitialLoadFired = false
+    this._repeatFirstPlacement = undefined
     this._appliedStyle = undefined
     this._appliedKey = undefined
     this._pendingKey = undefined

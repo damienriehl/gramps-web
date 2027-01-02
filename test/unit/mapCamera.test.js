@@ -112,6 +112,20 @@ describe('map camera', () => {
     expect(map._map.flyTo).toHaveBeenCalledOnce()
   })
 
+  it('forgets the first placement together with the removed map', () => {
+    const map = makeMap()
+    map.instantFirstPlacement = true
+    map._createMap()
+    map.fitBounds(bounds)
+    map._map.remove = vi.fn()
+
+    map._removeMap()
+    map._createMap()
+    map._map.handlers.get('resize')()
+
+    expect(map._map.fitBounds).not.toHaveBeenCalled()
+  })
+
   it('can animate the first move away from a saved camera', () => {
     const map = makeMap()
     map._createMap()
