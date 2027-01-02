@@ -1,5 +1,9 @@
 import {companionRequest} from './companionApi.js'
-import {awaitsConfirmation, isOpenCompanionState} from './companionDisplay.js'
+import {
+  awaitsConfirmation,
+  isOpenCompanionState,
+  settlesCompanionLink,
+} from './companionDisplay.js'
 
 const shouldList = item =>
   isOpenCompanionState(item.state) || awaitsConfirmation(item)
@@ -39,11 +43,13 @@ export class CompanionPersonItems {
   }
 
   sync(handle, auth, refresh = false, grant = this._grant) {
+    const previousGrant = this._grant
+    this._grant = grant
     if (
       handle !== this._handle ||
       auth !== this._auth ||
       auth?.session !== this._session ||
-      grant !== this._grant
+      (grant !== previousGrant && !settlesCompanionLink(previousGrant, grant))
     ) {
       this._cancel()
       clearTimeout(this._retryTimer)
@@ -52,7 +58,6 @@ export class CompanionPersonItems {
       this._handle = handle
       this._auth = auth
       this._session = auth?.session
-      this._grant = grant
       this._drafts.clear()
       this._unreadMutations.clear()
       this.items = []

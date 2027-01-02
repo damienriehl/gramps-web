@@ -972,9 +972,14 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
   }
 
   get _parentFamily() {
-    return guardsFamilyPlacement(this.appState)
-      ? this._draftParentFamily
-      : undefined
+    return this._guardsPlacement ? this._draftParentFamily : undefined
+  }
+
+  get _guardsPlacement() {
+    return (
+      canShowFamilyPicture(this.appState) &&
+      guardsFamilyPlacement(this.appState)
+    )
   }
 
   get _placementAvailable() {
@@ -1569,7 +1574,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
       body.value = {}
       body.new_person = {name, gender: this._parentRole === 'father' ? 1 : 0}
       if (this._parentFamily) body.family = this._parentFamily
-      if (guardsFamilyPlacement(this.appState))
+      if (this._guardsPlacement)
         body.expected_placement = this._parentFamily ?? null
     } else if (this._kind === 'correction') {
       body.field = this._target
@@ -1609,7 +1614,7 @@ export class GrampsjsCompanionSuggest extends GrampsjsAppStateMixin(
           const selected = this._childFamilyRecord
           if (!selected) return null
           body.family = this._selectedChildFamily
-          if (guardsFamilyPlacement(this.appState))
+          if (this._guardsPlacement)
             body.expected_placement = [
               selected.father?.handle ?? null,
               selected.mother?.handle ?? null,

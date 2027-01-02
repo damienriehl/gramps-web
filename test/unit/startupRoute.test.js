@@ -132,6 +132,51 @@ it('loads the configured home person when entering Home after startup', async ()
   )
 })
 
+it.each([{handle: 'elm', gramps_id: 'I7'}, null])(
+  'opens a direct person URL while the account link is pending, then keeps the same read (%j)',
+  async linkedPerson => {
+    const {app, apiGet} = startAt('/person/I7')
+    const read = Promise.withResolvers()
+    const profileReads = () =>
+      apiGet.mock.calls.filter(([url]) =>
+        url.startsWith('/api/people/?gramps_id=I7&')
+      )
+    apiGet.mockImplementation(url =>
+      url.startsWith('/api/people/?gramps_id=I7&')
+        ? read.promise
+        : Promise.resolve({data: [], total_count: '0'})
+    )
+    app._updateAppState({linkedPerson: undefined})
+    await vi.waitFor(() => expect(profileReads()).toHaveLength(1))
+    expect(app.loadingState).toBe(LOADING_STATE_READY)
+
+    app._updateAppState({linkedPerson})
+    await app.updateComplete
+    const pages = app.renderRoot.querySelector('grampsjs-pages')
+    await pages.updateComplete
+    const view = pages.renderRoot.querySelector('grampsjs-view-person')
+    await view.updateComplete
+    expect(profileReads()).toHaveLength(1)
+    expect(view.loading).toBe(true)
+
+    read.resolve({
+      data: [
+        {
+          handle: 'elm',
+          gramps_id: 'I7',
+          primary_name: {first_name: 'Elm', surname_list: []},
+          profile: {name_given: 'Elm', name_surname: 'Birch'},
+          alternate_names: [],
+          extended: {},
+          backlinks: {},
+        },
+      ],
+    })
+    await vi.waitFor(() => expect(document.title).toContain('Elm Birch'))
+    expect(profileReads()).toHaveLength(1)
+  }
+)
+
 it.each([
   ['person', 'I9'],
   ['family', 'F9'],
@@ -186,6 +231,81 @@ it.each([
       expect(title()).toBe(id)
       expect(document.title).not.toContain(name)
     })
+  }
+)
+
+it.each(['changed link', 'signed out'])(
+  'keeps a private title off a reopened person page after the reader %s',
+  async transition => {
+    const {app, apiGet} = startAt('/person/I9')
+    const person = {
+      handle: 'orin',
+      gramps_id: 'I9',
+      private: true,
+      primary_name: {first_name: 'Orin', surname_list: []},
+      profile: {name_given: 'Orin', name_surname: 'Vela'},
+      alternate_names: [],
+      extended: {},
+      backlinks: {},
+    }
+    const read = Promise.withResolvers()
+    let authorized = true
+    apiGet.mockImplementation(url => {
+      if (!url.includes('gramps_id=I9')) return Promise.resolve({data: []})
+      return authorized ? Promise.resolve({data: [person]}) : read.promise
+    })
+    const toolbar = () =>
+      app.renderRoot
+        .querySelector('grampsjs-app-bar')
+        ?.renderRoot.querySelector('[aria-current]')
+        ?.textContent.trim()
+    await vi.waitFor(() => expect(toolbar()).toBe('Orin Vela'))
+
+    authorized = false
+    if (transition === 'signed out') {
+      vi.stubGlobal('grampsjsConfig', {})
+      app._handleLogout()
+      await vi.waitFor(() => {
+        expect(app.renderRoot.querySelector('grampsjs-app-bar')).toBeNull()
+        expect(document.title).not.toContain('Orin Vela')
+      })
+      const claims = {sub: 'other-reader', tree: 'fixture', permissions: []}
+      localStorage.setItem(
+        'grampsjs_auth_session',
+        JSON.stringify({
+          id: 'other-fixture',
+          accessToken: `fixture.${btoa(JSON.stringify(claims))}.fixture`,
+          refreshToken: 'fixture',
+        })
+      )
+      app.appState.auth.unpinTree()
+      app.loadingState = LOADING_STATE_READY
+      app._updateAppState({
+        linkedPerson: null,
+        permissions: {canViewPrivate: false},
+      })
+    } else {
+      app._handleNav({detail: {path: 'people'}})
+      await vi.waitFor(() => expect(document.title).not.toContain('Orin Vela'))
+      app._updateAppState({linkedPerson: {handle: 'reed', gramps_id: 'I8'}})
+      await app.updateComplete
+      const pages = app.renderRoot.querySelector('grampsjs-pages')
+      await pages.updateComplete
+      await pages.renderRoot.querySelector('grampsjs-view-person')
+        .updateComplete
+      app._handleNav({detail: {path: 'person/I9'}})
+    }
+    try {
+      await vi.waitFor(() =>
+        expect(
+          apiGet.mock.calls.filter(([url]) => url.includes('gramps_id=I9'))
+        ).toHaveLength(2)
+      )
+      expect(document.title).not.toContain('Orin Vela')
+      await vi.waitFor(() => expect(toolbar()).toBe('I9'))
+    } finally {
+      read.resolve({error: 'Not Found', errorDetail: {status: 404}})
+    }
   }
 )
 
