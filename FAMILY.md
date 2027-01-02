@@ -5,7 +5,7 @@ family picture, person-page suggestions and overlays, My suggestions, invitation
 redemption, and an identity claim and confirmation flow at first sign-in.
 
 From a clean checkout of the revision to build, run these commands from the
-repository root. The image version defaults to `26.12.0-family.49` and can be
+repository root. The image version defaults to `26.12.0-family.50` and can be
 overridden with the `FAMILY_VERSION` build argument.
 
 ```sh
@@ -91,6 +91,8 @@ same name; it needs the companion of the same release.
 `family.48` also refuses a save from a page that was opened before somebody else changed the same record. The typed text stays. Typed answers on the questions page survive a reload and a renewed sign-in.
 
 `family.49` also lets a close relative crop the main picture and lets an Editor move a tag to another person. It needs companion rc3.27.
+
+`family.50` also reads the news on Home in at most two requests instead of up to ten. It needs the API at 89e2899, which gives up to 1,000 rows of news per page, and no new companion.
 
 The image overlays the patches from the API fork on API v3.27.0 in the pinned
 upstream image. The email button label patch (`c05174c`) overlays `api/emails.py`,

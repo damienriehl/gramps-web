@@ -51,6 +51,7 @@
 # family.47 also opens the map at once at the right place and asks for the photo options once.
 # family.48 also refuses a save from an old page instead of erasing newer changes, and keeps typed answers on the questions page.
 # family.49 also crops the main picture, moves a tag to another person, and reloads an open page after a photo change. It needs companion rc3.27.
+# family.50 also reads Home's news in at most two requests. It needs the API below.
 # 4ef1ab8: a Guest's pictures are never stored in a browser; other roles keep them for one day at most
 # 1dc360b: a Guest may use only listed routes, and sees only records that a visible person leads to. It also needs
 #          the frontend of this commit, which offers a Guest no lists, map, places, sources or exports.
@@ -78,11 +79,12 @@
 # 74557c9: People, Map and lists can keep to a reader's own family, and short lists come from stored records
 # 54bf41d: opening the tree no longer counts every given name
 # ecf61b9: a save, a photo replacement and an undo check inside the write that the record is still the one that was read
+# 89e2899: a page of news may hold 1,000 rows, without any record contents, at the same reading price
 # api-overlay.txt lists the API files that this image takes. Run scripts/check-api-overlay.sh before each build.
 # Set GRAMPSWEB_JWT_ACCESS_TOKEN_EXPIRES in seconds (minimum 120).
 # AGPL source for this exact build is in this fork at the revision in the OCI label.
 
-ARG API_PATCH_REV=ecf61b9
+ARG API_PATCH_REV=89e2899
 
 FROM ghcr.io/gramps-project/grampsweb:26.12.0@sha256:7fe9ca7ea7d21bbc0c59c7a20a4317c371522aae7713c6bcad5eee8d9c706b62 AS stock
 
@@ -92,7 +94,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # BuildKit needs the full SHA for the Git ref and accepts a short checksum.
-ARG API_PATCH_REF=ecf61b921edda586419cf94525c09fb1f72c314e
+ARG API_PATCH_REF=89e28991da36418a4aef3c55c2c839a3d38b9663
 ARG API_PATCH_REV
 ADD --checksum=${API_PATCH_REV} https://github.com/damienriehl/gramps-web-api.git#${API_PATCH_REF} /apisrc/
 
@@ -130,8 +132,8 @@ COPY --from=api-patch /api-overlay/ /venv/lib/python3.13/site-packages/gramps_we
 COPY templates/reset_password.html /venv/lib/python3.13/site-packages/gramps_webapi/templates/reset_password.html
 
 ARG GIT_REVISION
-ARG FAMILY_VERSION=26.12.0-family.49
-ARG API_PATCH_REV=ecf61b9
+ARG FAMILY_VERSION=26.12.0-family.50
+ARG API_PATCH_REV=89e2899
 LABEL org.opencontainers.image.source="https://github.com/damienriehl/gramps-web" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
       org.opencontainers.image.api-patch.revision="${API_PATCH_REV}" \
