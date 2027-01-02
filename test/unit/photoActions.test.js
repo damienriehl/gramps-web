@@ -1867,7 +1867,7 @@ test('changing the current portrait uses the matching link and retries the same 
         body: JSON.parse(init.body),
         key: init.headers['Idempotency-Key'],
       })
-      if (writes.length === 1) return reply({}, 503)
+      if (writes.length === 1) return Promise.reject(new Error('offline'))
       photo = {...photo, people: [people[0], {...people[1], crop: null}]}
       return reply(photo)
     })
@@ -1896,10 +1896,117 @@ test('changing the current portrait uses the matching link and retries the same 
     )
   )
   expect(writes).toEqual([
-    {body: {person: 'P1', link_id: 13, crop: null}, key: expect.any(String)},
+    {
+      body: {person: 'P1', link_id: 13, crop: null, from_crop: people[1].crop},
+      key: expect.any(String),
+    },
     writes[0],
   ])
 })
+
+test.each(['save', 'cancel'])(
+  'two open crop dialogs preserve the second draft on conflict before %s',
+  async next => {
+    const original = [0, 20, 100, 80]
+    const link = {
+      handle: 'P1',
+      link_id: 13,
+      state: 'shown',
+      main: true,
+      crop: original,
+      actions: ['edit_crop'],
+    }
+    const photo = {
+      id: 7,
+      handle: 'M1',
+      width: 300,
+      height: 500,
+      actions: [],
+    }
+    const writes = []
+    const fetch = vi.fn((url, init) => {
+      const currentPhoto = () => ({...photo, people: [link]})
+      if (!url.endsWith('/7/main'))
+        return reply({handle: 'M1', photo: currentPhoto(), actions: []})
+      const body = JSON.parse(init.body)
+      writes.push({body, key: init.headers['Idempotency-Key']})
+      if (JSON.stringify(body.from_crop) !== JSON.stringify(link.crop))
+        return reply({code: 'crop_changed', crop: link.crop}, 409)
+      link.crop = body.crop
+      return reply(currentPhoto())
+    })
+    vi.stubGlobal('fetch', fetch)
+    const openCrop = async portraitOnly => {
+      const panel = mount('grampsjs-photo-actions', {
+        handle: 'M1',
+        person: 'P1',
+        portraitOnly,
+      })
+      const button = () =>
+        panel.renderRoot.querySelector('[data-action=portrait]')
+      await vi.waitFor(() => expect(button()).toBeTruthy())
+      button().click()
+      const root = panel.renderRoot.querySelector(
+        'grampsjs-photo-crop'
+      ).renderRoot
+      await vi.waitFor(() =>
+        expect(root.querySelector('dialog').open).toBe(true)
+      )
+      return {panel, root, button}
+    }
+    const first = await openCrop(true)
+    const second = await openCrop(false)
+    const refreshed = vi.fn()
+    second.panel.addEventListener('photo:loaded', refreshed)
+    const {root} = second
+    const frame = root.querySelector('#crop-area')
+    frame.querySelector('img').dispatchEvent(new Event('load'))
+    frame.dispatchEvent(new KeyboardEvent('keydown', {key: '+'}))
+    await root.host.updateComplete
+    const zoom = root.querySelector('#zoom').value
+    const position = root.querySelector('#frame').getAttribute('style')
+
+    first.root.querySelector('#whole').click()
+    await vi.waitFor(() =>
+      expect(first.root.querySelector('dialog').open).toBe(false)
+    )
+    await vi.waitFor(() => expect(refreshed).toHaveBeenCalled())
+    root.querySelector('#save').click()
+    const message =
+      'Somebody changed this crop while you were working. Your new crop is still here. Save again to use yours.'
+    await vi.waitFor(() =>
+      expect(root.querySelector('[role=alert]')?.textContent).toBe(message)
+    )
+    expect(english[message]).toBe(message)
+    expect(root.activeElement).toBe(root.querySelector('[role=alert]'))
+    expect(root.querySelector('dialog').open).toBe(true)
+    expect(root.querySelector('#zoom').value).toBe(zoom)
+    expect(root.querySelector('#frame').getAttribute('style')).toBe(position)
+    expect(writes[0].body.from_crop).toEqual(original)
+    expect(writes[1].body.from_crop).toEqual(original)
+    expect(link.crop).toBeNull()
+
+    refreshed.mockClear()
+    root.querySelector(`#${next}`).click()
+    await vi.waitFor(() =>
+      expect(root.querySelector('dialog').open).toBe(false)
+    )
+    if (next === 'save') {
+      expect(writes[2].body).toEqual({...writes[1].body, from_crop: null})
+      expect(writes[2].key).not.toBe(writes[1].key)
+      expect(link.crop).toEqual(writes[1].body.crop)
+    } else {
+      await vi.waitFor(() => expect(refreshed).toHaveBeenCalled())
+      expect(writes).toHaveLength(2)
+      expect(link.crop).toBeNull()
+      second.button().click()
+      await vi.waitFor(() =>
+        expect(root.querySelector('dialog').open).toBe(true)
+      )
+      expect(root.querySelector('#zoom').value).toBe('100')
+    }
+  }
+)
 
 test('a lost reply followed by a different current portrait does not report success', async () => {
   const link = {

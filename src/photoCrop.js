@@ -81,8 +81,21 @@ export function photoCropAction(link) {
   return link.main ? 'Change crop' : 'Use as main picture'
 }
 
-export function mainPhotoBody(link, crop) {
-  return {person: link.handle, link_id: link.link_id ?? undefined, crop}
+export function mainPhotoBody(link, crop, fromCrop) {
+  return {
+    person: link.handle,
+    link_id: link.link_id ?? undefined,
+    crop,
+    from_crop: fromCrop,
+  }
+}
+
+export function isPhotoCropConflict({status, code, crop}) {
+  return (
+    status === 409 &&
+    code === 'crop_changed' &&
+    (crop === null || Array.isArray(crop))
+  )
 }
 
 export function mainPhotoMatches(photo, id, {person, link_id: linkId, crop}) {

@@ -11,7 +11,12 @@ import {
   photosUnsupported,
   uploadPhoto,
 } from '../companionApi.js'
-import {mainPhotoBody, mainPhotoMatches, photoCropAction} from '../photoCrop.js'
+import {
+  isPhotoCropConflict,
+  mainPhotoBody,
+  mainPhotoMatches,
+  photoCropAction,
+} from '../photoCrop.js'
 import {
   photoReceiptKey,
   photoReceipts,
@@ -574,8 +579,9 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         if (controller.signal.aborted) return
         const {code, status} = error
         row.uncertain =
-          code !== 'send_again' &&
-          code !== 'review_limit' &&
+          !['send_again', 'review_limit', 'no_room', 'account_full'].includes(
+            code
+          ) &&
           (checkFirst || !code || status === 401)
         row.error =
           row.uncertain || code === 'send_again'
@@ -610,7 +616,7 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     fireEvent(window, 'db:changed')
   }
 
-  async _write(row, path, body, method = 'POST') {
+  async _write(row, path, body, method = 'POST', freshKey = false) {
     if (row.saving) return
     row.saving = true
     row.detailError = ''
@@ -619,7 +625,8 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
     const {id} = row.photo
     const photoPath = `/photos/${id}`
     const signal = this._transfer.signal
-    if (!row.writes.has(key)) row.writes.set(key, crypto.randomUUID())
+    if (freshKey || !row.writes.has(key))
+      row.writes.set(key, crypto.randomUUID())
     this.requestUpdate()
     try {
       const photo = await companionRequest(
@@ -651,6 +658,14 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
       return true
     } catch (error) {
       if (signal.aborted || !this._rows.includes(row)) return
+      if (
+        path === '/main' &&
+        body.from_crop !== undefined &&
+        isPhotoCropConflict(error)
+      ) {
+        row.writes.delete(key)
+        throw error
+      }
       row.detailError = photoError(error.code, this._.bind(this))
       if (
         method === 'DELETE' &&
@@ -660,19 +675,30 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         row.detailError = error.message || row.detailError
         row.writes.delete(key)
         this.requestUpdate()
-        const photo = await companionRequest(this.appState.auth, photoPath, {
-          signal,
-        }).catch(() => null)
-        if (
-          !signal.aborted &&
-          this._rows.includes(row) &&
-          Array.isArray(photo?.people) &&
-          Array.isArray(photo.actions)
-        )
-          row.photo = photo
+        await this._reloadPhoto(row)
       }
     } finally {
       row.saving = false
+      this.requestUpdate()
+    }
+  }
+
+  async _reloadPhoto(row) {
+    const previous = row.photo
+    const {signal} = this._transfer
+    const photo = await companionRequest(
+      this.appState.auth,
+      `/photos/${previous.id}`,
+      {signal}
+    ).catch(() => null)
+    if (
+      !signal.aborted &&
+      this._rows.includes(row) &&
+      row.photo === previous &&
+      Array.isArray(photo?.people) &&
+      Array.isArray(photo.actions)
+    ) {
+      row.photo = photo
       this.requestUpdate()
     }
   }
@@ -690,13 +716,23 @@ export class GrampsjsAddPhotos extends GrampsjsAppStateMixin(LitElement) {
         height: photo.height,
         crop: link.crop,
       },
-      async crop => {
+      async (crop, {fromCrop, freshKey}) => {
         if (!this._rows.includes(row) || row.photo !== photo)
           return this._('We could not save this photo.')
-        const saved = await this._write(row, '/main', mainPhotoBody(link, crop))
+        const saved = await this._write(
+          row,
+          '/main',
+          mainPhotoBody(link, crop, fromCrop),
+          'POST',
+          freshKey
+        )
         return saved
           ? null
           : row.detailError || this._('We could not save this photo.')
+      },
+      () => {
+        this._reloadPhoto(row)
+        this._changed()
       }
     )
   }

@@ -29,6 +29,7 @@ export class CompanionError extends Error {
       account,
       down,
       handle,
+      crop,
     } = {}
   ) {
     super(message ?? error?.message)
@@ -40,6 +41,7 @@ export class CompanionError extends Error {
     this.account = account
     this.down = down
     this.handle = handle
+    this.crop = crop
     this.disagreement = disagreement
     this.placement = placement
     this.field = field

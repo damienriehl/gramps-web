@@ -87,7 +87,10 @@ test('keyboard movement and zoom update the crop and announce its size', async (
   await editor.updateComplete
   expect(root.querySelector('[role=status]').textContent).toContain('91%')
   root.querySelector('#save').click()
-  expect(save).toHaveBeenCalledWith([6, 24, 97, 78])
+  expect(save).toHaveBeenCalledWith([6, 24, 97, 78], {
+    fromCrop: null,
+    freshKey: false,
+  })
 })
 
 test('cancel, whole photo and save are distinct with a stored crop', async () => {
@@ -107,14 +110,20 @@ test('cancel, whole photo and save are distinct with a stored crop', async () =>
   editor.open(photo, save)
   await editor.updateComplete
   root.querySelector('#whole').click()
-  expect(save).toHaveBeenLastCalledWith(null)
+  expect(save).toHaveBeenLastCalledWith(null, {
+    fromCrop: photo.crop,
+    freshKey: false,
+  })
   await editor.updateComplete
   editor.open(photo, save)
   await editor.updateComplete
   root.querySelector('#crop-area img').dispatchEvent(new Event('load'))
   await editor.updateComplete
   root.querySelector('#save').click()
-  expect(save).toHaveBeenLastCalledWith(photo.crop)
+  expect(save).toHaveBeenLastCalledWith(photo.crop, {
+    fromCrop: photo.crop,
+    freshKey: false,
+  })
 })
 
 test('the frame shows the submitted rectangle and the preview uses the thumbnail pixel edges', async () => {
@@ -138,7 +147,7 @@ test('the frame shows the submitted rectangle and the preview uses the thumbnail
   expect(parseFloat(preview.left)).toBeCloseTo((-4 / 33) * 100)
   expect(parseFloat(preview.top)).toBeCloseTo((-123 / 33) * 100)
   root.querySelector('#save').click()
-  expect(save).toHaveBeenCalledWith(crop)
+  expect(save).toHaveBeenCalledWith(crop, {fromCrop: crop, freshKey: false})
 })
 
 test('can save a square when the prior native portrait has a non-square crop', async () => {
@@ -158,7 +167,10 @@ test('can save a square when the prior native portrait has a non-square crop', a
   root.querySelector('#crop-area img').dispatchEvent(new Event('load'))
   await editor.updateComplete
   root.querySelector('#save').click()
-  expect(save).toHaveBeenCalledWith([3, 22, 97, 78])
+  expect(save).toHaveBeenCalledWith([3, 22, 97, 78], {
+    fromCrop: [15, 15, 85, 85],
+    freshKey: false,
+  })
 })
 
 test('maximum zoom cannot submit an empty pixel crop on a small photo', async () => {

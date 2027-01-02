@@ -5,11 +5,16 @@ import '@material/web/button/filled-button.js'
 import '@material/web/button/outlined-button.js'
 import '@material/web/button/text-button.js'
 import {checkImageReading} from '../api.js'
-import {companionStyles} from '../companionDisplay.js'
+import {
+  companionStyles,
+  focusCompanionMessage,
+  photoError,
+} from '../companionDisplay.js'
 import {GrampsjsAppStateMixin} from '../mixins/GrampsjsAppStateMixin.js'
 import {
   canReusePhotoCrop,
   createPhotoCrop,
+  isPhotoCropConflict,
   movePhotoCrop,
   photoCropLimits,
   photoCropPixelEdges,
@@ -148,7 +153,7 @@ export class GrampsjsPhotoCrop extends GrampsjsAppStateMixin(LitElement) {
     ]
   }
 
-  open({src, width, height, crop}, save) {
+  open({src, width, height, crop}, save, reload) {
     this.dismiss()
     const photo = {
       src,
@@ -158,6 +163,10 @@ export class GrampsjsPhotoCrop extends GrampsjsAppStateMixin(LitElement) {
     }
     this._photo = photo
     this._save = save
+    this._reload = reload
+    this._fromCrop = crop?.slice() ?? null
+    this._cropChanged = false
+    this._freshKey = false
     this._frame = createPhotoCrop(width, height, crop)
     this._initial = this._frame
     this._imageReady = false
@@ -178,6 +187,7 @@ export class GrampsjsPhotoCrop extends GrampsjsAppStateMixin(LitElement) {
     this.renderRoot?.querySelector('dialog')?.close()
     this._photo = null
     this._save = null
+    this._reload = null
   }
 
   disconnectedCallback() {
@@ -185,21 +195,40 @@ export class GrampsjsPhotoCrop extends GrampsjsAppStateMixin(LitElement) {
     super.disconnectedCallback()
   }
 
+  _cancel() {
+    if (!this._photo || this._saving) return
+    const reload = this._reload
+    this.dismiss()
+    if (this._cropChanged) reload?.()
+  }
+
   async _submit(crop) {
     const photo = this._photo
     if (!photo || this._saving) return
     this._saving = true
     this._error = ''
+    const options = {fromCrop: this._fromCrop, freshKey: this._freshKey}
+    this._freshKey = false
     try {
-      const error = await this._save(crop)
+      const error = await this._save(crop, options)
       if (this._photo !== photo) return
       if (error) this._error = error
       else this.dismiss()
-    } catch {
-      if (this._photo === photo)
+    } catch (error) {
+      if (this._photo !== photo) return
+      if (isPhotoCropConflict(error)) {
+        this._fromCrop = error.crop
+        this._cropChanged = true
+        this._freshKey = true
+        this._error = photoError(error.code, this._.bind(this))
+      } else {
         this._error = this._('We could not save this photo.')
+      }
     } finally {
-      if (this._photo === photo) this._saving = false
+      if (this._photo === photo) {
+        this._saving = false
+        if (this._error) focusCompanionMessage(this, '#crop-error')
+      }
     }
   }
 
@@ -376,7 +405,7 @@ export class GrampsjsPhotoCrop extends GrampsjsAppStateMixin(LitElement) {
       @keydown=${event => event.stopPropagation()}
       @cancel=${event => {
         event.preventDefault()
-        if (!this._saving) this.dismiss()
+        this._cancel()
       }}
     >
       <h2 id="crop-title">${this._('Crop main picture')}</h2>
@@ -391,7 +420,9 @@ export class GrampsjsPhotoCrop extends GrampsjsAppStateMixin(LitElement) {
             )}
           </p>`
         : nothing}
-      ${this._error ? html`<p role="alert">${this._error}</p>` : nothing}
+      ${this._error
+        ? html`<p id="crop-error" role="alert" tabindex="-1">${this._error}</p>`
+        : nothing}
       ${this._saving && this._photo
         ? html`<p role="status">${this._('Saving…')}</p>`
         : nothing}
@@ -415,7 +446,7 @@ export class GrampsjsPhotoCrop extends GrampsjsAppStateMixin(LitElement) {
         <md-text-button
           id="cancel"
           ?disabled=${this._saving}
-          @click=${this.dismiss}
+          @click=${this._cancel}
           >${this._('Cancel')}</md-text-button
         >
       </div>

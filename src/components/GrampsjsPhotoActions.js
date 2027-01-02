@@ -12,7 +12,12 @@ import {
 import {namesakeName, photoLink, photoReview} from '../reviewCard.js'
 import {fireEvent} from '../util.js'
 import {checkImageReading, getMediaUrl, getThumbnailUrl} from '../api.js'
-import {mainPhotoBody, mainPhotoMatches, photoCropAction} from '../photoCrop.js'
+import {
+  isPhotoCropConflict,
+  mainPhotoBody,
+  mainPhotoMatches,
+  photoCropAction,
+} from '../photoCrop.js'
 import './GrampsjsCompanionPhotoReport.js'
 import './GrampsjsPersonPicker.js'
 import './GrampsjsPhotoCrop.js'
@@ -272,11 +277,15 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         height: photo.height,
         crop: link.crop,
       },
-      crop => this._savePortrait(photo.id, link, crop)
+      (crop, options) => this._savePortrait(photo.id, link, crop, options),
+      () => {
+        fireEvent(this, 'photo:updated')
+        fireEvent(window, 'db:changed')
+      }
     )
   }
 
-  async _savePortrait(id, link, crop) {
+  async _savePortrait(id, link, crop, {fromCrop, freshKey}) {
     const current = this._portraitLink
     if (
       this._busy ||
@@ -287,9 +296,9 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
     )
       return this._('We could not save this photo.')
     const writes = this._portraitWrites
-    const body = mainPhotoBody(link, crop)
+    const body = mainPhotoBody(link, crop, fromCrop)
     const key = JSON.stringify([id, body])
-    if (!writes.has(key)) writes.set(key, crypto.randomUUID())
+    if (freshKey || !writes.has(key)) writes.set(key, crypto.randomUUID())
     this._busy = true
     this._error = ''
     this._answered = false
@@ -317,6 +326,10 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       fireEvent(this, 'photo:updated')
       fireEvent(window, 'db:changed')
     } catch (error) {
+      if (isPhotoCropConflict(error)) {
+        writes.delete(key)
+        throw error
+      }
       return photoError(error.code, this._.bind(this))
     } finally {
       if (writes === this._portraitWrites) this._busy = false
