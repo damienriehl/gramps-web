@@ -254,7 +254,8 @@ export const canSuggestCompanionChange = appState =>
 
 const photoErrors = {
   not_close_family: 'Only close family can add photos of living relatives.',
-  no_room: "There's no more room for photos right now. The family admins know.",
+  no_room:
+    "There's no more room for photos right now. Please tell a family admin.",
   account_full:
     "You've used all the photo space for one account. Ask a family admin if you need more.",
   daily_limit: "You've added all the photos you can today.",

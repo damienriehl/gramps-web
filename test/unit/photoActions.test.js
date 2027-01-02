@@ -135,6 +135,11 @@ test.each(['take_back', 'remove'])(
 
 const stillLinkedMessage =
   'Your tag is gone, but the photo is still linked in the family tree. Ask a family admin if it should come down.'
+const askAdminLabel = 'Ask an admin to take this down'
+const askAdminConfirmation =
+  'An admin will look at your request. The photo stays up until then.'
+const photoStillVisible =
+  'An admin will review your request. The photo is still visible.'
 
 test.each([
   {page: 'media page', outcome: {}, message: 'Done'},
@@ -148,10 +153,23 @@ test.each([
     outcome: {result: 'still_linked'},
     message: stillLinkedMessage,
   },
+  {
+    page: 'media page',
+    action: 'take_down',
+    outcome: {down: null},
+    message: photoStillVisible,
+  },
+  {
+    page: 'person gallery',
+    action: 'take_down',
+    outcome: {},
+    message: photoStillVisible,
+  },
 ])(
-  'reports the take-back outcome on the $page ($outcome)',
-  async ({page, outcome, message}) => {
+  'reports "$message" after a photo action on the $page',
+  async ({page, action: removal = 'take_back', outcome, message}) => {
     const gallery = page === 'person gallery'
+    const asksAdmin = removal === 'take_down'
     const data = {
       handle: 'M1',
       mime: 'image/jpeg',
@@ -162,18 +180,19 @@ test.each([
       handle: 'M1',
       photo: {...photo, people: []},
       actions: [],
-      down: null,
     }
-    let takenBack = false
+    let submitted = false
     const fetch = vi.fn((url, init) => {
       if (init?.method === 'POST') {
         expect(url).toBe('/companion/api/photos/media/M1/removal')
-        expect(JSON.parse(init.body)).toEqual({action: 'take_back'})
-        takenBack = true
+        expect(JSON.parse(init.body)).toEqual({action: removal})
+        submitted = true
         return reply({...after, ...outcome})
       }
       return reply(
-        takenBack ? after : {...after, photo, actions: ['take_back']}
+        submitted
+          ? after
+          : {...after, photo, actions: [removal], take_down_asks: asksAdmin}
       )
     })
     vi.stubGlobal('fetch', fetch)
@@ -212,12 +231,24 @@ test.each([
       await vi.waitFor(() => expect(action('actions')).toBeTruthy())
       action('actions').click()
     }
-    await vi.waitFor(() => expect(action('take_back')).toBeTruthy())
-    action('take_back').click()
+    await vi.waitFor(() => expect(action(removal)).toBeTruthy())
+    if (asksAdmin)
+      expect(action(removal).textContent.trim()).toBe(askAdminLabel)
+    action(removal).click()
     await panel().updateComplete
-    panel().renderRoot.querySelector('[data-confirm]').click()
+    const dialog = panel().renderRoot.querySelector('dialog')
+    const confirm = dialog.querySelector('[data-confirm]')
+    if (asksAdmin) {
+      expect(confirm.textContent.trim()).toBe(askAdminLabel)
+      expect(dialog.querySelector('p').textContent.trim()).toBe(
+        askAdminConfirmation
+      )
+      expect(english[askAdminLabel]).toBe(askAdminLabel)
+      expect(english[askAdminConfirmation]).toBe(askAdminConfirmation)
+    }
+    confirm.click()
 
-    await vi.waitFor(() => expect(takenBack).toBe(true))
+    await vi.waitFor(() => expect(submitted).toBe(true))
     const refreshedState = {
       ...state,
       hiddenPhotos: {handles: [], checksums: []},
@@ -234,7 +265,7 @@ test.each([
     const status = () => panel().renderRoot.querySelector('[role=status]')
     await vi.waitFor(() => expect(status()?.textContent.trim()).toBe(message))
     expect(surface().renderRoot.querySelector('grampsjs-img')).toBeTruthy()
-    expect(action(gallery ? 'actions' : 'take_back')).toBeNull()
+    expect(action(gallery ? 'actions' : removal)).toBeNull()
     expect(panel().renderRoot.querySelector('dialog').open).toBe(false)
     if (outcome.result) {
       expect(panel().renderRoot.activeElement).toBe(status())
@@ -254,25 +285,39 @@ test('shows a sentence for a removed picture without a broken image', async () =
   expect(panel.renderRoot.querySelector('img')).toBeNull()
 })
 
-test('explains when a take-down request files a report and leaves the photo visible', async () => {
-  vi.stubGlobal('fetch', () =>
-    reply({handle: 'M1', photo, actions: ['take_down', 'report'], down: null})
-  )
-  const panel = mount('grampsjs-photo-actions', {handle: 'M1'})
-  const root = panel.renderRoot
-  await vi.waitFor(() =>
-    expect(root.querySelector('[data-action=take_down]')).toBeTruthy()
-  )
-  root.querySelector('[data-action=take_down]').click()
-  await panel.updateComplete
-  root.querySelector('[data-confirm]').click()
-  await vi.waitFor(() =>
-    expect(root.querySelector('[role=status]')).toBeTruthy()
-  )
-  expect(root.querySelector('[role=status]').textContent).toContain(
-    'An admin will review your request. The photo is still visible.'
-  )
-})
+test.each([undefined, false])(
+  'keeps the original take-down copy when take_down_asks is %s',
+  async takeDownAsks => {
+    vi.stubGlobal('fetch', () =>
+      reply({
+        handle: 'M1',
+        photo,
+        actions: ['take_down', 'report'],
+        take_down_asks: takeDownAsks,
+        down: null,
+      })
+    )
+    const panel = mount('grampsjs-photo-actions', {handle: 'M1'})
+    const root = panel.renderRoot
+    const button = () => root.querySelector('[data-action=take_down]')
+    const label = 'Please take this picture of me down'
+    await vi.waitFor(() => expect(button()?.textContent.trim()).toBe(label))
+    button().click()
+    await panel.updateComplete
+    const dialog = root.querySelector('dialog')
+    const confirm = dialog.querySelector('[data-confirm]')
+    expect(confirm.textContent.trim()).toBe(label)
+    expect(dialog.querySelector('p').textContent.trim()).toBe(
+      'An admin will review your request. The photo may be taken down right away.'
+    )
+    confirm.click()
+    await vi.waitFor(() =>
+      expect(root.querySelector('[role=status]')?.textContent.trim()).toBe(
+        photoStillVisible
+      )
+    )
+  }
+)
 
 test.each(['accept', 'close', 'take_back_agreement'])(
   'review sends the exact link for %s',

@@ -33,6 +33,10 @@ const removals = {
     'You’ll remove this photo from the site. An admin can restore it later.',
   ],
 }
+const takeDownRequest = [
+  'Ask an admin to take this down',
+  'An admin will look at your request. The photo stays up until then.',
+]
 const decisions = {
   agree: 'Yes',
   accept: 'Yes',
@@ -554,6 +558,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
       return
     const photo = this._photo
     const link = this._link
+    const takeDownAsks = this._media?.take_down_asks === true
     const restoring = action === 'restore' || action === 'keep'
     const handle = encodeURIComponent(
       this._media?.handle ?? this.item?.handle ?? this.handle ?? photo?.handle
@@ -612,7 +617,9 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         person => person.link_id === link?.link_id
       )?.state
       const restoreMessage = restoring && result?.message
-      const referred = action === 'take_down' && result?.down === null
+      const referred =
+        action === 'take_down' &&
+        (takeDownAsks ? !result?.down : result?.down === null)
       const stillLinked =
         action === 'take_back' && result?.result === 'still_linked'
       const message = moving
@@ -701,16 +708,22 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
             .media=${[{handle: this.handle, mime: 'image/jpeg'}]}
           ></grampsjs-companion-photo-report>`
         : nothing
-    const {actions, down} = this._media
+    const {actions, down, take_down_asks: takeDownAsks} = this._media
+    const removalCopy =
+      takeDownAsks === true
+        ? {...removals, take_down: takeDownRequest}
+        : removals
     const available = Object.keys(removals).filter(
       action => actions?.includes(action) && (!this.news || action === 'remove')
     )
-    const label = this.news ? 'Remove' : removals[this._confirm]?.[0]
+    const label = this.news ? 'Remove' : removalCopy[this._confirm]?.[0]
     const controls = html` <div class="controls">
       ${portraitButton}
       ${available.map(action =>
-        this._button(action, this.news ? 'Remove' : removals[action][0], () =>
-          this._removal(action)
+        this._button(
+          action,
+          this.news ? 'Remove' : removalCopy[action][0],
+          () => this._removal(action)
         )
       )}
       ${!this.news && actions?.includes('report') && !down
@@ -750,7 +763,7 @@ export class GrampsjsPhotoActions extends GrampsjsAppStateMixin(LitElement) {
         ${this._confirm === 'actions'
           ? controls
           : this._confirm
-          ? html` <p>${this._(removals[this._confirm][1])}</p>
+          ? html` <p>${this._(removalCopy[this._confirm][1])}</p>
               <md-outlined-button
                 data-confirm
                 ?disabled=${this._busy}

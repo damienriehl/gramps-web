@@ -44,6 +44,8 @@ const reviewLimitMessage =
   "Some of your photos are waiting for an admin. You can add more after they've been looked at."
 const accountFullMessage =
   "You've used all the photo space for one account. Ask a family admin if you need more."
+const noRoomMessage =
+  "There's no more room for photos right now. Please tell a family admin."
 const open = async (handler, rights = options, state = appState) => {
   const fetch = vi.fn((url, init) =>
     url.includes('/options?')
@@ -935,6 +937,13 @@ test('sends in order, announces each result once, retries only the failure and a
   )
   expect(root.textContent).toContain('On the page now')
   expect(root.querySelectorAll('[data-retry]')).toHaveLength(1)
+  const failedTile = root.querySelector('article:nth-of-type(2)')
+  const retry = failedTile.querySelector('[data-retry]')
+  expect(failedTile.textContent).toContain(files[1].name)
+  expect(failedTile.textContent).toContain(
+    'We could not prepare this photo right now.'
+  )
+  expect(retry.textContent.trim()).toBe('Try again')
   expect(root.querySelectorAll('[role=status]')).toHaveLength(1)
   expect(
     root.querySelector('[role=status]').textContent.match(/one.jpg/g)
@@ -944,13 +953,18 @@ test('sends in order, announces each result once, retries only the failure and a
     .dispatchEvent(new Event('error'))
   await sheet.updateComplete
   expect(root.querySelector('article:nth-of-type(2) img')).toBeNull()
-  root.querySelector('[data-retry]').click()
+  retry.click()
   await vi.waitFor(() => expect(root.querySelector('[data-retry]')).toBeNull())
   expect(send.mock.calls.map(([, init]) => init.body)).toEqual([
     ...files,
     files[1],
   ])
-  expect(send.mock.calls[1][0]).toBe(send.mock.calls[3][0])
+  const uploadId = index =>
+    new URLSearchParams(send.mock.calls[index][0].split('?')[1]).get(
+      'upload_id'
+    )
+  expect(uploadId(1)).toBeTruthy()
+  expect(uploadId(3)).toBe(uploadId(1))
   root.querySelector('[data-camera]').click()
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(5))
   expect(JSON.parse(send.mock.calls[4][1].body)).toEqual({date: '1982-06-02'})
@@ -962,11 +976,7 @@ test('sends in order, announces each result once, retries only the failure and a
 
 test.each([
   ['not_close_family', 'Only close family can add photos of living relatives.'],
-  [
-    'no_room',
-    "There's no more room for photos right now. The family admins know.",
-    507,
-  ],
+  ['no_room', noRoomMessage, 507],
   ['account_full', accountFullMessage, 507],
   ['too_large', '25 MB'],
   ['not_a_picture', 'picture'],
@@ -983,6 +993,7 @@ test.each([
     expect(root.querySelector('article')?.textContent).toContain(message)
   )
   expect(root.querySelector('[data-retry]')).toBeTruthy()
+  if (code === 'no_room') expect(english[message]).toBe(message)
 })
 
 test('explains when account space prevents adding photos', async () => {
